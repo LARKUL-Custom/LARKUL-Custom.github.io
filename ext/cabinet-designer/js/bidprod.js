@@ -348,7 +348,15 @@ function bidAfter(rooms, tk, done) {
     rm.cabinets.forEach(c => {
       if (c.cat !== 'Base' || !/sink|lav/i.test(c.name || '') || !c.wall) return;
       const has = (rm.fixtures || []).some(f => fixtSink(f) && f.wall === c.wall && f.side === c.side && f.off + f.w / 2 > c.off && f.off + f.w / 2 < c.off + c.w);
-      if (!has && sinkOnCab(c)) done.sinks++;
+      // 0.64.39 (WTC 7th Floor: the plumbing schedule's KS-1 is a 33x22 single bowl; a 36" base got a 30" double): the
+      // sink the bid names (single or double, its width) beats the size rule.
+      const st = [c.notes, ...mine.filter(r => /sink|\bks-?\d|bowl/.test(bidTxt(r)) && !/lav|vanity/.test(bidTxt(r)) === !/lav|vanit/i.test(c.name || '')).map(bidTxt)].filter(Boolean).join(' ').toLowerCase();
+      const one = /single[- ]bowl|\bsingle\b[^.;]{0,20}sink|\b1[- ]bowl/.test(st), two = /double[- ]bowl|\bdouble\b[^.;]{0,20}sink|\b2[- ]bowl|\b(?:50|60|70)\/(?:50|40|30)\b/.test(st);
+      const sw = (m => m ? +(m[1] || m[2]) : 0)(st.match(/\b(\d{2}(?:\.\d+)?)\s*(?:"|in)?\s*x\s*\d{2}(?:\.\d+)?\s*(?:"|in)?[^.;]{0,30}(?:sink|bowl|undermount)|(?:sink|bowl|undermount)[^.;]{0,30}?\b(\d{2}(?:\.\d+)?)\s*(?:"|in)?\s*x\s*\d{2}/));
+      const pid = /lav|vanit/i.test(c.name || '') || c.d < 22 ? null : one && !two ? 'sk-um1' : two && !one ? 'sk-um2' : null;
+      const f = !has && sinkOnCab(c, pid);
+      if (f && sw >= 12 && sw <= c.w - 1.5) { f.w = sw; f.off = r3(c.off + (c.w - sw) / 2); }
+      if (f) done.sinks++;
     });
   }));
 }

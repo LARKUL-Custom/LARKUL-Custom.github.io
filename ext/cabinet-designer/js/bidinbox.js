@@ -168,9 +168,12 @@ function bidNativeData(tk) {
     (tk.rows || []).filter(r => BID_FIX(r) && bidRoomKey(r.room || 'Room') === bidRoomKey(name)).forEach(r => {
       const wi = parseInt(r.wall) > 0 && tw[parseInt(r.wall) - 1] ? parseInt(r.wall) : 0, pre = bidFixtPreset(r);
       if (!wi || !pre || !(r.x !== '' && r.x != null && isFinite(+r.x))) return;
+      // 0.64.39 (WTC 7th Floor: rows "REF" and "FRIDGE" at the same spot drew two fridges): one appliance of a kind per spot.
+      const kx = pre.kind || pre.id;
+      if (appls.some(a => a.kind === kx && a.wall === wi && a.back === (+r.side === 2) && Math.abs(a.x - (+r.x + ((walls[wi - 1] && walls[wi - 1].bidCaps && +r.side !== 2 && walls[wi - 1].bidCaps.shift) || 0))) < 6)) return;
       const shift = (walls[wi - 1] && walls[wi - 1].bidCaps && +r.side !== 2 && walls[wi - 1].bidCaps.shift) || 0;
       const win = pre.kind === 'window', given = r.elev !== '' && r.elev != null && isFinite(+r.elev) && +r.elev >= 0;
-      appls.push({ src: win ? 'fixt' : 'appl', pid: pre.id, name: (typeof bidFixtOf === 'function' && bidFixtOf(r) ? pre.name : r.product) || pre.name, type: 0, wall: wi, back: +r.side === 2,
+      appls.push({ kind: kx, src: win ? 'fixt' : 'appl', pid: pre.id, name: (typeof bidFixtOf === 'function' && bidFixtOf(r) ? pre.name : r.product) || pre.name, type: 0, wall: wi, back: +r.side === 2,
         w: +r.W > 0 ? +r.W : pre.w, h: +r.H > 0 ? +r.H : pre.h, d: win ? 0 : +r.D > 0 ? +r.D : pre.d, x: +r.x + shift, elev: given ? +r.elev : pre.elev || 0 });
     });
     return { name, walls, prods, appls, hwNames: {} };
@@ -214,10 +217,11 @@ const bidSize = r => ['W', 'H', 'D'].map(k => +r[k] > 0 ? fmtLen(+r[k]) : '').fi
 // Returns what it did, for the message after the import.
 function bidTakeoffAdd(rooms, tk) {
   const done = { shelves: 0, priced: 0, unplaced: 0, noShelf: 0, rooms: 0, built: 0, lines: 0, sinks: 0, supports: 0, fridge: 0, options: [], exact: S.job.bidDraw === 'exact' };
-  const items = bidTakeoffItems(tk); if (!items.length) return done;
+  const items = bidTakeoffItems(tk);
   // The new rooms stand in for the job's while this runs, so room lookups (neighbours, sinks, tops) find them.
+  // 0.64.39: with no rows of its own to build, the sinks on sink bases and the room options still go on.
   const keepRooms = S.rooms; S.rooms = rooms;
-  try { return bidTakeoffRows(rooms, tk, items, done); } finally { S.rooms = keepRooms; }
+  try { if (!items.length) { if (typeof bidAfter === 'function') bidAfter(rooms, tk, done); return done; } return bidTakeoffRows(rooms, tk, items, done); } finally { S.rooms = keepRooms; }
 }
 function bidTakeoffRows(rooms, tk, items, done) {
   if (typeof bidAfter === 'function') bidAfter(rooms, tk, done);
