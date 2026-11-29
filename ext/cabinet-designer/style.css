@@ -4159,3 +4159,14 @@ main.lib-on > .page > .pagehead:first-child h2::before{box-shadow:none}
 
 /* Walk file: Computer or Phone menu (0.64.38) */
 #ctxmenu [data-act^=walkexp-]{display:flex;align-items:center;gap:8px}
+/* Carve tab: Signs, Wave Wall and Carved walls as separate tools (0.64.40) */
+#tab-carve:not([hidden]){gap:0}
+.vcx-apps{display:flex;align-items:center;gap:6px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+.vcx-apps>button[role=tab]{display:flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);cursor:pointer;text-align:left}
+.vcx-apps>button[role=tab] span{display:flex;flex-direction:column;line-height:1.15}
+.vcx-apps>button[role=tab] small{color:var(--muted);font-size:11px}
+.vcx-apps>button[role=tab][aria-selected=true]{border-color:#e11d48;background:color-mix(in srgb,#e11d48 10%,var(--panel));box-shadow:inset 0 0 0 1px #e11d48}
+.vcx-apps .grow{flex:1}
+.vcx-ww{height:calc(100vh - 64px - 56px);min-height:420px}
+.vcx-ww iframe{display:block;width:100%;height:100%;border:0;background:var(--panel)}
+.vcx-wwmsg{max-width:520px;margin:60px auto;text-align:center;padding:0 16px}
