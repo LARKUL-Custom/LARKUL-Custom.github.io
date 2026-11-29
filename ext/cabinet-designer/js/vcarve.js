@@ -611,19 +611,46 @@ function vcWaveFrame(w, note) {
     fetch(url, { cache: 'no-store' }).then(r => (r.ok ? show() : miss()), () => miss());
   });
 }
-// Installs Wave Wall the same ways the hub can: from the copy that came with the hub (Get extensions), else
-// from its GitHub release (needs the hub's GitHub key, like updates do).
+// A plain (stored, not compressed) .zip of small text files, for the Wave Wall starter below.
+function vcZip(files) {
+  const T = vcZip.T || (vcZip.T = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; }));
+  const crc = d => { let c = 0xFFFFFFFF; for (const x of d) c = T[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+  const enc = new TextEncoder(), parts = [], cen = []; let off = 0;
+  const le = (n, b) => { const a = new Uint8Array(b); for (let i = 0; i < b; i++) a[i] = (n >>> (8 * i)) & 255; return a; };
+  for (const [name, text] of Object.entries(files)) {
+    const nm = enc.encode(name), d = enc.encode(text), c = crc(d);
+    const head = [le(0x04034b50, 4), le(20, 2), le(0, 2), le(0, 2), le(0, 2), le(0x21, 2), le(c, 4), le(d.length, 4), le(d.length, 4), le(nm.length, 2), le(0, 2), nm];
+    cen.push([le(0x02014b50, 4), le(20, 2), le(20, 2), le(0, 2), le(0, 2), le(0, 2), le(0x21, 2), le(c, 4), le(d.length, 4), le(d.length, 4), le(nm.length, 2), le(0, 2), le(0, 2), le(0, 2), le(0, 2), le(0, 4), le(off, 4), nm]);
+    parts.push(...head, d); off += head.reduce((t, x) => t + x.length, 0) + d.length;
+  }
+  const cd = cen.flat(), cdLen = cd.reduce((t, x) => t + x.length, 0);
+  return new Blob([...parts, ...cd, le(0x06054b50, 4), le(0, 2), le(0, 2), le(cen.length, 2), le(cen.length, 2), le(cdLen, 4), le(off, 4), le(0, 2)], { type: 'application/zip' });
+}
+// Installs Wave Wall into the hub. First from the hub's own catalog (the copy that ships with the hub).
+// Hubs older than Wave Wall (0.10.3) don't ship it, and its GitHub release needs the hub's GitHub key to
+// download, which only the hub has. So a tiny "Wave Wall" starter that points at that release is
+// installed, then the hub updates it from GitHub with its key, the same way every extension updates.
 async function vcWaveInstall(k) {
   const w = document.querySelector(`#tab-carve .vcx-ww[data-k="${k}"]`); if (!w) return;
-  w.innerHTML = '<div class="vcx-wwmsg muted">Installing Wave Wall…</div>';
-  const post = (path, body) => fetch(new URL(path, location.href), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.statusText); return j; });
+  w.innerHTML = '<div class="vcx-wwmsg muted">Installing Wave Wall… this can take a minute.</div>';
+  const api = (path, opt = {}) => fetch(new URL(path, location.href), { method: 'POST', ...opt }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.statusText); return j; });
+  const json = body => ({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
   let err = '';
-  try { await post('/api/catalog/wave-wall/install'); }
+  try { await api('/api/catalog/wave-wall/install', json()); }
   catch (e1) {
-    try { await post('/api/extensions/install', { link: 'https://github.com/LARKUL-Custom/Extension-Hub/releases/download/wave-wall-v0.5.11/wave-wall.zip' }); }
-    catch (e2) { err = `Couldn't install it: ${e1.message}; ${e2.message}. In the hub, open Get extensions and install Wave Wall, then press Try again.`; }
+    let stub = false;
+    try {
+      const manifest = { id: 'wave-wall', name: 'Wave Wall', icon: '\ud83c\udf0a', description: 'Wavy slat walls and carved solid-wood walls', version: '0.0.1', ui: 'index.html', order: 27, update: { github: 'LARKUL-Custom/Extension-Hub', tag: 'wave-wall-v' }, folders: ['Wave Wall', 'CNC'] };
+      const fd = new FormData();
+      fd.append('file', new File([vcZip({ 'manifest.json': JSON.stringify(manifest, null, 2), 'index.html': '<!doctype html><meta charset="utf-8"><title>Wave Wall</title><p style="font:16px sans-serif;padding:24px">Wave Wall is still downloading. Press Update in Manage extensions if this stays.</p>' })], 'wave-wall.zip', { type: 'application/zip' }));
+      await api('/api/extensions/install-zip?id=wave-wall', { body: fd }); stub = true;
+      await api('/api/extensions/wave-wall/update', json());
+    } catch (e2) {
+      if (stub) await api('/api/extensions/wave-wall/uninstall', json({})).catch(() => {});
+      err = `Couldn't install it (${e2.message}). If it says GitHub, check the hub's GitHub key (sidebar, Turn on updates), then press Install again.`;
+    }
   }
-  if (!err) flash('Wave Wall installed. It also shows in the hub menu after the hub reloads.');
+  if (!err) flash('Wave Wall installed. It shows in the hub menu after the hub reloads.');
   vcWaveFrame(w, err);
 }
 function renderCarve() {
