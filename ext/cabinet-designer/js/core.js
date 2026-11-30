@@ -1105,10 +1105,14 @@ const BEVEL_STYLES = [
   { id: 'd-shbevel', name: 'Shaker bevel', type: 'twopiece', mat: 'm-mdf', stile: 2.5, rail: 2.5, pocketDepth: 0.25, tenon: 0, panelMat: 'm-hdf38', panelType: 'flat', design: 'none', cat: 'shaker', insideProfile: 'bevel', bevelW: 0.25, edgeProfile: 'square', source: 'make',
     recessW: 0.8125, recessD: 0.375, panelGap: 0.0625, cncGroup: '60' },
 ];
-const BEVEL_TPL = { id: 'door-shbevel', name: 'Shaker bevel, paint grade', door: 'd-shbevel', drawer: 'd-shbevel', falseFront: 'd-slab-mdf', minFrameHeight: 7, pull: 'hw-pull128', drawerPull: 'hw-pull128', pullFromEdge: 2, pullFromEnd: 3, drawerPullFromTop: 0 };
+const BEVEL_TPL = { id: 'door-shbevel', name: 'Shaker bevel', door: 'd-shbevel', drawer: 'd-shbevel', falseFront: 'd-slab-mdf', minFrameHeight: 7, pull: 'hw-pull128', drawerPull: 'hw-pull128', pullFromEdge: 2, pullFromEnd: 3, drawerPullFromTop: 0 };
 // Once per job and the shop library, so a deleted Shaker bevel stays gone. Priced like the Routed shaker it is copied from.
 function ensureShakerBevel(s) {
-  if (!s || s.shBevel || !Array.isArray(s.doorStyles) || !Array.isArray(s.doorTemplates)) return s;
+  if (!s || !Array.isArray(s.doorStyles) || !Array.isArray(s.doorTemplates)) return s;
+  // 0.64.85 (Ayden 2026-11-30: "i just want shaker bevel, dont specify paint grade"): made or bought comes from the finish, so
+  // the template is just "Shaker bevel". Jobs that got the old name are renamed once (it is picked by id, so nothing else moves).
+  if (s.shBevel === 1) { const t = s.doorTemplates.find(x => x.id === BEVEL_TPL.id); if (t && t.name === 'Shaker bevel, paint grade') t.name = BEVEL_TPL.name; s.shBevel = 2; }
+  if (s.shBevel) return s;
   const rs = s.doorStyles.find(x => x.id === 'd-rshaker') || {};
   BEVEL_STYLES.forEach(d => { if (s.doorStyles.some(x => x.id === d.id)) return;
     const n = { ...DOOR_DEFAULTS, ...clone(d) }; ['rate', 'min', 'each', 'matCost', 'midAdd'].forEach(k => { if (rs[k] !== undefined) n[k] = rs[k]; });
@@ -1121,7 +1125,7 @@ function ensureShakerBevel(s) {
     if (!(s.doorStyles.some(x => x.id === t.falseFront))) t.falseFront = t0.falseFront || t.door;
     s.doorTemplates.push(t);
   }
-  s.shBevel = 1; return s;
+  s.shBevel = 2; return s;
 }
 const PROV_TPL = { id: 'door-prov', name: 'French Provincial, bead line drawers', door: 'd-prov', drawer: 'd-prov-dr', falseFront: 'd-prov-dr', minFrameHeight: 0, pull: 'hw-knob', drawerPull: 'hw-pull96', pullFromEdge: 2, pullFromEnd: 3, drawerPullFromTop: 0 };
 /* 0.64.47 (Ayden 2026-11-30: "red oak is over 120 a sheet, 48.5x96.5", "we need to charge appropriately for the door", "we would
