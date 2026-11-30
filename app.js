@@ -611,8 +611,10 @@ $('#manage-list').onclick = async (e) => {
     if (act === 'uninstall') {
       const choice = await removeDialog(ext);
       if (!choice) return;
-      await api(`/api/extensions/${id}/uninstall`, { method: 'POST', json: choice });
+      // Close its tab first so nothing is still loading its files while they're removed.
       dropFrame(id);
+      busy(btn, 'Removing…');
+      await api(`/api/extensions/${id}/uninstall`, { method: 'POST', json: choice });
       await loadManage();
       toast(choice.deleteData || choice.deleteFolders.length ? `Removed ${ext.name} and deleted what you picked` : `Removed ${ext.name}`);
     }
