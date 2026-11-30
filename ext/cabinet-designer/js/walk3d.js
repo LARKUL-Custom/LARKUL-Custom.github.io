@@ -236,7 +236,7 @@ function walkStart() {
   try {
     if (!ui.render3d || ui.hidden3d) { ui.render3d = true; ui.hidden3d = false; renderRoom(); }
     // Drawn again for the walk: joined rooms round it, open sides closed in, or the Lights tab's windows-only light off.
-    else if ((typeof houseOf === 'function' && !v.houseBuilt && houseOf(S.roomId).length > 1) || (typeof roomScene3 === 'function' && WALK.autoWalls !== false && walkOpenSides(S.walls).segs.length)) buildRoom3D();
+    else if ((typeof houseOf === 'function' && !v.houseBuilt && houseOf(S.roomId).length > 1) || (typeof roomScene3 === 'function' && WALK.autoWalls === true && walkOpenSides(S.walls).segs.length)) buildRoom3D();
   } finally { WALK.pending = false; }
   WALK.v = v; WALK.saved = v.getView(); WALK.fov = v.persp.fov; WALK.room0 = S.roomId; WALK.door = {};
   v.cam = v.persp; v.controls.object = v.persp; v.controls.enabled = false;
@@ -636,7 +636,7 @@ function walkUI(v, on) {
     // 0.64.1: Only through windows, the same setting as the Lights tab's (0.64.7), off unless turned on.
     + (v.real && typeof winSeal3 === 'function' ? `<button class="btn sm" data-walk="winonly" aria-pressed="false" title="Daylight only comes in through the windows (no sky light from outside the drawing), following the time of day. Lights you placed stay on; the automatic cans go off. Same setting as the Lights tab's."></button>` : '')
     // 0.64.1: the walls Walk puts along open sides of the room, on or off.
-    + (typeof walkAutoWalls === 'function' && typeof roomScene3 === 'function' ? `<button class="btn sm" data-walk="walls" aria-pressed="true" title="Close in the open sides of the room with plain walls while walking, so you never look out into empty space. Only for the walk: nothing is added to the drawing."></button>` : '')
+    + (typeof walkAutoWalls === 'function' && typeof roomScene3 === 'function' ? `<button class="btn sm" data-walk="walls" aria-pressed="false" title="Close in the open sides of the room with plain walls while walking, so you never look out into empty space. Only for the walk: nothing is added to the drawing."></button>` : '')
     + (v.real && typeof resetLighting === 'function' ? `<button class="btn sm" data-walk="reset" title="Reset lighting: 3 PM daylight, room lights on, automatic ceiling cans, Only through windows off">${icon('regen')}Reset lighting</button>` : '')
     + `<button class="btn sm" data-walk="stop" title="Stop walking">${icon('close')}Stop walking</button></div><div class="walkdot"></div>`
     + (coarse ? '<div class="walkstick"><i></i></div>' : '');
@@ -656,7 +656,7 @@ function walkUI(v, on) {
     walkNote(lay().winOnly ? 'Daylight only through the windows' : 'Daylight as usual');
   });
   const ab = box.querySelector('[data-walk=walls]');
-  if (ab) ab.addEventListener('click', e => { e.stopPropagation(); ab.blur(); WALK.autoWalls = WALK.autoWalls === false; walkRebuild(v); walkNote(WALK.autoWalls ? (WALK.autoN ? 'Open sides closed in' : 'This room has no open sides') : 'Open sides left open'); });
+  if (ab) ab.addEventListener('click', e => { e.stopPropagation(); ab.blur(); WALK.autoWalls = !WALK.autoWalls; walkRebuild(v); walkNote(WALK.autoWalls ? (WALK.autoN ? 'Open sides closed in' : 'This room has no open sides') : 'Open sides left open'); });
   walkBarBtns();
   const lb = box.querySelector('[data-walk=lights]');
   if (lb) { walkLightsBtn(); lb.addEventListener('click', e => { e.stopPropagation(); lb.blur(); WALK.dark = !WALK.dark; walkLights(v); walkLightsBtn(); v.requestRender(); }); }
@@ -758,7 +758,7 @@ function walkBarBtns() {
   const b = WALK.ui && WALK.ui.querySelector('[data-walk=winonly]');
   const wo = typeof lay === 'function' && !!lay().winOnly;
   if (b) { b.innerHTML = `${icon(wo ? 'check' : 'sun')}Only through windows`; b.classList.toggle('on', wo); b.setAttribute('aria-pressed', String(wo)); }
-  const a = WALK.ui && WALK.ui.querySelector('[data-walk=walls]'), on = WALK.autoWalls !== false;
+  const a = WALK.ui && WALK.ui.querySelector('[data-walk=walls]'), on = WALK.autoWalls === true;
   if (a) { a.innerHTML = `${icon(on ? 'check' : 'wall')}Close open sides`; a.classList.toggle('on', on); a.setAttribute('aria-pressed', String(on)); }
 }
 // The room drawn again in the middle of a walk (a Walk bar setting changed): the walker stays put.
@@ -821,7 +821,9 @@ function walkFrontHit(v, rc, maxD) {
 // room drawn with a side left open (a U of walls, an L, one wall, a galley) gets plain walls along the open sides while
 // walking, in the room's wall look, as tall as its walls; they block the way like walls. Only the Walk's look (and the
 // walk file's): nothing is added to the drawing, the cut list or the price. A side where a joined room stands (house.js)
-// stays open, and the Walk bar's Close open sides turns it off (WALK.autoWalls).
+// stays open. The Walk bar's Close open sides turns it on (WALK.autoWalls); since 0.64.86 it starts off (Ayden
+// 2026-11-30: "make close open sides off be default", on some kitchens the walls cut into the cabinets) and stays on
+// for the rest of the session once turned on, walk files included.
 // The stretches to close, in the room's own plan: [{ ax, ay, bx, by, nx, ny }] (n points out of the room), and the
 // extra floor area past the walls when the room had to be made deeper ({ x0, x1, y0, y1 } or null).
 function walkOpenSides(walls, others) {
@@ -900,7 +902,7 @@ function walkOpenSides(walls, others) {
   return { segs, ext };
 }
 // Walk (or the walk file being made) with Close open sides on.
-function walkWallsOn() { return (WALK.on || WALK.pending || (typeof WX === 'object' && WX.busy)) && WALK.autoWalls !== false; }
+function walkWallsOn() { return (WALK.on || WALK.pending || (typeof WX === 'object' && WX.busy)) && WALK.autoWalls === true; }
 // The other rooms drawn round this one (a house), as boxes in this room's plan.
 function walkOtherBoxes() {
   if (typeof HOUSE3 !== 'object' || !HOUSE3.M) return [];
