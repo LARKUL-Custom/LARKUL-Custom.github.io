@@ -796,6 +796,7 @@ function showCtx(id, x, y) {
     + item('light-draw-one', cabStrips(id).some(x => x.where === stripWhereFor(c)) ? 'Remove LED strip' : 'Add LED strip', ` data-kb="${esc((STRIP_SPOTS.find(x => x.v === stripWhereFor(c)) || {}).l || '')}"`) + (cabStrips(id).length ? item('light-copy', 'Copy its lights') : '') + (lightClip && lightClip.length ? item('light-paste', `Paste lights (${lightClip.length})`) : '')
     + (hasFace(c) ? item('multi-faces', 'Faces…') + item('multi-doors', 'Door style…') : '')
     + (typeof splitTargets === 'function' && splitTargets(c, null).some(t => t.info) ? item('spl-open', 'Split vertical or horizontal…') : '')
+    + (toeSkinable(c) ? item('toe-toggle', toeSkinIsOn(c) ? 'Toe skin off' : 'Add toe skin') : '')
     + item('q-copyset', 'Copy settings') + (typeof setClip !== 'undefined' && setClip ? item('q-pasteset', 'Paste settings') : '')
     + (ui.ctxTop && typeof ctjSideName === 'function' ? (() => { const [k, p] = ui.ctxTop.split('|'), r = countertopRuns().find(q => q.key === k); return r ? `<button role="menuitem" data-act="tsel-pick" data-id="${esc(k)}">Move or size the countertop</button><button role="menuitem" data-act="ctj-side" data-id="${esc(ui.ctxTop)}">Countertop: ${ctjSideName(r, p).toLowerCase()}</button>` : ''; })() : '')
     + item('te-start', 'Edit top shape here') + item('cab-zoom3d', 'Zoom to it in 3D') + item('clip-copy', 'Copy', ' data-kb="Ctrl+C"') + item('clip-cut', 'Cut', ' data-kb="Ctrl+X"') + item('cab-dup', 'Duplicate', ' data-kb="Ctrl+D"') + item('cab-to-designer', 'Open in Designer')
@@ -1068,6 +1069,7 @@ document.addEventListener('click', e => {
     case 'elev-step': stepElev(+id); break;
     case 'elev-flip': { const w = wall(ui.elevWall); if (w) mutate(() => { w.viewSide = -elevSide(w); }); break; }
     case 'open-toggle': setOpen([id]); break;
+    case 'toe-toggle': { const c = cab(id); if (c) setToeSkin([id], !toeSkinIsOn(c)); break; }
     case 'open-all': { const ids = S.cabinets.filter(openable).map(c => c.id); setOpen(ids, !ids.some(k => ui.open[k])); break; }
     case 'cab-zoom3d': select({ type: 'cab', id }); setView('3d'); requestAnimationFrame(() => requestAnimationFrame(() => { if (roomViewer) view3dPreset(roomViewer, 'sel'); })); break;
     case 'shelf-step': { const o = resolve(ref); if (o) mutate(() => { o.shelfCount = Math.max(0, Math.min(12, (+el.dataset.v || 0) + (+id))); }); break; }

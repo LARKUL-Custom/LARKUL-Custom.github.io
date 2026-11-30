@@ -45,7 +45,7 @@ const PARAM_DEFS = [
   { k: 'baseType', g: 'base', label: 'Cabinet base', type: 'select', cats: ['Base', 'Tall'], options: [{ v: 'feet', l: 'Legs (cabinet feet)' }, { v: 'notch', l: 'Built-in toe kick (notched sides, RTA)' }, { v: 'ladder', l: 'Ladder base box under the cabinet' }, { v: 'none', l: 'None (plain cabinet, no legs or toe)' }] },
   { k: 'ladderMat', g: 'base', label: 'Ladder base material', type: 'select', cats: ['Base', 'Tall'], get options() { return [{ v: '', l: 'Same as the cabinet' }, ...S.materials.filter(m => m.kind === 'sheet').map(m => ({ v: m.id, l: m.name }))]; } },
   { k: 'ladderGap', g: 'base', label: 'Ladder base rungs, at most this apart (blank = 24")', type: 'len', cats: ['Base', 'Tall'] },
-  { k: 'toeSkin', g: 'base', label: 'Toe skin', type: 'select', cats: ['Base', 'Tall'], options: [{ v: 'on', l: 'Add automatically' }, { v: 'off', l: 'Leave off' }] },
+  { k: 'toeSkin', g: 'base', label: 'Toe skin', type: 'select', cats: ['Base', 'Tall'], options: [{ v: 'on', l: 'Add automatically (3/4, finish material)' }, { v: 'off', l: 'Leave off' }] },
   { k: 'toeKickHeight', g: 'base', label: 'Toe kick / feet height', type: 'len', cats: ['Base', 'Tall'] },
   { k: 'toeKickSetback', g: 'base', label: 'Toe kick / toe skin setback', type: 'len', cats: ['Base', 'Tall'] },
   { k: 'toeSkinMaxL', g: 'base', label: 'Toe skin stock length (longer ones split)', type: 'len', cats: ['Base', 'Tall'] },
@@ -1284,6 +1284,20 @@ const feetCount = (c, p) => { const n = (p || effParams(c)).feetCount | 0; retur
 // toeOn: the cabinet's raised-base switch. hasToe: it really has one (the base is not set to None).
 const toeOn = c => c.construction ? !!c.construction.toeKick : (c.cat === 'Base' || c.cat === 'Tall');
 const hasToe = c => toeOn(c) && effParams(c).baseType !== 'none';
+// 0.64.83: cabinets whose toe skin can be turned on or off from the right-click menu (not Mozaik or made products).
+const toeSkinable = c => !!c && !c.moz && !c.made && (c.cat === 'Base' || c.cat === 'Tall') && hasToe(c) && !!effParams(c).toeKickHeight;
+const toeSkinIsOn = c => effParams(c).toeSkin !== 'off';
+// Turn the toe skin on or off on these cabinets. The cabinet keeps its own pick only when it differs from what it would get anyway.
+function setToeSkin(ids, on) {
+  const cs = ids.map(cab).filter(toeSkinable); if (!cs.length) return 0;
+  mutate(() => cs.forEach(c => {
+    const p = c.params = { ...(c.params || {}) }; delete p.toeSkin;
+    if ((effParams(c).toeSkin !== 'off') !== on) p.toeSkin = on ? 'on' : 'off';
+    if (!Object.keys(p).length) delete c.params;
+  }));
+  flash(`Toe skin ${on ? 'on' : 'off'} on ${cs.length === 1 ? (LBL[cs[0].id] || cs[0].name) : cs.length + ' cabinets'}. Settings › Legs and toe kick › Toe skin turns it off for the whole job.`);
+  return cs.length;
+}
 // 0.63.91 (Ayden 2026-11-26, yes to moving the doors 1/8" off the cabinet like Mozaik): doors and drawer fronts stand
 // 1/8" in front of the cabinet (the bumper gap), so their faces are at depth + 7/8 and line up with the panels. Drawing
 // only (3D, plan, what sticks out); cut parts, drilling and prices don't change. A face frame cabinet's doors sit on its frame.

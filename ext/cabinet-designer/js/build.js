@@ -67,11 +67,24 @@ const fillerMat = c => finishRole(c, 'sheet');
 // 0.58.38: the toe skin (or built-in toe kick) is a part you see, so it is cut from the cabinet's finish (Ayden 2026-11-19:
 // it wasn't following the finish of the cabinet it's on). It stays in the template's toe material when the finish sheet is
 // not the same thickness (within 1/16"), or is a bought door material.
+// 0.64.83 (Ayden 2026-11-30: "toeskin should be automatically added on as a 3/4 material, wit follows the finish"): when the
+// finish sheet is not 3/4 (or is bought), the toe skin takes the finish's other 3/4 sheet, else the 3/4 sheet of the same
+// wood ("Red Oak Veneer 1/4" -> "Red Oak Veneer 3/4"), before falling back to the template's toe material.
 function toeMat(c, mt) {
   mt = mt || cabMatT(cabSet(c, 'cabMatT'));
-  const tm = mat(mt.toeKick) || mat(mt.carcass), fm = mat(finishMat(c));
-  if (!fm || !tm || fm.id === tm.id || fm.doorBuy || (fm.kind && fm.kind !== 'sheet') || Math.abs(fm.thick - tm.thick) > 0.07) return tm;
+  const tm = mat(mt.toeKick) || mat(mt.carcass), fm = toeFinishSheet(c, tm ? tm.thick : 0.75);
+  if (!fm || !tm || fm.id === tm.id) return tm;
   return fm;
+}
+const toeWood = m => String((m && m.name) || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/\b\d+(\.\d+)?\s*\/\s*\d+\b|\d+(\.\d+)?\s*("|in|mm)?/g, ' ')
+  .replace(/\b(veneer|ply|plywood|sheet|panel|core|mdf core|prefinished)\b/g, ' ').replace(/\s+/g, ' ').trim();
+function toeFinishSheet(c, thick) {
+  const ok = m => m && !m.doorBuy && (!m.kind || m.kind === 'sheet') && Math.abs(m.thick - thick) <= 0.07;
+  const f = typeof finishOf === 'function' ? finishOf(c || null) : null, fm = mat(finishMat(c));
+  if (ok(fm)) return fm;
+  if (f) { const r = ['sheet', 'panel', 'front', 'solid'].map(k => mat(f[k])).find(ok); if (r) return r; }
+  const w = toeWood(fm); if (!w) return null;
+  return (S.materials || []).find(m => ok(m) && toeWood(m) === w) || null;
 }
 // The material a cabinet's show parts are made in: the room's finish pick, else its door style's material.
 const finishMat = c => finishRole(c, 'sheet');

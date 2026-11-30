@@ -76,7 +76,7 @@ document.addEventListener('change', e => {
 });
 function showMultiCtx(x, y) {
   const m = $('#ctxmenu'), n = multiIds().length, item = (act, label, extra = '') => `<button role="menuitem" data-act="${act}"${extra}>${label}</button>`;
-  m.innerHTML = `<div class="ctxhead">${n} cabinets</div>` + item('multi-edit', `Change all ${n}…`) + item('multi-faces', 'Faces…') + item('multi-doors', 'Door style…') + item('q-equal', 'Equalize widths') + item('multi-cut', `Cut only these ${n}`) + item('q-copyset', 'Copy settings from the first') + (typeof setClip !== 'undefined' && setClip ? item('q-pasteset', `Paste settings on all ${n}`) : '') + item('multi-none', 'Select none') + (lightClip && lightClip.length ? item('light-paste-multi', `Paste lights on all ${n}`) : '') + item('multi-del', `Delete ${n}`, ' class="danger"');
+  m.innerHTML = `<div class="ctxhead">${n} cabinets</div>` + item('multi-edit', `Change all ${n}…`) + item('multi-faces', 'Faces…') + item('multi-doors', 'Door style…') + (() => { const t = multiIds().map(cab).filter(toeSkinable); return t.length ? item('multi-toe', t.every(toeSkinIsOn) ? 'Toe skin off' : 'Add toe skin') : ''; })() + item('q-equal', 'Equalize widths') + item('multi-cut', `Cut only these ${n}`) + item('q-copyset', 'Copy settings from the first') + (typeof setClip !== 'undefined' && setClip ? item('q-pasteset', `Paste settings on all ${n}`) : '') + item('multi-none', 'Select none') + (lightClip && lightClip.length ? item('light-paste-multi', `Paste lights on all ${n}`) : '') + item('multi-del', `Delete ${n}`, ' class="danger"');
   placeCtx(m, x, y);
 }
 function multiAct(act) {
@@ -86,6 +86,7 @@ function multiAct(act) {
   if (act === 'multi-doors') { showDoorMenu(faceTargets(), ctxAt.x, ctxAt.y); return true; }
   if (act === 'multi-wedit') { renderProps(); const el = $('#props'); if (el) el.scrollTop = 0; return true; }
   if (act === 'multi-wdel') { deleteWalls(multiWIds()); return true; }
+  if (act === 'multi-toe') { const ids = multiIds(), t = ids.map(cab).filter(toeSkinable); setToeSkin(ids, !t.every(toeSkinIsOn)); return true; }
   if (act === 'multi-cut') { cutPickOnly(multiIds()); return true; }
   if (act === 'multi-edit') { ui.propsShut = false; renderProps(); const el = $('#props'); if (el) el.scrollTop = 0; return true; }
   if (act === 'multi-del') { const ids = multiIds(); mutate(() => { S.cabinets = S.cabinets.filter(c => !ids.includes(c.id)); }); ui.multi = []; ui.sel = null; render(); flash(`Deleted ${ids.length} cabinets`); return true; }
