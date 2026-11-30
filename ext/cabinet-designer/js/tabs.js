@@ -1037,6 +1037,25 @@ function topTexRow(m) {
 // 0.63.78 (Ayden 2026-11-25): which tops go in the price, and a top's own $/sq ft (blank = the room's rate).
 const topRoomRate = () => { const ps = typeof priceSheet === 'function' && priceSheet(); return ps && typeof topSqFor === 'function' ? topSqFor(ps, curRoom()) : ''; };
 const topPriceTds = (R, r) => `<td style="text-align:center">${ctl(R, 'price', r.priced !== false, 'bool', { label: 'In the price' })}</td><td style="width:76px">${r.priced === false ? '<span class="muted">–</span>' : ctl(R, 'rate', r.rate ?? '', 'num', { label: 'Dollars per square foot for this top', blank: true, ph: topRoomRate() })}</td>`;
+// 0.64.90 (Ayden 2026-11-30: "give me an option to cycle through rooms in the tops tab or like the same dropdown room
+// select"): the room dropdown (same list as the header's) with previous / next buttons, on the Tops page and the Room's
+// Tops tab. Switching shows that room's tops, drawing and tables; the arrows wrap around.
+function roomCycleRow(cls = '') {
+  if (!S.rooms.length) return '';
+  const one = S.rooms.length < 2;
+  return `<div class="roomcyc${cls ? ' ' + cls : ''}"><button class="btn sm icon-only" data-act="room-step" data-id="-1" title="Previous room" aria-label="Previous room"${one ? ' disabled' : ''}>${icon('chevl')}</button>`
+    + `<select data-roomcyc aria-label="Room">${S.rooms.map((r, i) => `<option value="${esc(r.id)}"${r.id === S.roomId ? ' selected' : ''}>${i + 1}. ${esc(r.name)}</option>`).join('')}</select>`
+    + `<button class="btn sm icon-only" data-act="room-step" data-id="1" title="Next room" aria-label="Next room"${one ? ' disabled' : ''}>${icon('chevr')}</button></div>`;
+}
+function roomStep(d) {
+  const n = S.rooms.length; if (n < 2) return;
+  const i = Math.max(0, S.rooms.findIndex(r => r.id === S.roomId)), r = S.rooms[(i + d + n) % n];
+  ui.topRun = ''; switchRoom(r.id); flash(`${r.name} (room ${S.rooms.indexOf(r) + 1} of ${n})`);
+}
+document.addEventListener('change', e => {
+  const el = e.target; if (!el.matches || !el.matches('select[data-roomcyc]')) return;
+  ui.topRun = ''; switchRoom(el.value);
+});
 function renderCountertops() {
   const runs = countertopRuns(), topOpts = opts(S.countertops), room = curRoom(), auto = room.autoTops !== false;
   const on = runs.filter(r => r.on), sq = on.reduce((a, r) => a + (r.area ?? r.len * r.depth) / 144, 0), lf = on.reduce((a, r) => a + r.len, 0) / 12;
@@ -1045,7 +1064,7 @@ function renderCountertops() {
   const usedRuns = x => S.rooms.reduce((n, r) => n + withRoom(r, () => countertopRuns().filter(q => q.on && q.tpl && q.tpl.id === x.id).length), 0);
   // Left: the totals, the room's style, and the styles as tiles.
   const nP = on.filter(r => r.priced).length;
-  const side = `<div class="prx-grand ctx-grand"><span>Countertops in ${esc(room.name)}</span><b>${sq.toFixed(1)} sq ft</b><small>${on.length} run${on.length === 1 ? '' : 's'} · ${lf.toFixed(1)} ft long${on.length && nP < on.length ? ` · ${nP ? nP + ' in the price' : 'none in the price'}` : ''}</small></div>
+  const side = `${roomCycleRow('ctx-rooms')}<div class="prx-grand ctx-grand"><span>Countertops in ${esc(room.name)}</span><b>${sq.toFixed(1)} sq ft</b><small>${on.length} run${on.length === 1 ? '' : 's'} · ${lf.toFixed(1)} ft long${on.length && nP < on.length ? ` · ${nP ? nP + ' in the price' : 'none in the price'}` : ''}</small></div>
     <label class="cl-f"><span>Style for ${esc(room.name)}</span>${ctl('rset:' + room.id, 'countertop', room.settings.countertop || '', 'select', { options: setOpts('countertop', topOpts), label: 'Style for ' + room.name })}</label>
     <div class="prx-navh">Countertop styles</div><div class="cl-mats">${S.countertops.map(x => { const n = usedRuns(x); return `<button class="cl-mat ctx-style${view === 'styles' && x.id === t.id ? ' on' : ''}" data-act="top-pick" data-id="${esc(x.id)}" style="--c:${topTone(x)}">${swatch(mat(x.mat) || {}, 26)}<span><b>${esc(x.name)}</b><small>${fmtLen(x.thick)} thick${n ? ` · ${n} run${n === 1 ? '' : 's'}` : ''}</small></span><i class="ctx-dot"></i></button>`; }).join('')}</div>`;
   const tabs = `<div class="setx-tabs prx-tabs" role="tablist">${[['runs', 'Runs', 'ruler'], ['styles', 'Styles', 'stack']].map(([k, l, ic]) => `<button role="tab" data-act="top-view" data-id="${k}" aria-selected="${view === k}">${icon(ic)}${l}</button>`).join('')}</div>`;

@@ -616,7 +616,7 @@ function renderDock() {
 }
 function dockBody(k) {
   const rm = curRoom(), c = ui.sel && ui.sel.type === 'cab' && cab(ui.sel.id);
-  if (k === 'tops') return `${typeof topOpRow === 'function' ? topOpRow() : ''}${autoTopsCard(countertopRuns(), opts(S.countertops))}${genTopsCard(opts(S.countertops))}<div class="row-actions"><button class="btn sm" data-act="tab" data-id="countertops">Countertop styles</button></div>`;
+  if (k === 'tops') return `${roomCycleRow('dock-rooms')}${typeof topOpRow === 'function' ? topOpRow() : ''}${autoTopsCard(countertopRuns(), opts(S.countertops))}${genTopsCard(opts(S.countertops))}<div class="row-actions"><button class="btn sm" data-act="tab" data-id="countertops">Countertop styles</button></div>`;
   if (k === 'lights') return lightsCard();
   if (k === 'tex') return texDock();
   if (k === 'molding') return `<div class="card cardbody">${autoMoldBox(moldingRuns())}</div>${typeof moldLookCard === 'function' ? moldLookCard() : ''}${genMoldsCard()}<div class="row-actions"><button class="btn sm" data-act="tab" data-id="moldings">Molding library and totals</button></div>`;
@@ -991,6 +991,7 @@ document.addEventListener('click', e => {
       break;
     }
     case 'room-open': switchRoom(id); goTab('room'); requestAnimationFrame(fitView); break;
+    case 'room-step': roomStep(+id); break;
     case 'room-settings': ui.setRoom = id; ui.setTab = 'templates'; goTab('settings'); break;
     case 'set-dash': ui.setTab = 'rooms'; goTab('settings'); break;
     case 'set-tab': ui.setTab = id; renderSettings(); break;
