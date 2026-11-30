@@ -544,10 +544,15 @@ function panelDoor(c) { return withFinish(doorStyle(panelDoorPick(cabSet(c, 'pan
 // w deep and h tall looks in that style. framed = a frame and field wide and tall enough to show (else it draws as a slab).
 // 0.63.35: end = which end of cabinet c the panel is on (its own mid stiles and rails, and island or not); a made panel
 // product passes no end and keeps its own on itself. The style's split rules and those counts are worked in (splitDs).
+const BASE_END_BOT_RAIL = 6;
 function panelLook(c, w, h, ds, end) {
   ds = ds || panelDoor(c);
   const framed = ds.type !== 'slab' && w >= 2 * (+ds.stile || 0) + 2 && h >= 2 * (+ds.rail || 0) + 2;
   if (framed && typeof splitDs === 'function') { const k = panelSplitOf(c, end); ds = splitDs(ds, w, h, k.kind, k.man); }
+  // 0.64.69 (Ayden 2026-11-30: "all my base end panels when they have a style other than slab have a 6\" bottom rail"):
+  // a base end panel in a framed style gets a 6" bottom rail, unless the panel's own bottom rail is set by hand. A panel
+  // product standing on the floor no taller than a base (an island end's applied door) counts as a base end.
+  if (framed && c && (c.cat === 'Base' || (c.made && !(+c.elev > 1) && +c.h <= 42))) { const k = panelSplitOf(c, end); if (k.kind !== 'leg' && !(k.man && +k.man.rB > 0) && h >= BASE_END_BOT_RAIL + (+ds.rT || +ds.rail || 0) + 2) ds = { ...ds, rB: BASE_END_BOT_RAIL, botRail: BASE_END_BOT_RAIL }; }
   if (c && grainH(c)) ds = { ...ds, grainH: true };
   return { ds, framed };
 }

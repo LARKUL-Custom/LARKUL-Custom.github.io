@@ -595,8 +595,8 @@ function madeBox(c) {
 // A countertop style with core layers (tpl.layers > 0) is laminate glued on that many layers of core (the cabinet
 // material unless the style names one), so its layers, backsplash and side splashes are cut parts. Sinks on the run
 // get a cutout through every layer. The edge profile goes on the top layer's front edge.
-const TOP_EDGES = [['square', 'Square'], ['halfbull', 'Half bullnose'], ['bullnose', 'Full bullnose'], ['eased', 'Eased'], ['bevel', 'Bevel'], ['postform', 'Post-form']];
-const shopTop = tpl => !!tpl && (+tpl.layers | 0) > 0;
+const TOP_EDGES = [['square', 'Square'], ['halfbull', 'Half bullnose'], ['bullnose', 'Full bullnose'], ['eased', 'Eased'], ['bevel', 'Bevel'], ['postform', 'Post-form'], ['live', 'Live edge']];
+const shopTop = tpl => !!tpl && ((+tpl.layers | 0) > 0 || !!tpl.strips);
 function topCoreParts() {
   const out = [], runs = countertopRuns().filter(r => r.on && shopTop(r.tpl));
   const room = curRoom(), cm0 = mat(cabMatT(roomSet('cabMatT')).carcass) || S.materials[0];
@@ -612,6 +612,26 @@ function topCoreParts() {
       if (k.y0 < 1.5) notes.push(`${fixtName(f)} cutout is ${fmtLen(Math.max(0, k.y0), 1)} from the back edge`);
       if (!k.open && k.front < 1.5) notes.push(`${fixtName(f)} cutout is ${fmtLen(k.front, 1)} from the front edge`);
     });
+    // 0.64.69 (Ayden 2026-11-30: "we do wood tops out of veneer with a live edge on the front and whatever side can be seen,
+    // underneath we do 3/4 strips so we can be 1.5" thick"): a style built on strips (t.strips) is one sheet of its core (the
+    // veneer) with 3" strips of the same under it, round the edge and across every 24" or less, so the edge shows the full
+    // thickness. The edge profile goes on the front and on each end that isn't against a wall, cabinet or corner.
+    if (t.strips) {
+      const sw = 3, seenS = !r.blockS && !(r.joints || {}).S, seenE = !r.blockE && !(r.joints || {}).E, ed = (TOP_EDGES.find(e => e[0] === t.edge) || [0, t.edge || 'square'])[1];
+      for (let j = 0; j < s.n; j++) {
+        const ops = [];
+        sinks.forEach(({ f, k: kc }) => { const lo = r.side === 1 ? kc.x0 - x0 : x0 + r.len - kc.x1, hi = lo + kc.w, a = j * s.len; if (hi <= a || lo >= a + s.len) return; const ax = r.side === 1 ? x0 + a : x0 + r.len - a - s.len; ops.push(sinkCutPath(kc, ax, r.depth, `${fixtName(f)} cutout ${fmtLen(kc.w, 1)} × ${fmtLen(kc.d, 1)} (check the sink template)`, r.side !== 1, s.len)); });
+        if (t.edge && t.edge !== 'square') { ops.push({ type: 'edge', profile: t.edge, face: 'front', why: ed + ' front edge' }); if (j === 0 && seenS) ops.push({ type: 'edge', profile: t.edge, face: 'left', why: ed + ' on the end that shows' }); if (j === s.n - 1 && seenE) ops.push({ type: 'edge', profile: t.edge, face: 'right', why: ed + ' on the end that shows' }); }
+        part(`Countertop${s.n > 1 ? `, piece ${j + 1} of ${s.n}` : ''}`, s.len, r.depth, { ops });
+      }
+      const cross = Math.max(0, Math.ceil(r.len / 24) - 1), inner = r3(r.depth - 2 * sw);
+      part('Strip under the top, front and back', r.len, sw, { kind: 'filler', qty: 2, note: `${ed} on the front strip${seenS || seenE ? ' and the strip ends that show' : ''}` });
+      part('Strip under the top, ends', inner, sw, { kind: 'filler', qty: 2 });
+      if (cross) part('Strip under the top, across', inner, sw, { kind: 'filler', qty: cross });
+      if (r.bs > 0) part('Backsplash', r.len, r.bs, { kind: 'filler' });
+      if (notes.length) out.filter(p => p.cab === lbl).forEach(p => { p.note = [p.note, ...notes].filter(Boolean).join('; '); });
+      return;
+    }
     for (let k = 0; k < layers; k++) {
       for (let j = 0; j < s.n; j++) {
         const a = j * s.len, ops = [];
@@ -641,6 +661,7 @@ function topBuildBox(t) {
   const R = 'top:' + t.id, mats = S.materials.filter(m => m.kind === 'sheet').map(m => ({ v: m.id, l: m.name }));
   return `<div class="psec box">${secHead('stack', 'Built in the shop', 'violet')}<div class="grid2">
     ${fld('Core layers (0 = bought in)', R, 'layers', t.layers || 0, 'int')}${fld('Core material', R, 'core', t.core || '', 'select', { options: [{ v: '', l: 'Cabinet material' }, ...mats] })}
+    ${fld('Built on', R, 'strips', t.strips ? '1' : '', 'select', { options: [{ v: '', l: 'Full layers' }, { v: '1', l: 'One sheet on 3/4" strips (wood tops)' }] })}
     ${fld('Front edge', R, 'edge', t.edge || 'square', 'select', { options: TOP_EDGES.map(([v, l]) => ({ v, l })) })}${fld('Side splash', R, 'sideSplash', t.sideSplash || '', 'select', { options: [{ v: '', l: 'None' }, { v: 'sinks', l: 'Only at sinks' }, { v: 'ends', l: 'Every end against a wall' }] })}
 </div>
     <div class="note help">With core layers, each run's layers, backsplash and side splashes are cut parts with the sink cutouts, and go to the CNC.</div></div>`;

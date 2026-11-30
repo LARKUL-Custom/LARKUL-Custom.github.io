@@ -1904,11 +1904,52 @@ function cornerBridges() {
   });
   return out;
 }
+// 0.64.69 (Ayden 2026-11-30, Argil butler's pantry: "you left dead corners topless even though we need tops there"): an
+// empty inside corner (no corner cabinet or corner filler, only the two runs stopping short of it, like Mozaik's 3" fillers
+// either side) still gets its top. Two tops on the same height a hair apart along a wall (a filler 3/8" off its cabinet) are
+// one top. Then where both runs stop short of a corner (neither top covers it) and each reaches back over the other's gap, each carries on to
+// the wall face; both tops then cover the corner and meet in the usual mitered joint (ctjoint.js).
+function ctDeadCorners(runs) {
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const a = runs[i], b = runs.find(r => r !== a && r.wall === a.wall && r.side === a.side && Math.abs(r.top - a.top) < 0.01 && a.start - r.end > -0.01 && a.start - r.end <= 0.5);
+    if (!b) continue;
+    b.end = Math.max(b.end, a.end); b.d = Math.max(b.d, a.d); b.bottom = Math.min(b.bottom, a.bottom); b.cabs.push(...a.cabs); runs.splice(i, 1);
+  }
+  const ends = [];
+  runs.forEach(r => {
+    const w = wall(r.wall); if (!w || w.island || w.hidden) return;
+    const g = wg(w), f = w.thick / 2;
+    ['S', 'E'].forEach(e => {
+      const face = e === 'S' ? f : g.L - f, gap = e === 'S' ? r.start - face : face - r.end;
+      const p = e === 'S' ? { x: w.x1, y: w.y1 } : { x: w.x2, y: w.y2 };
+      ends.push({ r, w, g, e, face, gap, p });
+    });
+  });
+  const ext = [];
+  ends.forEach(A => {
+    if (!(A.gap > 0.5) || A.gap > 40) return;
+    ends.forEach(B => {
+      if (B.r === A.r || B.w === A.w || Math.abs(B.r.top - A.r.top) > 0.5 || !(B.gap > 0.5) || B.gap > A.r.d + 6 || A.gap > B.r.d + 6) return;
+      if (Math.hypot(A.p.x - B.p.x, A.p.y - B.p.y) > 0.5) return;
+      // The gap on A's wall, halfway out across A's depth, has to lie over B's cabinets' band (an inside corner).
+      const along = (A.e === 'S' ? A.face + A.gap / 2 : A.face - A.gap / 2), out = A.w.thick / 2 + A.r.d / 2;
+      const q = { x: A.w.x1 + A.g.u.x * along + A.g.n.x * out * A.r.side, y: A.w.y1 + A.g.u.y * along + A.g.n.y * out * A.r.side };
+      const b2 = (q.x - B.w.x1) * B.g.n.x * B.r.side + (q.y - B.w.y1) * B.g.n.y * B.r.side, a2 = (q.x - B.w.x1) * B.g.u.x + (q.y - B.w.y1) * B.g.u.y;
+      if (a2 < -0.5 || a2 > B.g.L + 0.5 || b2 < B.w.thick / 2 - 0.5 || b2 > B.w.thick / 2 + B.r.d + 6) return;
+      // Nothing else stands in the gap at counter height on A's wall.
+      const g0 = A.e === 'S' ? A.face : A.r.end, g1 = A.e === 'S' ? A.r.start : A.face;
+      if (S.cabinets.some(k => k.wall === A.r.wall && k.side === A.r.side && !A.r.cabs.includes(k.id) && k.off < g1 - 0.01 && k.off + k.w > g0 + 0.01 && k.elev < A.r.top - 0.01 && k.elev + k.h > A.r.bottom + 0.01)) return;
+      ext.push(A);
+    });
+  });
+  ext.forEach(A => { if (A.e === 'S') A.r.start = r3(A.face); else A.r.end = r3(A.face); A.r.deadCorner = true; });
+}
 // 0.61.3: worked out with automatic end panel pieces left out, so tops and molding are as with panels on the cabinets.
 function countertopRuns() { return withoutPieces(countertopRunsAll); }
 function countertopRunsAll() {
   // Automatic runs on base cabinets (unless the room turned them off), then any tops placed by hand.
-  const runs = curRoom().autoTops === false ? [] : runsBy(c => c.cat === 'Base' && !c.noTop, () => 'top', (typeof fixtUnderList === 'function' ? fixtUnderList() : []).concat(cornerBridges()));
+  const runs = curRoom().autoTops === false ? [] : runsBy(c => c.cat === 'Base' && !c.noTop && !(c.h > 60), () => 'top', (typeof fixtUnderList === 'function' ? fixtUnderList() : []).concat(cornerBridges()));
+  ctDeadCorners(runs);
   // 0.63.25 (Ayden 2026-11-24, Argil island: "it doesn't run one top out past the back cabinets onto the legs"): legs or
   // columns standing on the floor out in front of a run's cabinets (Mozaik's "MF (O) Column" 36" out from the island's
   // 12" seating cabinets) carry the top: it runs out to their outside face.
@@ -1958,6 +1999,9 @@ function countertopRunsAll() {
     const r = { generic: g.id, key: 'gen:' + g.id, name: g.name, wall: g.wall, side: +g.side || 1, start, end: start + len, top: +g.z || 0, bottom: +g.z || 0, d: depth - tpl.frontOverhang, cabs: [], o: {}, tpl, on: true, priced: g.price !== false, rate: g.rate, ovS: 0, ovE: 0, len, depth, thick: +g.thick || tpl.thick, back: Math.max(0, +g.out || 0) };
     // 0.63.93: a top placed by hand on an island line runs back over the back panel too, unless it was set off the wall.
     if (!(+g.out > 0)) { const ib = islandTopBack(r); if (ib) { const x = r3(ib + (has(g, 'ovB') ? Math.max(0, +g.ovB || 0) : +tpl.endOverhang || 0)); r.back = -x; r.depth = r3(depth + x); r.backPanel = ib; } }
+    // 0.64.69: which ends stand against a wall, tall cabinet or appliance, so a wood top built in the shop gets its live
+    // edge only on the ends that show (topCoreParts).
+    r.blockS = endBlocked(r, start, -1); r.blockE = endBlocked(r, start + len, 1);
     runs.push(r);
   });
   // 0.63.93 (Ayden 2026-11-26, Johnson kitchen: "some weird pushed out area" where the peninsula top meets the sink run): a
