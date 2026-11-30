@@ -327,7 +327,8 @@ function saveRoomImage() {
   const bin = atob(url.split(',')[1]), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   const blob = new Blob([bytes], { type: 'image/png' }), clean = t => String(t || '').replace(/[^\w -]/g, '').trim();
   const name = `${clean(S.job.name) || 'job'} ${clean((curRoom() || {}).name) || 'room'} render.png`;
-  if (inHub()) return hubSaveOver(new File([blob], name, { type: 'image/png' }), 'Cabinet Designer').then(() => flash('Picture saved to Files › Cabinet Designer'), e => flash('Could not save: ' + e.message));
+  // 0.64.89: into the job's Renderings folder.
+  if (inHub()) return saveToJob(new File([blob], name, { type: 'image/png' }), 'render').then(w => flash('Picture saved to ' + w), e => flash('Could not save: ' + e.message));
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000); flash('Picture downloaded');
 }
@@ -1654,7 +1655,7 @@ document.addEventListener('keydown', e => {
     if (e.key.toLowerCase() === 'z') { e.preventDefault(); undoRedo(e.shiftKey ? 1 : -1); return; }
     if (e.key.toLowerCase() === 'y') { e.preventDefault(); undoRedo(1); return; }
   }
-  // 0.64.65 (Ayden 2026-11-30): a top picked on the Countertops page or in the Room's Tops panel (ui.topRun) deletes with
+  // 0.64.89 (Ayden 2026-11-30): a top picked on the Countertops page or in the Room's Tops panel (ui.topRun) deletes with
   // Delete or Backspace, same as one picked in plan, elevation or 3D (ui.sel type top).
   if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && !ui.quick && (e.key === 'Delete' || e.key === 'Backspace') && ui.topRun
     && (ui.tab === 'countertops' || (ui.tab === 'room' && ((ui.sel && ui.sel.type === 'top') || (!ui.sel && typeof ctjTopsMode === 'function' && ctjTopsMode())) && !ui.drawWalls))

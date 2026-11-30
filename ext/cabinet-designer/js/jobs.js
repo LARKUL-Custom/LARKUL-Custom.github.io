@@ -3,11 +3,22 @@
 const JOB_ROOT = 'Jobs', JOB_EXT = '.cdjob.json';
 const jobs = { open: {}, path: null, list: [], folders: [], shown: false, closed: false, folder: '', view: '', q: '', info: {}, confirm: null, status: 'saved', tab: '', sort: 'modified', dir: -1, sel: null, edit: null };
 const safeName = s => String(s || '').replace(/[\\/<>:"|?*\x00-\x1f]/g, '-').replace(/\s+/g, ' ').trim().slice(0, 80);
-const jobFolderOf = path => path.slice(JOB_ROOT.length + 1, path.lastIndexOf('/'));
+// 0.64.89 (Ayden 2026-11-30): every job is its own folder with three folders inside, so its files stay together:
+//   Jobs/<customer>[/<folder>]/<job>/Plans & Job/<job>.cdjob.json   (the job file; save printed plans here too)
+//   Jobs/<customer>[/<folder>]/<job>/Renderings/                     (3D pictures)
+//   Jobs/<customer>[/<folder>]/<job>/Walk Files/                     (walk files for clients)
+// Jobs saved the old flat way (Jobs/<customer>/<job>.cdjob.json) are moved into this layout when the job list loads.
+const JOB_DIRS = { plans: 'Plans & Job', render: 'Renderings', walk: 'Walk Files' };
+const isJobDirPath = path => { const p = path.split('/'); return p.length >= 5 && p[p.length - 2] === JOB_DIRS.plans; };
+// The job's own folder (Jobs/Smith/Kitchen), and one of the folders inside it.
+const jobDirOf = path => isJobDirPath(path) ? path.split('/').slice(0, -2).join('/') : path.slice(0, -JOB_EXT.length);
+const jobSubDir = (path, kind) => jobDirOf(path) + '/' + JOB_DIRS[kind];
+// The customer folder the job is in ("Smith" or "Smith/Estimate").
+const jobFolderOf = path => { const d = isJobDirPath(path) ? jobDirOf(path) : path; return d.slice(JOB_ROOT.length + 1, d.lastIndexOf('/')); };
 const jobNameOf = path => path.slice(path.lastIndexOf('/') + 1, -JOB_EXT.length);
 // A folder is a path under Jobs: a customer ("Smith") or a folder inside a customer ("Smith/Estimate").
 const safeFolder = s => String(s || '').split('/').map(safeName).filter(Boolean).slice(0, 2).join('/');
-const jobPath = (folder, name) => `${JOB_ROOT}/${safeFolder(folder) || 'My jobs'}/${safeName(name) || 'Untitled job'}${JOB_EXT}`;
+const jobPath = (folder, name) => { const n = safeName(name) || 'Untitled job'; return `${JOB_ROOT}/${safeFolder(folder) || 'My jobs'}/${n}/${JOB_DIRS.plans}/${n}${JOB_EXT}`; };
 const topFolder = f => (f || '').split('/')[0];
 const inFolder = (f, under) => f === under || (f || '').startsWith(under + '/');
 
@@ -18,7 +29,10 @@ const hubJobs = {
     const top = (await Hub.myFiles.list(JOB_ROOT).catch(() => [])).filter(f => f.type === 'folder').map(f => f.name);
     // Folders inside each customer, so an empty Estimate or Order folder still shows.
     const subs = await Promise.all(top.map(t => Hub.myFiles.list(`${JOB_ROOT}/${t}`).then(l => l.filter(f => f.type === 'folder').map(f => t + '/' + f.name)).catch(() => [])));
-    return { files: all.filter(f => f.path.endsWith(JOB_EXT)).map(f => ({ path: f.path, modified: f.modified, size: f.size })), folders: [...top, ...subs.flat()] };
+    const files = all.filter(f => f.path.endsWith(JOB_EXT)).map(f => ({ path: f.path, modified: f.modified, size: f.size }));
+    // A job's own folder is not a customer folder.
+    const own = new Set(files.filter(f => isJobDirPath(f.path)).map(f => jobDirOf(f.path).slice(JOB_ROOT.length + 1)));
+    return { files, folders: [...top, ...subs.flat()].filter(f => !own.has(f)) };
   },
   read: async path => JSON.parse(await Hub.myFiles.read(path)),
   // Upload beside the file, then swap it in, so a failed save never loses the last good copy.
@@ -30,6 +44,25 @@ const hubJobs = {
   remove: path => Hub.myFiles.delete(path),
   move: (from, to) => Hub.myFiles.rename(from, to),
   mkdir: folder => Hub.myFiles.mkdir(`${JOB_ROOT}/${folder}`),
+  // A job's folder with its three folders inside (Plans & Job, Renderings, Walk Files).
+  mkJob: path => isJobDirPath(path) ? Promise.all(Object.values(JOB_DIRS).map(d => Hub.myFiles.mkdir(jobDirOf(path) + '/' + d).catch(() => {}))) : Promise.resolve(),
+  // Deleting a job deletes its folder: the job file, renderings and walk files.
+  removeJob: path => Hub.myFiles.delete(isJobDirPath(path) ? jobDirOf(path) : path),
+  // Moves or renames a job: its whole folder goes, then the job file inside takes the new name. Resolves to where the
+  // job file ended up (the old path when nothing could move, e.g. the folder is open in another program).
+  async moveJob(from, to) {
+    const ren = async (a, b) => {
+      if (a === b) return;
+      // Windows sees Kitchen and kitchen as the same name, so a change of case goes through a spare name.
+      if (a.toLowerCase() === b.toLowerCase()) { await Hub.myFiles.rename(a, a + '.renaming'); a += '.renaming'; }
+      await Hub.myFiles.rename(a, b);
+    };
+    if (!isJobDirPath(from)) { await ren(from, to); return to; }
+    const a = jobDirOf(from), b = jobDirOf(to);
+    await ren(a, b);
+    const mid = b + from.slice(a.length);
+    try { await ren(mid, to); return to; } catch (_) { return mid; }
+  },
   current: () => Hub.storage.get('current').then(r => r && (r.value || r)).catch(() => null),
   setCurrent: path => Hub.storage.set('current', path).catch(() => {}),
 };
@@ -55,22 +88,54 @@ const localJobs = {
     const txt = localStorage.getItem(KEY + '.file:' + from); await this.write(to, txt); await this.remove(from);
   },
   async mkdir(folder) { const x = this.idx(); folder.split('/').forEach((_, i, a) => { const f = a.slice(0, i + 1).join('/'); if (!x.folders.includes(f)) x.folders.push(f); }); this.put(x); },
+  // In a browser there are no real folders: a job is just its file (pictures and walk files download).
+  mkJob: async () => {},
+  removeJob(path) { return this.remove(path); },
+  async moveJob(from, to) { if (from !== to) await this.move(from, to); return to; },
   current: async () => { try { return localStorage.getItem(KEY + '.current'); } catch (_) { return null; } },
   setCurrent: async path => { try { localStorage.setItem(KEY + '.current', path); } catch (_) {} },
 };
 const jobStore = () => inHub() ? hubJobs : localJobs;
 
 async function refreshJobs() {
-  const r = await jobStore().list();
+  let r = await jobStore().list();
+  if (r.files.some(f => !isJobDirPath(f.path)) && await moveOldJobs(r)) r = await jobStore().list();
   jobs.list = r.files.map(f => ({ ...f, folder: jobFolderOf(f.path), name: jobNameOf(f.path) })).sort((a, b) => (b.modified || '').localeCompare(a.modified || ''));
   const all = [...r.folders, ...jobs.list.map(j => j.folder)].flatMap(f => f.split('/').length > 1 ? [topFolder(f), f] : [f]);
   jobs.folders = [...new Set(all)].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
 }
-// A path for this folder and name that no other job uses (a "(2)" is added when needed).
-function freePath(folder, name, except) {
+// A path for this folder and name that no other job uses (a "(2)" is added when needed). The job's folder must not
+// be taken by another job or by a customer's own folder either (Windows ignores case, so neither does this).
+function freePath(folder, name, except, list = jobs.list, folders = jobs.folders) {
+  const lc = s => s.toLowerCase(), ex = except && lc(jobDirOf(except));
+  const dirs = new Set(list.map(j => lc(jobDirOf(j.path))).filter(d => d !== ex)), own = new Set(folders.map(f => lc(`${JOB_ROOT}/${f}`)));
+  const used = p => dirs.has(lc(jobDirOf(p))) || own.has(lc(jobDirOf(p)));
   let p = jobPath(folder, name), i = 2;
-  while (jobs.list.some(j => j.path === p && j.path !== except)) p = jobPath(folder, `${safeName(name)} (${i++})`);
+  while (used(p)) p = jobPath(folder, `${safeName(name)} (${i++})`);
   return p;
+}
+// 0.64.89: jobs saved the old flat way (Jobs/Smith/Kitchen.cdjob.json) move into their own folder
+// (Jobs/Smith/Kitchen/Plans & Job/Kitchen.cdjob.json). Nothing is deleted: each file is moved, and one that can't be
+// moved stays where it is and still opens. Resolves to true when something moved.
+let jobsMoving = null;
+function moveOldJobs(r) {
+  if (jobsMoving) return jobsMoving;
+  jobsMoving = (async () => {
+    const st = jobStore(), cur = await st.current();
+    const list = r.files.filter(f => isJobDirPath(f.path)), folders = r.folders.slice();
+    let moved = false;
+    for (const f of r.files.filter(x => !isJobDirPath(x.path))) {
+      const to = freePath(jobFolderOf(f.path) || 'My jobs', jobNameOf(f.path), null, list, folders);
+      try {
+        await st.move(f.path, to); moved = true; list.push({ path: to });
+        await st.mkJob(to);
+        if (f.path === cur) await st.setCurrent(to);
+        if (jobs.path === f.path) { jobs.path = to; jobs.folder = jobFolderOf(to); }
+      } catch (e) { list.push(f); console.warn('Could not move job into its folder', f.path, e); }
+    }
+    return moved;
+  })().finally(() => { jobsMoving = null; });
+  return jobsMoving;
 }
 
 /* ---------- Saving the open job ---------- */
@@ -86,9 +151,13 @@ function flushJob() {
   if (!jobs.path || !S || jobs.closed) return jobQueue;
   const txt = JSON.stringify(S), st = jobStore();
   jobQueue = jobQueue.then(async () => {
-    const want = freePath(jobs.folder, S.job.name, jobs.path), old = jobs.path;
+    const old = jobs.path;
+    let want = freePath(jobs.folder, S.job.name, old);
+    // A new job name renames the job's folder and file (renderings and walk files go along). If the folder can't be
+    // renamed (open in another program), the job keeps saving where it is and the next save tries again.
+    if (want !== old) want = await st.moveJob(old, want).catch(() => old);
     await st.write(want, txt);
-    if (want !== old) { await st.remove(old).catch(() => {}); jobs.path = want; st.setCurrent(want); }
+    if (want !== old) { jobs.path = want; st.setCurrent(want); }
     const j = jobs.list.find(x => x.path === old);
     if (j) Object.assign(j, { path: want, name: jobNameOf(want), modified: new Date().toISOString() }); else jobs.list.unshift({ path: want, folder: jobs.folder, name: jobNameOf(want), modified: new Date().toISOString() });
     jobs.status = 'saved'; saveNote = '';
@@ -117,9 +186,26 @@ async function bootJobs() {
   s = s || loadLocal();
   if (!s) { s = migrate(seed()) || seed(); folder = 'Samples'; }
   const p = freePath(folder, s.job.name);
-  await st.write(p, JSON.stringify(s)).catch(() => {});
+  await st.write(p, JSON.stringify(s)).catch(() => {}); await st.mkJob(p).catch(() => {});
   await refreshJobs(); setOpenJob(p);
   return s;
+}
+// Where the open job's renderings / walk files go in the hub: a folder inside the job's own folder (null outside the
+// hub, or with no job open).
+function jobOutDir(kind) { return inHub() && jobs.path && !jobs.closed && isJobDirPath(jobs.path) ? jobSubDir(jobs.path, kind) : null; }
+// Saves a file the open job made into its folder (kind 'render' or 'walk'). Resolves to where it went, for the message.
+// With no job folder it goes to Files › Cabinet Designer like before.
+async function saveToJob(file, kind) {
+  const d = jobOutDir(kind);
+  if (d) { await hubSaveOver(file, d, Hub.myFiles); return d.split('/').join(' › '); }
+  await hubSaveOver(file, 'Cabinet Designer'); return 'Files › Cabinet Designer';
+}
+// Where the hub keeps this extension's files on its PC, so a printed plan's PDF path can be put on the clipboard.
+let jobsDisk = null;
+if (inHub()) Hub.api('/jobs/disk').then(r => { jobsDisk = r && r.dir ? r : null; }).catch(() => {});
+function jobPdfPath(name) {
+  const d = jobOutDir('plans'); if (!d || !jobsDisk) return null;
+  return [jobsDisk.dir, ...d.split('/'), String(name || 'Plans').replace(/[\\/:*?"<>|]+/g, ' ').trim() + '.pdf'].join(jobsDisk.sep || '/');
 }
 function setOpenJob(path) { jobs.path = path; jobs.folder = jobFolderOf(path); jobs.closed = false; jobStore().setCurrent(path); }
 // Swaps the app over to another job's data and clears everything that belonged to the last one.
@@ -167,7 +253,7 @@ async function newJob(name, folder, customer) {
   const s = blankJob(name, customer), p = freePath(folder, name);
   ['status', 'stageAt', 'was', 'tag'].forEach(k => delete s.job[k]);
   await jobStore().mkdir(folder).catch(() => {});
-  await jobStore().write(p, JSON.stringify(s));
+  await jobStore().write(p, JSON.stringify(s)); await jobStore().mkJob(p);
   await refreshJobs();
   // The new job shows in the job manager, picked, ready to open.
   jobs.sel = p; jobs.tab = ''; jobs.view = topFolder(folder); jobs.open[topFolder(folder)] = true; jobs.q = '';
@@ -279,6 +365,7 @@ function renderJobs() {
       <button class="btn" data-act="job-copy" data-id="${sid}"${dis}>Copy</button>
       <button class="btn" data-act="jobs-edit" data-id="move"${dis}>Move</button>
       <button class="btn danger" data-act="jobs-trash" data-id="${sid}"${dis}>Delete</button>
+      ${inHub() ? `<button class="btn" data-act="jobs-reveal" data-id="${sid}"${dis} title="Open this job's folder (Plans & Job, Renderings, Walk Files)">${icon('folder')}Open folder</button>` : ''}
       <div class="jm-gap"></div>
       <label class="f"><span>Tag</span><input type="text" id="jm-tag" value="${esc(sm ? sm.tag || '' : '')}" placeholder="None"${dis}></label>
       <div class="jm-gap"></div>
@@ -336,6 +423,14 @@ async function jobAction(a, id, id2) {
     switch (a) {
       case 'jobs': showJobs(); break;
       case 'jobs-back': hideJobs(); break;
+      // Opens the job's folder in Explorer (Plans & Job, Renderings, Walk Files). No id = the open job.
+      case 'jobs-reveal': {
+        const p = id || (!jobs.closed && jobs.path); if (!p || !inHub()) break;
+        await st.mkJob(p);
+        const r = await Hub.myFiles.reveal(jobDirOf(p));
+        if (r && r.opened === false) flash(r.reason || 'The folder opens only on the hub computer.');
+        break;
+      }
       case 'job-close': await closeJob(); break;
       case 'jobs-folder': jobs.tab = ''; jobs.sel = null; jobs.view = id; jobs.renFolder = false; jobs.newCust = null; if (id) jobs.open[topFolder(id)] = true; renderJobs(); break;
       case 'jobs-fold': jobs.open[id] = !(jobs.open[id] || topFolder(jobs.view) === id); if (!jobs.open[id] && topFolder(jobs.view) === id) jobs.view = id; renderJobs(); break;
@@ -353,7 +448,7 @@ async function jobAction(a, id, id2) {
         const n = safeName($('#jm-name').value), j = jobs.list.find(x => x.path === id);
         if (!n || n === j.name) { jobs.edit = null; renderJobs(); break; }
         if (id === jobs.path && !jobs.closed) { S.job.name = n; await flushJob(); jobs.sel = jobs.path; render(); }
-        else { const s = await st.read(id), to = freePath(j.folder, n); s.job.name = n; await st.write(to, JSON.stringify(s)); await st.remove(id); if (id === jobs.path) { jobs.path = to; st.setCurrent(to); } jobs.sel = to; }
+        else { const s = await st.read(id), to = await st.moveJob(id, freePath(j.folder, n, id)); s.job.name = n; await st.write(to, JSON.stringify(s)); if (id === jobs.path) { jobs.path = to; st.setCurrent(to); } jobs.sel = to; }
         jobs.edit = null; await refreshJobs(); renderJobs(); flash('Renamed'); break;
       }
       case 'jobs-trash': {
@@ -366,7 +461,7 @@ async function jobAction(a, id, id2) {
       case 'jobs-empty': {
         if (jobs.confirm !== 'empty') { jobs.confirm = 'empty'; renderJobs(); break; }
         jobs.confirm = null;
-        for (const j of jobs.list.filter(x => jobStatus(x) === 'trash')) { if (j.path === jobs.path) { clearTimeout(jobTimer); await jobQueue; jobs.path = null; jobs.closed = true; } await st.remove(j.path); }
+        for (const j of jobs.list.filter(x => jobStatus(x) === 'trash')) { if (j.path === jobs.path) { clearTimeout(jobTimer); await jobQueue; jobs.path = null; jobs.closed = true; } await st.removeJob(j.path); }
         await refreshJobs(); renderJobs(); flash('Trash emptied'); break;
       }
       case 'jobs-export': {
@@ -385,13 +480,13 @@ async function jobAction(a, id, id2) {
       case 'job-copy': {
         if (id === jobs.path) await flushJob();
         const j = jobs.list.find(x => x.path === id), s = await st.read(id), to = freePath(j.folder, j.name + ' copy'); s.job.name = jobNameOf(to);
-        await st.write(to, JSON.stringify(s)); await refreshJobs(); jobs.sel = to; renderJobs(); flash('Copied'); break;
+        await st.write(to, JSON.stringify(s)); await st.mkJob(to); await refreshJobs(); jobs.sel = to; renderJobs(); flash('Copied'); break;
       }
       case 'job-move': {
         const f = safeFolder(typeof id2 === 'string' ? id2 : $('#mv-folder').value) || 'My jobs', j = jobs.list.find(x => x.path === id);
         if (f === j.folder) { jobs.edit = null; renderJobs(); break; }
         if (id === jobs.path) await flushJob();
-        const to = freePath(f, j.name); await st.mkdir(f).catch(() => {}); await st.move(id, to);
+        await st.mkdir(f).catch(() => {}); const to = await st.moveJob(id, freePath(f, j.name, id));
         if (id === jobs.path) { jobs.path = to; jobs.folder = f; st.setCurrent(to); }
         jobs.edit = null; jobs.sel = to; await refreshJobs(); renderJobs(); showSaveState(); flash('Moved to ' + f); break;
       }
@@ -399,7 +494,7 @@ async function jobAction(a, id, id2) {
         if (jobs.confirm !== 'del' + id) { jobs.confirm = 'del' + id; renderJobs(); break; }
         jobs.confirm = null;
         if (id === jobs.path) { clearTimeout(jobTimer); await jobQueue; jobs.path = null; jobs.closed = true; }
-        await st.remove(id); jobs.sel = null; await refreshJobs(); renderJobs(); flash('Job deleted'); break;
+        await st.removeJob(id); jobs.sel = null; await refreshJobs(); renderJobs(); flash('Job deleted'); break;
       }
       case 'folder-add': { const f = safeName($('#nf-name').value); if (!f) break; await st.mkdir(f); jobs.view = f; jobs.open[f] = true; await refreshJobs(); renderJobs(); requestAnimationFrame(() => { const i = $('#nf-sub'); if (i) i.focus(); }); break; }
       case 'folder-add-sub': { const c = topFolder(jobs.view), n = safeName($('#nf-sub').value); if (!c || !n) break; const f = c + '/' + n; await st.mkdir(f); jobs.view = f; jobs.open[c] = true; await refreshJobs(); renderJobs(); break; }
@@ -410,7 +505,7 @@ async function jobAction(a, id, id2) {
         if (jobs.folders.includes(f)) { flash('A folder with that name already exists.'); break; }
         if (jobs.path && inFolder(jobs.folder, old)) await flushJob();
         await st.move(`${JOB_ROOT}/${old}`, `${JOB_ROOT}/${f}`);
-        if (jobs.path && inFolder(jobFolderOf(jobs.path), old)) { jobs.folder = f + jobs.folder.slice(old.length); jobs.path = jobPath(jobs.folder, jobNameOf(jobs.path)); st.setCurrent(jobs.path); }
+        if (jobs.path && inFolder(jobFolderOf(jobs.path), old)) { jobs.folder = f + jobs.folder.slice(old.length); jobs.path = `${JOB_ROOT}/${f}${jobs.path.slice(JOB_ROOT.length + 1 + old.length)}`; st.setCurrent(jobs.path); }
         if (jobs.open[old]) jobs.open[f] = true;
         jobs.view = f; jobs.renFolder = false; await refreshJobs(); renderJobs(); showSaveState(); break;
       }
@@ -443,7 +538,7 @@ async function importJob(file) {
     if (!s || !s.rooms) { flash('That file is not a Cabinet Designer job.'); return; }
     const folder = jobs.view || 'My jobs', p = freePath(folder, s.job.name || file.name.replace(/\.cdjob\.json$|\.json$/i, ''));
     s.job.name = jobNameOf(p); if (s.job.status === 'trash') s.job.status = s.job.was || '';
-    await jobStore().mkdir(folder).catch(() => {}); await jobStore().write(p, JSON.stringify(s));
+    await jobStore().mkdir(folder).catch(() => {}); await jobStore().write(p, JSON.stringify(s)); await jobStore().mkJob(p);
     await refreshJobs(); jobs.tab = jobStatusId(s.job.status); jobs.sel = p; renderJobs(); flash('Imported ' + s.job.name);
   } catch (e) { flash('Could not import: ' + e.message); }
 }

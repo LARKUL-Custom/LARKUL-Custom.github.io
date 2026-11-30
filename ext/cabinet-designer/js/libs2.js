@@ -380,6 +380,9 @@ function libs2Act(a, id) {
       const fname = mpFileName();
       const docs = [document]; try { if (window.parent !== window && window.parent.document) docs.push(window.parent.document); } catch (_) { }
       const was = docs.map(d => d.title); docs.forEach(d => { d.title = fname; });
+      // 0.64.89: printed plans belong in the job's Plans & Job folder. The print window can't be told where to save, so
+      // the full file path goes on the clipboard: paste it in the Save as PDF name box.
+      if (typeof jobPdfPath === 'function') { const pdf = jobPdfPath(fname); if (pdf && navigator.clipboard) { navigator.clipboard.writeText(pdf).catch(() => {}); flash('Job folder path copied. To save the PDF in its Plans & Job folder, pick Save as PDF (or Microsoft Print to PDF) and paste with Ctrl+V in the file name box.'); } }
       document.body.classList.add('printing-multi'); setTimeout(() => { window.print(); document.body.classList.remove('printing-multi'); st.remove(); docs.forEach((d, i) => { d.title = was[i]; }); }, 50); return true;
     }
     case 'mp-pdf': mpSavePdf(); return true;

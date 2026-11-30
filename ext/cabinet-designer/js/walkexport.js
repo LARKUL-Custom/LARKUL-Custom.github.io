@@ -55,11 +55,11 @@ async function walkExport(opt = {}) {
     const clean = t => String(t || '').replace(/[^\w -]/g, '').trim();
     const name = `${clean(S.job.name) || 'Job'} walkthrough${WX.phone ? ' (phone)' : ''}.html`, blob = new Blob([html], { type: 'text/html' });
     const mb = (blob.size / 1048576).toFixed(1);
-    // In the hub: saved to Files › Cabinet Designer and put on the clipboard as a file, so Ctrl+V in an email attaches it.
+    // In the hub: saved to the job's Walk Files folder (0.64.89) and put on the clipboard as a file, so Ctrl+V in an email attaches it.
     if (inHub()) {
-      await hubSaveOver(new File([blob], name, { type: 'text/html' }), 'Cabinet Designer');
+      const where = await saveToJob(new File([blob], name, { type: 'text/html' }), 'walk');
       const clip = await fetch(`/api/ext/cabinet-designer/walk/clip?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'Content-Type': 'text/html' }, body: blob }).then(r => r.ok).catch(() => false);
-      flash(clip ? `Walk file copied (${mb} MB). Paste it into an email with Ctrl+V. Also saved to Files › Cabinet Designer.` : `Walk file saved to Files › Cabinet Designer (${mb} MB). Send it to the client; it opens in any browser.`);
+      flash(clip ? `Walk file copied (${mb} MB). Paste it into an email with Ctrl+V. Also saved to ${where}.` : `Walk file saved to ${where} (${mb} MB). Send it to the client; it opens in any browser.`);
     }
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); flash(`Walk file downloaded (${mb} MB)`); }
     return blob;
