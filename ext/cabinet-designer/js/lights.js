@@ -143,7 +143,7 @@ function washMat(col, up) {
    recessed pucks so it isn't dark. Placing any ceiling light turns these off. Look only, never saved. */
 const AUTO_CEIL = { n: 0 };
 const CAN_LAMPS = 16;
-const CAN_K = { k: 1.8 };
+const CAN_K = { k: 2.2 }; // 0.64.63: 1.8 -> 2.2, the narrower cone (CAN_ANGLE) keeps the room as bright as before
 // The soft glow on the ceiling round a can's trim (a down-facing disc of added light that fades out by 9 inches).
 let haloGeo3_ = null; const halo3 = {};
 function haloGeo3() { return haloGeo3_ || (haloGeo3_ = new THREE.CircleGeometry(9, 32).rotateX(Math.PI / 2)); }
@@ -265,7 +265,15 @@ function windowSky3(v) {
 // front, and its small shadow picture (512 px over the whole room below it) shaded the door in stripes. The shadow test
 // now starts this far (inches) off each surface, more than one shadow picture pixel there.
 const SHADOW_NB = 1.6;
-const CAN_FOCUS = 0.7;
+// 0.64.63 (Ayden 2026-11-30: "the lights make this top section weird", a bright band with a hard line across the top of
+// base doors): a can's shadow picture covered only the middle of its light (focus 0.7 of a 160° cone), and three.js
+// lights everything outside the shadow picture as if nothing were in the way. A can across the room lit the top of the
+// sink doors straight through the island, and its shadow started at a level line partway down. Now the light itself
+// ends where its shadow picture ends (CAN_ANGLE, focus 1), in a finer 2048 px picture, so nothing it reaches can be lit
+// through something in front of it.
+const CAN_FOCUS = 1;
+const CAN_ANGLE = 1.2;
+const CAN_SHADOW_PX = 2048;
 /* Which way the sun comes from (0.64.8, Ayden 2026-11-26: "the window doesnt actually cast shadows and i think thats
    because the side of the house the window is on but for an example i kind of need it, i can specify for future jobs if
    i really want to"). Room setting 'sun': Through the windows (default) turns the sun round so it always shines in
@@ -382,13 +390,13 @@ function addLights3d(v, R3, layerOn, ceilOn) {
   let sh = 0;
   for (let i = 0; i < lit; i++) {
     const p = P[Math.floor(i * step + step / 2)], dist = p.h * 3;
-    const sl = new THREE.SpotLight(new THREE.Color(p.col || col), k, dist, 1.4, 1, 1.2);
+    const sl = new THREE.SpotLight(new THREE.Color(p.col || col), k, dist, CAN_ANGLE, 1, 1.2);
     sl.position.set(p.x, p.h - 0.6, p.y); sl.target.position.set(p.x, 0, p.y); sl.userData.puck = true;
     // A few cast shadows (under wall cabinets, beside talls); phones and tablets skip it.
     // 0.64.22 (Ayden 2026-11-26: lines across the island end panel): the can's cone is 160° wide, so its 512 px shadow
     // picture was over an inch a pixel at the cabinets and striped flat faces it grazes. The shadow now covers the
     // middle of the cone (focus) in a 1024 px picture, about six times finer; past it the light fades out anyway.
-    if (!coarse && sh < 4 && LAMPS3.sh > 0) { sl.castShadow = true; sl.shadow.mapSize.set(1024, 1024); sl.shadow.focus = CAN_FOCUS; sl.shadow.bias = -0.0015; sl.shadow.normalBias = SHADOW_NB; sl.shadow.radius = 3; sl.shadow.camera.near = 1; sl.shadow.camera.far = dist; sh++; LAMPS3.sh--; }
+    if (!coarse && sh < 4 && LAMPS3.sh > 0) { sl.castShadow = true; sl.shadow.mapSize.set(CAN_SHADOW_PX, CAN_SHADOW_PX); sl.shadow.focus = CAN_FOCUS; sl.shadow.bias = -0.0015; sl.shadow.normalBias = SHADOW_NB; sl.shadow.radius = 3; sl.shadow.camera.near = 1; sl.shadow.camera.far = dist; sh++; LAMPS3.sh--; }
     sl.userData.k0 = k; g.add(sl); g.add(sl.target); lamps++;
   }
   // Light from the cans bouncing off the floor and counters lights the ceiling and upper walls a little (a real room
