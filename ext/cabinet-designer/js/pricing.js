@@ -352,7 +352,11 @@ function savePrices() {
 // A product priced on its own (a floating shelf, a mantel): its row on the sheet's Products card is its whole price.
 // It isn't a cabinet: no doors, materials, hardware or paint, no installation, and it's left out of the cabinet counts.
 // Desks, slat walls and the other shop-built pieces (madeprod.js) are priced on their own from the start.
-const ownRule = (c, ps) => { const o = (ps.products || {})[c.libId]; return o && o.own ? o : !o && c.made && typeof madePrice === 'function' ? madePrice(c, ps) : null; };
+// 0.64.64 (Ayden 2026-11-30: ticked "Price every Pocket Doors on its own", then unticked it, and the pocket doors became a
+// $260 Tall cabinet): unticking leaves an empty row on the sheet ({ own: false }). A shop piece goes back to its own price
+// unless that row has a base or per-foot number typed in.
+const priceTyped = v => v !== '' && v != null;
+const ownRule = (c, ps) => { const o = (ps.products || {})[c.libId]; return o && o.own ? o : (!o || !(priceTyped(o.base) || priceTyped(o.perFt))) && c.made && typeof madePrice === 'function' ? madePrice(c, ps) : null; };
 function priceCab(c, ps) {
   const own = ownRule(c, ps);
   if (own) {
