@@ -472,6 +472,42 @@ function panelAcross(ds, framed) {
   const face = typeof doorExportOf === 'function' && doorExportOf(S) === 'bywater' && typeof bywaterStyle === 'function' ? bywaterStyle(ds, framed).face : ds.vFace;
   return /horizontal/i.test(String(face || ''));
 }
+/* 0.64.55 (Ayden 2026-11-30: "since these are the doors were getting through lewis they have an interior panel and show depth";
+   then "the upper and lower rails are cut into to produce the shape not just the added on corners"): arched rails, like
+   Lewis's (118) Double flat top arch. ds.arch 'flattop' arches the top rail of each top opening, 'flattop2' (double) the
+   bottom rail too. The rail width (2 1/2") is at the stiles; the arch is cut INTO the rail: across the middle the rail is
+   archRise (default 1") narrower, and the inside edge comes back down in an S curve (smoothstep) to full width where it meets
+   the stile, over archRun (default 28% of the opening) at each end. doorLayout makes the arched rail the narrow (cut) width and
+   the opening that much taller; archGeom returns the shoulders left at each end (frame material, grain across) and each arched
+   opening's outline. Square openings have none. */
+const railArchOf = ds => ds && ds.type === 'fivepiece' && (ds.arch === 'flattop' || ds.arch === 'flattop2') ? ds.arch : '';
+// How deep the arch cuts into the top ('T') or bottom ('B') rail: archRise (default 1"), leaving at least 3/4" of rail.
+function archCut(ds, side) {
+  const a = railArchOf(ds); if (!a || (side === 'B' && a !== 'flattop2')) return 0;
+  const R = (+ds[side === 'T' ? 'rT' : 'rB'] > 0 ? +ds[side === 'T' ? 'rT' : 'rB'] : +ds.rail) || 0;
+  return Math.max(0, Math.min(+ds.archRise > 0 ? +ds.archRise : 1, R - 0.75));
+}
+function archGeom(ds, lay, fh) {
+  const a0 = railArchOf(ds); if (!a0) return [];
+  const T = lay.frame.find(m => m.kind === 'rail' && m.side === 'T'), B = lay.frame.find(m => m.kind === 'rail' && m.side === 'B');
+  if (!T || !B) return [];
+  const sm = t => t * t * (3 - 2 * t), N = 12;
+  return lay.fields.map(fl => {
+    const top = Math.abs(fl.z1 - T.z0) < 0.01, bot = a0 === 'flattop2' && Math.abs(fl.z0 - B.z1) < 0.01;
+    if (!top && !bot) return null;
+    const { x0, x1, z0, z1 } = fl, W = x1 - x0, H = z1 - z0;
+    const a = Math.min(+ds.archRun > 0 ? +ds.archRun : W * 0.28, W * 0.45), hT = top ? Math.min(archCut(ds, 'T'), H / 3) : 0, hB = bot ? Math.min(archCut(ds, 'B'), H / 3) : 0;
+    if (!(a > 0.2 && (hT > 0.1 || hB > 0.1))) return null;
+    // A curve from the stile (t = 0, at full rail width) to the flat (t = 1): x along from xs in direction dx, z off ze by dz.
+    const curve = (xs, dx, ze, dz) => { const h = dz > 0 ? hB : hT; return Array.from({ length: N + 1 }, (_, i) => { const t = i / N; return [xs + dx * a * t, ze + dz * h * (1 - sm(t))]; }); };
+    const pieces = [], out = [];
+    if (bot) { const L = curve(x0, 1, z0, 1), R = curve(x1, -1, z0, 1); pieces.push([[x0, z0], ...L.slice().reverse()].reverse(), [[x1, z0], ...R]); out.push(...L, ...R.slice().reverse()); }
+    else out.push([x0, z0], [x1, z0]);
+    if (top) { const R = curve(x1, -1, z1, -1), L = curve(x0, 1, z1, -1); pieces.push([[x1, z1], ...R.slice().reverse()].reverse(), [[x0, z1], ...L]); out.push(...R, ...L.slice().reverse()); }
+    else out.push([x1, z1], [x0, z1]);
+    return { fl, pieces, out };
+  }).filter(Boolean);
+}
 // A mitered frame: the outside stiles and rails meet on 45° lines at the four corners.
 const miterFrame = ds => !!ds && ds.joint === 'miter' && ds.type === 'fivepiece' && !onePieceFrame(ds);
 // The four outside frame pieces of a front as polygons [[x, z], ...] in front-local inches, each with its kind: square-cut
@@ -513,7 +549,8 @@ function doorLayout(ds, fw, fh, framed) {
   if (!framed) return { frame: [], fields: [{ x0: 0, z0: 0, x1: fw, z1: fh, i: 0, pt: ds.panelType }] };
   // 0.63.39: a piece can have its own left and right stiles and top and bottom rails (sL, sR, rT, rB; else stile and rail).
   const own = k => +ds[k] > 0 ? +ds[k] : 0;
-  const S = ds.stile, R = ds.rail, SL = own('sL') || S, SR = own('sR') || S, RT = own('rT') || R, RB = own('rB') || R, { nR, nS, mrs, mss } = doorMids(ds, fw, fh), sum = a => a.reduce((x, y) => x + y, 0);
+  // 0.64.55: an arched rail is cut into: it is the narrow width across the middle (archCut), the opening that much taller.
+  const S = ds.stile, R = ds.rail, SL = own('sL') || S, SR = own('sR') || S, RT = (own('rT') || R) - archCut(ds, 'T'), RB = (own('rB') || R) - archCut(ds, 'B'), { nR, nS, mrs, mss } = doorMids(ds, fw, fh), sum = a => a.reduce((x, y) => x + y, 0);
   const frame = [
     { kind: 'stile', side: 'L', x0: 0, z0: 0, x1: SL, z1: fh }, { kind: 'stile', side: 'R', x0: fw - SR, z0: 0, x1: fw, z1: fh },
     { kind: 'rail', side: 'B', x0: SL, z0: 0, x1: fw - SR, z1: RB }, { kind: 'rail', side: 'T', x0: SL, z0: fh - RT, x1: fw - SR, z1: fh },
@@ -1733,6 +1770,13 @@ function buildParts(c) {
       if (swapOK(fm, q)) swapTo(q, fm); else keep.add(q.name);
     });
     if (keep.size) warn.push(`${fm.name} is not the same thickness as ${cm.name}, so ${[...keep].join(', ')} stay${keep.size === 1 ? 's' : ''} in ${cm.name}.`); }
+  // 0.64.56 (Ayden 2026-11-30: "make sure things actually follow the finish schedule"): the back of a cabinet finished
+  // inside is seen, so it is cut from the finish's door panel sheet (Red Oak Veneer 1/4 for Red Oak) when that is the
+  // back's thickness. It stayed in the backs material (Maple Veneer 1/4) whatever the finish was.
+  if (c.finInt) { const pm = mat(finishRole(c, 'panel'));
+    if (pm && (pm.kind || 'sheet') === 'sheet' && !pm.doorBuy) parts.forEach(q => { if (q.cabId !== c.id || q.kind !== 'back' || q.fin === false || q.mat === pm.id) return;
+      if (Math.abs(pm.thick - q.T) <= 0.07) { q.mat = pm.id; q.T = pm.thick; q.grain = !!pm.grain; q.fin = true; }
+      else if (pm.thick < 0.5) warn.push(`The back is seen (finished inside) but ${pm.name}, the finish's panel sheet, is not its thickness, so it stays in ${(mat(q.mat) || {}).name || 'the backs material'}.`); }); }
   // The cabinet keeps its outside size (Ayden 2026-11-20). A side cut from a finish sheet a little thicker or thinner
   // than the cabinet material moves its inside face, so the panels between the sides get that much shorter (or longer)
   // at that end. Holes stay where they are in the cabinet: work measured from that end moves with it.

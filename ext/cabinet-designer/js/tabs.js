@@ -347,6 +347,8 @@ function doorRenderSVG(raw, w, h, o = {}) {
       s += recess(x, y, fw, fh, b);
       if (ds.insideProfile !== 'square') s += rect(x - b * 0.8, y - b * 0.8, fw + b * 1.6, fh + b * 1.6, 'fill="none" stroke="#000" stroke-opacity=".2" stroke-width="' + b * 0.2 + '"');
     });
+    // 0.64.55: arched rails (Lewis 118) over the openings.
+    if (typeof archSVG === 'function') s += archSVG(ds, lay, w, h, m, 0, 0, 'ev-front', `stroke:#000;stroke-opacity:.45;stroke-width:${b * 0.3}`);
   }
   lay.fields.forEach(fl => {
     if (framed && (fl.pt === 'glass' || fl.pt === 'open')) return;
@@ -623,7 +625,8 @@ function doorDesigner() {
         ${fld('Mid stiles', R, 'midStiles', d.midStiles, 'selnum', { options: [0, 1, 2, 3, 4, 5, 6] })}${fld('Mid stile width', R, 'midStileW', d.midStileW || '', 'len', { blank: true, ph: fmtLen(d.stile) })}
         ${fp ? fld('Tenon / groove', R, 'tenon', d.tenon, 'len') : two ? '' : fld('Pocket depth', R, 'pocketDepth', d.pocketDepth, 'len')}</div>
         ${fld('Mid rails by formula', R, 'midRailsF', d.midRailsF || '', 'text', { ph: 'like round(H/12) - 1', wide: true })}${fld('Mid stiles by formula', R, 'midStilesF', d.midStilesF || '', 'text', { ph: 'like floor(W/20)', wide: true })}
-        ${fld('Inside edge', R, 'insideProfile', d.insideProfile, 'select', { options: EDGE_PROFILES })}</div>
+        ${fld('Inside edge', R, 'insideProfile', d.insideProfile, 'select', { options: EDGE_PROFILES })}
+        ${d.type === 'fivepiece' ? fld('Arch', R, 'arch', d.arch || '', 'select', { options: DOOR_ARCHES }) + (railArchOf(d) ? `<div class="grid2">${fld('Arch rise', R, 'archRise', d.archRise ?? '', 'len', { blank: true, ph: '1' })}${fld('Arch curve length', R, 'archRun', d.archRun ?? '', 'len', { blank: true, ph: 'Auto' })}</div><div class="note">Rail widths are at the stiles. The arch is cut into the rail: the rise is how much narrower the rail is across the middle.</div>` : '') : ''}</div>
       ${(() => { const k = doorMids(d, pw, ph); return k.nR || k.nS ? splitFields(d, R, pw, ph) : ''; })()}
       ${splitRulesBox(d, R)}
       <div class="dsec">${secHead('shelf', 'Panel', 'teal')}

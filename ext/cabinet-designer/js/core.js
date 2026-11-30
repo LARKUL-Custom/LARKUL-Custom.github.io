@@ -726,7 +726,9 @@ function migrate(s) {
   // 0.55.7: the 0.55.4 Mini Display Cabinet left My library for the Dollhouse set; jobs that got it lose it unless one is drawn.
   if (!s.miniGone) { const used = s.rooms.some(r => (r.cabinets || []).some(c => c.libId === 'mini-ad')), L = !s.libSet || s.libSet === 'main' ? s.library : (s.libSets || {}).main;
     if (!used && Array.isArray(L)) { const i = L.findIndex(l => l.id === 'mini-ad'); if (i >= 0) L.splice(i, 1); } s.miniGone = 1; }
-  const out = attachRoom(ensureShapeNames(ensureMatSets(ensureMatGroups(ensureVeneerNames(ensureGoldenOak(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s))))))))))))));
+  const out = attachRoom(ensureShapeNames(ensureMatSets(ensureMatGroups(ensureVeneerNames(ensureLewisDoors(ensureGoldenOak(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s)))))))))))))));
+  // 0.64.56: seen panels left on the box sheet follow the finish; material words come off finish panels' names.
+  if (!out.finShapes && typeof ensureFinishShapes === 'function') ensureFinishShapes(out);
   // 0.57.3: bid shelves and products were placed from the wall's centerline end, half the corner wall's thickness inside it.
   if (!out.bidFace && typeof bidFaceFix === 'function') { const keep = S; S = out; try { bidFaceFix(out); } catch (_) {} finally { S = keep; } out.bidFace = 1; }
   // 0.59.27 (Ayden 2026-11-19: "fix what he did"): jobs imported from a bid before this get the support panels at the open ends
@@ -926,6 +928,8 @@ function ensurePaintedMaple(s) {
    door style"). A Golden Oak finish (red oak ply in a golden honey stain, its own texture in the Wood › Oak photos), and two
    slab styles with a routed bead line: Provincial bead (doors, curved notches at the corners) and Bead line drawer front
    (plain rectangle), plus a door template that uses them. Every job and the shop library get them once. */
+// 0.64.55: arched rails on five-piece doors (archGeom in build.js).
+const DOOR_ARCHES = [{ v: '', l: 'None (square)' }, { v: 'flattop', l: 'Flat top arch (top rail)' }, { v: 'flattop2', l: 'Double flat top arch (top and bottom rails)' }];
 const GOAK_TEX = 'textures/Wood/Oak/Oak Golden Stain.jpg', ROAK_TEX = 'textures/Wood/Oak/Oak-Red.jpg';
 /* 0.64.54 (Ayden 2026-11-30: "the finishes should just be material type then the textures are just what people see"). A finish
    names only what the fronts are cut from and priced as: Golden Oak is now Red Oak (Red Oak Veneer 3/4 and 1/4, plain red oak
@@ -958,6 +962,26 @@ const PROV_STYLES = [
   { id: 'd-prov-dr', name: 'Bead line drawer front', type: 'slab', mat: 'm-goak', stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-goak14', cat: 'specialty', source: 'make', each: 8, rate: 11, min: 21,
     design: 'beadline', beadInset: 1, grooveW: 0.1875, grooveDepth: 0.125, edgeProfile: 'eased' },
 ];
+/* 0.64.55 (Ayden 2026-11-30: "since these are the doors were getting through lewis they have an interior panel and show depth").
+   The Johnson doors are bought from Lewis Cabinet Specialties: (118) Double flat top arch, red oak, 2 1/2" stiles and rails,
+   (P 1) dropped panel, (C) square stile and rail, no edge. Buyout, priced like Lewis (2026-11-30 prices, see goakLewis): $23 a
+   door + $15.30/sq ft, $70 least; drawer fronts are Lewis's red oak slab drawer front, $11 + $14.90/sq ft, $21 least. The red
+   oak is in Lewis's price, so the style's own material cost is 0 (matCost). The template keeps the knob and bar pull. */
+const LEWIS_STYLES = [
+  { id: 'd-l118', name: 'Lewis (118) Double flat top arch', type: 'fivepiece', mat: 'm-goak', stile: 2.5, rail: 2.5, pocketDepth: 0, tenon: 0.375, panelMat: 'm-goak14', panelType: 'flat', cat: 'specialty', source: 'buyout', arch: 'flattop2', archRise: 1, each: 23, rate: 15.3, min: 70, matCost: 0, design: 'none', insideProfile: 'square', edgeProfile: 'square', vendor: 'Lewis', vStyle: '(118) Double flat top arch', vPanel: '(P 1) Dropped scoop', vProfile: '(C) Square', vEdge: 'None' },
+  { id: 'd-lslab-dr', name: 'Lewis slab drawer front', type: 'slab', mat: 'm-goak', stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-goak14', cat: 'slab', source: 'buyout', each: 11, rate: 14.9, min: 21, matCost: 0, design: 'none', edgeProfile: 'square', vendor: 'Lewis', vStyle: 'Drawer Front - Slab', vEdge: 'None' },
+];
+const LEWIS_TPL = { id: 'door-l118', name: 'Lewis (118) double arch, slab drawer fronts', door: 'd-l118', drawer: 'd-lslab-dr', falseFront: 'd-lslab-dr', minFrameHeight: 0, pull: 'hw-knob', drawerPull: 'hw-pull96', pullFromEdge: 2, pullFromEnd: 3, drawerPullFromTop: 0 };
+function ensureLewisDoors(s) {
+  if (!s || s.lewis118 || !Array.isArray(s.doorStyles) || !Array.isArray(s.doorTemplates)) return s;
+  LEWIS_STYLES.forEach(d => { if (!s.doorStyles.some(x => x.id === d.id)) s.doorStyles.push({ ...DOOR_DEFAULTS, ...clone(d) }); });
+  if (!s.doorTemplates.some(t => t.id === LEWIS_TPL.id)) {
+    const t = clone(LEWIS_TPL), t0 = s.doorTemplates[0] || {}, hasHw = id => (s.hardware || []).some(h => h.id === id);
+    if (!hasHw(t.pull)) t.pull = t0.pull || ''; if (!hasHw(t.drawerPull)) t.drawerPull = t0.drawerPull || t.pull;
+    s.doorTemplates.push(t);
+  }
+  s.lewis118 = 1; return s;
+}
 const PROV_TPL = { id: 'door-prov', name: 'French Provincial, bead line drawers', door: 'd-prov', drawer: 'd-prov-dr', falseFront: 'd-prov-dr', minFrameHeight: 0, pull: 'hw-knob', drawerPull: 'hw-pull96', pullFromEdge: 2, pullFromEnd: 3, drawerPullFromTop: 0 };
 /* 0.64.47 (Ayden 2026-11-30: "red oak is over 120 a sheet, 48.5x96.5", "we need to charge appropriately for the door", "we would
    be making them", "and drawers"). The French Provincial doors and Bead line drawer fronts are MADE in the shop: a red oak

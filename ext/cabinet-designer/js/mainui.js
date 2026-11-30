@@ -84,7 +84,7 @@ function itemBar(c) {
 // room's Finish material (build.js), never from the door style. Same switch as the editor's Interior tab.
 function finIntBtn(c) {
   const on = !!c.finInt, fm = typeof finishMat === 'function' ? mat(finishMat(c)) : null, fn = fm ? fm.name : 'the finish material';
-  return `<button data-act="cab-finint" data-id="${c.id}" aria-pressed="${on}" title="Fin. inside: ${on ? `Finished interior is on: the inside is cut from ${esc(fn)}. Click to turn it off.` : `Make the inside finished: sides, top, bottom, shelves and dividers are cut from ${esc(fn)}.`}">${icon('shelf')}Fin. inside</button>`;
+  return `<button data-act="cab-finint" data-id="${c.id}" aria-pressed="${on}" title="Fin. inside: ${on ? `Finished interior is on: the inside is cut from ${esc(fn)}. Click to turn it off.` : `Make the inside finished: sides, top, bottom, shelves, dividers and the back are cut from ${esc(fn)} (the back from the finish's 1/4 panel sheet).`}">${icon('shelf')}Fin. inside</button>`;
 }
 // The picked appliance, fixture or shape, for the same item bar as a cabinet.
 function xItem() {

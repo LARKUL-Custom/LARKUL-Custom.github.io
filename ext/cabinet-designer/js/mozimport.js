@@ -594,9 +594,11 @@ function mozRooms(data) {
       if (c && isEndPanel(p) && p.h > c.h + 6) c = null;
       // 0.59.27: an end panel with no cabinet beside it (a fridge panel, a panel at the end of open shelves) stands on its own
       // as a Support Panel instead of being left out.
-      const sp = !c && isEndPanel(p) && typeof libItem === 'function' && ((p.lib && /^made-panel-/.test(p.lib) && libItem(p.lib)) || libItem('made-panel'));
+      // 0.64.55: a bid panel with no library name is the end panel of its size unless it says it holds something up.
+      const bidEp = p.fromBid && !p.lib && typeof bidSupportSaid === 'function' && !bidSupportSaid({ code: p.name, product: p.desc, notes: p.notes }) && bidEndPanelLib({ H: p.h, elev: p.elev });
+      const sp = !c && isEndPanel(p) && typeof libItem === 'function' && ((p.lib && /^made-panel-/.test(p.lib) && libItem(p.lib)) || bidEp || libItem('made-panel'));
       if (sp) {
-        const k = put(sp, p, at, { name: p.name && !/^finished panel$/i.test(p.name) ? epName(p.name) : sp.name, h: p.h > 0 ? p.h : sp.h, d: p.d > 3 ? p.d + panelFwd(p) : p.w > 3 ? p.w : sp.d, elev: p.elev || 0, outset: p.outset || 0 });
+        const k = put(sp, p, at, { name: p.name && !/^finished panel$/i.test(p.name) && !bidEp ? epName(p.name) : sp.name, h: p.h > 0 ? p.h : sp.h, d: p.d > 3 ? p.d + panelFwd(p) : p.w > 3 ? p.w : sp.d, elev: p.elev || 0, outset: p.outset || 0 });
         return;
       }
       // 0.61.0: a filler with no cabinet beside it (in a washer niche, beside a bench) is placed as the library's filler.

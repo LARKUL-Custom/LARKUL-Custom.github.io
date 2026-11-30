@@ -476,6 +476,8 @@ function doorMeshes(ds, framed, f, ft, fmM, panelM, D, add) {
     // 0.64.45: a mitered bought door: each outside piece runs to the corner on a 45° line, rails with the grain across.
     else if (miterFrame(ds)) framePolys(ds, lay, fw, fh).forEach(p => add(piece3(p.pts, ft, fmM, p.kind === 'rail' || p.kind === 'midrail', f.x0, f.z0, D)));
     else lay.frame.forEach(m => box(m.x0, m.z0, m.x1, m.z1, ft, D + ft / 2, (m.kind === 'rail' || m.kind === 'midrail') ? grainAcross3(fmM) : fmM, !one));
+    // 0.64.55: arched rails (Lewis 118): the shoulders between the rail and the arch, full thickness, grain across.
+    archGeom(ds, lay, fh).forEach(g => g.pieces.forEach(pts => add(piece3(pts, ft, fmM, true, f.x0, f.z0, D))));
     lay.fields.forEach(fl => {
       const w = fl.x1 - fl.x0, h = fl.z1 - fl.z0, r = Math.min(ds.raiseW, w / 2 - 0.5, h / 2 - 0.5);
       if (fl.pt === 'glass') { const g = box3(w, h, 0.15, glass3(), X((fl.x0 + fl.x1) / 2), Z((fl.z0 + fl.z1) / 2), D + ft * 0.4, false); add(g); g.userData.layer = 'glass'; return; }

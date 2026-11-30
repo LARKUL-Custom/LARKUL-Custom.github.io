@@ -90,7 +90,9 @@ function blankShapeDesign(presetId = 'round-front') {
   const ps = SHAPE_PRESETS.find(p => p.id === presetId) || SHAPE_PRESETS[0];
   const top = S.materials.find(m => /butcher|wood|oak|walnut/i.test(m.name) && m.kind === 'top') || S.materials.find(m => m.kind === 'top') || S.materials[0];
   const sheet = S.materials.find(m => (m.kind || 'sheet') === 'sheet') || S.materials[0];
-  return { sourceLib: null, editShape: null, name: ps.name, plane: ps.plane, pts: ps.pts(), thick: ps.plane === 'flat' ? 1.5 : 0.75, mat: (ps.plane === 'flat' ? top : sheet).id };
+  return { sourceLib: null, editShape: null, name: ps.name, plane: ps.plane, pts: ps.pts(), thick: ps.plane === 'flat' ? 1.5 : 0.75,
+    // 0.64.56: a standing panel is a part you see, so it starts in the finish (it was the first sheet, the box melamine).
+    mat: ps.plane === 'flat' || ps.moldOnly ? (ps.plane === 'flat' ? top : sheet).id : SHAPE_FIN };
 }
 const shapeLibItem = id => (S.shapeLib || []).find(x => x.id === id);
 const shapeById = id => (S.shapes || []).find(x => x.id === id);
@@ -108,7 +110,32 @@ function shapeLook(s) {
   if (typeof skinOf !== 'function') return m;
   return own ? skinOf(own, m) : s && s.mat === SHAPE_FIN ? texLook(m, 'finished') : m;
 }
-const shapeMatOpts = () => [{ v: SHAPE_FIN, l: 'Finish material' }, ...azOpts(S.materials)];
+// Grain on a shape: '' follows the long side, 'v' runs up (or out from the wall when flat), 'h' runs along the wall.
+const SHAPE_GRAIN = [{ v: '', l: 'Along the long side' }, { v: 'v', l: 'Up and down' }, { v: 'h', l: 'Across (along the wall)' }];
+const shapeGrainAcross = (s, box) => { const g = s && s.grain; if (g === 'h') return true; if (g === 'v') return false; box = box || shapeBox(s.pts); return box.w > box.h; };
+// 0.64.56 (Ayden 2026-11-30, Johnson kitchen: "the island panel was hdm, is it still or is it now classified as red oak?"):
+// the pick says what it resolves to, "Finish material → Red Oak Veneer 3/4", so a panel's material is never a guess.
+const shapeFinLabel = () => { const m = mat(finishRole(null, 'sheet')), f = finishOf(null); return 'Finish material' + (m ? ' → ' + m.name : '') + (f && m && !m.name.toLowerCase().includes(String(f.name || '').toLowerCase()) ? ` (${f.name})` : ''); };
+const shapeMatOpts = () => [{ v: SHAPE_FIN, l: shapeFinLabel() }, ...azOpts(S.materials)];
+// Material words in a finish-material panel's name go stale when the finish changes ("Peninsula back panel (dining side,
+// painted HDM)" on a red oak job). The words in brackets that name a material come off; the rest of the bracket stays.
+const SHAPE_MAT_WORD = /\b(?:paint(?:ed)?|stain(?:ed)?|primed|hdm|mdf|hdf|melamine|tfm|plam|p-?lam|hpl|laminate|veneer(?:ed)?|prefinished|oak|maple|alder|walnut|cherry|birch|hickory|ply(?:wood)?)\b/i;
+function shapeNameClean(n) {
+  return String(n || '').replace(/\s*\(([^)]*)\)/g, (g, inner) => { const keep = inner.split(',').map(x => x.trim()).filter(x => x && !SHAPE_MAT_WORD.test(x)); return keep.length ? ` (${keep.join(', ')})` : ''; }).trim() || n;
+}
+// Standing panels that are seen (back, end, island and peninsula panels) follow the finish. Ones left on the cabinet box
+// sheet (Refuge's island back panels on Ply 3/4 prefinished) were cut, priced and shown in the box material.
+const SHAPE_SEEN = /\b(?:back|end|island|peninsula|side|fridge|appliance|support|finished)\s+panel\b|\bpanel\b.*\b(?:island|peninsula)\b/i;
+function ensureFinishShapes(s) {
+  if (!s || s.finShapes || !Array.isArray(s.rooms)) return s;
+  const boxIds = new Set(); ((s.matTemplates || {}).cabinet || []).forEach(t => t && t.carcass && boxIds.add(t.carcass));
+  (s.materials || []).forEach(m => { if (/\bmelamine\b|\bprefinished\b/i.test(m.name || '') && (m.kind || 'sheet') === 'sheet' && !/hpl|plam|tfm/i.test(m.name || '')) boxIds.add(m.id); });
+  const fix = x => { if (!x || x.plane !== 'upright' || x.moldOnly) return;
+    if (x.mat !== SHAPE_FIN && boxIds.has(x.mat) && SHAPE_SEEN.test(x.name || '')) x.mat = SHAPE_FIN;
+    if (x.mat === SHAPE_FIN) x.name = shapeNameClean(x.name); };
+  s.rooms.forEach(r => (r.shapes || []).forEach(fix)); (s.shapeLib || []).forEach(fix);
+  s.finShapes = 1; return s;
+}
 const shapeT = s => { const m = s && shapeMat(s); return m && +m.thick > 0 ? +m.thick : (+(s && s.thick) || 0.75); };
 const shapeToLib = (d, id) => ({ id, name: d.name, plane: d.plane, pts: clone(d.pts), thick: d.thick, mat: d.mat });
 // 0.63.34: the shop's standard leg, 6 x 6 and base height, miter-folded from the room's finish.
@@ -121,7 +148,7 @@ function defaultShapeLib(S) {
     { id: 'sh-wtop', name: 'Wood top, rounded front', plane: 'flat', pts: p1, thick: 1.5, mat: top },
     { id: 'sh-shelf', name: 'Floating shelf, bow front', plane: 'flat', pts: p2, thick: 1.5, mat: top },
     LEG_SHAPE(),
-    { id: 'sh-arch', name: 'Arched end panel', plane: 'upright', pts: (() => { const p = rect4(24, 34.5); p[2].b = 4; return p; })(), thick: 0.75, mat: sheet },
+    { id: 'sh-arch', name: 'Arched end panel', plane: 'upright', pts: (() => { const p = rect4(24, 34.5); p[2].b = 4; return p; })(), thick: 0.75, mat: SHAPE_FIN },
   ];
 }
 
@@ -156,7 +183,9 @@ function shapesElevSVG(w, side, L, mats) {
     const { box, out } = shapeLocal(s), x0 = side === 1 ? s.off : L - s.off - box.w, m = shapeLook(s); mats.push(m && m.id);
     const sel = ui.sel && ui.sel.type === 'shape' && ui.sel.id === s.id;
     const shape = s.plane === 'flat' ? `<rect ${fillFor(m, 'ev-top')} x="${x0}" y="${-(s.elev + shapeT(s))}" width="${box.w}" height="${shapeT(s)}"/>`
-      : `<polygon ${fillFor(m, 'ev-top')} points="${out.map(p => `${r3(x0 + p.x)},${r3(-(s.elev + p.y))}`).join(' ')}"/>`;
+      : `<polygon ${fillFor(m, 'ev-top')} points="${out.map(p => `${r3(x0 + p.x)},${r3(-(s.elev + p.y))}`).join(' ')}"/>` +
+        // Grain along the wall (long side or picked): the turned photo on top, like an across-grain door panel.
+        (m && typeof texURL === 'function' && texURL(m) && shapeGrainAcross(s, box) ? `<polygon class="nss" style="fill:url(#txr-${m.id})" points="${out.map(p => `${r3(x0 + p.x)},${r3(-(s.elev + p.y))}`).join(' ')}"/>` : '');
     const P = shapePost(s), fd = P && (P.faces[0].ds || P.ds), sL = P && (+fd.sL || +fd.stile), sR = P && (+fd.sR || +fd.stile), rT = P && (+fd.rT || +fd.rail), rB = P && (+fd.rB || +fd.rail);
     const fr = P && P.faces[0].framed ? `<rect class="ev-inner nss" fill="none" x="${r3(x0 + sL)}" y="${r3(-(s.elev + box.h) + rT)}" width="${r3(box.w - sL - sR)}" height="${r3(box.h - rT - rB)}"/>` : '';
     const hb = s.plane === 'flat' ? [x0, -(s.elev + shapeT(s)), box.w, shapeT(s)] : [x0, -(s.elev + box.h), box.w, box.h];
@@ -232,7 +261,11 @@ function shapeMesh3(s, opts = {}) {
   const { box, out } = shapeLocal(s), sh = new THREE.Shape(out.map(p => new THREE.Vector2(p.x, p.y)));
   const g = new THREE.ExtrudeGeometry(sh, { depth: shapeT(s), bevelEnabled: false, curveSegments: 1 });
   const mm = mat3(shapeLook(s), opts), k = (mm.userData && mm.userData.texScale) || 24, uv = g.attributes.uv;
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / k, uv.getY(i) / k);
+  // 0.64.55 (Ayden 2026-11-30, a 117 x 34 1/2 peninsula back panel: "the back panel grain is going the wrong way, default is
+  // horizontal when its this long"): the grain runs along the shape's long side unless its Grain says otherwise.
+  // Photos run their grain up the picture, so across means the picture is turned (u and v swapped).
+  const across = shapeGrainAcross(s, box);
+  for (let i = 0; i < uv.count; i++) { const u = uv.getX(i) / k, v = uv.getY(i) / k; if (across) uv.setXY(i, v, u); else uv.setXY(i, u, v); }
   const mesh = new THREE.Mesh(g, mm);
   if (!R3) mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), edgeMat3()));
   const grp = wallGroup(w, s.side, s.side === 1 ? s.off : s.off + box.w, s.outset || 0);
@@ -274,10 +307,10 @@ function shapeProps(s) {
   <div class="psec box">${secHead('magnet', 'Position', 'blue')}
     <div class="grid2">${fld('Along the wall', R, 'off', s.off, 'len')}${fld('Out from wall', R, 'outset', s.outset || 0, 'len')}${fld(s.plane === 'flat' ? 'Bottom height' : 'Height off floor', R, 'elev', s.elev, 'len')}${shapeLeg(s) ? `${fld('Width', R, 'legW', r3(b.w), 'len')}${fld('Depth', R, 'thick', s.thick, 'len')}${fld('Height', R, 'legH', r3(b.h), 'len')}` : fld('Thickness', R, 'thick', s.thick, 'len')}</div>
     <div class="note">Along the wall is measured from the wall's start to the shape's end nearest it.</div></div>
-  <div class="psec box">${secHead('palette', 'Finish', 'amber')}${fld('Name', R, 'name', s.name, 'text', { wide: true })}${fld('Material', R, 'mat', s.mat, 'select', { options: shapeMatOpts() })}
+  <div class="psec box">${secHead('palette', 'Finish', 'amber')}${fld('Name', R, 'name', s.name, 'text', { wide: true })}${fld('Material', R, 'mat', s.mat, 'select', { options: shapeMatOpts() })}${fld('Grain', R, 'grain', s.grain || '', 'select', { options: SHAPE_GRAIN })}
     <div class="f"><span>Look</span>${typeof txqBtn === 'function' ? txqBtn('shape', s.id) : ''}</div>
     ${s.plane === 'upright' ? fld('Leg door style (miter-folded)', R, 'postDoor', s.postDoor || '', 'select', { options: postDoorOpts(s), wide: true }) + (s.postDoor ? `<div class="psdrow"><span>Sides in the door style</span>${postSidesCtl(s)}</div>` : '') + (shapePost(s) ? `<div class="note">A ${fmtLen(+s.thick, 1)} deep post: four faces mitered and folded${s.postDoor ? `, ${esc(postSidesText(s))} in ${esc(shapePost(s).ds.name)}${postSides(s).length < 4 ? ', the rest flat' : ''}` : ''}.${shapePost(s).buy ? ' The styled faces are bought from the door maker (only HDM/MDF is made here).' : ''} Right-click it for its sides and splits.</div>` : '') : ''}
-    <div class="note">${s.mat === SHAPE_FIN ? `Cut from ${esc((shapeMat(s) || {}).name || 'the finish material')}, the room's finish. It wears the Finished ends look unless you pick one here.` : 'Look only changes how it looks; the cut list and price stay the same.'}</div>
+    <div class="note">${s.mat === SHAPE_FIN ? `Cut, priced and listed as <b>${esc((shapeMat(s) || {}).name || 'the finish material')}</b>, from the room's finish (${esc((finishOf(null) || {}).name || '')}). It changes when the finish does. It wears the Finished ends look unless you pick one here.` : `Cut and priced as <b>${esc((shapeMat(s) || {}).name || '')}</b>, its own pick: it does not follow the finish.${SHAPE_SEEN.test(s.name || '') ? ' Pick Finish material if this panel is seen.' : ''} Look only changes how it looks; the cut list and price stay the same.`}</div>
     <div class="row-actions"><button class="btn sm" data-act="shape-to-lib" data-id="${id}">Save to shape library</button></div></div>${typeof vFitBox === 'function' ? vFitBox(s) : ''}`;
 }
 // Cut list rows for the shapes in the open room.

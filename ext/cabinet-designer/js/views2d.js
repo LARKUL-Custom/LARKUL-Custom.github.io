@@ -972,11 +972,18 @@ function frameGrainSVG(ds, lay, fw, fh, m, x, y, cls, stroke) {
     return across && tx ? `<polygon class="${cls}" points="${pts}" style="fill:url(#txr-${m.id})${stroke ? ';' + stroke : ''}"/>` : p.kind === 'stile' && !miterFrame(ds) ? '' : `<polygon class="${cls}" points="${pts}" style="fill:none${stroke ? ';' + stroke : ''}"/>`;
   }).join('');
 }
+// 0.64.55: arched rails over the openings: the shoulders in the frame material (grain across) and the arch as the panel's edge.
+function archSVG(ds, lay, fw, fh, m, x, y, cls, line) {
+  const Y = z => y + fh - z, P = pts => pts.map(([a, z]) => `${r3(x + a)},${r3(Y(z))}`).join(' '), tx = m && texURL(m);
+  return archGeom(ds, lay, fh).map(g => g.pieces.map(pts => `<polygon ${tx ? `class="${cls}" style="fill:url(#txr-${m.id});stroke:none"` : fillFor(m, cls).replace('style="', 'style="stroke:none;')} points="${P(pts)}"/>`).join('') +
+    `<polygon points="${P(g.out)}" style="fill:none;${line}"/>`).join('');
+}
 // Face of one front in elevation: frame joints, panels by type, and the panel design. (x, y) is the top-left corner.
 function doorFaceSVG(ds, framed, x, y, w, h, fm) {
   const lay = doorLayout(ds, w, h, framed), Y = z => y + h - z;
   let s = '';
   if (framed && ds.type === 'fivepiece' && !onePieceFrame(ds)) s += frameGrainSVG(ds, lay, w, h, fm, x, y, 'ev-frame nss');
+  const arch = framed ? archSVG(ds, lay, w, h, fm, x, y, 'ev-front', 'stroke:#000;stroke-opacity:.55;stroke-width:0.12') : '';
   lay.fields.forEach(fl => {
     const fx = x + fl.x0, fy = Y(fl.z1), fw = fl.x1 - fl.x0, fh = fl.z1 - fl.z0;
     if (framed) {
@@ -1003,7 +1010,7 @@ function doorFaceSVG(ds, framed, x, y, w, h, fm) {
       }
     });
   });
-  return s;
+  return s + arch;
 }
 // Front drawing for one cabinet in elevation space; by is the cabinet bottom's y (y grows downward).
 function frontsSVG(c, ex, by, opts = {}) {

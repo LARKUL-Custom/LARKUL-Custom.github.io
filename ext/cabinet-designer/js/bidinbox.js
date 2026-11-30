@@ -108,6 +108,25 @@ function bidWalls(walls) {
 // bidTakeoffAdd as before. Inches throughout.
 const BID_CAB_TYPE = { base: 1, drawer: 1, sink: 1, vanity: 1, wall: 2, tall: 3, panel: 0, filler: 0, door: 0 };
 const BID_DEF = { 1: [24, 34.5, 24], 2: [30, 30, 12], 3: [24, 84, 24] };
+// 0.64.55 (Ayden 2026-11-30, Johnson kitchen: "Peninsula back panel (dining side, painted HDM)" while the job is red oak):
+// a row with no library name is named from its product or code with the material, finish and the words in brackets left
+// out. They stay in the piece's notes.
+const BID_MAT_WORDS = /\b(?:paint(?:ed)?(?:\s*grade)?|stain(?:ed)?|primed|hdm|mdf|hdf|melamine|plam|p-?lam|laminate|veneer(?:ed)?|prefinished|(?:red|white|rift|rustic|quarter(?:ed)?\s*sawn)\s+oak|oak|maple|alder|walnut|cherry|birch|hickory|ply(?:wood)?)\b/gi;
+const BID_MAT_ONE = new RegExp(BID_MAT_WORDS.source, 'i');
+function bidCleanName(s) {
+  // Brackets go only when they hold the finish or a description (a comma): "(full height)" and "(R)" are parts of names.
+  const t = String(s || '').replace(/\([^)]*\)|\[[^\]]*\]/g, g => /,/.test(g) || BID_MAT_ONE.test(g) ? ' ' : g).replace(BID_MAT_WORDS, ' ').replace(/(?:^|\s)\d+(?:\s+\d+)?\/\d+\s*(?:in\b|"|-?inch\b)?|\b\d+(?:\.\d+)?\s*mm\b/gi, ' ')
+    .replace(/\s+([,;:])/g, '$1').replace(/([,;:·])(?:\s*[,;:·])+/g, '$1').replace(/\s+/g, ' ').replace(/^[\s,;:·-]+|[\s,;:·-]+$/g, '').trim();
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+const bidRowName = r => {
+  const k = bidKey(r.product), same = k && (S.library || []).find(l => bidKey(l.name) === k);
+  return same ? String(r.product).trim() : bidCleanName(r.product) || bidCleanName(r.code) || r.category;
+};
+// A Support Panel is a panel that holds something up, or one the bid calls a support panel or gable.
+const bidSupportSaid = r => /\bsupport|\bgable|\bdesk\b|\bshel(?:f|ves)\b|\bbench\b|\bfloating\b|\bknee\s*wall|\bpony\s*wall|\bleg\b/i.test([r.code, r.product, r.notes].filter(Boolean).join(' '));
+// Every other standing panel is the end panel of its size: full height Tall, hung off the floor Wall, else Base.
+const bidEndPanelLib = r => typeof libItem === 'function' ? libItem((+r.H || 0) >= 60 ? 'made-panel-tall' : (+r.elev || 0) >= 30 ? 'made-panel-wall' : 'made-panel-base') : null;
 function bidNativeData(tk) {
   const own = new Set(bidTakeoffItems(tk));
   const rows = (tk.rows || []).filter(r => !own.has(r) && !BID_FIX(r) && (r.category in BID_CAB_TYPE || (typeof bidLibCab === 'function' && bidLibCab(r))));
@@ -131,7 +150,11 @@ function bidNativeData(tk) {
     mine.forEach(r => {
       let type = BID_CAB_TYPE[r.category];
       // 0.63.90: the library product the row names sets the kind and the sizes the row leaves out.
-      const L = typeof bidLibOf === 'function' ? bidLibOf(r) : null;
+      let L = typeof bidLibOf === 'function' ? bidLibOf(r) : null;
+      // 0.64.55 (Ayden 2026-11-30: "the bid reader keeps labeling things as support panels"): a takeoff that sends Support
+      // Panel for a fridge panel or a peninsula end gets the end panel of that size; Support Panel stays only where the row
+      // says it holds something up (Bid Reader 0.46.0 does the same).
+      if (L && L.id === 'made-panel' && !bidSupportSaid(r)) L = bidEndPanelLib(r) || L;
       if (L && (!type || BID_CAB_TYPE[r.category] == null)) type = { Base: 1, Wall: 2, Tall: 3 }[L.cat] || type;
       const text = [r.code, r.product, r.notes].filter(Boolean).join(' ');
       // 0.60.0: a filler or panel with no height off the floor that butts an upper on its wall is an upper filler.
@@ -149,7 +172,7 @@ function bidNativeData(tk) {
       const elev = r.elev !== '' && r.elev != null && isFinite(+r.elev) && +r.elev >= 0 ? +r.elev : type === 2 ? Math.max(0, upTop - h) : 0;
       const key = wi + ':' + back + ':' + (type === 2 ? 'up' : 'low');
       const hasX = r.x !== '' && r.x != null && isFinite(+r.x);
-      const name = L ? L.name : r.product || r.code || r.category;
+      const name = L ? L.name : bidRowName(r);
       const lg = L && libGroup(L), sub = L ? (lg === 'filler' ? 7 : /^made-panel-/.test(L.id) ? 9 : NaN) : r.category === 'filler' ? 7 : r.category === 'panel' ? 9 : NaN;
       for (let k = 0; k < Math.max(1, Math.round(+r.qty || 1)); k++) {
         const shift = (walls[wi - 1] && walls[wi - 1].bidCaps && !back && walls[wi - 1].bidCaps.shift) || 0;
@@ -160,7 +183,7 @@ function bidNativeData(tk) {
         // sink base whose notes said "filler" was taken for a filler and dropped, uppers that said "2 shelves" became hoods.
         prods.push({ name, desc: [r.category, r.code, r.product].filter(Boolean).join(' '), w, h, d, x, y: NaN, elev, outset: 0, rot: 0, wall: wi, back,
           type: type, sub, num: 0, inserts: [], fronts: [], fromBid: true, ...(L ? { lib: L.id } : {}),
-          notes: [r.code, r.material, r.notes].filter(Boolean).join(' · '), ada: ADA_TOE.test(text), ends: bidEnds(r.notes) });
+          notes: [r.code !== name ? r.code : '', r.product && r.product !== name && !L ? r.product : '', r.material, r.notes].filter(Boolean).join(' · '), ada: ADA_TOE.test(text), ends: bidEnds(r.notes) });
       }
     });
     // Appliances and windows on a wall, as the real fixtures (sized from the row, else the preset).
