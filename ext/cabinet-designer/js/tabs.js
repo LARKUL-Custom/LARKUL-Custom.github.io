@@ -356,7 +356,9 @@ function doorRenderSVG(raw, w, h, o = {}) {
         s += `<polygon ${fillFor(m, 'ev-front')} points="${l.x1},${Y(l.z1)} ${l.x1 + d * bw},${Y(l.z1)} ${l.x2},${Y(l.z2)} ${l.x2 - d * bw},${Y(l.z2)}" stroke="#000" stroke-opacity=".35" stroke-width="${b * 0.25}"/>`;
       } else {
         const gw = Math.max(b * 0.5, ds.grooveW * 0.8);
-        s += `<line x1="${l.x1}" y1="${Y(l.z1)}" x2="${l.x2}" y2="${Y(l.z2)}" stroke="#000" stroke-opacity=".42" stroke-width="${gw}"/><line x1="${l.x1 + gw * 0.6}" y1="${Y(l.z1)}" x2="${l.x2 + gw * 0.6}" y2="${Y(l.z2)}" stroke="#fff" stroke-opacity=".35" stroke-width="${gw * 0.4}"/>`;
+        // The light edge sits beside the groove, square to it (a bead line turns every way around the face).
+        const len = Math.hypot(l.x2 - l.x1, l.z2 - l.z1) || 1, ox = gw * 0.6 * Math.abs(l.z2 - l.z1) / len, oy = gw * 0.6 * Math.abs(l.x2 - l.x1) / len, cap = ds.design === 'provincial' || ds.design === 'beadline' ? ' stroke-linecap="round"' : '';
+        s += `<line x1="${l.x1}" y1="${Y(l.z1)}" x2="${l.x2}" y2="${Y(l.z2)}" stroke="#000" stroke-opacity=".42" stroke-width="${gw}"${cap}/><line x1="${l.x1 + ox}" y1="${Y(l.z1) + oy}" x2="${l.x2 + ox}" y2="${Y(l.z2) + oy}" stroke="#fff" stroke-opacity=".35" stroke-width="${gw * 0.4}"${cap}/>`;
       }
     });
   });
@@ -576,7 +578,7 @@ function doorDesigner() {
   let parts = [], bom = {};
   try { const b = buildParts(smp); parts = b.parts.filter(p => /^(Door|Drawer front)/.test(p.name)); bom = b.bom; } finally { S.doorTemplates.pop(); }
   const pvLay = doorLayout(d, pw, ph, d.type !== 'slab'), nFields = d.type !== 'slab' ? pvLay.fields.length : 1, ptUsed = new Set(pvLay.fields.map(f => f.pt));
-  const buyout = d.source === 'buyout', framedT = d.type !== 'slab', fp = d.type === 'fivepiece', two = d.type === 'twopiece', usedIn = S.doorTemplates.filter(t => [t.door, t.drawer, t.falseFront].includes(d.id)).length;
+  const buyout = d.source === 'buyout', framedT = d.type !== 'slab', fp = d.type === 'fivepiece', two = d.type === 'twopiece', beadD = d.design === 'provincial' || d.design === 'beadline', usedIn = S.doorTemplates.filter(t => [t.door, t.drawer, t.falseFront].includes(d.id)).length;
   const glassKey = Object.keys(bom).filter(k => k.startsWith('Glass')), nOps = parts.reduce((a, p) => a + p.ops.length * p.qty, 0), m = mat(d.mat);
   return foldDsecs(`<div class="card doorshop">
   <div class="doordes">
@@ -640,7 +642,9 @@ function doorDesigner() {
         <div class="note">Every door, drawer front, false front and applied end panel in this style costs its size times the price plus material, and never less than the minimum per front. Blank material uses the material's sheet price. A job can use its own price under Pricing › Edit prices.</div></div>
       ${!framedT || d.panelType === 'flat' || d.panelType === 'raised' ? `<div class="dsec">${secHead('palette', 'Panel design', 'rose')}
         ${fld('Design', R, 'design', d.design, 'select', { options: PANEL_DESIGNS, wide: true })}<div class="grid2">
-        ${d.design !== 'none' && d.design !== 'xbrace' ? fld('Spacing', R, 'grooveSpacing', d.grooveSpacing, 'len') : ''}
+        ${d.design !== 'none' && d.design !== 'xbrace' && !beadD ? fld('Spacing', R, 'grooveSpacing', d.grooveSpacing, 'len') : ''}
+        ${beadD ? fld('In from edge', R, 'beadInset', d.beadInset, 'len') : ''}
+        ${d.design === 'provincial' ? fld('Top corner curve', R, 'beadTopR', d.beadTopR, 'len') + fld('Bottom corner curve', R, 'beadBotR', d.beadBotR, 'len') : ''}
         ${d.design !== 'none' ? fld(d.design === 'xbrace' ? 'Brace width' : 'Groove width', R, 'grooveW', d.grooveW, 'len') : ''}
         ${d.design !== 'none' && !(d.design === 'xbrace' && fp) ? fld('Groove depth', R, 'grooveDepth', d.grooveDepth, 'len') : ''}</div></div>` : ''}
     </div>

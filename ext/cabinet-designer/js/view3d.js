@@ -486,9 +486,10 @@ function doorMeshes(ds, framed, f, ft, fmM, panelM, D, add) {
   // Design grooves as thin dark strips on the field surface.
   if (ds.design !== 'none') {
     const surf = !framed ? D + ft : cncFramed(ds) ? D + (ds.panelType === 'raised' ? ft - 0.05 : ft - Math.min(ds.pocketDepth, ft * 0.6)) : D + ft * 0.35 + (ds.panelType === 'raised' ? ft * 0.375 : 0.125);
-    const gm = flat3('#1c1c1c', 0.45);
+    // A bead line (Provincial bead, Bead line border) is one thin line around the face: drawn full width and darker to read.
+    const bead = ds.design === 'provincial' || ds.design === 'beadline', gm = flat3('#1c1c1c', bead ? 0.6 : 0.45);
     lay.fields.filter(fl => !framed || (fl.pt !== 'glass' && fl.pt !== 'open')).forEach(fl => designLines(ds, fl).forEach(l => {
-      const len = Math.hypot(l.x2 - l.x1, l.z2 - l.z1), g = box3(ds.design === 'xbrace' ? ds.grooveW : Math.max(0.08, ds.grooveW * 0.45), len, ds.design === 'xbrace' ? 0.4 : 0.02, ds.design === 'xbrace' ? fmM : gm, X((l.x1 + l.x2) / 2), Z((l.z1 + l.z2) / 2), surf + (ds.design === 'xbrace' ? 0.2 : 0.012), ds.design === 'xbrace');
+      const len = Math.hypot(l.x2 - l.x1, l.z2 - l.z1), g = box3(ds.design === 'xbrace' ? ds.grooveW : Math.max(0.08, ds.grooveW * (bead ? 0.9 : 0.45)), len + (bead ? Math.max(0.08, ds.grooveW * 0.9) : 0), ds.design === 'xbrace' ? 0.4 : 0.02, ds.design === 'xbrace' ? fmM : gm, X((l.x1 + l.x2) / 2), Z((l.z1 + l.z2) / 2), surf + (ds.design === 'xbrace' ? 0.2 : 0.012), ds.design === 'xbrace');
       g.rotation.z = Math.atan2(l.z2 - l.z1, l.x2 - l.x1) - Math.PI / 2; add(g);
     }));
   }

@@ -615,6 +615,7 @@ function splitSizes(list, n, space, fw, fh) {
 function designLines(ds, fl) {
   const w = fl.x1 - fl.x0, h = fl.z1 - fl.z0, out = [];
   if (ds.design === 'xbrace') return [{ x1: fl.x0, z1: fl.z0, x2: fl.x1, z2: fl.z1 }, { x1: fl.x0, z1: fl.z1, x2: fl.x1, z2: fl.z0 }];
+  if (ds.design === 'provincial' || ds.design === 'beadline') return beadLines(ds, fl);
   if (ds.design === 'vgroove' || ds.design === 'beadboard') {
     const n = Math.max(1, Math.round(w / Math.max(ds.grooveSpacing, 0.5))) - 1;
     for (let i = 1; i <= n; i++) { const x = fl.x0 + w * i / (n + 1); out.push({ x1: x, z1: fl.z0, x2: x, z2: fl.z1 }); }
@@ -623,6 +624,24 @@ function designLines(ds, fl) {
     const n = Math.max(1, Math.round(h / Math.max(ds.grooveSpacing, 0.5))) - 1;
     for (let i = 1; i <= n; i++) { const z = fl.z0 + h * i / (n + 1); out.push({ x1: fl.x0, z1: z, x2: fl.x1, z2: z }); }
   }
+  return out;
+}
+// 0.64.45: a bead line routed around the face, ds.beadInset in from the edges (Johnson kitchen, Ayden 2026-11-30).
+// Provincial: each top corner turns in on a curve of ds.beadTopR around the corner (each bottom one on ds.beadBotR), meeting
+// the straight lines in a sharp point, the old French provincial look. Bead line: a plain rectangle (drawer fronts).
+// Returned as short straight pieces so the elevation, 3D, Realistic and the CNC groove all follow the curve.
+function beadLines(ds, fl) {
+  const w = fl.x1 - fl.x0, h = fl.z1 - fl.z0, i = Math.max(0.25, Math.min(+ds.beadInset || 1.5, w / 4, h / 4));
+  const a = fl.x0 + i, b = fl.x1 - i, u = fl.z0 + i, t = fl.z1 - i, bw = b - a, bh = t - u;
+  if (bw < 0.5 || bh < 0.5) return [];
+  const prov = ds.design === 'provincial', lim = r => prov ? Math.max(0, Math.min(+r || 0, bw / 3, bh / 3)) : 0;
+  const rt = lim(ds.beadTopR), rb = lim(ds.beadBotR), pts = [];
+  // A quarter circle around corner (cx, cz) from angle d0 to d1 (degrees), bowing in toward the middle of the door.
+  const arc = (cx, cz, r, d0, d1) => { if (r < 0.05) { pts.push([cx, cz]); return; } const n = Math.max(4, Math.ceil(r * 3)); for (let k = 0; k <= n; k++) { const q = (d0 + (d1 - d0) * k / n) * Math.PI / 180; pts.push([cx + r * Math.cos(q), cz + r * Math.sin(q)]); } };
+  arc(a, t, rt, -90, 0); arc(b, t, rt, 180, 270); arc(b, u, rb, 90, 180); arc(a, u, rb, 0, 90);
+  pts.push(pts[0]);
+  const out = [];
+  for (let k = 1; k < pts.length; k++) { const [x1, z1] = pts[k - 1], [x2, z2] = pts[k]; if (Math.hypot(x2 - x1, z2 - z1) > 1e-6) out.push({ x1, z1, x2, z2 }); }
   return out;
 }
 const PANEL_FIELD = t => t === 'flat' || t === 'raised';

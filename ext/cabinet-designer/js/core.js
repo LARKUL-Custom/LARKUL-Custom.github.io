@@ -190,6 +190,9 @@ const DOOR_DEFAULTS = {
   minW: '', maxW: '', minH: '', maxH: '', swap: '',
   // Two-piece doors: the rabbet the panel drops into from the back, and the play around the panel.
   recessW: 0.375, recessD: 0.375, panelGap: 0.0625,
+  // 0.64.45: a bead line routed around the face (Provincial bead / Bead line border): how far in from the edge, and the
+  // radius of the curved notch at the top and bottom corners (Provincial only).
+  beadInset: 1.5, beadTopR: 2.5, beadBotR: 1,
 };
 // Gallery groups in the door designer. A style with no category is placed by its shape.
 const DOOR_CATS = [{ v: 'slab', l: 'Slab' }, { v: 'shaker', l: 'Shaker styles' }, { v: 'specialty', l: 'Specialty styles' }, { v: 'split', l: 'Split styles' }];
@@ -221,7 +224,8 @@ const DOOR_TYPES = [{ v: 'slab', l: 'Slab (one flat piece)' }, { v: 'routed', l:
 // Doors whose frame is cut from one sheet on the CNC.
 const cncFramed = ds => ds.type === 'routed' || ds.type === 'twopiece';
 const PANEL_TYPES = [{ v: 'flat', l: 'Flat panel' }, { v: 'raised', l: 'Raised panel' }, { v: 'insert', l: 'Separate panel (set in from the back)' }, { v: 'glass', l: 'Glass' }, { v: 'open', l: 'Open (no panel)' }];
-const PANEL_DESIGNS = [{ v: 'none', l: 'Plain' }, { v: 'vgroove', l: 'Vertical V-grooves' }, { v: 'hgroove', l: 'Horizontal V-grooves' }, { v: 'beadboard', l: 'Beadboard' }, { v: 'xbrace', l: 'X brace (farmhouse)' }];
+const PANEL_DESIGNS = [{ v: 'none', l: 'Plain' }, { v: 'vgroove', l: 'Vertical V-grooves' }, { v: 'hgroove', l: 'Horizontal V-grooves' }, { v: 'beadboard', l: 'Beadboard' }, { v: 'xbrace', l: 'X brace (farmhouse)' },
+  { v: 'provincial', l: 'French Provincial bead (curved corners)' }, { v: 'beadline', l: 'Bead line border' }];
 const EDGE_PROFILES = [{ v: 'square', l: 'Square' }, { v: 'eased', l: 'Eased' }, { v: 'bevel', l: 'Bevel' }, { v: 'roundover', l: 'Roundover' }, { v: 'ogee', l: 'Ogee' }];
 const DOOR_PRESETS = [
   { id: 'shaker', name: 'Shaker', type: 'routed', stile: 2.25, rail: 2.25, panelType: 'flat', design: 'none' },
@@ -235,6 +239,8 @@ const DOOR_PRESETS = [
   { id: 'twopc', name: 'Two-piece shaker (3/8 HDF panel)', type: 'twopiece', stile: 2.25, rail: 2.25, panelType: 'flat', panelMat: 'm-hdf38' },
   { id: 'pair', name: 'Two-wide shaker', type: 'routed', stile: 2.25, rail: 2.25, midStiles: 1, panelType: 'flat' },
   { id: 'farm', name: 'Farmhouse X', type: 'fivepiece', stile: 3, rail: 3, panelType: 'flat', design: 'xbrace', grooveW: 2 },
+  { id: 'prov', name: 'French Provincial', type: 'slab', design: 'provincial', beadInset: 1.5, beadTopR: 2.5, beadBotR: 1, grooveW: 0.1875, grooveDepth: 0.125, edgeProfile: 'eased' },
+  { id: 'beadline', name: 'Bead line drawer front', type: 'slab', design: 'beadline', beadInset: 1, grooveW: 0.1875, grooveDepth: 0.125, edgeProfile: 'eased' },
 ];
 // Inserts that fill a door opening, so it can't also have adjustable shelves.
 const SHELF_BLOCKERS = ['rollout', 'rotray', 'roshelf', 'traydiv', 'trash', 'lazy', 'pullout'];
@@ -711,7 +717,7 @@ function migrate(s) {
   // 0.55.7: the 0.55.4 Mini Display Cabinet left My library for the Dollhouse set; jobs that got it lose it unless one is drawn.
   if (!s.miniGone) { const used = s.rooms.some(r => (r.cabinets || []).some(c => c.libId === 'mini-ad')), L = !s.libSet || s.libSet === 'main' ? s.library : (s.libSets || {}).main;
     if (!used && Array.isArray(L)) { const i = L.findIndex(l => l.id === 'mini-ad'); if (i >= 0) L.splice(i, 1); } s.miniGone = 1; }
-  const out = attachRoom(ensureShapeNames(ensureMatSets(ensureMatGroups(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s))))))))))));
+  const out = attachRoom(ensureShapeNames(ensureMatSets(ensureMatGroups(ensureGoldenOak(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s)))))))))))));
   // 0.57.3: bid shelves and products were placed from the wall's centerline end, half the corner wall's thickness inside it.
   if (!out.bidFace && typeof bidFaceFix === 'function') { const keep = S; S = out; try { bidFaceFix(out); } catch (_) {} finally { S = keep; } out.bidFace = 1; }
   // 0.59.27 (Ayden 2026-11-19: "fix what he did"): jobs imported from a bid before this get the support panels at the open ends
@@ -904,6 +910,37 @@ function ensurePaintedMaple(s) {
   if (s.finishes.some(f => /painted maple/i.test(f.name || ''))) return s;
   PMAPLE_MATS.forEach(m => { if (!s.materials.some(x => x.id === m.id)) s.materials.push(clone(s.matGrouped && typeof matGroupGuess === 'function' ? { ...m, group: matGroupGuess(m) } : m)); });
   s.finishes.push({ id: 'fin-pmaple', name: 'Painted Maple', front: 'm-pmaple', panel: 'm-pmaple14', sheet: 'm-pmaple', solid: 'm-pmaple' });
+  return s;
+}
+/* 0.64.45 (Ayden 2026-11-30, the Johnson kitchen photos: "copy the look, thats oak with some kind of yellowish stain, and
+   new door styles to match that have the same profile"; "both things to end up in the library for materials and color and
+   door style"). A Golden Oak finish (red oak ply in a golden honey stain, its own texture in the Wood › Oak photos), and two
+   slab styles with a routed bead line: Provincial bead (doors, curved notches at the corners) and Bead line drawer front
+   (plain rectangle), plus a door template that uses them. Every job and the shop library get them once. */
+const GOAK_TEX = 'textures/Wood/Oak/Oak Golden Stain.jpg';
+const GOAK_MATS = [
+  { id: 'm-goak', name: '3/4 Red Oak Ply (golden oak stain)', kind: 'sheet', thick: 0.75, sheetW: 49, sheetL: 97, grain: true, cost: 135, color: '#ac7238', texture: GOAK_TEX, procedural: null, texScale: 36, fin: 'paint' },
+  { id: 'm-goak14', name: '1/4 Red Oak Ply (golden oak stain panels)', kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: true, cost: 62, color: '#ac7238', texture: GOAK_TEX, procedural: null, texScale: 36, fin: 'paint' },
+];
+const GOAK_FIN = { id: 'fin-goak', name: 'Golden Oak', front: 'm-goak', panel: 'm-goak14', sheet: 'm-goak', solid: 'm-goak' };
+const PROV_STYLES = [
+  { id: 'd-prov', name: 'French Provincial', type: 'slab', mat: 'm-goak', stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-goak14', cat: 'specialty',
+    design: 'provincial', beadInset: 1.5, beadTopR: 2.5, beadBotR: 1, grooveW: 0.1875, grooveDepth: 0.125, edgeProfile: 'eased' },
+  { id: 'd-prov-dr', name: 'Bead line drawer front', type: 'slab', mat: 'm-goak', stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-goak14', cat: 'specialty',
+    design: 'beadline', beadInset: 1, grooveW: 0.1875, grooveDepth: 0.125, edgeProfile: 'eased' },
+];
+const PROV_TPL = { id: 'door-prov', name: 'French Provincial, bead line drawers', door: 'd-prov', drawer: 'd-prov-dr', falseFront: 'd-prov-dr', minFrameHeight: 0, pull: 'hw-knob', drawerPull: 'hw-pull96', pullFromEdge: 2, pullFromEnd: 3, drawerPullFromTop: 0 };
+function ensureGoldenOak(s) {
+  if (!s || s.gOak || !Array.isArray(s.materials) || !Array.isArray(s.finishes) || !Array.isArray(s.doorStyles) || !Array.isArray(s.doorTemplates)) return s;
+  s.gOak = 1;
+  GOAK_MATS.forEach(m => { if (!s.materials.some(x => x.id === m.id)) s.materials.push(clone(s.matGrouped && typeof matGroupGuess === 'function' ? { ...m, group: matGroupGuess(m) } : m)); });
+  if (!s.finishes.some(f => f.id === GOAK_FIN.id)) s.finishes.push(clone(GOAK_FIN));
+  PROV_STYLES.forEach(d => { if (!s.doorStyles.some(x => x.id === d.id)) s.doorStyles.push(clone(d)); });
+  if (!s.doorTemplates.some(t => t.id === PROV_TPL.id)) {
+    const t = clone(PROV_TPL), t0 = s.doorTemplates[0] || {}, hasHw = id => (s.hardware || []).some(h => h.id === id);
+    if (!hasHw(t.pull)) t.pull = t0.pull || ''; if (!hasHw(t.drawerPull)) t.drawerPull = t0.drawerPull || t.pull;
+    s.doorTemplates.push(t);
+  }
   return s;
 }
 function ensureFinishes(s) {
