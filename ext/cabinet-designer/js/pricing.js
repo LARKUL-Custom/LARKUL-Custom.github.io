@@ -37,7 +37,7 @@ function paintCab(c, ps, b, fr) {
     // A Finished product's box is finished like an applied panel.
     else if (c.finished && ['side', 'topbot'].includes(pt.kind)) add('panels', area(pt), pt.mat);
     // A finished interior paints the inside face of the box, and both faces of shelves and dividers.
-    else if (c.finInt && ['side', 'topbot', 'back'].includes(pt.kind)) add('interior', area(pt), pt.mat);
+    else if (c.finInt && ['side', 'topbot'].includes(pt.kind) || pt.kind === 'back' && finBack(c)) add('interior', area(pt), pt.mat);
     else if (c.finInt && ['shelf', 'divider'].includes(pt.kind)) add('interior', 2 * area(pt), pt.mat);
   });
   PAINT_PARTS.forEach(([k]) => { if (!po[k]) sq[k] = eb[k] = 0; });

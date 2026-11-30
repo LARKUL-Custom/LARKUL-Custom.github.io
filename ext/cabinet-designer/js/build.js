@@ -1784,10 +1784,13 @@ function buildParts(c) {
       if (swapOK(fm, q)) swapTo(q, fm); else keep.add(q.name);
     });
     if (keep.size) warn.push(`${fm.name} is not the same thickness as ${cm.name}, so ${[...keep].join(', ')} stay${keep.size === 1 ? 's' : ''} in ${cm.name}.`); }
+  // 0.64.79 (Ayden 2026-11-30: "these two microwave cabinets have finished backs when they shouldnt"): a microwave
+  // cabinet's back sits behind the microwave, so it stays in the backs material even when the opening is finished inside
+  // (the Microwave Shelf comes finished inside). finBack(c) below.
   // 0.64.56 (Ayden 2026-11-30: "make sure things actually follow the finish schedule"): the back of a cabinet finished
   // inside is seen, so it is cut from the finish's door panel sheet (Red Oak Veneer 1/4 for Red Oak) when that is the
   // back's thickness. It stayed in the backs material (Maple Veneer 1/4) whatever the finish was.
-  if (c.finInt) { const pm = mat(finishRole(c, 'panel'));
+  if (finBack(c)) { const pm = mat(finishRole(c, 'panel'));
     if (pm && (pm.kind || 'sheet') === 'sheet' && !pm.doorBuy) parts.forEach(q => { if (q.cabId !== c.id || q.kind !== 'back' || q.fin === false || q.mat === pm.id) return;
       if (Math.abs(pm.thick - q.T) <= 0.07) { q.mat = pm.id; q.T = pm.thick; q.grain = !!pm.grain; q.fin = true; }
       else if (pm.thick < 0.5) warn.push(`The back is seen (finished inside) but ${pm.name}, the finish's panel sheet, is not its thickness, so it stays in ${(mat(q.mat) || {}).name || 'the backs material'}.`); }); }
@@ -1830,7 +1833,7 @@ function buildParts(c) {
     }
   }
   // A finished interior is called out on every part you see inside the box.
-  if (c.finInt) parts.forEach(q => { if (q.cabId === c.id && ['side', 'topbot', 'back', 'shelf', 'divider', 'stretcher', 'rearStretcher'].includes(q.kind)) q.name += ' (finished inside)'; });
+  if (c.finInt) parts.forEach(q => { if (q.cabId === c.id && ['side', 'topbot', 'back', 'shelf', 'divider', 'stretcher', 'rearStretcher'].includes(q.kind) && (q.kind !== 'back' || finBack(c))) q.name += ' (finished inside)'; });
   return { parts, bom, warn, fronts, inD, inW, removed, buyPanels };
 }
 function allParts() {
@@ -2242,3 +2245,10 @@ function moldCorners(runs) {
     if (aT) { set(A, eA, aIn); set(B, eB, bOut); } else { set(B, eB, bIn); set(A, eA, aOut); }
   }
 }
+
+// Microwave cabinets (Microwave Shelf, Microwave Upper Open, Microwave Drawer, or one holding a microwave): the microwave
+// covers the back, so a finished interior never finishes the back (Ayden 2026-11-30). Every other finished-inside cabinet does.
+function mwCab(c) {
+  return !!c && (/^(mw|w-mw|b-mw)/.test(c.libId || '') || /^mw/.test(c.appl || '') || (c.rows || []).some(r => r && r.mw) || /microwave/i.test(c.name || ''));
+}
+function finBack(c) { return !!(c && c.finInt) && !mwCab(c); }

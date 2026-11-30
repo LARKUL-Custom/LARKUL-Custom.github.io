@@ -233,11 +233,11 @@ function cabinetMeshes(c, opts = {}) {
   // A face frame takes its thickness off the front of the box.
   const W = c.w, H = c.h, D = c.d - ffThick(c), tk = hasToe(c) ? p.toeKickHeight : 0, sb = tk ? p.toeKickSetback : 0;
   // Textures: each surface wears its pick from the Textures tab (look only; cm and the rest still give sizes).
-  const L3 = (m, k) => M(texLook(m, k, c)), bk = boxKey(c), I3 = (m, k) => M(inLook(m, k, c)), cmM = I3(cm, bk);
+  const L3 = (m, k) => M(texLook(m, k, c)), bk = boxKey(c), I3 = (m, k) => M(inLook(m, k, c)), cmM = I3(cm, bk), bkM = finBack(c) ? I3(bm, 'inside') : L3(bm, 'inside');
   ffMeshes(c, p, m => L3(m, 'finished'), o => grp.add(o));
   const feet = onFeet(c, p);
-  if (hasCabShape(c)) cabShape3d(c, p, t, bt, tk, feet ? tk : 0, cmM, I3(bm, 'inside'), o => grp.add(o));
-  if ((cabTopShape(c) || {}).edges && typeof edgeParts3d === 'function') { const dp = buildParts(c).parts.find(q => q.cabId === c.id && / door$/.test(q.name)); edgeParts3d(c, o => grp.add(o), t, feet ? tk : 0, { box: cmM, back: I3(bm, 'inside'), door: dp ? L3(mat(dp.mat), 'doors') : cmM }); }
+  if (hasCabShape(c)) cabShape3d(c, p, t, bt, tk, feet ? tk : 0, cmM, bkM, o => grp.add(o));
+  if ((cabTopShape(c) || {}).edges && typeof edgeParts3d === 'function') { const dp = buildParts(c).parts.find(q => q.cabId === c.id && / door$/.test(q.name)); edgeParts3d(c, o => grp.add(o), t, feet ? tk : 0, { box: cmM, back: bkM, door: dp ? L3(mat(dp.mat), 'doors') : cmM }); }
   else {
     // 0.58.39: a finished end (and a finished-exterior wall cabinet's bottom) shows in the finish, as the cut list cuts it
     // (same thickness only, like buildParts). It showed the cabinet material before, so an exposed side looked unfinished.
@@ -254,7 +254,7 @@ function cabinetMeshes(c, opts = {}) {
       else { const az = apronStretcherZ(c, p, t); grp.add(box3(W - 2 * t, t, p.stretcherWidth, cmM, W / 2, az !== null ? az : H - t / 2, D - p.stretcherWidth / 2)); }
       grp.add(box3(W - 2 * t, t, p.stretcherWidth, cmM, W / 2, H - t / 2, rsAt ? p.stretcherWidth / 2 : p.stretcherWidth / 2 + p.backInset + bt));
     } else grp.add(box3(W - 2 * t, t, D, cmM, W / 2, H - t / 2, D / 2));
-    grp.add(box3(W - 2 * t, H - tk - 2 * t, bt, I3(bm, 'inside'), W / 2, tk + H / 2 - tk / 2, p.backInset + bt / 2, false));
+    grp.add(box3(W - 2 * t, H - tk - 2 * t, bt, bkM, W / 2, tk + H / 2 - tk / 2, p.backInset + bt / 2, false));
   }
   // Nailers (same spots as the cut list); 3D z runs from the back (0) to the front (D).
   if (!hasCabShape(c) && !(cabTopShape(c) || {}).edges) nailerSpots(c, p, { t, bt, D, backY: D - p.backInset - bt, zIn0: tk + t, zIn1: H - t })
