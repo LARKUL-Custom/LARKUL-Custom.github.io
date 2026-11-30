@@ -534,9 +534,9 @@ function dropPanel3(out, ft, m, x0, z0, D) {
   const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); rg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); rg.computeVertexNormals();
   const ring = new THREE.Mesh(rg, m); ring.material = m; if (ring.material.side !== THREE.DoubleSide) { ring.material = m.clone(); ring.material.side = THREE.DoubleSide; }
   g.add(ring);
-  const sh = new THREE.Shape(I.map(([x, z]) => new THREE.Vector2(x, z))), fg = new THREE.ShapeGeometry(sh), fu = fg.attributes.uv, fp = fg.attributes.position;
-  for (let i = 0; i < fu.count; i++) fu.setXY(i, fp.getY(i) / k, fp.getX(i) / k);
-  const flat = new THREE.Mesh(fg, m); flat.position.z = zFlat; g.add(flat);
+  // 0.64.59 (Ayden 2026-11-30: "can see through the backside of all doors"): the panel is a solid board under the whole
+  // opening, from the back of the door up to the flat, so an open door shows a real panel back (not one-sided faces).
+  g.add(piece3(P, zFlat, m, false, 0, 0, 0));
   if (!R3) { const ol = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(I.map(([x, z]) => new THREE.Vector3(x, z, zFlat + 0.01))), edgeMat3()); g.add(ol); }
   g.position.set(x0, z0, D); return g;
 }
