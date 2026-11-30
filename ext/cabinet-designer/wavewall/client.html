@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LARKUL Carved Walls</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Layout: the carved wall fills the left, a narrow column of choices on the right; stacks on a phone. */
+:root {
+  --bg: #eef1f5; --panel: #ffffff; --line: #cfd7e2; --ink: #17202e; --muted: #556275; --accent: #2563eb; --on-accent: #ffffff;
+  --font: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #10151f; --panel: #181f2c; --line: #2f3b50; --ink: #e8edf5; --muted: #9ba8bd; --accent: #6b9bff; --on-accent: #0c1220; color-scheme: dark; } }
+:root[data-theme="dark"] { --bg: #10151f; --panel: #181f2c; --line: #2f3b50; --ink: #e8edf5; --muted: #9ba8bd; --accent: #6b9bff; --on-accent: #0c1220; color-scheme: dark; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 var(--font); }
+.wrap { min-height: 100%; display: flex; flex-direction: column; gap: 14px; padding-block: 14px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+header b { font-size: 20px; font-weight: 700; }
+header span { color: var(--muted); }
+.main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; min-height: 0; align-items: start; }
+.stage { position: sticky; top: 14px; height: clamp(420px, calc(100vh - 80px), 900px); background: var(--panel); border: 1.5px solid var(--line); border-radius: 12px; overflow: hidden; }
+.stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+.views { position: absolute; left: 12px; top: 12px; right: 12px; z-index: 2; display: flex; gap: 8px; flex-wrap: wrap; pointer-events: none; }
+.views .seg { flex: none; background: var(--panel); pointer-events: auto; }
+.views .seg button { padding: 5px 10px; font-size: 13px; }
+.hint { z-index: 2; position: absolute; left: 12px; bottom: 10px; font-size: 13px; color: var(--muted); pointer-events: none; background: color-mix(in srgb, var(--panel) 88%, transparent); padding: 3px 8px; border-radius: 6px; }
+.side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.box { background: var(--panel); border: 1.5px solid var(--line); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.box h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.designs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.designs button { font-size: 11px; }
+.tools { display: flex; flex: 1; border: 1.5px solid var(--line); border-radius: 8px; overflow: hidden; }
+.tools button { flex: 1; min-width: 0; border: 0; background: none; padding: 6px 2px; cursor: pointer; color: var(--muted); font: 13px var(--font); }
+.tools button + button { border-left: 1px solid var(--line); }
+.tools button.on { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); color: var(--ink); font-weight: 600; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.price b { font-size: 22px; display: block; }
+.price span { color: var(--muted); font-size: 13px; }
+.designs button { border: 1.5px solid var(--line); border-radius: 8px; background: var(--panel); padding: 3px 3px 2px; cursor: pointer; color: var(--muted); font: 12px var(--font); }
+.designs canvas { display: block; width: 100%; aspect-ratio: 1; border-radius: 5px; }
+.designs button.on { border-color: var(--accent); color: var(--ink); font-weight: 600; }
+.row { display: flex; align-items: center; gap: 8px; }
+.row > label { width: 64px; flex: none; color: var(--muted); }
+.seg { display: flex; flex: 1; border: 1.5px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { flex: 1; border: 0; background: none; padding: 6px 4px; cursor: pointer; color: var(--muted); font: 14px var(--font); }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); color: var(--ink); font-weight: 600; }
+.size { display: grid; grid-template-columns: 1fr auto 1fr; gap: 6px; align-items: center; flex: 1; }
+.size input, .form input, .form textarea { width: 100%; min-width: 0; height: 36px; border: 1px solid var(--line); border-radius: 6px; padding: 0 9px; background: var(--panel); color: var(--ink); font: 15px var(--font); }
+.size input { text-align: right; }
+.form textarea { height: 64px; padding: 7px 9px; resize: vertical; }
+input[type=range] { flex: 1; accent-color: var(--accent); }
+.woods { display: flex; gap: 6px; flex-wrap: wrap; }
+.woods button { width: 29px; height: 29px; border-radius: 50%; border: 1px solid rgba(0,0,0,.25); background: var(--sw); cursor: pointer; }
+.woods button.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent); }
+.wood-name { color: var(--muted); font-size: 13px; }
+.btn { height: 40px; border: 1.5px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font: 600 15px var(--font); cursor: pointer; padding: 0 14px; }
+.btn:hover { border-color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); height: 46px; }
+button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.form { display: flex; flex-direction: column; gap: 8px; }
+.form label { font-size: 13px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+.msg { white-space: pre-wrap; word-break: break-all; font-size: 13px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; user-select: all; max-height: 140px; overflow: auto; }
+.note { font-size: 13px; color: var(--muted); margin: 0; }
+@media (max-width: 860px) { .main { grid-template-columns: 1fr; } .stage { position: relative; top: 0; height: auto; aspect-ratio: 4 / 3.4; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><b>LARKUL Custom</b><span>Carved wall designer · solid wood, carved on our CNC</span></header>
+  <div class="main">
+    <div class="stage" id="stage"><canvas id="cv"></canvas><div class="views"><div class="seg" id="view"><button data-v="flat">Straight on</button><button data-v="sculpt">Sculpt</button><button data-v="room">3D room</button></div><div class="seg" id="lights" hidden></div></div><div class="hint" id="hint"></div></div>
+    <div class="side">
+      <section class="box">
+        <h2>Design</h2>
+        <div class="designs" id="designs"></div>
+        <button class="btn" id="shuffle">Try another one like it</button>
+      </section>
+      <section class="box">
+        <h2>Shape it by hand</h2>
+        <div class="tools" id="tool"><button data-v="h+" title="Raise the wood">Raise</button><button data-v="h-" title="Sink the wood">Lower</button><button data-v="m+" title="Drag the grooves along with the brush">Push</button></div>
+        <div class="row"><label>Brush</label><input type="range" id="brush" min="2" max="35" step="1"></div>
+        <div class="row"><label>Pressure</label><input type="range" id="press" min="1" max="100" step="1" value="50" title="How much each pass raises or lowers the wood"></div>
+        <div class="row"><label>Shape depth</label><input type="range" id="bdepth" min="0.125" max="1" step="0.0625" value="1" title="How far the brush can go in all: the wood starts half way, Raise goes up half of it, Lower down the other half"></div>
+        <div class="pair"><button class="btn" id="undo">Undo</button><button class="btn" id="clear">Start over</button></div>
+        <p class="note">Pick a tool and drag on the wall. Hold still to go further, Shift for the opposite, scroll for the brush size.</p>
+      </section>
+      <section class="box">
+        <h2>Your wall</h2>
+        <div class="row"><label>Size</label><div class="size"><input id="w" inputmode="decimal" aria-label="Wide, feet"><span>×</span><input id="h" inputmode="decimal" aria-label="Tall, feet"></div></div>
+        <p class="note" id="size-note"></p>
+        <div class="row"><label>Grooves</label><div class="seg" id="spacing"><button data-v="1.5">Fine</button><button data-v="2.5">Medium</button><button data-v="4">Bold</button></div></div>
+        <div class="row"><label>Depth</label><div class="seg" id="relief"><button data-v="0.375">Subtle</button><button data-v="0.625">Medium</button><button data-v="0.875">Deep</button></div></div>
+        <div class="row"><label>Flow</label><input type="range" id="flow" min="0" max="2" step="0.05"></div>
+        <div class="row"><label>Turn</label><input type="range" id="angle" min="-90" max="90" step="1"></div>
+        <div class="row"><label>Wild</label><input type="range" id="warp" min="0" max="4" step="0.05"></div>
+        <div class="row"><label>Wood</label><div><div class="woods" id="woods"></div><div class="wood-name" id="wood-name"></div></div></div>
+      </section>
+      <section class="box price" id="price-box">
+        <h2>Price estimate</h2>
+        <div><b id="price"></b><span id="price-sub"></span></div>
+        <p class="note">Made and hung by LARKUL Custom. Your final quote comes after we see the wall.</p>
+      </section>
+      <section class="box">
+        <button class="btn primary" id="send">Send this design to LARKUL</button>
+        <div class="form" id="form" hidden>
+          <label>Your name<input id="f-name" autocomplete="name"></label>
+          <label>Phone or email<input id="f-contact"></label>
+          <label>Anything we should know (room, colour, budget)<textarea id="f-note"></textarea></label>
+          <p class="note">Copy this and text or email it to us. It holds your whole design.</p>
+          <div class="msg" id="msg"></div>
+          <button class="btn primary" id="copy">Copy</button>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+<script src="carve.js"></script>
+<script src="room3d.js"></script>
+<script src="sculpt3d.js"></script>
+<script>
+(function () {
+  'use strict';
+  const C = window.Carve, $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const SHOP = 'https://claude.ai/artifact/Js9189M8DGPTE5tjx5qJdM'; // the public link to this designer (LARKUL's shared page); empty = this page's own address
+  let d = { W: 120, H: 96, carve: C.normalizeCarve({ design: 'swirl', spacing: 2.5, relief: 0.625, cx: 0.55, cy: 0.7 }) };
+  try { const got = C.decodeDesign(location.hash.slice(1)); if (got && got.carve) d = { W: got.W, H: got.H, carve: C.normalizeCarve(got.carve) }; } catch (e) { /* start fresh */ }
+  try { const s = JSON.parse(localStorage.getItem('larkul-carve') || 'null'); if (s && !location.hash && s.carve) d = { W: +s.W || 120, H: +s.H || 96, carve: C.normalizeCarve(s.carve) }; } catch (e) { /* no storage */ }
+  const ftIn = v => { const f = Math.floor(v / 12 + 1e-6), i = Math.round(v - f * 12); return i ? `${f}' ${i}"` : `${f}'`; };
+  // Feet, or feet and inches: 10, 10.5, 10' 6", 126"
+  const parse = s => { s = String(s).trim(); let m = s.match(/^(\d+(?:\.\d+)?)\s*'\s*(?:(\d+(?:\.\d+)?)\s*"?)?$/); if (m) return +m[1] * 12 + (+m[2] || 0); m = s.match(/^(\d+(?:\.\d+)?)\s*"$/); if (m) return +m[1]; m = s.match(/^(\d+(?:\.\d+)?)$/); return m ? +m[1] * 12 : NaN; };
+  let lastChange = 0, t = 0, img = { sig: '', can: null }, map = null;
+  const middle = () => C.MIDDLE.includes(d.carve.design);
+  let tool = 'h+', brushR = 10, hover = null, view = 'flat', light = 'day', room = null, threeP = null, roomT = 0;
+  const THREE_SRC = '../vendor/three.min.js';
+  const money = v => '$' + Math.round(v).toLocaleString('en-US');
+  function set(k, v) { d.carve = C.normalizeCarve({ ...d.carve, [k]: v }); lastChange = performance.now(); save(); draw(); }
+  function save() { try { localStorage.setItem('larkul-carve', JSON.stringify(d)); } catch (e) { /* fine */ } if (!$('#form').hidden) message(); }
+  function thumbs() {
+    $('#designs').innerHTML = C.DESIGNS.map(q => `<button data-v="${q.id}" title="${q.note}" class="${q.id === d.carve.design ? 'on' : ''}"><canvas width="72" height="72"></canvas>${q.name}</button>`).join('');
+    $$('#designs button').forEach(b => {
+      const cv = b.querySelector('canvas'), c = { ...d.carve, design: b.dataset.v, spacing: 6, cx: 0.5, cy: 0.55 }, px = C.shade(C.makeCarve(48, 48, c), 72, 72, { light: 150, elev: 30 });
+      cv.getContext('2d').putImageData(new ImageData(px, 72, 72), 0, 0);
+    });
+  }
+  function inputs() {
+    const c = d.carve;
+    if (document.activeElement !== $('#w')) $('#w').value = ftIn(d.W);
+    if (document.activeElement !== $('#h')) $('#h').value = ftIn(d.H);
+    const P = C.panelsOf(d.W, d.H, c);
+    $('#size-note').textContent = `${ftIn(d.W)} wide × ${ftIn(d.H)} tall, made in ${P.length} panel${P.length > 1 ? 's' : ''}.`;
+    const near = (id, v) => { const bs = $$(`#${id} button`); let best = bs[0]; bs.forEach(b => { if (Math.abs(+b.dataset.v - v) < Math.abs(+best.dataset.v - v)) best = b; }); bs.forEach(b => b.classList.toggle('on', b === best)); };
+    near('spacing', c.spacing); near('relief', c.relief);
+    $('#flow').value = c.flow; $('#angle').value = c.angle; $('#warp').value = c.warp; $('#brush').value = brushR; $('#bdepth').max = Math.max(0.25, c.T - 0.5); $('#bdepth').value = c.bdepth;
+    $$('#tool button').forEach(b => b.classList.toggle('on', b.dataset.v === tool));
+    $('#woods').innerHTML = C.WOODS.map(q => `<button data-v="${q.id}" aria-label="${q.name}" title="${q.name}" style="--sw:rgb(${q.rgb})" class="${q.id === c.wood ? 'on' : ''}"></button>`).join('');
+    $('#wood-name').textContent = (C.WOODS.find(q => q.id === c.wood) || C.WOODS[0]).name;
+  }
+  function render(maxW, maxH, fast) {
+    const k = Math.min(maxW / d.W, maxH / d.H, fast ? 3 : 9), w = Math.max(20, Math.round(d.W * k)), h = Math.max(20, Math.round(d.H * k)), sig = JSON.stringify([d.W, d.H, d.carve, w, h]);
+    if (img.sig === sig) return img.can;
+    const px = C.shade(C.makeCarve(d.W, d.H, d.carve), w, h, { light: 150, elev: 30 }), can = document.createElement('canvas');
+    can.width = w; can.height = h; can.getContext('2d').putImageData(new ImageData(px, w, h), 0, 0); img = { sig, can };
+    if (!fast) refine(sig, Math.min(maxW / d.W, maxH / d.H, 20), k); return can;
+  }
+  // Then, while nothing changes, again at the screen's full sharpness, a row at a time between frames.
+  let refineJob = 0;
+  async function refine(sig, kh, k) {
+    const job = ++refineJob; if (kh < k * 1.2) return;
+    const w = Math.round(d.W * kh), h = Math.round(d.H * kh), g = C.shadeGen(C.makeCarve(d.W, d.H, d.carve), w, h, { light: 150, elev: 30 }); let x, t = performance.now();
+    await new Promise(r => setTimeout(r, 150));
+    do { x = g.next(); if (performance.now() - t > 12) { await new Promise(r => setTimeout(r, 0)); t = performance.now(); if (job !== refineJob || img.sig !== sig || live.on) return; } } while (!x.done);
+    if (job !== refineJob || img.sig !== sig) return;
+    const can = document.createElement('canvas'); can.width = w; can.height = h; can.getContext('2d').putImageData(new ImageData(x.value, w, h), 0, 0);
+    img.can = can; requestAnimationFrame(draw);
+  }
+  // While brushing straight on, only the patch under the brush is shaded again, at full sharpness. bb in inches.
+  function patch(Cv, bb) {
+    const can = img.can; if (!can || !bb) return;
+    const W = d.W, H = d.H, w = can.width, h = can.height, px = W / w, m = d.carve.relief / Math.tan(Math.PI / 6) + 1;
+    const i0 = Math.max(0, Math.floor((bb[0] - m) / px)), i1 = Math.min(w, Math.ceil((bb[2] + m) / px)), j0 = Math.max(0, Math.floor((H - bb[3] - m) / px)), j1 = Math.min(h, Math.ceil((H - bb[1] + m) / px)), pw = i1 - i0, ph = j1 - j0;
+    if (pw <= 0 || ph <= 0) return;
+    const out = C.shade(Cv, pw, ph, { light: 150, elev: 30, x0: i0 * px, aw: pw * px, ah: ph * px, y0: H - j0 * px - ph * px });
+    can.getContext('2d').putImageData(new ImageData(out, pw, ph), i0, j0);
+  }
+  // 3D room: three.js loads the first time it's opened.
+  const loadThree = () => window.THREE ? Promise.resolve() : (threeP = threeP || new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = THREE_SRC; sc.onload = ok; sc.onerror = () => { threeP = null; no(); }; document.head.appendChild(sc); }));
+  function draw() {
+    const inRoom = view === 'room', inSculpt = view === 'sculpt';
+    $('#cv').style.display = inRoom || inSculpt ? 'none' : ''; $('#lights').hidden = !inRoom; if (room) room.canvas.style.display = inRoom ? '' : 'none'; if (sculpt) sculpt.canvas.style.display = inSculpt ? '' : 'none';
+    $$('#view button').forEach(b => b.classList.toggle('on', b.dataset.v === view)); $$('#lights button').forEach(b => b.classList.toggle('on', b.dataset.v === light));
+    if (inSculpt) return drawSculpt();
+    if (!inRoom) return drawFlat();
+    const P = C.plan(d.W, d.H, d.carve), pr = C.price(P, d.W, d.H);
+    $('#price').textContent = `${money(pr.low)} to ${money(pr.high)}`; $('#price-sub').textContent = `about ${money(pr.perSqft)} a square foot, ${P.panels.length} panel${P.panels.length > 1 ? 's' : ''}`;
+    $('#hint').textContent = 'Drag to look around · scroll or pinch to zoom · double-click to reset';
+    loadThree().then(() => {
+      if (view !== 'room') return;
+      if (!room) room = WWRoom.create($('#stage'));
+      room.canvas.style.display = '';
+      const go = () => { if (view === 'room') room.set({ C: P.C, W: d.W, H: d.H, panels: P.panels, woods: C.WOODS, light, sig: JSON.stringify(d.carve) }); };
+      clearTimeout(roomT); if (performance.now() - lastChange < 300) roomT = setTimeout(go, 320); else go();
+    }).catch(() => { $('#hint').textContent = 'The 3D view could not load here.'; });
+  }
+  // Sculpt: the wall up close in 3D under a raking light, shaped live by the brush.
+  let sculpt = null, sculptT = 0, sHover = null;
+  function drawSculpt() {
+    if (!live.on) { const P = C.plan(d.W, d.H, d.carve), pr = C.price(P, d.W, d.H);
+      $('#price').textContent = `${money(pr.low)} to ${money(pr.high)}`; $('#price-sub').textContent = `about ${money(pr.perSqft)} a square foot, ${P.panels.length} panel${P.panels.length > 1 ? 's' : ''}`; }
+    $('#hint').textContent = tool === 'middle' ? 'Drag to turn · pick Raise or Lower to shape it' : 'Drag to shape · hold still to go further · Shift: the opposite · scroll: brush size · right-drag to turn';
+    loadThree().then(() => {
+      if (view !== 'sculpt') return;
+      if (!sculpt) {
+        sculpt = WWSculpt.create($('#stage'), { brushing: () => tool !== 'middle', start: (p, e) => { strokeStart(p, e, 'sculpt'); }, move: (p, e) => { live.at = p; live.pr = penPr(e); }, end: () => strokeEnd(), hover: p => { sHover = p; if (!live.on) sculpt.cursor(p, brushR); } });
+        sculpt.canvas.addEventListener('wheel', e => { if (tool === 'middle' || e.ctrlKey) return; e.preventDefault(); brushR = Math.max(2, Math.min(35, brushR + (e.deltaY < 0 ? 1 : -1))); $('#brush').value = brushR; sculpt.cursor(sHover, brushR); }, { passive: false });
+      }
+      sculpt.canvas.style.display = ''; if (tool === 'middle') sculpt.cursor(null);
+      if (live.on) return;
+      const go = () => { if (view !== 'sculpt' || live.on) return; sculpt.set({ C: C.makeCarve(d.W, d.H, d.carve), W: d.W, H: d.H, wood: C.WOODS.find(q => q.id === d.carve.wood), sig: JSON.stringify([d.W, d.H, d.carve]) }); };
+      clearTimeout(sculptT); if (performance.now() - lastChange < 300) sculptT = setTimeout(go, 320); else go();
+    }).catch(() => { $('#hint').textContent = 'The 3D view could not load here.'; });
+  }
+  function drawFlat() {
+    const cv = $('#cv'), r = $('#stage').getBoundingClientRect(), dpr = window.devicePixelRatio || 1, ctx = cv.getContext('2d');
+    cv.width = r.width * dpr; cv.height = r.height * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const css = getComputedStyle(document.documentElement), muted = css.getPropertyValue('--muted').trim(), line = css.getPropertyValue('--line').trim();
+    // The wall with a 6 ft person beside it for scale.
+    const person = 72, gap = 18, pad = 28, totW = d.W + gap + 22, s = Math.min((r.width - 2 * pad) / totW, (r.height - 2 * pad - 24) / Math.max(d.H, person));
+    const aw = d.W * s, ah = d.H * s, ox = (r.width - totW * s) / 2, floor = (r.height + Math.max(d.H, person) * s) / 2 - 8, oy = floor - ah;
+    const fast = performance.now() - lastChange < 220; clearTimeout(t); if (fast) t = setTimeout(draw, 240);
+    ctx.strokeStyle = line; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(pad / 2, floor + 0.5); ctx.lineTo(r.width - pad / 2, floor + 0.5); ctx.stroke();
+    ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.28)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 5; ctx.fillStyle = '#000'; ctx.fillRect(ox, oy, aw, ah); ctx.restore();
+    ctx.imageSmoothingQuality = 'high'; ctx.drawImage(render(aw * dpr, ah * dpr, fast), ox, oy, aw, ah);
+    const px = ox + aw + gap * s + 11 * s, hs = person * s; ctx.fillStyle = line;
+    ctx.beginPath(); ctx.arc(px, floor - hs + 4.5 * s, 4.5 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(px - 8 * s, floor - hs + 10 * s, 16 * s, 28 * s, 5 * s); ctx.fill();
+    ctx.fillRect(px - 6.5 * s, floor - hs + 34 * s, 5.5 * s, hs - 34 * s); ctx.fillRect(px + 1 * s, floor - hs + 34 * s, 5.5 * s, hs - 34 * s);
+    ctx.fillStyle = muted; ctx.font = '13px ' + css.getPropertyValue('--font'); ctx.textAlign = 'center'; ctx.fillText('6 ft', px, floor - hs - 6);
+    map = { ox, oy, aw, ah };
+    if (hover && tool !== 'middle') { ctx.beginPath(); ctx.arc(hover.x, hover.y, brushR * s, 0, Math.PI * 2); ctx.lineWidth = 2; ctx.setLineDash([5, 4]); ctx.strokeStyle = css.getPropertyValue('--accent'); ctx.stroke(); ctx.setLineDash([]); }
+    if (!live.on) { const P = C.plan(d.W, d.H, d.carve), pr = C.price(P, d.W, d.H);
+      $('#price').textContent = `${money(pr.low)} to ${money(pr.high)}`; $('#price-sub').textContent = `about ${money(pr.perSqft)} a square foot, ${P.panels.length} panel${P.panels.length > 1 ? 's' : ''}`; }
+    if (middle() && tool === 'middle') { const x = ox + d.carve.cx * aw, y = oy + (1 - d.carve.cy) * ah; ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = css.getPropertyValue('--accent'); ctx.stroke(); }
+    $('#hint').textContent = tool !== 'middle' ? 'Drag to shape the wood · Shift: the opposite · scroll: brush size' : middle() ? 'Click or drag on the wall to move the middle of the design' : 'Lit from the upper left, the way the grooves look on a wall';
+  }
+  function message() {
+    const code = C.shortCode(d), base = SHOP || (location.href.split('#')[0]);
+    const lines = [`Hi LARKUL, I'd like a carved wall like this:`, `${base}#${code}`, `Code: ${code}`, `Size: ${ftIn(d.W)} wide × ${ftIn(d.H)} tall, ${(C.WOODS.find(q => q.id === d.carve.wood) || C.WOODS[0]).name}`];
+    const n = $('#f-name').value.trim(), c = $('#f-contact').value.trim(), no = $('#f-note').value.trim().replace(/\s+/g, ' ');
+    if (n) lines.push(`Name: ${n}`); if (c) lines.push(`Contact: ${c}`); if (no) lines.push(`Note: ${no}`);
+    $('#msg').textContent = lines.join('\n');
+  }
+  // Events
+  $('#designs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; set('design', b.dataset.v); if (b.dataset.v === 'blank' && view !== 'sculpt') { if (tool === 'middle') tool = 'h+'; view = 'sculpt'; inputs(); draw(); } thumbs(); });
+  $('#shuffle').addEventListener('click', () => set('seed', (Math.random() * 1e6) | 0));
+  $('#spacing').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; set('spacing', +b.dataset.v); inputs(); thumbs(); });
+  $('#relief').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; set('relief', +b.dataset.v); inputs(); });
+  $('#flow').addEventListener('input', e => set('flow', +e.target.value));
+  $('#angle').addEventListener('input', e => set('angle', +e.target.value));
+  $('#warp').addEventListener('input', e => set('warp', +e.target.value)); $('#warp').addEventListener('change', thumbs);
+  $('#tool').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; tool = b.dataset.v; if (tool !== 'middle' && view === 'room') view = 'sculpt'; inputs(); draw(); });
+  $('#lights').innerHTML = WWRoom.LIGHTS.map(l => `<button data-v="${l.id}" title="${l.note}">${l.name}</button>`).join('');
+  $('#view').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; view = b.dataset.v; if (view === 'room') tool = 'middle'; else if (tool === 'middle') tool = 'h+'; inputs(); draw(); });
+  $('#lights').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; light = b.dataset.v; draw(); });
+  $('#brush').addEventListener('input', e => { brushR = +e.target.value; draw(); });
+  $('#press').addEventListener('input', e => { press = +e.target.value; });
+  $('#bdepth').addEventListener('input', e => set('bdepth', +e.target.value));
+  $('#undo').addEventListener('click', () => { if (!d.carve.sculpt.length) return; set('sculpt', d.carve.sculpt.slice(0, -1)); });
+  $('#clear').addEventListener('click', () => { set('sculpt', []); });
+  $('#flow').addEventListener('change', thumbs); $('#angle').addEventListener('change', thumbs);
+  $('#woods').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; set('wood', b.dataset.v); inputs(); thumbs(); });
+  ['w', 'h'].forEach(id => $('#' + id).addEventListener('change', e => {
+    const v = parse(e.target.value), lim = id === 'w' ? [24, 480] : [24, 180];
+    if (v >= lim[0] && v <= lim[1]) { d[id === 'w' ? 'W' : 'H'] = Math.round(v * 4) / 4; lastChange = performance.now(); save(); draw(); }
+    inputs();
+  }));
+  $('#send').addEventListener('click', () => { $('#form').hidden = !$('#form').hidden; message(); if (!$('#form').hidden) $('#f-name').focus(); });
+  ['f-name', 'f-contact', 'f-note'].forEach(id => $('#' + id).addEventListener('input', message));
+  $('#copy').addEventListener('click', async () => {
+    const txt = $('#msg').textContent;
+    try { await navigator.clipboard.writeText(txt); $('#copy').textContent = 'Copied. Now paste it in a text or email to us.'; }
+    catch (e) { const r = document.createRange(); r.selectNodeContents($('#msg')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); $('#copy').textContent = 'Selected. Copy it and send it to us.'; }
+    setTimeout(() => { $('#copy').textContent = 'Copy'; }, 4000);
+  });
+  let drag = false;
+  const moveTo = e => { if (!map || !middle()) return; const r = $('#cv').getBoundingClientRect(), x = (e.clientX - r.left - map.ox) / map.aw, y = 1 - (e.clientY - r.top - map.oy) / map.ah; if (!drag && (x < 0 || x > 1 || y < 0 || y > 1)) return false;
+    d.carve = C.normalizeCarve({ ...d.carve, cx: Math.round(Math.max(-0.2, Math.min(1.2, x)) * 1000) / 1000, cy: Math.round(Math.max(-0.2, Math.min(1.2, y)) * 1000) / 1000 }); lastChange = performance.now(); save(); draw(); return true; };
+  /* The brush builds up while the button is held, like an airbrush: holding still or going slowly raises or lowers
+     more, a quick pass a little. Used straight on and in Sculpt. */
+  const ptAt = ev => { const r = $('#cv').getBoundingClientRect(), x = (ev.clientX - r.left - map.ox) / map.aw, y = 1 - (ev.clientY - r.top - map.oy) / map.ah;
+    return x < -0.1 || x > 1.1 || y < -0.1 || y > 1.1 ? null : [Math.round(x * 10000) / 10000, Math.round(y * 10000) / 10000]; };
+  let press = 50; const live = { on: false };   // Pressure 1-100%: 50% is about 3/8" a pass, the same however fast the hand moves; holding still builds up slowly
+  const passOf = pr => d.carve.bdepth / 2 * 0.75 * Math.pow(pr / 50, 1.6), penPr = e => e && e.pointerType === 'pen' && e.pressure > 0 ? Math.max(0.2, Math.min(2, e.pressure * 2)) : 1;
+  function strokeStart(p, e, where) {
+    let k = tool[0], sg = tool[1] === '+' ? 1 : -1; if (e.shiftKey && k !== 'm') sg = -sg;
+    if (where === 'flat' && img.sig !== JSON.stringify([d.W, d.H, d.carve, img.can ? img.can.width : 0, img.can ? img.can.height : 0])) { lastChange = 0; draw(); }
+    const G = d.carve.sculpt.length ? C.makeCarve(d.W, d.H, d.carve).sg : C.newGrid(d.W, d.H, d.carve.T, d.carve.bdepth), q = { p: [], r: brushR, k, s: sg }; if (k === 'h') q.to = d.carve.bdepth / 2;
+    d.carve = { ...d.carve, sculpt: [...d.carve.sculpt, q] };
+    G.hit = false; Object.assign(live, { on: true, G, q, where, at: p, pr: penPr(e), last: null, t: performance.now() - 16 }); tick();
+  }
+  // Push: each new point drags the grooves by the step from the point before, times the stored amount.
+  const pushF = pr => Math.max(1, Math.min(32, Math.round(Math.min(0.4, 0.22 * Math.pow(press / 50, 0.8) * pr) * 35))) / 35;
+  function pushLast(G, q, W, H) { const a = q.p[q.p.length - 1], b = q.p[q.p.length - 2]; return b ? G.push(a[0] * W, a[1] * H, q.r, (a[0] - b[0]) * W * a[2], (a[1] - b[1]) * H * a[2]) : null; }
+  function tick() {
+    if (!live.on) return;
+    const now = performance.now(), dt = Math.min(0.1, Math.max(0.004, (now - live.t) / 1000)); live.t = now;
+    const q = live.q, W = d.W, H = d.H, R = q.r, step = R / 5, pass = passOf(press) * (q.k === 'd' ? 1.3 : 1) * live.pr, P = [live.at[0] * W, live.at[1] * H], L = live.last;
+    let bb = null; const add = (x, y, m) => { const r = q.k === 'm' ? pushLast(live.G, q, W, H) : live.G.dab(x, y, R, q.k, q.s, m, q.to); if (!r) return; bb = bb ? [Math.min(bb[0], r[0]), Math.min(bb[1], r[1]), Math.max(bb[2], r[2]), Math.max(bb[3], r[3])] : r; };
+    const r4 = v => Math.round(v * 10000) / 10000, dist = L ? Math.hypot(P[0] - L[0], P[1] - L[1]) : 0, per = q.k === 'm' ? pushF(live.pr) : pass / 7, hold = pass * 0.6 * dt;
+    if (!L) { q.p.push([r4(P[0] / W), r4(P[1] / H), per]); add(P[0], P[1], per); live.last = P; }
+    else if (dist >= step) { const n = Math.floor(dist / step); for (let k = 1; k <= n; k++) { const x = L[0] + (P[0] - L[0]) * k * step / dist, y = L[1] + (P[1] - L[1]) * k * step / dist; q.p.push([r4(x / W), r4(y / H), per]); add(x, y, per); live.last = [x, y]; } }
+    else if (q.k !== 'm') { const v = q.p[q.p.length - 1]; v[2] = Math.round((v[2] + hold) * 10000) / 10000; add(v[0] * W, v[1] * H, hold); }
+    if (!bb) return requestAnimationFrame(tick);
+    const Cv = C.makeCarve(W, H, { ...d.carve, _sg: live.G });
+    if (live.where === 'sculpt' && sculpt) { sculpt.update(Cv, bb, true, q.k === 'm'); sculpt.cursor(live.at, R, true); sculpt.now(); } else { patch(Cv, bb); drawFlat(); }
+    requestAnimationFrame(tick);
+  }
+  function strokeEnd() {
+    if (!live.on) return; live.on = false; d.carve = C.normalizeCarve(d.carve); save();
+    if (live.where === 'sculpt' && sculpt) { sculpt.mark(JSON.stringify([d.W, d.H, d.carve])); draw(); } else { img.sig = ''; lastChange = 0; requestAnimationFrame(draw); }
+    thumbs();
+  }
+  $('#cv').addEventListener('pointerdown', e => {
+    if (tool !== 'middle') { if (!map) return; const p = ptAt(e); if (!p) return; strokeStart(p, e, 'flat'); drag = 'brush'; $('#cv').setPointerCapture(e.pointerId); return; }
+    if (moveTo(e)) { drag = true; $('#cv').setPointerCapture(e.pointerId); }
+  });
+  $('#cv').addEventListener('pointermove', e => {
+    if (tool !== 'middle') { const r = $('#cv').getBoundingClientRect(); hover = { x: e.clientX - r.left, y: e.clientY - r.top }; if (drag === 'brush') { const p = ptAt(e); if (p) live.at = p; live.pr = penPr(e); } else requestAnimationFrame(draw); return; }
+    if (drag) moveTo(e);
+  });
+  $('#cv').addEventListener('pointerleave', () => { if (hover) { hover = null; draw(); } });
+  $('#cv').addEventListener('wheel', e => { if (tool === 'middle') return; e.preventDefault(); brushR = Math.max(2, Math.min(35, brushR + (e.deltaY < 0 ? 1 : -1))); $('#brush').value = brushR; draw(); }, { passive: false });
+  const up = () => { if (drag) { const was = drag; drag = false; if (was === 'brush') strokeEnd(); else thumbs(); } };
+  $('#cv').addEventListener('pointerup', up); $('#cv').addEventListener('pointercancel', up);
+  new ResizeObserver(() => draw()).observe($('#stage'));
+  thumbs(); inputs(); draw();
+})();
+</script>
+</body>
+</html>

@@ -5,8 +5,7 @@
 // it), hung with its left end x from the left end of the wall as the elevation shows it and its bottom y off the floor.
 // Drawn in 3D, Realistic, Walk and the walk file with every slat and rail at its real depth, on the plan as a band
 // as deep as the slats, and on the elevation slat by slat. Look only: nothing is cut or priced from here (Wave Wall
-// makes its own CNC parts). Needs the Wave Wall extension's engine.js and wwmesh.js (loaded by index.html); without
-// them the art shows as a plain box.
+// makes its own CNC parts). Uses wavewall/engine.js and wavewall/wwmesh.js (loaded by index.html).
 // Added from Carve › Wave Wall: Wave Wall's "Add to this job" button sends the design here and asks for the room and
 // the wall.
 'use strict';
@@ -86,7 +85,7 @@ function wwaBox(w) {
       ${fld('Color', R, 'finish', a.finish || 'oak', 'select', { options: [['oak', 'Oak'], ['walnut', 'Walnut'], ['white', 'White'], ['black', 'Black']].map(([v, l]) => ({ v, l })) })}
       <button class="btn sm danger" data-act="vc-art-del" data-id="${w.id}:${a.id}">${icon('trash')}Take off this wall</button></div>`; }).join('');
   return `<div class="psec box">${secHead('wall', 'Wave Wall', 'amber')}${rows}
-    <div class="note">${wwaOK() ? 'Shows in 3D, Realistic, Walk, the plan and the elevation. Change the design itself in Carve › Wave Wall and add it again.' : 'Wave Wall isn\'t installed in the hub, so this shows as a plain box. Carve › Wave Wall installs it.'}</div></div>`;
+    <div class="note">Shows in 3D, Realistic, Walk, the plan and the elevation. Change the design itself in Carve › Wave Wall and add it again.</div></div>`;
 }
 
 /* ---------- Adding one from Wave Wall ---------- */

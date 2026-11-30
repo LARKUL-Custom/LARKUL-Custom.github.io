@@ -3,7 +3,7 @@
   "name": "Cabinet Designer",
   "icon": "🗄️",
   "description": "Draw rooms and walls, drag in cabinets and see them in plan, elevation and 3D. Job and room settings, libraries for materials, doors and hardware. Exports parts and drilling for the CNC.",
-  "version": "0.64.43",
+  "version": "0.64.44",
   "ui": "index.html",
   "server": "server.js",
   "order": 25,
@@ -13,7 +13,8 @@
   },
   "folders": [
     "Cabinet Designer",
-    "CNC"
+    "CNC",
+    "Wave Wall"
   ],
   "inbox": "Cabinet Designer/From Bid Reader",
   "inboxTakes": "bid-reader-takeoff-1",

@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wave Wall</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <!-- Left: total, shape and size -->
+    <aside class="left">
+      <div class="seg kind" id="kind"><button data-v="slats"><i data-i="slats"></i>Slats</button><button data-v="carved"><i data-i="wave"></i>Carved</button></div>
+      <div class="grand">
+        <div class="g-num" id="g-num">0</div>
+        <div class="g-lab" id="g-lab">slats</div>
+        <div class="g-sub" id="g-sub"></div>
+      </div>
+
+      <section class="box carved-only">
+        <h3><i data-i="wave"></i>Carving <button class="q" data-help>?</button></h3>
+        <div class="styles c-designs" id="c-designs"></div>
+        <div class="row"><label>Grooves</label><input type="range" id="c-spacing" min="1" max="6" step="0.125"><span class="val" id="c-spacing-v"></span></div>
+        <div class="row"><label>Depth</label><input type="range" id="c-relief" min="0.125" max="1.5" step="0.0625"><span class="val" id="c-relief-v"></span></div>
+        <div class="row"><label>Flow</label><input type="range" id="c-flow" min="0" max="2" step="0.05"><span class="val" id="c-flow-v"></span></div>
+        <div class="row"><label>Turn</label><input type="range" id="c-angle" min="-90" max="90" step="1"><span class="val" id="c-angle-v"></span></div>
+        <div class="row"><label>Wild</label><input type="range" id="c-warp" min="0" max="4" step="0.05"><span class="val" id="c-warp-v"></span></div>
+        <div class="row"><label>Groove</label><div class="seg small" id="c-profile"><button data-v="round">Round</button><button data-v="bold">Narrow</button></div></div>
+        <div class="row"><label>Wood</label><div class="seg small woods" id="c-wood"></div></div>
+        <button class="btn wide" id="c-shuffle"><i data-i="shuffle"></i>Shuffle the pattern</button>
+        <h4 class="sub-h">Brush</h4>
+        <div class="seg small brush" id="c-tool"><button data-v="h+" title="Raise the face">Raise</button><button data-v="h-" title="Lower the face">Lower</button><button data-v="m+" title="Drag the grooves along with the brush, to bend the pattern">Push</button></div>
+        <div class="row"><label>Pressure</label><input type="range" id="c-press" min="1" max="100" step="1" title="How much each pass raises or lowers the wood"><span class="val" id="c-press-v"></span></div>
+        <div class="row"><label>Shape depth</label><input type="range" id="c-bdepth" min="0.125" max="1" step="0.0625" title="The brush's whole range: the wood starts half way, Raise goes up half of it, Lower down the other half"><span class="val" id="c-bdepth-v"></span></div>
+        <div class="row"><label>Size</label><input type="range" id="c-brush" min="2" max="35" step="1"><span class="val" id="c-brush-v"></span></div>
+        <div class="pair"><button class="btn" id="c-undo">Undo stroke</button><button class="btn" id="c-clear">Clear brush</button></div>
+        <h4 class="sub-h">Picture</h4>
+        <div class="row"><label>Use</label><div class="seg small" id="c-pic"><button data-v="none">Off</button><button data-v="relief">Relief</button><button data-v="blend">+ Grooves</button><button data-v="grooves">In grooves</button></div></div>
+        <div id="c-pic-host"></div>
+        <div class="row c-pic-on c-pic-rel"><label>Relief</label><input type="range" id="c-picRelief" min="0.125" max="1.5" step="0.0625"><span class="val" id="c-picRelief-v"></span></div>
+        <div class="row c-pic-on"><label>Picture</label><div class="seg small" id="c-picinv"><button data-v="0">Comes out</button><button data-v="1">Goes in</button></div></div>
+        <details class="more">
+          <summary>Wood and machine</summary>
+          <div class="row"><label>Thick</label><input class="len" data-c="T"></div>
+          <div class="row"><label>Panel up to</label><input class="len half" data-c="panelW"><span class="to">×</span><input class="len half" data-c="panelH"></div>
+          <div class="row"><label>Boards</label><input class="len" data-c="board"></div>
+          <div class="row"><label>Ball bit</label><input class="len" data-c="bit"></div>
+          <div class="row"><label>Feed in/min</label><input id="c-feed"></div>
+          <div class="row"><label>Model step</label><input class="len" data-c="res"></div>
+        </details>
+        <details class="more">
+          <summary>Pricing</summary>
+          <div class="row"><label>CNC $/hr</label><input data-p="cnc"></div>
+          <div class="row"><label>Labor $/hr</label><input data-p="labor"></div>
+          <div class="row"><label>Wood $/bd ft</label><input data-p="woodRate"></div>
+          <div class="row"><label>Finish $/sq ft</label><input data-p="finish"></div>
+          <div class="row"><label>Waste %</label><input data-p="waste"></div>
+          <div class="row"><label>Markup %</label><input data-p="markup"></div>
+          <p class="note-s" id="c-price-note"></p>
+        </details>
+        <div class="pair"><button class="btn" id="c-import"><i data-i="plus"></i>Client design</button><button class="btn" id="c-code"><i data-i="copy"></i>Copy code</button></div>
+        <p class="help">Carved walls are solid wood panels with the grooves carved right into the face on the CNC (VCarve). Pick a design, then set how far apart the grooves are, how deep, and how much they bend. On the Panels view, click or drag to move the middle of a swirl, ripple or burst. Each panel is glued up from boards (Boards is their width) to Thick, then carved from its own 3D model; every panel comes from the same design, so the grooves run on across the seams. Where the lines crowd together the grooves get shallower by themselves, so the ball bit can always cut them. Keep at least 1/2" of wood under the deepest groove. Picture turns a photo, face or logo into depth the same way as the slat walls (AI depth from a photo, or import an STL, OBJ or grey depth map). Relief carves just the picture, + Grooves runs the grooves over it, and In grooves draws the picture with the grooves (light parts shallow, dark parts deep). The picture fills the wall. Brush: pick Raise, Lower or Push (bends the grooves) and drag on the wall (Look, Sculpt or Panels view). Hold Shift for the opposite, Alt to switch between the face and the grooves, scroll or [ ] for the brush size. The cut check tile shows whether the bit reaches every spot. Wild bends every design more. Pricing sets the rates for the price tile and the build sheet (the client page uses the starting rates). Client design brings in a design a client made in the sample designer (paste their code or link); Copy code gives this design's code to send them.</p>
+      </section>
+
+      <section class="box slat-only">
+        <h3><i data-i="wave"></i>Shape <button class="q" data-help>?</button></h3>
+        <div class="styles" id="styles"></div>
+        <div class="row"><label>Detail</label><div class="seg small" id="dir"><button data-v="0">Comes out</button><button data-v="1">Goes in</button></div></div>
+        <div id="pat-ctl">
+          <div class="row"><label>Waves</label><input type="range" id="waves" min="0.3" max="3" step="0.05"><span class="val" id="waves-v"></span></div>
+          <button class="btn wide" id="shuffle"><i data-i="shuffle"></i>Shuffle the pattern</button>
+        </div>
+        <div id="pic-ctl" hidden>
+          <div class="pic-row"><canvas id="pic-prev" width="64" height="64"></canvas><button class="btn" id="pic-pick"><i data-i="image"></i><span id="pic-btn">Choose a picture</span></button></div>
+          <input type="file" id="pic-file" accept="image/*" hidden>
+          <button class="btn wide" id="ai-pick" title="Free AI (Depth Anything V2) works out real depth from a normal photo. Downloads by itself the first time."><i data-i="wave"></i>AI depth from a photo</button>
+          <input type="file" id="ai-file" accept="image/*" hidden>
+          <button class="btn wide" id="depth-pick" title="STL or OBJ 3D model, or a grey depth map picture"><i data-i="cube"></i>Import depth file</button>
+          <input type="file" id="depth-file" accept=".stl,.obj,image/*" hidden>
+          <div class="row"><label>Depth from</label><div class="seg small" id="pic-depth"><button data-v="shape">Rounded</button><button data-v="light">Light only</button></div></div>
+          <div class="row" id="pic-detail-row"><label>Detail</label><input type="range" id="pic-detail" min="0" max="1" step="0.05"><span class="val" id="pic-detail-v"></span></div>
+        </div>
+        <p class="help">Each style has its own pattern. Shuffle gives a new one of the same style. Facets and Pyramids are straight lines with sharp points; inside points come out with the bit's round. Picture turns a photo into depth: a face, a logo, a mountain. Rounded finds the person or thing against its background and swells it out like a real form, then Detail adds the photo's shading on top (dark creases sink, light cheeks come forward). Light only uses brightness alone, best for logos. AI depth from a photo uses a free AI model (Depth Anything V2) that works out real depth, so a nose and cheeks come forward properly; it downloads by itself the first time (about 25 MB) and runs on this computer. Import a depth file to use real depth: a 3D model (STL or OBJ, the front facing +Z, like CNC relief files) or a grey depth map picture (white closest); it goes in as is. The small preview shows the depth: white is closest to you. Goes in turns any style inside out: the peaks become valleys. Use a clear, well-lit photo with a plain background. On the Front view, click to push a bump out and Shift-click to push one in; drag a bump to move it, scroll over it to size it.</p>
+      </section>
+
+      <section class="box">
+        <h3><i data-i="ruler"></i>Size</h3>
+        <div class="row"><label id="w-lab">Wide</label><input class="len" data-k="W"></div>
+        <div class="row"><label id="h-lab">Tall</label><input class="len" data-k="H"></div>
+        <div class="row slat-only"><label>Depth</label><input class="len half" data-k="dMin"><span class="to">to</span><input class="len half" data-k="dMax"></div>
+        <div class="row slat-only"><label>Ceiling</label><div class="seg small" id="top"><button data-v="flat">Flat</button><button data-v="slope">Slope</button><button data-v="peak">Peak</button><button data-v="curve">Curve</button></div></div>
+        <div class="row slat-only" id="low-row"><label>Low end</label><input class="len" data-k="low"></div>
+        <div class="row slat-only" id="high-row"><label>High at</label><div class="seg small" id="high"><button data-v="left">Left</button><button data-v="right">Right</button></div></div>
+        <div id="walls" class="slat-only"></div>
+        <button class="btn wide ghost slat-only" id="add-wall"><i data-i="plus"></i>Add a corner</button>
+        <div id="openings" class="slat-only"></div>
+        <button class="btn wide ghost slat-only" id="add-open"><i data-i="plus"></i>Add an opening</button>
+        <p class="help slat-only">Wide and tall are the first wall; with a sloped, peaked or curved ceiling, tall is the high point and low end is the height at the low end. An opening is a box for a shelf, cabinet or TV: the slats stop at it, the wave eases back around it, and the rails stop short of it. Drag it on the Front view. A corner adds another wall to the right. At an inside corner the next wall's slats start a slat depth out so the two sets never hit; at an outside corner both run to the corner.</p>
+      </section>
+
+      <section class="box slat-only">
+        <h3><i data-i="slats"></i>Slats</h3>
+        <div class="row"><label>Thick</label><input class="len" data-k="t"></div>
+        <div class="row"><label>Gap</label><input class="len" data-k="gap"></div>
+        <div class="row"><label>Back</label><div class="seg small" id="back"><button data-v="rails">Hook rails</button><button data-v="sheet">One-piece</button></div></div>
+        <div class="row"><label>Frame</label><div class="seg small" id="frame"><button data-v="0">None</button><button data-v="1">Around</button></div></div>
+        <details class="more">
+          <summary>More settings</summary>
+          <div class="row"><label>Material</label><input id="mat-name"></div>
+          <div class="row"><label>Sheet</label><input class="len half" data-m="sheetL"><span class="to">×</span><input class="len half" data-m="sheetW"></div>
+          <div class="row"><label>Tall slats</label><div class="seg small" id="joint"><button data-v="stack">Stack on site</button><button data-v="puzzle">Puzzle key</button></div></div>
+          <div class="row rails-only"><label>Rail wood</label><input id="rail-name"></div>
+          <div class="row rails-only"><label>Rail thick × tall</label><input class="len half" data-r="T"><span class="to">×</span><input class="len half" data-r="H"></div>
+          <div class="row rails-only"><label>Rail board</label><input class="len half" data-r="boardL"><span class="to">×</span><input class="len half" data-r="boardW"></div>
+          <div class="row sheet-only"><label>Back</label><input id="back-name"></div>
+          <div class="row sheet-only"><label>Back thick</label><input class="len" data-b="T"></div>
+          <div class="row sheet-only"><label>Back sheet</label><input class="len half" data-b="sheetL"><span class="to">×</span><input class="len half" data-b="sheetW"></div>
+          <div class="row"><label>Panel up to</label><input class="len" data-k="panelMax"></div>
+          <div class="row"><label>Cutout bit</label><input class="len" data-k="bit"></div>
+          <div class="row"><label>Slot play</label><input class="len" data-k="clearance"></div>
+          <p class="help">Rails are hardwood (S4S) boards screwed flat to the wall, cut on the CNC: a slot for every slat and a pocket in the back behind it. Each slat has a hook on its back edge: lift it, push it on, let it drop, and it's locked. Ladder sides lap into the rails so every rail sits at its height without measuring. Rail board is the length and width of the boards the rails are cut from. One-piece back is for small walls and cheap tests: each panel's back is cut from one sheet (HDF, MDF, plywood) to the shape of the art, the slats have tabs that glue into slots in it, and the panel goes up in one piece. Slot play is how much wider a slot is than the slat. Tall slats (taller than the sheet) come in two pieces: Stack on site hangs the bottom piece, then the top piece on top of it; Puzzle key joins them with a glued key on the bench first. Panels are the sections you build and hang one at a time; their rails are cut in one piece.</p>
+        </details>
+      </section>
+    </aside>
+
+    <!-- Middle: the views -->
+    <main class="mid">
+      <div class="head">
+        <input class="title" id="name" spellcheck="false">
+        <div class="seg" id="views">
+          <button data-v="3d" class="slat-only"><i data-i="cube"></i>3D</button>
+          <button data-v="room" class="slat-only"><i data-i="image"></i>Realistic</button>
+          <button data-v="front" class="slat-only"><i data-i="front"></i>Front</button>
+          <button data-v="slat" class="slat-only"><i data-i="slats"></i>Slat</button>
+          <button data-v="sheets" class="slat-only"><i data-i="sheet"></i>Sheets</button>
+          <button data-v="look" class="carved-only"><i data-i="image"></i>Look</button>
+          <button data-v="sculpt" class="carved-only"><i data-i="wave"></i>Sculpt</button>
+          <button data-v="room" class="carved-only"><i data-i="cube"></i>Realistic</button>
+          <button data-v="panels" class="carved-only"><i data-i="panel"></i>Panels</button>
+        </div>
+        <div class="seg small slat-only" id="finish" title="Colour in the picture only">
+          <button data-v="oak" style="--sw:#c8955a"></button>
+          <button data-v="walnut" style="--sw:#6b4428"></button>
+          <button data-v="white" style="--sw:#eeeae2"></button>
+          <button data-v="black" style="--sw:#2b2b2e"></button>
+        </div>
+      </div>
+      <div class="stage" id="stage">
+        <canvas id="cv"></canvas>
+        <div class="stage-note" id="stage-note"></div>
+        <div class="seg small lights" id="lights" hidden></div>
+        <div class="explode" id="explode-box" hidden><label for="explode">Take apart</label><input type="range" id="explode" min="0" max="1" step="0.01" value="0"></div>
+        <div class="slat-pick" id="slat-pick" hidden>
+          <button class="btn icon" id="slat-prev">‹</button>
+          <span id="slat-lab"></span>
+          <button class="btn icon" id="slat-next">›</button>
+        </div>
+        <div class="sheets" id="sheets" hidden></div>
+      </div>
+      <div class="tiles" id="tiles"></div>
+      <div class="warn" id="warn" hidden></div>
+    </main>
+
+    <!-- Right: actions and designs -->
+    <aside class="right">
+      <button class="btn primary slat-only" id="send-cnc"><i data-i="send"></i>Send to CNC Cutlist</button>
+      <button class="btn primary carved-only" id="save-stl"><i data-i="send"></i>Save for VCarve</button>
+      <button class="btn slat-only" id="to-job" hidden><i data-i="plus"></i>Add to this job</button>
+      <button class="btn" id="print"><i data-i="print"></i>Print build sheet</button>
+      <button class="btn" id="picture"><i data-i="image"></i>Save picture</button>
+      <div class="gh">Designs</div>
+      <div class="designs" id="designs"></div>
+      <div class="pair"><button class="btn" id="new"><i data-i="plus"></i>New</button><button class="btn" id="copy"><i data-i="copy"></i>Copy</button></div>
+      <button class="btn ghost" id="del"><i data-i="trash"></i>Delete design</button>
+      <div class="toast" id="toast"></div>
+    </aside>
+  </div>
+  <div id="print-page"></div>
+  <script src="/hub-sdk.js" onerror="void 0"></script>
+  <script src="engine.js"></script>
+  <script src="carve.js"></script>
+  <script src="wwmesh.js"></script>
+  <script src="room3d.js"></script>
+  <script src="sculpt3d.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

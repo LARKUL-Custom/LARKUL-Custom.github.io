@@ -592,74 +592,44 @@ let vcLastImg = null; // the last opened picture, so the cut-off can change with
 
 // Laid out like VCarve Pro: drawing on the left (signs, the tools that make designs, the designs on this sign), the board
 // in the middle, and on the right the picked design and the toolpath (bits, depth, cut-out) with Save G-code on top.
-/* The Carve tab holds three separate tools: V-carve signs (this file), and the Wave Wall extension's slat walls and
-   carved solid-wood walls (STL for VCarve/Aspire). Wave Wall is shown in a frame, not copied, so there is one of each. */
+/* The Carve tab holds three tools: V-carve signs (this file), Wave Wall slat walls and carved solid-wood walls (STL for
+   VCarve/Aspire). Wave Wall is part of Cabinet Designer (wavewall/, 0.64.44; Ayden 2026-11-30: "stop making wave wall
+   its own extension its not, its part of the cabinet designer in the carve section"), shown here in a frame. */
 const VC_APPS = [['', 'Signs', 'V-carve, text, 3D', 'edit'], ['slats', 'Wave Wall', 'Wavy slat walls', 'stack'], ['carved', 'Carved walls', 'Solid wood, for VCarve or Aspire', 'cube']];
-const vcWaveUrl = k => new URL(`../wave-wall/index.html?only=${k}`, location.href).href;
-function vcWaveFrame(w, note) {
-  const k = w.dataset.k, url = vcWaveUrl(k), name = k === 'carved' ? 'Carved walls' : 'Wave Wall';
-  w.innerHTML = `<div class="vcx-wwmsg muted">Opening ${name}…</div>`;
-  const show = () => { delete w.dataset.miss; w.innerHTML = `<iframe src="${esc(url)}" title="${name}" allow="clipboard-read; clipboard-write; fullscreen; microphone"></iframe>`; };
-  const miss = why => { w.dataset.miss = '1'; w.innerHTML = `<div class="vcx-wwmsg"><h3>${name} needs the Wave Wall extension</h3><p>${why || 'Wave Wall isn\'t in this hub yet.'} Press Install Wave Wall and it is added to the hub and opens here.</p>${note ? `<div class="warnbox">${esc(note)}</div>` : ''}<div class="row-actions" style="justify-content:center"><button class="btn primary" data-act="vc-app-install" data-id="${k}">${icon('download')}Install Wave Wall</button><button class="btn" data-act="vc-app-retry" data-id="${k}">${icon('regen')}Try again</button></div></div>`; };
-  if (!/^\/ext\//.test(location.pathname)) { miss('Cabinet Designer isn\'t running inside the hub here, so it can\'t reach Wave Wall.'); return; }
-  // Ask the hub which extensions it has: clearer than probing the page, and it says when Wave Wall failed to load.
-  fetch(new URL('/api/extensions', location.href), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null).then(list => {
-    const ww = Array.isArray(list) ? list.find(e => e.id === 'wave-wall') : null;
-    if (Array.isArray(list) && !ww) { miss(); return; }
-    if (ww && ww.error) { miss(`Wave Wall is in the hub but couldn't load (${ww.error}).`); return; }
-    if (ww) { show(); return; }
-    fetch(url, { cache: 'no-store' }).then(r => (r.ok ? show() : miss()), () => miss());
-  });
+function vcWaveFrame(w) {
+  const k = w.dataset.k, name = k === 'carved' ? 'Carved walls' : 'Wave Wall';
+  w.innerHTML = `<iframe src="wavewall/index.html?only=${k}" title="${name}" allow="clipboard-read; clipboard-write; fullscreen; microphone"></iframe>`;
 }
-// A plain (stored, not compressed) .zip of small text files, for the Wave Wall starter below.
-function vcZip(files) {
-  const T = vcZip.T || (vcZip.T = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; }));
-  const crc = d => { let c = 0xFFFFFFFF; for (const x of d) c = T[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
-  const enc = new TextEncoder(), parts = [], cen = []; let off = 0;
-  const le = (n, b) => { const a = new Uint8Array(b); for (let i = 0; i < b; i++) a[i] = (n >>> (8 * i)) & 255; return a; };
-  for (const [name, text] of Object.entries(files)) {
-    const nm = enc.encode(name), d = enc.encode(text), c = crc(d);
-    const head = [le(0x04034b50, 4), le(20, 2), le(0, 2), le(0, 2), le(0, 2), le(0x21, 2), le(c, 4), le(d.length, 4), le(d.length, 4), le(nm.length, 2), le(0, 2), nm];
-    cen.push([le(0x02014b50, 4), le(20, 2), le(20, 2), le(0, 2), le(0, 2), le(0, 2), le(0x21, 2), le(c, 4), le(d.length, 4), le(d.length, 4), le(nm.length, 2), le(0, 2), le(0, 2), le(0, 2), le(0, 2), le(0, 4), le(off, 4), nm]);
-    parts.push(...head, d); off += head.reduce((t, x) => t + x.length, 0) + d.length;
-  }
-  const cd = cen.flat(), cdLen = cd.reduce((t, x) => t + x.length, 0);
-  return new Blob([...parts, ...cd, le(0x06054b50, 4), le(0, 2), le(0, 2), le(cen.length, 2), le(cen.length, 2), le(cdLen, 4), le(off, 4), le(0, 2)], { type: 'application/zip' });
-}
-// Installs Wave Wall into the hub. First from the hub's own catalog (the copy that ships with the hub).
-// Hubs older than Wave Wall (0.10.3) don't ship it, and its GitHub release needs the hub's GitHub key to
-// download, which only the hub has. So a tiny "Wave Wall" starter that points at that release is
-// installed, then the hub updates it from GitHub with its key, the same way every extension updates.
-async function vcWaveInstall(k) {
-  const w = document.querySelector(`#tab-carve .vcx-ww[data-k="${k}"]`); if (!w) return;
-  w.innerHTML = '<div class="vcx-wwmsg muted">Installing Wave Wall… this can take a minute.</div>';
-  const api = (path, opt = {}) => fetch(new URL(path, location.href), { method: 'POST', ...opt }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.statusText); return j; });
-  const json = body => ({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
-  let err = '';
-  try { await api('/api/catalog/wave-wall/install', json()); }
-  catch (e1) {
-    let stub = false;
-    try {
-      const manifest = { id: 'wave-wall', name: 'Wave Wall', icon: '\ud83c\udf0a', description: 'Wavy slat walls and carved solid-wood walls', version: '0.0.1', ui: 'index.html', order: 27, update: { github: 'LARKUL-Custom/Extension-Hub', tag: 'wave-wall-v' }, folders: ['Wave Wall', 'CNC'] };
-      const fd = new FormData();
-      fd.append('file', new File([vcZip({ 'manifest.json': JSON.stringify(manifest, null, 2), 'index.html': '<!doctype html><meta charset="utf-8"><title>Wave Wall</title><p style="font:16px sans-serif;padding:24px">Wave Wall is still downloading. Press Update in Manage extensions if this stays.</p>' })], 'wave-wall.zip', { type: 'application/zip' }));
-      await api('/api/extensions/install-zip?id=wave-wall', { body: fd }); stub = true;
-      await api('/api/extensions/wave-wall/update', json());
-    } catch (e2) {
-      if (stub) await api('/api/extensions/wave-wall/uninstall', json({})).catch(() => {});
-      err = `Couldn't install it (${e2.message}). If it says GitHub, check the hub's GitHub key (sidebar, Turn on updates), then press Install again.`;
+// Hubs that had the old separate Wave Wall extension: its saved designs are copied into Cabinet Designer's storage
+// ('waveWall', added to any already there), then it is taken out of the hub menu. Its data stays in the hub's data folder.
+async function vcRetireWaveWall() {
+  if (!inHub()) return;
+  try { if (localStorage.getItem(KEY + '.wwRetired')) return; } catch (_) {}
+  const list = await fetch(new URL('/api/extensions', location.href), { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  if (!Array.isArray(list)) return;
+  if (list.some(e => e.id === 'wave-wall')) {
+    const old = await fetch(new URL('/api/ext/wave-wall/storage/state', location.href), { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+    if (old && Array.isArray(old.designs) && old.designs.length) {
+      try {
+        const mine = await Hub.storage.get('waveWall');
+        if (mine && Array.isArray(mine.designs)) { const have = new Set(mine.designs.map(d => d.id)); mine.designs.push(...old.designs.filter(d => !have.has(d.id))); mine.savedAt = Date.now(); await Hub.storage.set('waveWall', mine); }
+        else await Hub.storage.set('waveWall', { ...old, savedAt: Date.now() });
+      } catch (e) { console.warn('Wave Wall designs not copied', e); return; }
+      // A Wave Wall frame already open picks them up when it loads again.
+      document.querySelectorAll('#tab-carve .vcx-ww iframe').forEach(f => { try { f.contentWindow.location.reload(); } catch (_) {} });
     }
+    const r = await fetch(new URL('/api/extensions/wave-wall/uninstall', location.href), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => null);
+    if (!r || !r.ok) return;
   }
-  if (!err) flash('Wave Wall installed. It shows in the hub menu after the hub reloads.');
-  vcWaveFrame(w, err);
+  try { localStorage.setItem(KEY + '.wwRetired', '1'); } catch (_) {}
 }
+setTimeout(() => { vcRetireWaveWall(); }, 1500);
 function renderCarve() {
   const root = $('#tab-carve'); if (!root) return;
   if (!root.querySelector(':scope > .vcx-apps')) root.innerHTML = `<div class="vcx-apps" role="tablist" aria-label="What to carve"></div><div class="vcx-host" id="vc-host"></div>${VC_APPS.slice(1).map(([k]) => `<div class="vcx-ww" data-k="${k}" hidden></div>`).join('')}`;
   if (ui.carveApp === undefined) { try { ui.carveApp = localStorage.getItem(KEY + '.carveApp') || ''; } catch (_) { ui.carveApp = ''; } }
   const app = VC_APPS.some(([k]) => k === ui.carveApp) ? ui.carveApp : '';
-  root.querySelector('.vcx-apps').innerHTML = VC_APPS.map(([k, l, s, ic]) => `<button role="tab" data-act="vc-app" data-id="${k}" aria-selected="${app === k}">${icon(ic)}<span><b>${l}</b><small>${s}</small></span></button>`).join('')
-    + `<span class="grow"></span>${app && inHub() ? `<button class="btn sm" data-act="vc-app-open">${icon('open')}Open Wave Wall on its own</button>` : ''}`;
+  root.querySelector('.vcx-apps').innerHTML = VC_APPS.map(([k, l, s, ic]) => `<button role="tab" data-act="vc-app" data-id="${k}" aria-selected="${app === k}">${icon(ic)}<span><b>${l}</b><small>${s}</small></span></button>`).join('');
   const el = $('#vc-host'); el.hidden = !!app;
   root.querySelectorAll('.vcx-ww').forEach(w => { const on = w.dataset.k === app; w.hidden = !on; if (on && !w.firstChild) vcWaveFrame(w); });
   if (app) return;
@@ -848,9 +818,6 @@ function vcAct(a, id) {
   if (/^vc-trace-/.test(a)) return vcTraceAct(a);
   switch (a) {
     case 'vc-app': ui.carveApp = id || ''; try { localStorage.setItem(KEY + '.carveApp', ui.carveApp); } catch (_) {} renderCarve(); return true;
-    case 'vc-app-retry': { const w = document.querySelector(`#tab-carve .vcx-ww[data-k="${id}"]`); if (w) vcWaveFrame(w); return true; }
-    case 'vc-app-install': vcWaveInstall(id); return true;
-    case 'vc-app-open': if (inHub() && Hub.navigate) Hub.navigate('#/ext/wave-wall'); return true;
     case 'vc-new': { const nb = vcNewBoard(); mutate(() => { (S.job.carves = S.job.carves || []).push(nb); ui.vcBoard = nb.id; ui.vcSel = ''; }); return true; }
     case 'vc-del': if (b && confirmDel(b.name)) mutate(() => { S.job.carves = vcBoards().filter(x => x.id !== b.id); ui.vcBoard = ''; ui.vcSel = ''; }); return true;
     case 'vc-gcode': if (b) vcSaveGcode(b); return true;
