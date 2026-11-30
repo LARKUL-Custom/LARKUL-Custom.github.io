@@ -83,7 +83,7 @@ const SETTINGS = [
   { k: 'drawerMatT', label: 'Drawer materials', list: () => opts(S.matTemplates.drawer), tab: 'materials' },
   // 0.63.47: only shown when Drawer materials is a solid wood template (woodbox.js).
   { k: 'drawerWood', label: 'Drawer wood', list: r => woodOpts(woodThick(drawerMatT(r ? roomSet('drawerMatT', r) : S.job.defaults.drawerMatT)), r ? (r.settings || {}).drawerWood : S.job.defaults.drawerWood), tab: 'materials', blank: 'Same as template' },
-  { k: 'doorT', label: 'Door template', list: () => opts(S.doorTemplates), tab: 'doors' },
+  { k: 'doorT', label: 'Door template', list: () => doorTplOpts(), tab: 'doors' },
   { k: 'doorJoint', label: 'Door joints', list: () => DOOR_JOINTS, tab: 'doors' },
   { k: 'grainDir', label: 'Grain', list: () => GRAIN_DIRS, tab: 'materials' },
   { k: 'pull', label: 'Pulls and knobs', list: () => opts(hwOf('pull')), tab: 'hardware', blank: 'From door template' },
@@ -94,7 +94,7 @@ const SETTINGS = [
   { k: 'jointF', label: 'Joints, finished ends', list: () => opts(hwOf('joint')), tab: 'hardware' },
   { k: 'leg', label: 'Legs', list: () => opts(hwOf('leg')), tab: 'hardware' },
   { k: 'finish', label: 'Finish material', list: () => finOpts(), tab: 'materials' },
-  { k: 'panelDoor', label: 'Applied end panel door style', list: () => [{ v: 'same', l: 'Same as the doors' }, ...opts(S.doorStyles)], tab: 'doors', blank: 'Flat slab' },
+  { k: 'panelDoor', label: 'Applied end panel door style', list: () => [{ v: 'same', l: 'Same as the doors' }, ...doorStyleOpts()], tab: 'doors', blank: 'Flat slab' },
   { k: 'panelStyle', label: 'Applied end panel fit', list: () => opts(S.panels), tab: 'panels' },
   { k: 'faceFrame', label: 'Construction', list: () => ffOpts(), tab: 'faceframes' },
   { k: 'partT', label: 'Part template (edgebanding)', list: () => opts(S.partTemplates), tab: 'parts' },
@@ -300,7 +300,7 @@ function renderTplTab() {
     if (k.startsWith('dt.')) {
       const f = k.slice(3), [label, blank] = TPL_DT[f], dt = doorTpl(scope ? roomSet('doorT', scope) : d.doorT), v = dt[f] || '';
       const eff = v || (f === 'wallDoor' ? dt.door : dt.drawer);
-      return `<div class="tpltile"><div class="tt-h">${label}</div><div class="tt-pic">${stylePic(eff, /drawer|false/i.test(f), typeof txqColor === 'function' ? txqColor('doorT', scope ? scope.id : '') : '')}</div>${ctl('dtpl:' + dt.id, f, v, 'select', { options: [...(blank ? [{ v: '', l: blank }] : []), ...opts(S.doorStyles)], label })}
+      return `<div class="tpltile"><div class="tt-h">${label}</div><div class="tt-pic">${stylePic(eff, /drawer|false/i.test(f), typeof txqColor === 'function' ? txqColor('doorT', scope ? scope.id : '') : '')}</div>${ctl('dtpl:' + dt.id, f, v, 'select', { options: [...(blank ? [{ v: '', l: blank }] : []), ...doorStyleOpts()], label })}
         <div class="tt-f"><span class="tt-in">in ${esc(dt.name)}</span><button class="linkbtn" data-act="tab" data-id="doors">Door designer</button></div></div>`;
     }
     if (TPL_PAINT[k]) {

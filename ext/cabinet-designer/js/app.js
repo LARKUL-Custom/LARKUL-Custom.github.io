@@ -212,7 +212,7 @@ function renderSources() {
   if (ui.src === 'shapes') ui.src = 'cabinets';
   if (ui.src === 'cabinets') h = productTree();
   else if (ui.src === 'faces') h = `<div class="faces col">${FACE_PRESETS.map(fp => item('face:' + fp.id, `${faceIcon(fp.rows)}<span>${esc(fp.name)}</span>`, 'Drag onto a cabinet, or click to apply to the selected one')).join('')}</div>`;
-  else if (ui.src === 'doors') h = S.doorTemplates.map(d => { const ds = doorStyle(d.door); return item('doorT:' + d.id, `${swatch(mat(ds.mat), 26)}<span><span class="nm">${esc(d.name)}</span><span class="dm">${esc(ds.name)}</span></span>`); }).join('') + `<button class="btn sm" data-act="tab" data-id="doors">Edit door templates</button>`;
+  else if (ui.src === 'doors') h = doorPickList(S.doorTemplates).map(d => { const ds = doorStyle(d.door); return item('doorT:' + d.id, `${swatch(mat(ds.mat), 26)}<span><span class="nm">${esc(d.name)}</span><span class="dm">${esc(ds.name)}</span></span>`); }).join('') + `<button class="btn sm" data-act="tab" data-id="doors">Edit door templates</button>`;
   else if (ui.src === 'materials') h = `<div class="eyebrow">Cabinet materials</div>${S.matTemplates.cabinet.map(t => item('cabMatT:' + t.id, `${swatch(mat(t.carcass), 26)}<span><span class="nm">${esc(t.name)}</span></span>`)).join('')}<div class="eyebrow">Drawer materials</div>${S.matTemplates.drawer.map(t => item('drawerMatT:' + t.id, `${swatch(mat(t.sides), 26)}<span><span class="nm">${esc(t.name)}</span></span>`)).join('')}<button class="btn sm" data-act="tab" data-id="materials">Edit materials</button>`;
   else if (ui.src === 'hardware') h = HW_KINDS.filter(([k]) => ['slide', 'hinge', 'pull'].includes(k)).map(([k, l]) => `<div class="eyebrow">${l}</div>${hwOf(k).map(x => item('hw:' + x.id, `<span class="hwdot ${k}"${k === 'pull' ? ` style="background:${esc(x.finish)}"` : ''}></span><span><span class="nm">${esc(x.name)}</span></span>`)).join('')}`).join('') + `<button class="btn sm" data-act="tab" data-id="hardware">Edit hardware</button>`;
   else if (ui.src === 'moldings') h = S.moldings.map(m => item('mold:' + m.id, `${swatch(mat(m.mat), 26)}<span><span class="nm">${esc(m.name)}</span><span class="dm">${fmtLen(m.h)} × ${fmtLen(m.d)}</span></span>`)).join('') + item('mold:', '<span class="sw none"></span><span><span class="nm">No molding</span></span>') + `<button class="btn sm" data-act="tab" data-id="moldings">Quick molding</button>`;
@@ -497,7 +497,7 @@ function qeOpening(c, i, part) {
   const rows = c.rows || [], row = rows[i]; if (!row) return '';
   const R = 'sub:rows|cab:' + c.id, fr = computeFronts(c), f = fr.find(x => x.row === i), n = Math.max(1, row.count | 0);
   const kind = row.type === 'drawer' ? 'drawer' : row.type === 'false' ? 'falseFront' : 'door', dt = doorTpl(cabSet(c, 'doorT'));
-  const styleOpts = [{ v: '', l: `Door template · ${(doorStyle(dt[kind]) || {}).name || ''}` }, ...S.doorStyles.map(d => ({ v: d.id, l: d.name }))];
+  const styleOpts = [{ v: '', l: `Door template · ${(doorStyle(dt[kind]) || {}).name || ''}` }, ...doorStyleOpts(row.style)];
   const seg = (k, list, cur) => `<div class="seg" role="group">${list.map(([v, l]) => `<button data-act="qe-rowset" data-id="${i}:${k}:${v}" aria-pressed="${String(cur) === String(v)}">${l}</button>`).join('')}</div>`;
   const inside = row.type === 'door' || row.type === 'open', sh = qeRowShelves(c, i), own = rows.some(r => r.shelves !== undefined && r.shelves !== '');
   const ins = (c.inserts || []).map((it, k) => ({ it, k })).filter(({ it }) => it.row !== undefined && it.row !== '' && +it.row === i);
@@ -636,7 +636,7 @@ function dockBody(k) {
     ${fld('Cabinet materials', R, 'cabMatT', c.cabMatT || '', 'select', { options: setOpts('cabMatT', opts(S.matTemplates.cabinet), 'cab') })}
     ${fld('Drawer materials', R, 'drawerMatT', c.drawerMatT || '', 'select', { options: setOpts('drawerMatT', opts(S.matTemplates.drawer), 'cab') })}
     ${woodTpl(drawerMatT(cabSet(c, 'drawerMatT'))) ? fld('Drawer wood', R, 'drawerWood', c.drawerWood || '', 'select', { options: [...setOpts('drawerWood', woodOpts(woodThick(drawerMatT(cabSet(c, 'drawerMatT'))), c.drawerWood), 'cab'), ...woodOtherOpt()] }) : ''}
-    ${fld('Door template', R, 'doorT', c.doorT || '', 'select', { options: setOpts('doorT', opts(S.doorTemplates), 'cab') })}
+    ${fld('Door template', R, 'doorT', c.doorT || '', 'select', { options: setOpts('doorT', doorTplOpts(), 'cab') })}
     ${fld('Pulls', R, 'pull', c.pull || '', 'select', { options: setOpts('pull', opts(hwOf('pull')), 'cab') })}
     ${fld('Drawer slide', R, 'slide', c.slide || '', 'select', { options: setOpts('slide', opts(hwOf('slide')), 'cab') })}
     ${fld('Hinge', R, 'hinge', c.hinge || '', 'select', { options: setOpts('hinge', opts(hwOf('hinge')), 'cab') })}
@@ -1389,10 +1389,10 @@ document.addEventListener('click', e => {
     case 'door-add': {
       const pr = DOOR_PRESETS.find(x => x.id === ($('#doorpreset') || {}).value) || DOOR_PRESETS[0], nid = uid('d'), { id: _, name, ...rest } = pr;
       const m = (S.doorStyles.find(x => x.id === ui.doorSel) || S.doorStyles[0] || {}).mat || S.materials[0].id;
-      mutate(() => S.doorStyles.push({ ...DOOR_DEFAULTS, id: nid, name: 'New ' + name.toLowerCase() + ' door', mat: m, panelMat: m, ...rest, ...(rest.panelMat && !mat(rest.panelMat) ? { panelMat: m } : {}) }));
+      mutate(() => S.doorStyles.push({ ...DOOR_DEFAULTS, id: nid, name: 'New ' + name.toLowerCase() + ' door', mat: m, panelMat: m, ...rest, ...(rest.panelMat && !mat(rest.panelMat) ? { panelMat: m } : {}), ...(jobDoorLib() ? { lib: jobDoorLib() } : {}) }));
       ui.doorSel = nid; render(); break;
     }
-    case 'door-dup': { const t = S.doorStyles.find(x => x.id === id), nid = uid('d'); mutate(() => S.doorStyles.push({ ...clone(t), id: nid, name: t.name + ' copy' })); ui.doorSel = nid; render(); break; }
+    case 'door-dup': { const t = S.doorStyles.find(x => x.id === id), nid = uid('d'); mutate(() => S.doorStyles.push({ ...clone(t), id: nid, name: t.name + ' copy', ...(jobDoorLib() ? { lib: jobDoorLib() } : {}) })); ui.doorSel = nid; render(); break; }
     case 'door-sel': ui.doorSel = id; ui.doorPick = null; renderDoors(); break;
     case 'door-pick': { const [k, i] = id.split(':'); ui.doorPick = !k || (ui.doorPick && ui.doorPick.k === k && ui.doorPick.i === +i) ? null : { k, i: +i }; renderDoors(); break; }
     case 'door-split': { const [dir, ri, ci] = id.split(':'), d = S.doorStyles.find(x => x.id === ui.doorSel); if (!d) break; mutate(() => doorSplit(d, dir, +ri, +ci)); ui.doorPick = { k: 'mid' + dir, i: dir === 'rail' ? +ri : +ci }; renderDoors(); break; }
@@ -1404,8 +1404,19 @@ document.addEventListener('click', e => {
     case 'door-3d': ui.door3d = !ui.door3d; renderDoors(); break;
     case 'door3d-view': ui.door3dView = id; if (doorViewer) doorViewer.fitted = null; buildDoor3D(); break;
     case 'door-del': mutate(() => removeFrom('doorStyles', id, [[() => S.doorTemplates, 'door'], [() => S.doorTemplates, 'drawer'], [() => S.doorTemplates, 'falseFront']])); break;
-    case 'dtpl-add': mutate(() => S.doorTemplates.push({ ...clone(S.doorTemplates[0]), id: uid('door'), name: 'New door template' })); break;
-    case 'dtpl-dup': { const t = S.doorTemplates.find(x => x.id === id); mutate(() => S.doorTemplates.push({ ...clone(t), id: uid('door'), name: t.name + ' copy' })); break; }
+    case 'dtpl-add': { const t0 = S.doorTemplates.find(inJobDoorLib) || S.doorTemplates[0], nt = { ...clone(t0), id: uid('door'), name: 'New door template' }; if (jobDoorLib()) nt.lib = jobDoorLib(); else delete nt.lib; mutate(() => S.doorTemplates.push(nt)); pickState().pick.doorT = nt.id; render(); break; }
+    case 'dtpl-dup': { const t = S.doorTemplates.find(x => x.id === id), nt = { ...clone(t), id: uid('door'), name: t.name + ' copy', ...(jobDoorLib() ? { lib: jobDoorLib() } : {}) }; mutate(() => S.doorTemplates.push(nt)); pickState().pick.doorT = nt.id; render(); break; }
+    // 0.64.77: door libraries (doorLibBar in tabs.js).
+    case 'dlib-new': ui.dlibNaming = 'new'; renderDoors(); setTimeout(() => { const f = $('#dlib-name'); if (f) f.focus(); }, 0); break;
+    case 'dlib-rename': ui.dlibNaming = 'rename'; renderDoors(); setTimeout(() => { const f = $('#dlib-name'); if (f) { f.focus(); f.select(); } }, 0); break;
+    case 'dlib-cancel': ui.dlibNaming = null; renderDoors(); break;
+    case 'dlib-ok': doorLibName(); break;
+    case 'dlib-del': {
+      const l = jobDoorLib(); if (!l || l === DOOR_MAIN_LIB) break;
+      const n = [...S.doorStyles, ...S.doorTemplates].filter(x => doorLibOf(x) === l).length;
+      mutate(() => { [...S.doorStyles, ...S.doorTemplates].forEach(x => { if (doorLibOf(x) === l) delete x.lib; }); S.doorLibs = (S.doorLibs || []).filter(x => x !== l); delete S.job.doorLib; });
+      flash(`Deleted the ${l} library.${n ? ` Its ${n} style${n === 1 ? '' : 's'} and template${n === 1 ? '' : 's'} moved to Main.` : ''}`); break;
+    }
     case 'dtpl-del': mutate(() => { S.doorTemplates = S.doorTemplates.filter(x => x.id !== id); unsetPick('doorT', id, S.doorTemplates[0].id); }); break;
     case 'panel-add': { const nid = uid('p'); mutate(() => S.panels.push({ id: nid, name: 'New panel fit', frontOverhang: 0.875, scribe: 0.5, toFloor: true })); pickState().pick.panel = nid; render(); break; }
     case 'lp-pick': render(); break;
@@ -1559,6 +1570,32 @@ document.addEventListener('change', e => {
   if (v.startsWith('mdl:')) { ui.libView = v.slice(4); keep(ui.libView); renderSources(); return; }
   const was = ui.libView; ui.libView = null; keep(''); if (v === (S.libSet || 'main')) { if (was) renderSources(); } else swapLibrary(v);
 });
+// 0.64.77: the job's door library, and naming a new one.
+document.addEventListener('change', e => {
+  if (e.target.id !== 'dlib-pick') return;
+  const v = e.target.value; mutate(() => { if (v) S.job.doorLib = v; else delete S.job.doorLib; });
+  flash(v ? `This job now uses the ${v} door library.` : 'This job now shows every door library.');
+});
+document.addEventListener('keydown', e => {
+  if (e.target.id !== 'dlib-name') return;
+  if (e.key === 'Enter') { e.preventDefault(); doorLibName(); } else if (e.key === 'Escape') { e.stopPropagation(); ui.dlibNaming = null; renderDoors(); }
+}, true);
+function doorLibName() {
+  const f = $('#dlib-name'), name = ((f && f.value) || '').trim().replace(/\s+/g, ' ').slice(0, 40), old = jobDoorLib(), rename = ui.dlibNaming === 'rename';
+  if (!name) { flash('Type a name for the library.'); return; }
+  const clash = doorLibs().find(l => l.toLowerCase() === name.toLowerCase());
+  if (clash && !(rename && clash === old)) { flash(`There is already a library called ${clash}.`); return; }
+  ui.dlibNaming = null;
+  mutate(() => {
+    const libs = (S.doorLibs || []).filter(l => l !== DOOR_MAIN_LIB);
+    if (rename && old && old !== DOOR_MAIN_LIB) {
+      [...S.doorStyles, ...S.doorTemplates].forEach(x => { if (doorLibOf(x) === old) x.lib = name; });
+      const i = libs.indexOf(old); if (i >= 0) libs[i] = name; else libs.push(name);
+    } else if (!libs.includes(name)) libs.push(name);
+    S.doorLibs = libs; S.job.doorLib = name;
+  });
+  flash(rename ? `Renamed the library to ${name}.` : `Made the ${name} door library. This job uses it now; new door styles and templates go into it.`);
+}
 document.addEventListener('change', e => {
   if (e.target.id !== 'lblsize') return;
   try { localStorage.setItem(KEY + '.lblsize', e.target.value); } catch (_) {}

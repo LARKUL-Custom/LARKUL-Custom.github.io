@@ -290,7 +290,7 @@ function renderMaterials() {
 ` : ''}
   ${view === 'templates' ? `<div class="card">${cardHead('Material templates', '<span class="note">Doors, finish, cabinet and drawers in one pick. Swap the whole job under Settings › Room settings.</span><button class="btn sm" data-act="mset-add">Add</button>')}<div class="cardbody">${matSets().map(t => { const on = MAT_SET_KEYS.every(k => t[k] === S.job.defaults[k]); return `<div class="tplrow msrow">
       <div class="tplhead">${swatch(mat(doorStyle(doorTpl(t.doorT).door).mat), 22)}${ctl('mset:' + t.id, 'name', t.name, 'text', { label: 'Material template name' })}${on ? '<span class="chip cab">This job</span>' : ''}${delBtn('mset-del', t.id, false, '×')}</div>
-      <div class="autogrid">${fld('Doors', 'mset:' + t.id, 'doorT', t.doorT, 'select', { options: opts(S.doorTemplates) })}${fld('Finish', 'mset:' + t.id, 'finish', t.finish || '', 'select', { options: finOpts() })}${fld('Cabinet', 'mset:' + t.id, 'cabMatT', t.cabMatT, 'select', { options: opts(mc) })}${fld('Drawers', 'mset:' + t.id, 'drawerMatT', t.drawerMatT, 'select', { options: opts(md) })}</div></div>`; }).join('') || '<div class="note">No material templates yet.</div>'}</div></div>
+      <div class="autogrid">${fld('Doors', 'mset:' + t.id, 'doorT', t.doorT, 'select', { options: doorTplOpts(t.doorT) })}${fld('Finish', 'mset:' + t.id, 'finish', t.finish || '', 'select', { options: finOpts() })}${fld('Cabinet', 'mset:' + t.id, 'cabMatT', t.cabMatT, 'select', { options: opts(mc) })}${fld('Drawers', 'mset:' + t.id, 'drawerMatT', t.drawerMatT, 'select', { options: opts(md) })}</div></div>`; }).join('') || '<div class="note">No material templates yet.</div>'}</div></div>
   <div class="cards">
     <div class="card">${cardHead('Cabinet material templates', '<button class="btn sm" data-act="mtc-add">Add</button>')}<div class="cardbody">${mc.map(t => `<div class="tplrow" data-drag="cabMatT:${t.id}">
       <div class="tplhead">${swatch(mat(t.carcass), 22)}${ctl('mtc:' + t.id, 'name', t.name, 'text', { label: 'Template name' })}<span class="note">${nCab(usedBy(c => cabSet(c, 'cabMatT') === t.id))}</span>${delBtn('mtc-del', t.id, mc.length < 2, '×')}</div>
@@ -310,12 +310,22 @@ function renderDoors() {
   const styleOpts = opts(S.doorStyles), pullOpts = opts(hwOf('pull'));
   const keep3d = $('#door3d');
   const view = ['templates', 'gaps'].includes(ui.doorView) ? ui.doorView : 'styles';
-  const tabRow = `<div class="mlx-tabs" role="tablist">${[['styles', 'Door styles', S.doorStyles.length, 'door'], ['templates', 'Door templates', S.doorTemplates.length, 'stack'], ['gaps', 'Gaps', fmtLen(jobGaps().frontGap), 'ruler']].map(([k, l, n, ic]) => `<button role="tab" data-act="door-view" data-id="${k}" aria-selected="${view === k}">${icon(ic)}<span>${l}</span><span class="ct">${n}</span></button>`).join('')}</div>`;
+  const tabRow = `<div class="mlx-tabs" role="tablist">${[['styles', 'Door styles', S.doorStyles.filter(inJobDoorLib).length, 'door'], ['templates', 'Door templates', S.doorTemplates.filter(inJobDoorLib).length, 'stack'], ['gaps', 'Gaps', fmtLen(jobGaps().frontGap), 'ruler']].map(([k, l, n, ic]) => `<button role="tab" data-act="door-view" data-id="${k}" aria-selected="${view === k}">${icon(ic)}<span>${l}</span><span class="ct">${n}</span></button>`).join('')}</div>`;
   const acts = view === 'gaps' ? '' : view === 'styles' ? `<label class="dpreset"><span>Start from</span><select id="doorpreset" aria-label="Start from">${DOOR_PRESETS.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label><button class="btn primary" data-act="door-add">${icon('plus')}New door style</button>` : `<button class="btn primary" data-act="dtpl-add">${icon('plus')}Add door template</button>`;
   $('#tab-doors').innerHTML = `<div class="pagehead"><div><h2>Doors</h2><p>Door styles are shapes only; the material comes from the finish. A door template picks the styles and pulls for doors, drawer fronts and false fronts in one go.</p></div><div class="row-actions">${acts}</div></div>
-  ${tabRow}${view === 'gaps' ? doorGapsView() : view === 'styles' ? doorDesigner() : `
+  ${tabRow}${view === 'gaps' ? '' : doorLibBar()}${view === 'gaps' ? doorGapsView() : view === 'styles' ? doorDesigner() : `
   ${doorTplView(styleOpts, pullOpts)}`}`;
   if (ui.door3d) mountDoor3D(keep3d);
+}
+// 0.64.77: the job's door library, one pick at the top of Door styles and Door templates. New styles and templates go
+// into it; New library / Rename / Delete (styles in a deleted library go back to Main, nothing is thrown away).
+function doorLibBar() {
+  const cur = jobDoorLib(), libs = doorLibs(), n = l => S.doorStyles.filter(x => doorLibOf(x) === l).length + S.doorTemplates.filter(x => doorLibOf(x) === l).length;
+  const naming = ui.dlibNaming;
+  const pick = naming ? `<input type="text" id="dlib-name" maxlength="40" value="${esc(naming === 'rename' ? cur : '')}" placeholder="Like Johnson match" aria-label="Library name"><button class="btn sm primary" data-act="dlib-ok">${naming === 'rename' ? 'Rename' : 'Make library'}</button><button class="btn sm" data-act="dlib-cancel">Cancel</button>`
+    : `<select id="dlib-pick" aria-label="Door library for this job"><option value=""${cur ? '' : ' selected'}>All libraries</option>${libs.map(l => `<option value="${esc(l)}"${l === cur ? ' selected' : ''}>${esc(l)} (${n(l)})</option>`).join('')}</select>
+      <button class="btn sm" data-act="dlib-new" title="Start an empty door library, like one for a client whose doors you are matching">${icon('plus')}New library</button>${cur && cur !== DOOR_MAIN_LIB ? `<button class="btn sm" data-act="dlib-rename">Rename</button><button class="btn sm danger" data-act="dlib-del" title="Delete this library. Its styles and templates move to Main.">${icon('trash')}Delete</button>` : ''}`;
+  return `<div class="dlib-bar"><span class="dlib-l">${icon('stack')}Door library for this job</span>${pick}<span class="note">${cur ? `This job's door pickers list only ${esc(cur)} (plus anything already used here). New styles and templates go into it.` : 'Every library shows. Pick one to keep this job to it.'}</span></div>`;
 }
 // Shaded drawing of one door style, lit from the top left: frame, recessed or raised panels, glass, grooves and edge profile.
 // o.dims adds width and height callouts around it.
@@ -505,9 +515,12 @@ function doorStats(d, pw, ph, parts, nOps, usedIn, buyout) {
 }
 // Door templates, like the Materials page: the list on the left, a big sample cabinet with tiles, and boxed choices on the right.
 function doorTplView(styleOpts, pullOpts) {
-  const id = pickId('doorT', S.doorTemplates), d = S.doorTemplates.find(x => x.id === id) || S.doorTemplates[0];
+  const tpls = S.doorTemplates.filter(inJobDoorLib), allLibs = !jobDoorLib();
+  if (!tpls.length) return `<div class="card cardbody note show">No door templates in ${esc(jobDoorLib())} yet. Click Add door template, or switch to All libraries, open a template and set its Library to ${esc(jobDoorLib())}.</div>`;
+  const id = pickId('doorT', tpls), d = tpls.find(x => x.id === id) || tpls[0];
+  styleOpts = doorStyleOpts([d.door, d.wallDoor, d.drawer, d.drawerTop, d.drawerBot, d.falseFront]);
   const used = t => usedBy(c => cabSet(c, 'doorT') === t.id);
-  const list = S.doorTemplates.map(t => `<button class="mli${t === d ? ' on' : ''}" data-act="dtpl-sel" data-id="${t.id}" data-drag="doorT:${t.id}">${miniTplSVG(t)}<span><b>${esc(t.name)}</b><small>${esc((S.doorStyles.find(x => x.id === t.door) || {}).name || '')} · ${nCab(used(t))}</small></span></button>`).join('');
+  const list = tpls.map(t => `<button class="mli${t === d ? ' on' : ''}" data-act="dtpl-sel" data-id="${t.id}" data-drag="doorT:${t.id}">${miniTplSVG(t)}<span><b>${esc(t.name)}</b><small>${allLibs && doorLibOf(t) !== DOOR_MAIN_LIB ? esc(doorLibOf(t)) + ' · ' : ''}${esc((S.doorStyles.find(x => x.id === t.door) || {}).name || '')} · ${nCab(used(t))}</small></span></button>`).join('');
   if (!d) return `<div class="card cardbody note">No door templates yet.</div>`;
   const R = 'dtpl:' + d.id, pv = ['base', 'drawers', 'wall'].includes(ui.dtplPv) ? ui.dtplPv : 'base';
   const sn = k => (S.doorStyles.find(x => x.id === k) || {}).name || '–', pn = k => (hw(k) || {}).name || 'No pull';
@@ -519,7 +532,7 @@ function doorTplView(styleOpts, pullOpts) {
         <div class="plx-pv dtx-pv"><div class="seg dtx-seg" role="group" aria-label="Sample">${[['base', 'Base cabinet'], ['drawers', 'Drawer stack'], ['wall', 'Wall cabinet']].map(([k, l]) => `<button data-act="dtpl-pv" data-id="${k}" aria-pressed="${pv === k}">${l}</button>`).join('')}</div>${dtplScene(d, pv)}</div>
         <div class="edx-stats plx-stats mlx-stats">${t('violet', 'door', sn(d.door), 'Doors')}${t('teal', 'shelf', sn(d.drawer), 'Drawer fronts')}${t('amber', 'sliders', pn(d.pull), 'Door pull')}${t('blue', 'home', String(used(d)), 'Cabinets in this job')}</div></div>
       <div class="card plx-props mlx-props">
-        ${cardHead('Template', '')}<div class="cardbody">${fld('Name', R, 'name', d.name, 'text', { wide: true })}</div>
+        ${cardHead('Template', '')}<div class="cardbody">${fld('Name', R, 'name', d.name, 'text', { wide: true })}${fld('Library', R, 'lib', doorLibOf(d), 'select', { options: doorLibs(), wide: true })}</div>
         ${cardHead('Doors', '')}<div class="cardbody">${fld('Doors', R, 'door', d.door, 'select', { options: styleOpts })}${fld('Wall cabinet doors', R, 'wallDoor', d.wallDoor || '', 'select', { options: same('', 'Same as doors') })}</div>
         ${cardHead('Drawer fronts', '')}<div class="cardbody">${fld('Drawer fronts', R, 'drawer', d.drawer, 'select', { options: styleOpts })}${fld('Top drawer', R, 'drawerTop', d.drawerTop || '', 'select', { options: same('', 'Same as drawer fronts') })}${fld('Bottom drawer', R, 'drawerBot', d.drawerBot || '', 'select', { options: same('', 'Same as drawer fronts') })}${fld('Slab under', R, 'minFrameHeight', d.minFrameHeight, 'len')}${fld('False fronts', R, 'falseFront', d.falseFront, 'select', { options: styleOpts })}</div>
         ${cardHead('Pulls', '')}<div class="cardbody">${fld('Door pull', R, 'pull', d.pull, 'select', { options: pullOpts })}${fld('Drawer pull', R, 'drawerPull', d.drawerPull, 'select', { options: pullOpts })}${fld('From edge', R, 'pullFromEdge', d.pullFromEdge, 'len')}${fld('From end', R, 'pullFromEnd', d.pullFromEnd, 'len')}${fld('Drawer from top', R, 'drawerPullFromTop', d.drawerPullFromTop, 'len', { title: '0 = centered' })}</div>
@@ -576,7 +589,9 @@ function miniTplSVG(t) {
   return `<span class="dtx-mini">${ds ? doorRenderSVG(ds, 15, 30, {}) : ''}</span>`;
 }
 function doorDesigner() {
-  if (!S.doorStyles.some(d => d.id === ui.doorSel)) ui.doorSel = S.doorStyles[0].id;
+  const libList = S.doorStyles.filter(inJobDoorLib), allLibs = !jobDoorLib();
+  if (!libList.length) return `<div class="card cardbody note show">No door styles in ${esc(jobDoorLib())} yet. Pick a style to start from at the top and click New door style, or switch to All libraries, open a style and set its Library to ${esc(jobDoorLib())}.</div>`;
+  if (!libList.some(d => d.id === ui.doorSel)) ui.doorSel = libList[0].id;
   const raw = S.doorStyles.find(d => d.id === ui.doorSel), d = withFinish({ ...DOOR_DEFAULTS, ...raw }, null), R = 'door:' + d.id;
   const pv = doorPreviewSize(), [, , pw, ph] = pv;
   // Parts list: a one-front cabinet the size of the chosen sample, using a throwaway template.
@@ -590,7 +605,7 @@ function doorDesigner() {
   const glassKey = Object.keys(bom).filter(k => k.startsWith('Glass')), nOps = parts.reduce((a, p) => a + p.ops.length * p.qty, 0), m = mat(d.mat);
   return foldDsecs(`<div class="card doorshop">
   <div class="doordes">
-    <div class="doorlist" role="listbox" aria-label="Door styles"><input id="doorfind" type="search" placeholder="Find a style" value="${esc(ui.doorFind || '')}" aria-label="Find a door style">${DOOR_CATS.map(cat => { const list = S.doorStyles.filter(x => doorCat({ ...DOOR_DEFAULTS, ...x }) === cat.v && (!ui.doorFind || x.name.toLowerCase().includes(ui.doorFind.toLowerCase()))), shut = (ui.doorShut || {})[cat.v] && !ui.doorFind; return !list.length && ui.doorFind ? '' : `<button class="doorcat" data-act="door-cat" data-id="${cat.v}" aria-expanded="${!shut}">${icon('chevr', shut ? '' : 'rot90')}<span>${cat.l}</span><small>${list.length}</small></button>${shut ? '' : list.map(x => { const xd = { ...DOOR_DEFAULTS, ...x }; return `<button class="dooritem${x.id === d.id ? ' on' : ''}" data-act="door-sel" data-id="${x.id}" role="option" aria-selected="${x.id === d.id}">${doorThumb(x)}<span><b>${esc(x.name)}</b><small>${xd.source === 'buyout' ? 'Buyout · ' : ''}${esc(DOOR_TYPE_SHORT[xd.type] || '')}${xd.design !== 'none' ? ' · ' + esc((PANEL_DESIGNS.find(p => p.v === xd.design) || {}).l || '') : xd.type !== 'slab' ? ' · ' + esc((xd.fieldPanels || []).some(v => v && v !== xd.panelType) ? 'Mixed panels' : (PANEL_TYPES.find(p => p.v === xd.panelType) || {}).l || '') : ''}</small></span></button>`; }).join('')}`; }).join('')}</div>
+    <div class="doorlist" role="listbox" aria-label="Door styles"><input id="doorfind" type="search" placeholder="Find a style" value="${esc(ui.doorFind || '')}" aria-label="Find a door style">${DOOR_CATS.map(cat => { const list = libList.filter(x => doorCat({ ...DOOR_DEFAULTS, ...x }) === cat.v && (!ui.doorFind || x.name.toLowerCase().includes(ui.doorFind.toLowerCase()))), shut = (ui.doorShut || {})[cat.v] && !ui.doorFind; return !list.length && ui.doorFind ? '' : `<button class="doorcat" data-act="door-cat" data-id="${cat.v}" aria-expanded="${!shut}">${icon('chevr', shut ? '' : 'rot90')}<span>${cat.l}</span><small>${list.length}</small></button>${shut ? '' : list.map(x => { const xd = { ...DOOR_DEFAULTS, ...x }; return `<button class="dooritem${x.id === d.id ? ' on' : ''}" data-act="door-sel" data-id="${x.id}" role="option" aria-selected="${x.id === d.id}">${doorThumb(x)}<span><b>${esc(x.name)}</b><small>${allLibs && doorLibOf(x) !== DOOR_MAIN_LIB ? esc(doorLibOf(x)) + ' · ' : ''}${xd.source === 'buyout' ? 'Buyout · ' : ''}${esc(DOOR_TYPE_SHORT[xd.type] || '')}${xd.design !== 'none' ? ' · ' + esc((PANEL_DESIGNS.find(p => p.v === xd.design) || {}).l || '') : xd.type !== 'slab' ? ' · ' + esc((xd.fieldPanels || []).some(v => v && v !== xd.panelType) ? 'Mixed panels' : (PANEL_TYPES.find(p => p.v === xd.panelType) || {}).l || '') : ''}</small></span></button>`; }).join('')}`; }).join('')}</div>
     <div class="doorstage">
       <div class="stagehead"><div><div class="stagename">${esc(d.name)}</div><div class="note">${m ? swatch(m, 14) + ' ' + esc(m.name) + ' · ' : ''}used in ${usedIn} template${usedIn === 1 ? '' : 's'}</div></div><div class="row-actions">${dupBtn('door-dup', d.id)}${delBtn('door-del', d.id, S.doorStyles.length < 2)}</div></div>
       <div class="stage${ui.door3d ? ' is3d' : ''}">
@@ -608,6 +623,7 @@ function doorDesigner() {
       <div class="dsec">${secHead('tag', 'Style', 'violet')}
         ${fld('Name', R, 'name', d.name, 'text', { wide: true })}
         ${fld('Notes', R, 'libNote', d.libNote || '', 'text', { wide: true, ph: 'Only seen here, never printed' })}
+        ${fld('Library', R, 'lib', doorLibOf(d), 'select', { options: doorLibs(), wide: true })}
         ${fld('Category', R, 'cat', d.cat || '', 'select', { options: [{ v: '', l: `Automatic · ${(DOOR_CATS.find(c => c.v === doorCat({ ...d, cat: '' })) || {}).l}` }, ...DOOR_CATS], wide: true })}
         ${fld('Made by', R, 'source', d.source, 'select', { options: DOOR_SOURCES, wide: true })}${d.type !== 'slab' && d.source !== 'buyout' ? '<div class="note">The shop makes framed doors and panels only in HDM/MDF. In any other finish (Painted Maple, Alder, White Oak) they are bought.</div>' : ''}
         ${fld('Construction', R, 'type', d.type, 'select', { options: DOOR_TYPES, wide: true })}
@@ -647,7 +663,7 @@ function doorDesigner() {
         <div class="note">Where door pulls go on this style, to the middle of the pull. Auto: on the latch stile of a framed door, inside the bead line (clear of its curves) on a bead door, else the door template's spots.</div></div>
       <div class="dsec">${secHead('ruler', 'Size rules', 'slate')}
         <div class="grid2">${fld('Min width', R, 'minW', d.minW, 'len', { blank: true, ph: 'none' })}${fld('Max width', R, 'maxW', d.maxW, 'len', { blank: true, ph: 'none' })}${fld('Min height', R, 'minH', d.minH, 'len', { blank: true, ph: 'none' })}${fld('Max height', R, 'maxH', d.maxH, 'len', { blank: true, ph: 'none' })}</div>
-        ${fld('Outside these, use', R, 'swap', d.swap || '', 'select', { options: [{ v: '', l: 'This style anyway' }, ...S.doorStyles.filter(x => x.id !== d.id).map(x => ({ v: x.id, l: x.name }))], wide: true })}
+        ${fld('Outside these, use', R, 'swap', d.swap || '', 'select', { options: [{ v: '', l: 'This style anyway' }, ...doorPickList(S.doorStyles, d.swap).filter(x => x.id !== d.id).map(x => ({ v: x.id, l: x.name }))], wide: true })}
         <div class="note">A door or drawer front smaller or bigger than these limits is built with the style you pick here instead, like Mozaik's minimum and maximum sizes.</div>${typeof sizeRuleUse === 'function' && d.swap ? sizeRuleUse(d) : ''}</div>
       <div class="dsec">${secHead('tag', 'Price', 'teal')}
         <div class="grid2">${fld('Price ($/sq ft)', R, 'rate', d.rate, 'num')}${fld('Per front ($)', R, 'each', d.each ?? '', 'num', { blank: true, ph: '0' })}${fld('Minimum per front', R, 'min', d.min, 'num')}${fld('Material ($/sq ft)', R, 'matCost', d.matCost, 'num', { blank: true, ph: doorMatRate({ ...d, matCost: '' }, priceSheet()).toFixed(2) })}</div>

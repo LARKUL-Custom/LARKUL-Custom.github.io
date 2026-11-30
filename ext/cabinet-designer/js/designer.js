@@ -75,7 +75,7 @@ function renderDesigner() {
         ${qeInside(c)}`)}
       ${desFold('mat', 'Materials and hardware', `${fld('Cabinet materials', 'des', 'cabMatT', d.cabMatT, 'select', { options: setOpts('cabMatT', opts(S.matTemplates.cabinet), 'cab') })}
       ${fld('Drawer materials', 'des', 'drawerMatT', d.drawerMatT, 'select', { options: setOpts('drawerMatT', opts(S.matTemplates.drawer), 'cab') })}
-      ${fld('Door template', 'des', 'doorT', d.doorT, 'select', { options: setOpts('doorT', opts(S.doorTemplates), 'cab') })}
+      ${fld('Door template', 'des', 'doorT', d.doorT, 'select', { options: setOpts('doorT', doorTplOpts(), 'cab') })}
       ${fld('Drawer slide', 'des', 'slide', d.slide, 'select', { options: setOpts('slide', opts(hwOf('slide')), 'cab') })}
       ${fld('Hinge', 'des', 'hinge', d.hinge, 'select', { options: setOpts('hinge', opts(hwOf('hinge')), 'cab') })}
       ${fld('Part template', 'des', 'partT', d.partT || '', 'select', { options: setOpts('partT', opts(S.partTemplates), 'cab') })}`)}

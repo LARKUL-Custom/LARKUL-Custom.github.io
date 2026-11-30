@@ -48,7 +48,7 @@ function edTools(c, qr) {
       <div class="ed-split"><span>Direction</span>${seg('Dir', [['h', 'Stacked'], ['v', 'Side by side']], dir)}</div>
       <div class="ed-split"><span>Equal spaces</span>${seg('N', [2, 3, 4, 5, 6].map(x => [x, x]), n)}</div>
       <div class="ed-split"><span>Fill with</span>${seg('Type', QE_TYPES, type)}</div>
-      ${type === 'open' ? '' : `<label class="f wide"><span>Front style</span><select data-act-change="ed-gridstyle" id="edgridstyle"><option value="">From the door template</option>${S.doorStyles.map(d => `<option value="${d.id}"${d.id === style ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select></label>`}
+      ${type === 'open' ? '' : `<label class="f wide"><span>Front style</span><select data-act-change="ed-gridstyle" id="edgridstyle"><option value="">From the door template</option>${doorPickList(S.doorStyles, style).map(d => `<option value="${d.id}"${d.id === style ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select></label>`}
       <div class="row-actions"><button class="btn sm primary" data-act="ed-grid-apply" data-id="${qr}">Split opening ${qr + 1} into ${n}</button><button class="btn sm" data-act="ed-grid">Cancel</button></div></div>` : ''}`;
 }
 function edGridSplit(c, i) {
@@ -108,7 +108,7 @@ function edTab(c, tab, qr) {
       if (typeof fsFaceTab === 'function') return fsFaceTab(c);
       return `${qeOpening(c, qr, 'face')}
         <div class="psec box">${secHead('door', 'Doors and drawers', 'violet')}
-          <div class="grid2">${fld('Door template', R, 'doorT', c.doorT || '', 'select', { options: setOpts('doorT', opts(S.doorTemplates), 'cab') })}${fld('Pulls', R, 'pull', c.pull || '', 'select', { options: setOpts('pull', opts(hwOf('pull')), 'cab') })}
+          <div class="grid2">${fld('Door template', R, 'doorT', c.doorT || '', 'select', { options: setOpts('doorT', doorTplOpts(), 'cab') })}${fld('Pulls', R, 'pull', c.pull || '', 'select', { options: setOpts('pull', opts(hwOf('pull')), 'cab') })}
           ${fld('Grain match', R, 'grainMatch', c.grainMatch || '', 'select', { options: [{ v: '', l: 'Off' }, { v: 'v', l: 'Vertical (fronts stacked)' }, { v: 'h', l: 'Horizontal (fronts side by side)' }] })}${typeof pocketBtn === 'function' && pocketBtn(c) ? fld('Pocket doors', R, 'pocket', c.pocket || '', 'select', { options: [{ v: '', l: 'Off' }, { v: 'on', l: 'On (swing open, slide back in)' }] }) : ''}</div></div>${ffBox(c)}${edFrontList(c, qr)}`;
     }
     case 'interior': if (typeof fsInteriorTab === 'function') return fsInteriorTab(c); return `${qeOpening(c, qr, 'inside')}${intLibrary(c, qr)}<div class="psec box">${intWhole(c)}</div>${typeof qInteriorExtras === 'function' ? qInteriorExtras(c) : ''}`;

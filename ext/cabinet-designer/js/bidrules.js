@@ -227,9 +227,11 @@ function bidPlamFinish(text, d, set) {
     mats.push(m);
     S.doorStyles = S.doorStyles || [];
     const ds = { id: uid('ds'), name: `Slab PLAM ${color.slice(0, 40)} (both faces, self edge)`, type: 'slab', mat: m.id, stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-back', rate: 12, min: 20 };
+    if (typeof jobDoorLib === 'function' && jobDoorLib()) ds.lib = jobDoorLib();
     S.doorStyles.push(ds);
     const cur = (S.doorTemplates || []).find(t => t.id === d.doorT) || (S.doorTemplates || [])[0] || {};
     const dt = { ...JSON.parse(JSON.stringify(cur)), id: uid('door'), name: `${color.slice(0, 50)} PLAM slab`, door: ds.id, drawer: ds.id, falseFront: ds.id, minFrameHeight: 99 };
+    if (ds.lib) dt.lib = ds.lib;
     (S.doorTemplates = S.doorTemplates || []).push(dt);
     fin = { id: uid('fin'), name: `${color} PLAM`, front: m.id, panel: m.id, sheet: m.id, solid: m.id };
     (S.finishes = S.finishes || []).push(fin);

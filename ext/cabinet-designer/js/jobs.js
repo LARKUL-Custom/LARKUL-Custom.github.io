@@ -146,7 +146,7 @@ async function openJob(path) {
 function blankJob(name, customer) {
   const s = clone(S), d = seed();
   ['walls', 'cabinets', 'ctRuns'].forEach(k => delete s[k]);
-  s.job = { ...s.job, name, customer: customer || '', notes: '' }; delete s.job.priceOver;
+  s.job = { ...s.job, name, customer: customer || '', notes: '' }; delete s.job.priceOver; delete s.job.doorLib;
   s.rooms = [newRoom('r1', 'Room 1', [])]; s.rooms[0].wallThick = s.job.wallThick; s.rooms[0].wallHeight = s.job.wallHeight;
   s.roomId = 'r1'; s.designer = null;
   // The shop library's version of every item (what was saved in any job), not just this job's copy.

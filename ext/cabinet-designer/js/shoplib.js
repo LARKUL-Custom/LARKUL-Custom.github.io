@@ -14,7 +14,7 @@
 'use strict';
 const SHOP_LIB_KEY = 'shopLibrary';
 const SHOP_ARRS = ['materials', 'doorStyles', 'doorTemplates', 'panels', 'hardware', 'countertops', 'moldings', 'edgebands', 'partTemplates', 'faceFrames', 'interiorLib', 'shapeLib', 'finishes'];
-const SHOP_VALS = ['matGroupOrder', 'doorExport'];
+const SHOP_VALS = ['matGroupOrder', 'doorExport', 'doorLibs'];
 const SHOP_MAPS = ['insertPrices'];
 let shopLib = null;        // { lib: job-shaped object, gone: [unit keys deleted from the shop] }
 let shopBase = null;       // Map unit key -> JSON, the open job's library as it was when opened (or last synced)

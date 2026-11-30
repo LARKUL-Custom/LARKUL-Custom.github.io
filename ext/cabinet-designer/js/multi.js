@@ -46,7 +46,7 @@ function multiProps() {
     <div class="note">Shift or Ctrl click adds or removes a cabinet; Shift-drag in the plan selects a box. A change here goes to every selected cabinet.</div></div>
   <div class="psec box">${secHead('palette', 'Materials and fronts', 'amber')}<div class="mgrid">
     ${sel('Construction', 'faceFrame', so('faceFrame', ffOpts()))}${sel('Cabinet materials', 'cabMatT', so('cabMatT', opts(S.matTemplates.cabinet)))}${sel('Drawer materials', 'drawerMatT', so('drawerMatT', opts(S.matTemplates.drawer)))}
-    ${sel('Door template', 'doorT', so('doorT', opts(S.doorTemplates)))}${sel('Applied panel fit', 'panelStyle', so('panelStyle', opts(S.panels)))}
+    ${sel('Door template', 'doorT', so('doorT', doorTplOpts()))}${sel('Applied panel fit', 'panelStyle', so('panelStyle', opts(S.panels)))}
     ${sel('Part template', 'partT', so('partT', opts(S.partTemplates)))}${sel('Top molding', 'molding', [{ v: '', l: 'None' }, ...opts(S.moldings)])}${sel('Base molding', 'baseMold', [{ v: '', l: 'None' }, ...opts(S.moldings)])}
     ${sel('Finished interior', 'finInt', yn, c => c.finInt ? 'yes' : 'no')}</div></div>
   <div class="psec box">${secHead('sliders', 'Hardware and joints', 'blue')}<div class="mgrid">
@@ -152,7 +152,7 @@ function showDoorMenu(ids, x, y) {
   const cur = [...new Set(faceFor.map(id => cab(id).doorT || ''))], on = v => cur.length === 1 && cur[0] === v ? ' aria-checked="true"' : '';
   m.innerHTML = `<div class="ctxhead">Door style for ${n === 1 ? esc(LBL[faceFor[0]] || '') : `${n} cabinets`}</div>`
     + `<button role="menuitemradio" data-act="multi-door" data-id=""${on('')}>Follow the room</button>`
-    + S.doorTemplates.map(t => `<button role="menuitemradio" data-act="multi-door" data-id="${esc(t.id)}"${on(t.id)}>${esc(t.name)}</button>`).join('');
+    + doorPickList(S.doorTemplates, cur).map(t => `<button role="menuitemradio" data-act="multi-door" data-id="${esc(t.id)}"${on(t.id)}>${esc(t.name)}</button>`).join('');
   placeCtx(m, x, y);
 }
 function applyDoor(tid) {

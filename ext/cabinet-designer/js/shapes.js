@@ -243,7 +243,7 @@ function postSidesCtl(s, small) {
   const on = postSides(s);
   return `<span class="psides${small ? ' sm' : ''}" role="group" aria-label="Sides in the door style">${POST_SIDES.map(k => `<button type="button" class="psd${on.includes(k) ? ' on' : ''}" data-act="psd-side" data-id="${s.id}:${k}" aria-pressed="${on.includes(k)}" title="${POST_SIDE_NAME[k]} side in the door style">${small ? POST_SIDE_NAME[k][0] : POST_SIDE_NAME[k]}</button>`).join('')}</span>`;
 }
-const postDoorOpts = s => [{ v: '', l: shapeLeg(s) ? 'Flat faces' : 'Solid (no door style)' }, { v: 'same', l: 'Same as the doors' }, ...opts(S.doorStyles)];
+const postDoorOpts = s => [{ v: '', l: shapeLeg(s) ? 'Flat faces' : 'Solid (no door style)' }, { v: 'same', l: 'Same as the doors' }, ...doorStyleOpts(s && s.postDoor)];
 function postMeshes(s, P, M, grp) {
   const look = f => ({ ds: f.ds || P.ds, framed: f.framed }), y0 = s.elev || 0, [fr, bk, lf, rt] = P.faces, T = P.T, add = o => grp.add(o);
   // Front (facing out of the wall) and back.

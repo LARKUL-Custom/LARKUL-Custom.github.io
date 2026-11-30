@@ -803,6 +803,39 @@ function swapLibrary(id) {
 }
 const doorStyle = id => withFinish({ ...DOOR_DEFAULTS, ...(S.doorStyles.find(d => d.id === id) || S.doorStyles[0]) }, null);
 const doorTpl = id => S.doorTemplates.find(d => d.id === id) || S.doorTemplates[0];
+/* ---------- Door libraries (0.64.77, Ayden 2026-11-30: "i need to be able to enter different door libraries just in case
+   im matching a lot of doors for one client it doesnt get messy and stays organized" + "a simple way to swap door libraries
+   per job"). Every door style and door template sits in one library by name (x.lib; none = Main). S.doorLibs keeps the
+   library names in order (empty ones too) and goes to the shop library. The job picks which library it uses
+   (S.job.doorLib, blank = all of them): the Doors page shows that library, and every door style and door template picker
+   in the job lists only its styles, plus any the job already uses so no pick ever goes missing. */
+const DOOR_MAIN_LIB = 'Main';
+const doorLibOf = x => (x && String(x.lib || '').trim()) || DOOR_MAIN_LIB;
+function doorLibs() {
+  const used = [...(S.doorStyles || []), ...(S.doorTemplates || [])].map(doorLibOf);
+  return [...new Set([DOOR_MAIN_LIB, ...(S.doorLibs || []).filter(Boolean), ...used])];
+}
+// The job's door library, or '' for all of them (also when its library was renamed or deleted in another job).
+const jobDoorLib = () => { const l = (S.job && S.job.doorLib) || ''; return l && doorLibs().includes(l) ? l : ''; };
+const inJobDoorLib = x => { const l = jobDoorLib(); return !l || doorLibOf(x) === l; };
+// Ids of door styles and templates this job points at (job, rooms, cabinets, faces, other templates), worked out once per redraw.
+let doorUsedMemo = null;
+function doorUsedIds() {
+  if (doorUsedMemo) return doorUsedMemo;
+  const txt = JSON.stringify([S.job && S.job.defaults, S.rooms, S.shapes, S.matTemplates && S.matTemplates.job]), set = new Set();
+  [...(S.doorStyles || []), ...(S.doorTemplates || [])].forEach(x => { if (txt.includes('"' + x.id + '"')) set.add(x.id); });
+  (S.doorTemplates || []).filter(t => set.has(t.id)).forEach(t => ['door', 'wallDoor', 'drawer', 'drawerTop', 'drawerBot', 'falseFront'].forEach(k => t[k] && set.add(t[k])));
+  doorUsedMemo = set; Promise.resolve().then(() => { doorUsedMemo = null; });
+  return set;
+}
+// The styles or templates a picker lists: the job's library, plus anything in use or named in keep.
+function doorPickList(list, keep) {
+  const l = jobDoorLib(); if (!l) return list || [];
+  const k = new Set([].concat(keep || []).filter(Boolean)), used = doorUsedIds();
+  return (list || []).filter(x => doorLibOf(x) === l || k.has(x.id) || used.has(x.id));
+}
+const doorStyleOpts = keep => opts(doorPickList(S.doorStyles, keep));
+const doorTplOpts = keep => opts(doorPickList(S.doorTemplates, keep));
 const cabMatT = id => S.matTemplates.cabinet.find(t => t.id === id) || S.matTemplates.cabinet[0];
 const drawerMatT = id => S.matTemplates.drawer.find(t => t.id === id) || S.matTemplates.drawer[0];
 /* ---------- Solid wood drawer boxes (0.63.47, Ayden 2026-11-25: "Solid Wood drawers with a way to easily change materials

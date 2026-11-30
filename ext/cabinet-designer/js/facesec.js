@@ -245,7 +245,7 @@ function fsPanelTab(c) {
   // 0.63.39: click a stile, rail or opening on the drawing to size it (fsPanelPick).
   const pk = ui.pnPick && ui.pnPick.ref === P.ref ? ui.pnPick : null;
   const svg = ds && typeof doorRenderSVG === 'function' ? doorRenderSVG(ds, P.w, P.h, { dims: true, ...(lk && lk.framed ? { pick: pk || { k: '', i: -1 }, pickAct: 'fs-pnpick', pickRef: P.ref } : {}) }) : '';
-  const style = `<label class="fs-row"><span>Door style</span>${fctl(R, 'panelDoor', P.src.panelDoor || '', 'select', { options: setOpts('panelDoor', [{ v: 'same', l: 'Same as the doors' }, ...opts(S.doorStyles)], 'cab'), label: 'Panel door style' })}</label>`;
+  const style = `<label class="fs-row"><span>Door style</span>${fctl(R, 'panelDoor', P.src.panelDoor || '', 'select', { options: setOpts('panelDoor', [{ v: 'same', l: 'Same as the doors' }, ...doorStyleOpts()], 'cab'), label: 'Panel door style' })}</label>`;
   const isl = P.end ? `<div class="note show">${k.kind === 'island' ? 'An island end panel (its cabinet is on an island wall).' : 'An end panel.'}</div>`
     : `<label class="fs-row"><span>Island end panel</span><select data-obj="cab:${c.id}" data-field="islandP" data-type="select" aria-label="Island end panel"><option value=""${c.islandP == null || c.islandP === '' ? ' selected' : ''}>Auto · ${k.kind === 'island' ? 'Yes' : 'No'}</option><option value="1"${c.islandP === '1' || c.islandP === true ? ' selected' : ''}>Yes</option><option value="0"${c.islandP === '0' || c.islandP === false ? ' selected' : ''}>No</option></select></label>`;
   const mids = lk && lk.framed ? fsMidRows(P.ref, P.own, { ds, fw: P.w, fh: P.h, kind: k.kind })
@@ -346,7 +346,7 @@ function fsFaceTab(c) {
   const draw = `<div class="fs-draw">${fsFaceSVG(c, sel, false)}</div>`;
   const bottom = `<div class="fs-bottom">
       ${fsApFront(c) ? '' : `<label class="fs-b"><span>Face style</span>${fctl(R, 'faceFrame', c.faceFrame || '', 'select', { options: setOpts('faceFrame', ffOpts(), 'cab'), label: 'Face style' })}</label>`}
-      <label class="fs-b"><span>Door template</span>${fctl(R, 'doorT', c.doorT || '', 'select', { options: setOpts('doorT', opts(S.doorTemplates), 'cab'), label: 'Door template' })}</label>
+      <label class="fs-b"><span>Door template</span>${fctl(R, 'doorT', c.doorT || '', 'select', { options: setOpts('doorT', doorTplOpts(), 'cab'), label: 'Door template' })}</label>
       <label class="fs-b"><span>Pulls</span>${fctl(R, 'pull', c.pull || '', 'select', { options: setOpts('pull', opts(hwOf('pull')), 'cab'), label: 'Pulls' })}</label>
       ${fsApFront(c) ? '' : `<label class="fs-b"><span>Grain match</span>${fctl(R, 'grainMatch', c.grainMatch || '', 'select', { options: [{ v: '', l: 'Off' }, { v: 'v', l: 'Vertical' }, { v: 'h', l: 'Horizontal' }], label: 'Grain match' })}</label>`}
       ${typeof pocketBtn === 'function' && pocketBtn(c) ? `<label class="fs-b"><span>Pocket doors</span>${fctl(R, 'pocket', c.pocket || '', 'select', { options: [{ v: '', l: 'Off' }, { v: 'on', l: 'On' }], label: 'Pocket doors' })}</label>` : ''}
@@ -368,7 +368,7 @@ function fsPanel(c, s) {
   const pick = (label, k, list, cur) => `<label class="fs-row"><span>${label}</span><select data-fspick="${id}|${key}|${k}" aria-label="${label}">${list.map(([v, l]) => `<option value="${esc(String(v))}"${String(cur) === String(v) ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
   const types = [...FS_TYPES.filter(([v]) => !(fsApFront(c) && v === 'open')), ...(t === 'doorN' ? [['doorN', `${n} doors`]] : []), ...(t === 'drawerN' ? [['drawerN', `${n} drawers`]] : [])];
   const kind = lf.type === 'drawer' ? 'drawer' : lf.type === 'false' ? 'falseFront' : 'door', dt = doorTpl(cabSet(c, 'doorT'));
-  const styleOpts = [['', `Door template · ${(doorStyle(dt[kind]) || {}).name || ''}`], ...S.doorStyles.map(d => [d.id, d.name])];
+  const styleOpts = [['', `Door template · ${(doorStyle(dt[kind]) || {}).name || ''}`], ...doorPickList(S.doorStyles, lf.style).map(d => [d.id, d.name])];
   const f0 = s.fronts[0], fw = f0 ? f0.x1 - f0.x0 : 0, fh = s.box ? s.box.z1 - s.box.z0 : 0;
   const V = fsView(c), colObj = inCol ? V.rows[s.row].cols[s.col] : null, hObj = Number.isFinite(s.sub) ? lf : V.rows[s.row];
   const wLocked = colObj ? fsNum(colObj.w) : false, hLocked = fsNum(hObj.h);
