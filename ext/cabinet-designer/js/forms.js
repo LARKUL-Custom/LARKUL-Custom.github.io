@@ -57,6 +57,8 @@ function resolve(ref) {
     case 'wall': return wall(id);
     // 0.63.4: a wall's stone or panel detail (walldetail.js).
     case 'wdet': { const w = wall(id); if (!w) return null; const d = (w.detail = w.detail || {}); if (!d.kind && !d.stone) d.stone = 'tile'; return d; }
+    // 0.64.43: Wave Wall art on a wall (wwart.js): wwart:<wall id>:<art id>
+    case 'wwart': { const [wid, aid] = String(id).split(':'), w = wall(wid); return (w && Array.isArray(w.art) && w.art.find(a => a.id === aid)) || null; }
     // A line from the bid on Pricing › Quote: bidi:<room id>:<line id>
     case 'bidi': return bidItemRef(id);
     case 'jline': return typeof jobLineRef === 'function' ? jobLineRef(id) : null;

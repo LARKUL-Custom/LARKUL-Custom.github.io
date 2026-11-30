@@ -4170,3 +4170,7 @@ main.lib-on > .page > .pagehead:first-child h2::before{box-shadow:none}
 .vcx-ww{height:calc(100vh - 64px - 56px);min-height:420px}
 .vcx-ww iframe{display:block;width:100%;height:100%;border:0;background:var(--panel)}
 .vcx-wwmsg{max-width:520px;margin:60px auto;text-align:center;padding:0 16px}
+/* 0.64.43 Wave Wall art on a wall (wwart.js) */
+.wwaplan{fill:#d9b98c;stroke:#6d5a44;stroke-width:.4;fill-opacity:.8}
+.wwa-row{border:1px solid var(--line,#d8d2c6);border-radius:8px;padding:8px;margin:6px 0;display:grid;gap:6px}
+.wwa-name{display:flex;flex-direction:column;gap:2px}.wwa-name small{opacity:.7}

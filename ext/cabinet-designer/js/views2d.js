@@ -54,6 +54,7 @@ function renderPlan(pr) {
   const pwalls = ui.printing ? [] : null; s += '%%PWALL%%';
   // 0.63.5: stone and panel details, their depth as a band on the room side (walldetail.js).
   if (typeof wdPlanSVG === 'function') s += wdPlanSVG();
+  if (typeof wwaPlanSVG === 'function') s += wwaPlanSVG();
   S.walls.forEach(w => {
     const g = wg(w), h = w.thick / 2, P = (a, b) => ({ x: w.x1 + g.u.x * a + g.n.x * b, y: w.y1 + g.u.y * a + g.n.y * b });
     const isSel = (ui.sel && ui.sel.type === 'wall' && ui.sel.id === w.id) || (typeof inMultiW === 'function' && inMultiW(w.id));
@@ -1120,6 +1121,7 @@ function renderElev(pr) {
   // where they stop (0.57.3; before, the drawing started at the wall's centerline end, half a wall early).
   // 0.63.4: the wall's stone or panels (walldetail.js), behind everything on it.
   if (typeof wdElevSVG === 'function') body += wdElevSVG(w, side);
+  if (typeof wwaElevSVG === 'function') body += wwaElevSVG(w);
   { const f = wallFaces(w.id, side), eL = side === 1 ? f.lo : L - f.hi, eR = side === 1 ? L - f.hi : f.lo;
     if (eL > 0.01) body += `<rect class="ev-cap ev-endwall nss" x="0" y="${-H}" width="${eL}" height="${H}"><title>The wall at this end</title></rect>`;
     if (eR > 0.01) body += `<rect class="ev-cap ev-endwall nss" x="${L - eR}" y="${-H}" width="${eR}" height="${H}"><title>The wall at this end</title></rect>`; }

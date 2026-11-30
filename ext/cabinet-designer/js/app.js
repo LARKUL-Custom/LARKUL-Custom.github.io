@@ -377,6 +377,7 @@ function wallProps(w) {
     ${fld('Angle (degrees)', 'wall:' + w.id, 'angle', wallAngle(w), 'num')}${angleDial(w)}
     <div class="note">Inside length is the room side, face to face between the walls at its ends. A new length moves the far end, and a new angle turns the wall around the corner it shares with another wall. Walls joined at the end that moves follow it. 0° points right, 90° points up the plan.</div></div>
   ${typeof wallDetailBox === 'function' && !w.hidden && !w.island ? wallDetailBox(w) : ''}
+  ${typeof wwaBox === 'function' ? wwaBox(w) : ''}
   <div class="psec box">${secHead('wall', 'End caps', 'slate')}<div class="note">A short return off this wall. Cabinets and countertops stop against it like a wall. Left and right are as you face the cabinets. Right-click the wall to put one anywhere along it.</div>${capRows(w)}</div>`;
 }
 // Wall direction in degrees, counterclockwise from pointing right on the plan (plan y grows downward).

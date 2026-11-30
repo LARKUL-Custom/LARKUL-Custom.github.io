@@ -873,6 +873,8 @@ function roomScene3(v, o) {
     v.root.add(grp);
     // 0.63.4: stone or panels on the room side of the wall, with real depth (walldetail.js). Not on faded walls.
     if (wallMode === 'solid' && typeof wdMeshes3 === 'function') { const dg = wdMeshes3(w, inward); if (dg) { dg.userData.wall = true; if (cutaway) dg.userData.cut = cut; v.root.add(dg); } }
+    // 0.64.43: Wave Wall art hung on the wall (wwart.js), every slat and rail at its real depth.
+    if (typeof wwaMeshes3 === 'function') { const ag = wwaMeshes3(w, inward); if (ag) { if (cutaway) ag.userData.cut = cut; v.root.add(ag); } }
     capsOf(w).forEach(cp => {
       const cg = wallGroup(w, cp.side, cp.side === 1 ? cp.a0 : cp.a1);
       cg.add(box3(cp.t, cp.height, cp.len, wm, cp.t / 2, cp.height / 2, cp.len / 2, wallMode !== 'faded'));

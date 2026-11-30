@@ -842,6 +842,7 @@ function vcAddItem(it) {
   mutate(() => { (b.items = b.items || []).push(it); ui.vcSel = it.id; });
 }
 function vcAct(a, id) {
+  if (/^vc-art-/.test(a) && typeof wwaAct === 'function') return wwaAct(a, id);
   const b = vcBoard(), it = b && (b.items || []).find(i => i.id === ui.vcSel);
   if (/^vc-lib-/.test(a)) return vcLibAct(a, id);
   if (/^vc-trace-/.test(a)) return vcTraceAct(a);
