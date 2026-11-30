@@ -187,7 +187,7 @@ function texDock() {
   return `<div class="tx-dock">
     <div class="tx-picks"><div class="seg" role="group" aria-label="Where the textures apply">${scope.map(([s, l]) => `<button data-act="tx-scope" data-id="${s}" aria-pressed="${lv.s === s}">${l}</button>`).join('')}</div>
       <b class="tx-for">${esc(label(k))}</b>
-      <button class="btn sm${cur ? '' : ' on'}" data-act="tx-clear" aria-pressed="${!cur}">${lv.s === 'job' ? (isRoomSurf(k) || k === 'floor' ? 'Default' : 'Material') : 'Same as ' + (lv.s === 'cab' ? 'room' : 'job')}</button>
+      <button class="btn sm${cur ? '' : ' on'}" data-act="tx-clear" aria-pressed="${!cur}">${icon('undo')}${lv.s === 'job' ? (isRoomSurf(k) || k === 'floor' ? 'Default' : 'Default (follow material)') : 'Default (same as ' + (lv.s === 'cab' ? 'room)' : 'job)')}</button>
       <div class="swatches">${paintsFor(k).map(([p, n]) => chip(p, n)).join('')}<label class="accsw custom" title="Any color"><input type="color" id="tx-color" value="${esc(cur && cur[0] === '#' ? cur : '#8f9f86')}" aria-label="Any color"></label></div>
       ${k === 'pulls' ? '' : `<button class="btn sm" data-act="tx-lib">${icon('palette')}Wood and photos</button>
       <label class="tx-like"><span>Like</span><select id="tx-mat" aria-label="Look like a material"><option value="">a material…</option>${mats.map(o => `<option value="${esc(o.v)}"${cur === 'm:' + o.v ? ' selected' : ''}>${esc(o.l)}</option>`).join('')}</select></label>`}
@@ -316,13 +316,16 @@ function renderTxq() {
   if (k === 'shape' && !shp) { ui.txq = null; el.remove(); return; }
   const title = shp ? 'Panel: ' + (shp.name || 'Shape') : run ? 'Molding: ' + mrunName(run) : TXQ_KEYS[k][1];
   const jobHas = keys => room && !run && !shp && keys.some(x => (S.job.tex || {})[x]);
-  const clear = shp ? (shp.mat === SHAPE_FIN ? 'Same as finished ends' : 'Material') : run ? (texPickOf('molding') ? 'Same as the room' : 'Same as finish') : jobHas(TXQ_KEYS[k][0]) ? 'Same as job' : k === 'molding' ? 'Same as finish' : k === 'wallPaint' || k === 'ceilPaint' ? 'Default' : 'Material';
+  /* 0.64.93 (Ayden 2026-11-30, "no option to revert to default"): the button that takes the look off used to read just
+     "Material", which looked like a heading. It now says Default, with what the default follows, and has a reset icon. */
+  const follows = shp ? (shp.mat === SHAPE_FIN ? 'same as finished ends' : 'follow material') : run ? (texPickOf('molding') ? 'same as the room' : 'same as finish') : jobHas(TXQ_KEYS[k][0]) ? 'same as job' : k === 'molding' ? 'same as finish' : k === 'wallPaint' || k === 'ceilPaint' ? '' : 'follow material';
+  const clear = follows ? `Default (${follows})` : 'Default';
   const chip = (p, ttl) => `<button class="accsw${own === p ? ' on' : ''}" data-act="tx-qset" data-id="${esc(p)}" title="${esc(ttl || texName(p))}" aria-label="${esc(ttl || texName(p))}" style="${p[0] === '#' ? `--c:${esc(p)}` : `--c:${esc(pickColor(p))};background-image:url('${esc(texURL(skinOf(p)) || '')}');background-size:cover`}"></button>`;
   const used = [...new Set([S.job, ...S.rooms, ...allCabs()].flatMap(o => Object.values((o && o.tex) || {})).filter(Boolean))].filter(p => ![...TEX_PAINTS, ...WALL_PAINTS].some(([c]) => c === p)).slice(0, 10);
   const mats = azOpts(S.materials, m => !m.dynamic);
   el.setAttribute('aria-label', 'Look of ' + title);
   el.innerHTML = `<div class="txq-h"><b>${esc(title)}</b><span class="muted">${room ? esc(room.name) : 'Whole job'}</span><button class="btn sm iconbtn" data-act="tx-qclose" aria-label="Close">${icon('close')}</button></div>
-    <div class="txq-row"><button class="btn sm${own ? '' : ' on'}" data-act="tx-qset" data-id="" aria-pressed="${!own}">${esc(clear)}</button>${TXQ_KEYS[k] && (own || cur.p) && clear !== 'Material' ? `<button class="btn sm" data-act="tx-qdef" title="Take the look off and show the material's own texture">${icon('close')}Material's own texture</button>` : ''}</div>
+    <div class="txq-row"><button class="btn sm${own ? '' : ' on'}" data-act="tx-qset" data-id="" aria-pressed="${!own}" title="${own ? 'Take this look off and go back to the default' : 'Showing the default'}">${icon('undo')}${esc(clear)}</button>${TXQ_KEYS[k] && (own || cur.p) && follows !== 'follow material' ? `<button class="btn sm" data-act="tx-qdef" title="Take the look off and show the material's own texture">${icon('close')}Material's own texture</button>` : ''}</div>
     <div class="swatches">${(TXQ_KEYS[k] ? paintsFor(TXQ_KEYS[k][0][0]) : TEX_PAINTS).map(([p, n]) => chip(p, n)).join('')}<label class="accsw custom" title="Any color"><input type="color" id="tx-qcolor" value="${esc(own && own[0] === '#' ? own : '#8f9f86')}" aria-label="Any color"></label></div>
     ${used.length ? `<div class="txq-used"><span class="muted">In this job</span>${used.map(p => chip(p)).join('')}</div>` : ''}
     ${k === 'pull' ? '' : `<div class="txq-row"><button class="btn sm" data-act="tx-qlib">${icon('palette')}Wood and photos</button>
