@@ -567,7 +567,9 @@ function panelSplitOf(c, end) {
   // 0.63.50: a panel product that is a leg (Mozaik's leg columns come in as panels) takes the leg rules.
   if (/\b(leg|column|post)s?\b/i.test(c.name || '')) return { kind: 'leg', man: c.pSplit || null };
   const ip = c.islandP, isl = ip === true || ip === '1' ? true : ip === false || ip === '0' ? false : onIsland || /island/i.test(c.name || '');
-  return { kind: isl ? 'island' : 'panel', man: c.pSplit && (c.pSplit.S != null || c.pSplit.R != null) ? c.pSplit : null };
+  // 0.64.70 (Ayden 2026-11-30: "cant adjust the bottom of base panels when there are no stiles, i can input a size but nothing
+  // changes"): the panel's own stile, rail and opening sizes count too, not only a mid stile or rail count.
+  return { kind: isl ? 'island' : 'panel', man: c.pSplit && Object.keys(c.pSplit).length ? c.pSplit : null };
 }
 // 0.63.22 (Ayden 2026-11-24: "if the panels have door styles and the materials not hdm they need to be buyout doors",
 // "we only make hdm doors in house"): an end panel in a framed door style is made in the shop only from HDM. In any other

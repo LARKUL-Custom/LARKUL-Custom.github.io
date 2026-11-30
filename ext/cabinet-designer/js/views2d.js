@@ -978,11 +978,20 @@ function archSVG(ds, lay, fw, fh, m, x, y, cls, line) {
   return archGeom(ds, lay, fh).map(g => g.pieces.map(pts => `<polygon ${tx ? `class="${cls}" style="fill:url(#txr-${m.id});stroke:none"` : fillFor(m, cls).replace('style="', 'style="stroke:none;')} points="${P(pts)}"/>`).join('') +
     `<polygon points="${P(g.out)}" style="fill:none;${line}"/>`).join('');
 }
+// 0.64.75: a bevelled inside edge (Shaker bevel) in elevation: the line where the bevel meets the panel, bevelW in from the
+// opening, and the corner miters of the bevel. (fx, fy) is the opening's top-left corner. '' for any other inside edge.
+function bevelSVG(ds, fx, fy, fw, fh) {
+  const bw = ds && ds.insideProfile === 'bevel' ? Math.min(+ds.bevelW || 0.25, fw / 4, fh / 4) : 0;
+  if (!(bw > 0)) return '';
+  const R = v => r3(v);
+  return `<rect class="ev-raise nss" x="${R(fx + bw)}" y="${R(fy + bw)}" width="${R(fw - 2 * bw)}" height="${R(fh - 2 * bw)}" style="fill:#000;fill-opacity:.04"/>`
+    + `<path class="ev-bevel nss" d="M${R(fx)} ${R(fy)}L${R(fx + bw)} ${R(fy + bw)}M${R(fx + fw)} ${R(fy)}L${R(fx + fw - bw)} ${R(fy + bw)}M${R(fx)} ${R(fy + fh)}L${R(fx + bw)} ${R(fy + fh - bw)}M${R(fx + fw)} ${R(fy + fh)}L${R(fx + fw - bw)} ${R(fy + fh - bw)}"/>`;
+}
 // Face of one front in elevation: frame joints, panels by type, and the panel design. (x, y) is the top-left corner.
 function doorFaceSVG(ds, framed, x, y, w, h, fm) {
   const lay = doorLayout(ds, w, h, framed), Y = z => y + h - z;
   let s = '';
-  if (framed && ds.type === 'fivepiece' && !onePieceFrame(ds)) s += frameGrainSVG(ds, lay, w, h, fm, x, y, 'ev-frame nss');
+  if (framed && fivePieceLook(ds)) s += frameGrainSVG(ds, lay, w, h, fm, x, y, 'ev-frame nss');
   let arch = framed ? archSVG(ds, lay, w, h, fm, x, y, 'ev-front', 'stroke:#000;stroke-opacity:.55;stroke-width:0.12') : '';
   // 0.64.58: a dropped scoop panel shows where its scoop meets the flat, 5/8" in from the opening.
   if (framed && typeof scoopInset === 'function') { const ag = archGeom(ds, lay, h); lay.fields.filter(fl => droppedPanel(ds, fl)).forEach(fl => { const g = ag.find(a => a.fl === fl), out = g ? g.out : [[fl.x0, fl.z0], [fl.x1, fl.z0], [fl.x1, fl.z1], [fl.x0, fl.z1]];
@@ -995,6 +1004,7 @@ function doorFaceSVG(ds, framed, x, y, w, h, fm) {
       if (fl.pt === 'open') { s += `<rect class="ev-openfield nss" x="${fx}" y="${fy}" width="${fw}" height="${fh}"/>`; return; }
       if (fm && texURL(fm) && panelAcross(ds, framed)) s += `<rect class="nss" x="${fx}" y="${fy}" width="${fw}" height="${fh}" style="fill:url(#txr-${fm.id})"/>`;
       s += `<rect class="ev-field nss" x="${fx}" y="${fy}" width="${fw}" height="${fh}"/>`;
+      s += bevelSVG(ds, fx, fy, fw, fh);
       const r = Math.min(ds.raiseW, fw / 2 - 0.5, fh / 2 - 0.5);
       if (fl.pt === 'raised' && r > 0.2) {
         s += `<rect class="ev-raise nss" x="${fx + r}" y="${fy + r}" width="${fw - 2 * r}" height="${fh - 2 * r}"/>`;
@@ -1175,7 +1185,10 @@ function renderElev(pr) {
     fillersOf(c).forEach(fl => { const fx = fl.end === 'L' ? ex - fl.gap : ex + c.w; dims.push([fx, fx + fl.gap, c.cat === 'Wall' ? 'up' : 'down', 'fill']); });
   });
   // Appliances on the floor get their width in the chain below.
-  fixtList().filter(f => f.wall === w.id && f.side === side && fixtFloor(f)).forEach(f => { const x = side === 1 ? f.off : L - f.off - f.w; dims.push([x, x + f.w, 'down']); });
+  // 0.64.72 (Ayden 2026-11-30: "all appliances other than like fridges or ones that touch the floor shouldn't have
+  // dimensions"): only appliances standing on the floor get a width dimension; countertop ones, hoods, microwaves and
+  // wall ovens up off the floor get none, so they never crowd the base cabinet sizes.
+  fixtList().filter(f => f.wall === w.id && f.side === side && fixtFloor(f) && (+f.elev || 0) < 1).forEach(f => { const x = side === 1 ? f.off : L - f.off - f.w; dims.push([x, x + f.w, 'down']); });
   // Open stretches of wall get a dimension too: below for the base run, above for the uppers.
   const levels = [['down', cs.filter(c => c.cat !== 'Wall')], ['up', cs.filter(c => c.cat === 'Wall')]];
   levels.forEach(([where, lv]) => {

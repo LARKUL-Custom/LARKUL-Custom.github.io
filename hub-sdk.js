@@ -141,10 +141,18 @@
      *   await Hub.print.html({ html: '<!doctype html>…', printer: 'DYMO LabelWriter 450', width: 3.5, height: 1.125, landscape: true })
      * width and height are the page size in inches. landscape: the printer feeds the short side first
      * (label printers do). The page is shown with scripts turned off, so put the CSS in the html.
+     *   const blob = await Hub.print.pdf({ html, name: 'Smith - Builder drawings', open: true })   (hub 0.10.6+)
+     * Saves the page as a PDF the way its @page CSS lays it out (sideways pages stay sideways, no
+     * printer driver turns them). open: true also opens it in the PC's PDF viewer. Resolves to a Blob.
      */
     print: {
       printers: () => call('/api/print/printers'),
       html: (job) => call('/api/print', { method: 'POST', json: job }),
+      pdf: async (job) => {
+        const res = await fetch(base + '/api/print/pdf', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(id ? { 'X-Hub-Extension': id } : {}) }, body: JSON.stringify(job) });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+        return res.blob();
+      },
     },
     /** Switches the hub to another tab, e.g. '#/files' or '#/ext/scheduler'. */
     navigate: (to) => toHub('navigate', { to }),

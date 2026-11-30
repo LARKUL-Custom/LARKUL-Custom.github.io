@@ -60,7 +60,8 @@ function cncPartFile(scoped) {
     const top = inOut ? 'inside' : Object.keys(count).filter(f => f !== legFace).sort((a, b) => count[b] - count[a])[0] || (legFace && CNC_OPPOSITE[legFace]);
     const faceOf = o => !o.face || o.face === top ? 'top' : o.face === CNC_OPPOSITE[top] ? 'back' : null;
 
-    // A made door's recess and edges are cut by its style's panel tool group in CNC Cutlist.
+    // A made door's recess and edges are cut by its style's panel tool group in CNC Cutlist (0.64.75: a two-piece door's
+    // opening and back rabbet too, like the Shaker bevel's 60 panel group).
     const group = p.cncGroup || '';
     const ops = [];
     for (const o of p.ops) {
@@ -86,7 +87,7 @@ function cncPartFile(scoped) {
         cncRoutes(ops, { type: 'route', face, tool: bit[0], path: (o.closed ? [...pts, pts[0]] : pts).map(q => P(q.x, q.y)), ...kind }, depth);
         continue;
       }
-      if (o.type !== 'bore' && o.type !== 'groove') { if (!(group && (o.type === 'pocket' || o.type === 'edge' || o.type === 'profile'))) skipped.push(`${where}: ${what} (${o.type}) not cut by the CNC yet`); continue; }
+      if (o.type !== 'bore' && o.type !== 'groove') { if (!(group && (o.type === 'pocket' || o.type === 'edge' || o.type === 'profile' || o.type === 'cutout' || o.type === 'rabbet'))) skipped.push(`${where}: ${what} (${o.type}) not cut by the CNC yet`); continue; }
       if (!face) { skipped.push(`${where}: ${what} is on the ${o.face} face, which the CNC can't reach with this part's ${top} face up`); continue; }
       if (o.type === 'bore') {
         if (o.through) ops.push({ type: 'drill', face, diameter: o.dia, depth: r3(T), points: [P(o.x, o.y)] });

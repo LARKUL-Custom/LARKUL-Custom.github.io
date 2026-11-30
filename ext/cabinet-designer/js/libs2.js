@@ -130,13 +130,43 @@ function mpPages(pr) {
   // Page numbers go in after mpPaginate has cut long pages into sheets (mpNumber).
   return out.join('');
 }
+// The file name for Save as PDF: the job name, then the preset (Ayden 2026-11-19).
+const mpFileName = () => [S.job.name || 'Job', mpPreset().name].filter(Boolean).join(' - ').replace(/[\\/:*?"<>|]+/g, ' ').trim();
+// The pages on screen as one self-contained page for the hub to turn into a PDF: the app's CSS, the page size,
+// and the pages as they stand (pages taken out stay out, long sheets already cut). Scripts don't run there.
+function mpPrintHTML() {
+  const pgs = $('#multiprint .mp-pages'); if (!pgs) return '';
+  // Sheets the page can read go in whole; the web fonts' sheet (another site) goes in as a link.
+  const links = [], css = [...document.styleSheets].map(sh => { try { return [...sh.cssRules].map(r => r.cssText).join('\n'); } catch (_) { if (sh.href) links.push(`<link rel="stylesheet" href="${esc(sh.href)}">`); return ''; } }).join('\n');
+  const box = pgs.cloneNode(true); box.style.zoom = ''; box.querySelectorAll('.mp-rm').forEach(b => b.remove());
+  const de = document.documentElement, attrs = [...de.attributes].filter(a => a.name !== 'style').map(a => ` ${a.name}="${esc(a.value)}"`).join('');
+  return `<!doctype html><html${attrs}><head><meta charset="utf-8"><base href="${esc(location.href)}"><title>${esc(mpFileName())}</title>${links.join('')}
+<style>${css}</style><style>${mpAtPage(mpPaper())}</style></head>
+<body class="${esc(document.body.className)} printing-multi"><div id="multiprint" class="labelsheet mpsheet">${box.outerHTML}</div></body></html>`;
+}
+// Save PDF (Ayden 2026-11-30: printing to "Adobe PDF" came out sideways in Acrobat). A printer driver gets upright
+// paper and turns a sideways page a quarter turn onto it; the hub makes the PDF from the page's own CSS instead,
+// so every sideways page is a real sideways page. It is saved to Files › Cabinet Designer and opened on this PC.
+// Outside the desktop hub the print window opens: pick "Save as PDF" there (that one keeps pages sideways too).
+async function mpSavePdf() {
+  const name = mpFileName();
+  if (!(inHub() && Hub.print && Hub.print.pdf)) { flash('Pick "Save as PDF" as the printer (not Adobe PDF) so sideways pages stay sideways'); libs2Act('mp-print'); return; }
+  flash('Making the PDF…');
+  try {
+    const blob = await Hub.print.pdf({ html: mpPrintHTML(), name, open: true });
+    await hubSaveOver(new File([blob], name + '.pdf', { type: 'application/pdf' }), 'Cabinet Designer');
+    flash(`PDF saved to Files › Cabinet Designer › ${name}.pdf`);
+  } catch (e) {
+    flash('Could not make the PDF: ' + e.message + '. Use Print and pick "Save as PDF" instead.');
+  }
+}
 function showMultiPrint() {
   ui.mpRemoved = 0;
   let el = $('#multiprint'); if (!el) { el = document.createElement('div'); el.id = 'multiprint'; el.className = 'labelsheet mpsheet'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Print'); document.body.appendChild(el); }
   const pr = mpPreset(), pg = mpPaper(pr);
   // The bar stays at the top while the pages scroll, so Back to the job and Print are always in reach.
   el.innerHTML = `<div class="lbbar mp-bar"><div class="mp-barrow"><button class="btn mp-back" data-act="mp-close" title="Close Print and go back to the job (Esc)">${icon('back')}Back to the job</button><b class="mp-bt">Print</b>
-    <div class="row-actions"><button class="btn sm" data-act="mp-new">${icon('plus')}New preset</button>${PRINT_PRESETS.length > 1 ? `<button class="btn sm" data-act="mp-del">${icon('trash')}Delete preset</button>` : ''}<button class="btn sm mp-putback" data-act="mp-putback" hidden title="Bring back the pages you took out">${icon('undo')}Put back pages</button><button class="btn primary" data-act="mp-print">${icon('print')}Print</button></div></div>
+    <div class="row-actions"><button class="btn sm" data-act="mp-new">${icon('plus')}New preset</button>${PRINT_PRESETS.length > 1 ? `<button class="btn sm" data-act="mp-del">${icon('trash')}Delete preset</button>` : ''}<button class="btn sm mp-putback" data-act="mp-putback" hidden title="Bring back the pages you took out">${icon('undo')}Put back pages</button><button class="btn" data-act="mp-pdf" title="Save these pages as a PDF that opens the right way up (sideways pages stay sideways) and open it, ready to print from Acrobat">${icon('download')}Save PDF</button><button class="btn primary" data-act="mp-print">${icon('print')}Print</button></div></div>
     <div class="mp-barrow"><label class="f"><span>Preset</span><select class="mp-pick" aria-label="Print preset">${PRINT_PRESETS.map(p => `<option value="${p.id}"${p.id === pr.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
     <label class="f"><span>Preset name</span><input type="text" class="mp-name" value="${esc(pr.name)}" aria-label="Preset name"></label>${S.rooms.length > 1 ? `<label class="f"><span>Rooms</span><select class="mp-room" aria-label="Rooms to print"><option value="all">Whole job (${S.rooms.length} rooms)</option>${S.rooms.map(r => `<option value="${r.id}"${ui.cutRoom === r.id ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>` : ''}
     <label class="f"><span>Title</span><input type="text" class="mp-title" value="${esc(pr.title || '')}" aria-label="Title (variables allowed)" placeholder="{JOB}"></label>
@@ -347,11 +377,12 @@ function libs2Act(a, id) {
       const st = document.createElement('style'); st.id = 'mp-atpage'; st.textContent = mpAtPage(mpPaper()); document.head.appendChild(st);
       // Save as PDF names the file from the page title: start it with the job name (Ayden 2026-11-19), then the preset.
       // The hub shows the designer in a frame, so its title is set too when it can be, and both put back afterwards.
-      const fname = [S.job.name || 'Job', mpPreset().name].filter(Boolean).join(' - ').replace(/[\\/:*?"<>|]+/g, ' ').trim();
+      const fname = mpFileName();
       const docs = [document]; try { if (window.parent !== window && window.parent.document) docs.push(window.parent.document); } catch (_) { }
       const was = docs.map(d => d.title); docs.forEach(d => { d.title = fname; });
       document.body.classList.add('printing-multi'); setTimeout(() => { window.print(); document.body.classList.remove('printing-multi'); st.remove(); docs.forEach((d, i) => { d.title = was[i]; }); }, 50); return true;
     }
+    case 'mp-pdf': mpSavePdf(); return true;
     case 'mp-new': { const p = { id: uid('pp'), name: 'New preset', title: '{JOB}', items: ['cutlist'] }; PRINT_PRESETS.push(p); ui.mpPreset = p.id; mpSave(); showMultiPrint(); return true; }
     case 'mp-del': { const pr = mpPreset(); PRINT_PRESETS = PRINT_PRESETS.filter(p => p !== pr); ui.mpPreset = PRINT_PRESETS[0].id; mpSave(); showMultiPrint(); return true; }
     case 'rc-add': {

@@ -487,6 +487,10 @@ function doorMeshes(ds, framed, f, ft, fmM, panelM, D, add) {
       const w = fl.x1 - fl.x0, h = fl.z1 - fl.z0, r = Math.min(ds.raiseW, w / 2 - 0.5, h / 2 - 0.5);
       if (fl.pt === 'glass') { const g = box3(w, h, 0.15, glass3(), X((fl.x0 + fl.x1) / 2), Z((fl.z0 + fl.z1) / 2), D + ft * 0.4, false); add(g); g.userData.layer = 'glass'; return; }
       if (fl.pt === 'open') return;
+      // 0.64.75: a bevelled inside edge (Shaker bevel) slopes from the frame's face down the pocket depth, bevelW in (a
+      // two-piece: then straight down to the panel set in from the back).
+      const bw = fl.pt !== 'glass' && ds.insideProfile === 'bevel' ? Math.min(+ds.bevelW || 0.25, w / 4, h / 4) : 0;
+      if (bw > 0) add(bevel3(X(fl.x0), Z(fl.z0), X(fl.x1), Z(fl.z1), bw, D + ft, routed ? D + ft - pd : D + ft * 0.35 + 0.125, fmM));
       if (routed && fl.pt === 'insert') { const pt = ds.type === 'twopiece' ? Math.min(ft - 0.1, (mat(ds.panelMat) || {}).thick || 0.375) : 0.25; return box(fl.x0, fl.z0, fl.x1, fl.z1, pt, D + pt / 2 + (ds.type === 'twopiece' ? 0 : 0.125), panelM, true); }
       const back = routed ? ft - pd : 0.25, zc = routed ? D + back / 2 : D + ft * 0.35;
       box(fl.x0, fl.z0, fl.x1, fl.z1, back, zc, pM(routed ? fmM : panelM), !routed);
@@ -503,6 +507,18 @@ function doorMeshes(ds, framed, f, ft, fmM, panelM, D, add) {
       g.rotation.z = Math.atan2(l.z2 - l.z1, l.x2 - l.x1) - Math.PI / 2; add(g);
     }));
   }
+}
+// 0.64.75: the four sloped faces of a bevelled inside edge around one opening (x0..x1 across, y0..y1 up, in 3D units):
+// from the opening's edge at zTop (the frame's face) down to bw in at zBot (the panel). Texture runs like the frame's.
+function bevel3(x0, y0, x1, y1, bw, zTop, zBot, m) {
+  const o = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], i = [[x0 + bw, y0 + bw], [x1 - bw, y0 + bw], [x1 - bw, y1 - bw], [x0 + bw, y1 - bw]], pos = [], uv = [];
+  const k = (m.userData && m.userData.texScale) || 24, v = (q, z) => { pos.push(q[0], q[1], z); uv.push(q[0] / k, q[1] / k); };
+  for (let n = 0; n < 4; n++) { const a = o[n], b = o[(n + 1) % 4], c = i[(n + 1) % 4], d = i[n]; [a, b, c].forEach((q, j) => v(q, j < 2 ? zTop : zBot)); [a, c, d].forEach((q, j) => v(q, j === 0 ? zTop : zBot)); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.computeVertexNormals();
+  const me = new THREE.Mesh(g, m);
+  if (!R3) me.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 20), edgeMat3()));
+  return me;
 }
 // One flat piece of a door frame from its outline [[x, z], ...] (front-local inches), placed with its back on D. The grain runs
 // up, or across for a rail. Eased edges in Realistic, like the one-piece frame.

@@ -284,13 +284,13 @@ function renderMaterials() {
   $('#tab-materials').innerHTML = `<div class="pagehead"><div><h2>Materials</h2><p>Pick a material on the left to see and change it. Click the big swatch to upload your own texture photo. Finishes say what finished parts are cut from; templates bundle materials so a cabinet picks one template instead of five materials.</p></div><div class="row-actions">${totals}${view === 'mats' ? `<button class="btn" data-act="tex-lib" data-id="">From texture library</button><button class="btn primary" data-act="mat-add">${icon('plus')}Add material</button>` : ''}</div></div>
   ${saveNote ? `<div class="warnbox">${esc(saveNote)}</div>` : ''}${tabRow}
   ${view === 'mats' ? `<div class="plx mlx"><div class="card plx-list">${matListHTML(use, sheetsOf)}</div>${m ? matDetailHTML(m, use[m.id] || { area: 0, count: 0, edge: 0 }, sheetsOf(m), kinds) : '<div class="card cardbody note">No materials yet.</div>'}</div>` : ''}
-  ${view === 'finishes' ? `  <div class="card">${cardHead('Finishes', '<span class="note">Pick a finish by name (Alder, Paint grade…) for the job or a room. It says what every finished part is cut from; unfinished parts use the cabinet material.</span><button class="btn sm" data-act="fin-add">Add</button>')}<div class="cardbody">${finishList().map(f => { const n = allCabs().filter(c => (finishOf(c) || {}).id === f.id).length; return `<div class="tplrow msrow">
-      <div class="tplhead">${swatch(mat(f.front), 22)}${ctl('fin:' + f.id, 'name', f.name, 'text', { label: 'Finish name' })}<span class="note">${nCab(n)}</span>${delBtn('fin-del', f.id, finishList().length < 2, '×')}</div>
-      <div class="autogrid">${FINISH_ROLES.map(([k, l]) => fld(l, 'fin:' + f.id, k, f[k] || '', 'select', { options: k === 'solid' || k === 'front' ? azOpts(S.materials, m => (m.kind || 'sheet') !== 'top') : matOpts('sheet') })).join('')}</div></div>`; }).join('')}</div></div>
+  ${view === 'finishes' ? `  <div class="card">${cardHead('Finishes', '<span class="note">Pick a finish by name (Alder, Paint grade…) for the job or a room. It says what every finished part is cut from; unfinished parts use the cabinet material.</span><button class="btn sm" data-act="fin-add">Add</button>')}<div class="cardbody">${finOpts().map((o, i, a) => { const f = finishList().find(x => x.id === o.v), n = allCabs().filter(c => (finishOf(c) || {}).id === f.id).length; return `${!i || a[i - 1].g !== o.g ? `<div class="lgrp-h fin-grp">${esc(o.g)}</div>` : ''}<div class="tplrow msrow">
+      <div class="tplhead">${swatch(mat(f.front), 22)}${ctl('fin:' + f.id, 'name', f.name, 'text', { label: 'Finish name' })}${ctl('fin:' + f.id, 'group', f.group || '', 'text', { label: 'Finish group', ph: o.g, list: 'fin-groups' })}<span class="note">${nCab(n)}</span>${delBtn('fin-del', f.id, finishList().length < 2, '×')}</div>
+      <div class="autogrid">${FINISH_ROLES.map(([k, l]) => fld(l, 'fin:' + f.id, k, f[k] || '', 'select', { options: k === 'solid' || k === 'front' ? azOpts(S.materials, m => (m.kind || 'sheet') !== 'top') : matOpts('sheet') })).join('')}</div></div>`; }).join('')}<datalist id="fin-groups">${[...new Set([...FIN_WOODS.map(w => w[0]), ...FIN_LAST, ...finOpts().map(o => o.g)])].map(g => `<option value="${esc(g)}">`).join('')}</datalist></div></div>
 ` : ''}
   ${view === 'templates' ? `<div class="card">${cardHead('Material templates', '<span class="note">Doors, finish, cabinet and drawers in one pick. Swap the whole job under Settings › Room settings.</span><button class="btn sm" data-act="mset-add">Add</button>')}<div class="cardbody">${matSets().map(t => { const on = MAT_SET_KEYS.every(k => t[k] === S.job.defaults[k]); return `<div class="tplrow msrow">
       <div class="tplhead">${swatch(mat(doorStyle(doorTpl(t.doorT).door).mat), 22)}${ctl('mset:' + t.id, 'name', t.name, 'text', { label: 'Material template name' })}${on ? '<span class="chip cab">This job</span>' : ''}${delBtn('mset-del', t.id, false, '×')}</div>
-      <div class="autogrid">${fld('Doors', 'mset:' + t.id, 'doorT', t.doorT, 'select', { options: opts(S.doorTemplates) })}${fld('Finish', 'mset:' + t.id, 'finish', t.finish || '', 'select', { options: opts(finishList()) })}${fld('Cabinet', 'mset:' + t.id, 'cabMatT', t.cabMatT, 'select', { options: opts(mc) })}${fld('Drawers', 'mset:' + t.id, 'drawerMatT', t.drawerMatT, 'select', { options: opts(md) })}</div></div>`; }).join('') || '<div class="note">No material templates yet.</div>'}</div></div>
+      <div class="autogrid">${fld('Doors', 'mset:' + t.id, 'doorT', t.doorT, 'select', { options: opts(S.doorTemplates) })}${fld('Finish', 'mset:' + t.id, 'finish', t.finish || '', 'select', { options: finOpts() })}${fld('Cabinet', 'mset:' + t.id, 'cabMatT', t.cabMatT, 'select', { options: opts(mc) })}${fld('Drawers', 'mset:' + t.id, 'drawerMatT', t.drawerMatT, 'select', { options: opts(md) })}</div></div>`; }).join('') || '<div class="note">No material templates yet.</div>'}</div></div>
   <div class="cards">
     <div class="card">${cardHead('Cabinet material templates', '<button class="btn sm" data-act="mtc-add">Add</button>')}<div class="cardbody">${mc.map(t => `<div class="tplrow" data-drag="cabMatT:${t.id}">
       <div class="tplhead">${swatch(mat(t.carcass), 22)}${ctl('mtc:' + t.id, 'name', t.name, 'text', { label: 'Template name' })}<span class="note">${nCab(usedBy(c => cabSet(c, 'cabMatT') === t.id))}</span>${delBtn('mtc-del', t.id, mc.length < 2, '×')}</div>
@@ -333,7 +333,7 @@ function doorRenderSVG(raw, w, h, o = {}) {
   const acr = panelAcross(ds, framed), fillA = mm => acr && texURL(mm) ? `class="ev-front" style="fill:url(#txr-${mm.id})"` : fillFor(mm, 'ev-front');
   let s = `<rect ${framed ? fillFor(m, 'ev-front') : fillA(m)} x="0" y="0" width="${w}" height="${h}"/>`;
   if (framed) {
-    if (ds.type === 'fivepiece' && !onePieceFrame(ds)) s += frameGrainSVG(ds, lay, w, h, m, 0, 0, '', `stroke:#000;stroke-opacity:.35;stroke-width:${b * 0.25}`);
+    if (fivePieceLook(ds)) s += frameGrainSVG(ds, lay, w, h, m, 0, 0, '', `stroke:#000;stroke-opacity:.35;stroke-width:${b * 0.25}`);
     lay.fields.forEach(fl => {
       const x = fl.x0, y = Y(fl.z1), fw = fl.x1 - fl.x0, fh = fl.z1 - fl.z0;
       if (fl.pt === 'glass') {
@@ -345,8 +345,11 @@ function doorRenderSVG(raw, w, h, o = {}) {
         if (fl.pt === 'raised' && r > 0.2) s += raise(x, y, fw, fh, r, 0.9) + rect(x + r, y + r, fw - 2 * r, fh - 2 * r, 'fill="none" stroke="#000" stroke-opacity=".18" stroke-width="' + b * 0.2 + '"');
         else s += rect(x, y, fw, fh, dark(0.05));
       }
-      s += recess(x, y, fw, fh, b);
-      if (ds.insideProfile !== 'square') s += rect(x - b * 0.8, y - b * 0.8, fw + b * 1.6, fh + b * 1.6, 'fill="none" stroke="#000" stroke-opacity=".2" stroke-width="' + b * 0.2 + '"');
+      // 0.64.75: a bevelled inside edge (Shaker bevel) falls from the frame to the panel: a band bevelW wide inside the opening.
+      const bw = ds.insideProfile === 'bevel' ? Math.min(+ds.bevelW || 0.25, fw / 4, fh / 4) : 0;
+      if (bw > 0) s += recess(x, y, fw, fh, bw) + rect(x + bw, y + bw, fw - 2 * bw, fh - 2 * bw, 'fill="none" stroke="#000" stroke-opacity=".3" stroke-width="' + b * 0.2 + '"') + `<path d="M${x} ${y}L${x + bw} ${y + bw}M${x + fw} ${y}L${x + fw - bw} ${y + bw}M${x} ${y + fh}L${x + bw} ${y + fh - bw}M${x + fw} ${y + fh}L${x + fw - bw} ${y + fh - bw}" stroke="#000" stroke-opacity=".25" stroke-width="${b * 0.15}"/>`;
+      else s += recess(x, y, fw, fh, b);
+      if (ds.insideProfile !== 'square' && !bw) s += rect(x - b * 0.8, y - b * 0.8, fw + b * 1.6, fh + b * 1.6, 'fill="none" stroke="#000" stroke-opacity=".2" stroke-width="' + b * 0.2 + '"');
     });
     // 0.64.55: arched rails (Lewis 118) over the openings.
     if (typeof archSVG === 'function') s += archSVG(ds, lay, w, h, m, 0, 0, 'ev-front', `stroke:#000;stroke-opacity:.45;stroke-width:${b * 0.3}`);
@@ -401,6 +404,7 @@ function doorSpecs(d) {
     out.push((d.fieldPanels || []).some(v => v && v !== d.panelType) ? 'Mixed panels' : lbl(PANEL_TYPES, d.panelType));
   }
   if (d.design !== 'none') out.push(lbl(PANEL_DESIGNS, d.design));
+  if (d.type !== 'slab' && d.insideProfile && d.insideProfile !== 'square') out.push(lbl(EDGE_PROFILES, d.insideProfile) + ' inside edge');
   if (d.edgeProfile !== 'square') out.push(lbl(EDGE_PROFILES, d.edgeProfile) + ' edge');
   return out;
 }
@@ -626,7 +630,7 @@ function doorDesigner() {
         ${fld('Mid stiles', R, 'midStiles', d.midStiles, 'selnum', { options: [0, 1, 2, 3, 4, 5, 6] })}${fld('Mid stile width', R, 'midStileW', d.midStileW || '', 'len', { blank: true, ph: fmtLen(d.stile) })}
         ${fp ? fld('Tenon / groove', R, 'tenon', d.tenon, 'len') : two ? '' : fld('Pocket depth', R, 'pocketDepth', d.pocketDepth, 'len')}</div>
         ${fld('Mid rails by formula', R, 'midRailsF', d.midRailsF || '', 'text', { ph: 'like round(H/12) - 1', wide: true })}${fld('Mid stiles by formula', R, 'midStilesF', d.midStilesF || '', 'text', { ph: 'like floor(W/20)', wide: true })}
-        ${fld('Inside edge', R, 'insideProfile', d.insideProfile, 'select', { options: EDGE_PROFILES })}
+        ${fld('Inside edge', R, 'insideProfile', d.insideProfile, 'select', { options: EDGE_PROFILES })}${d.insideProfile === 'bevel' ? fld('Bevel width', R, 'bevelW', d.bevelW ?? 0.25, 'len') : ''}
         ${d.type === 'fivepiece' ? fld('Arch', R, 'arch', d.arch || '', 'select', { options: DOOR_ARCHES }) + (railArchOf(d) ? `<div class="grid2">${fld('Arch rise', R, 'archRise', d.archRise ?? '', 'len', { blank: true, ph: '1' })}${fld('Arch curve length', R, 'archRun', d.archRun ?? '', 'len', { blank: true, ph: 'Auto' })}</div><div class="note">Rail widths are at the stiles. The arch is cut into the rail: the rise is how much narrower the rail is across the middle.</div>` : '') : ''}</div>
       ${(() => { const k = doorMids(d, pw, ph); return k.nR || k.nS ? splitFields(d, R, pw, ph) : ''; })()}
       ${splitRulesBox(d, R)}
@@ -1549,7 +1553,7 @@ function buyoutOrderCSV(units) {
     const { ds, framed } = frontStyle(c, fr); if (ds.source !== 'buyout') return;
     const w = (k, d) => framed ? r(+ds[k] || d) : '', bored = ds.vHinge === 'bored';
     const row = [txt(ds.vName, ds.name) + (framed && ds.joint === 'miter' ? ' (mitered)' : ''), PT[fr.type] || fr.type, txt(ds.vWood, (mat(ds.mat) || {}).name), ds.grainH ? 'Horizontal grain' : txt(ds.vFace), txt(ds.vPanel, framed ? (mat(ds.type === 'fivepiece' ? ds.panelMat : ds.mat) || mat(ds.mat) || {}).name : ''),
-      txt(ds.vSR), txt(ds.vEdge, (EDGE_PROFILES.find(x => x.v === ds.edgeProfile) || {}).l),
+      txt(ds.vSR, framed && ds.insideProfile === 'bevel' ? 'Bevel' : ''), txt(ds.vEdge, (EDGE_PROFILES.find(x => x.v === ds.edgeProfile) || {}).l),
       w('topRail', ds.rail), w('botRail', ds.rail), w('leftStile', ds.stile), w('rightStile', ds.stile), w('horizRail', ds.midRailW || ds.rail), w('vertRail', ds.midStileW || ds.stile),
       bored ? 'Bored' : 'None', r(fr.x1 - fr.x0), r(fr.z1 - fr.z0), framed ? doorMids(ds, fr.x1 - fr.x0, fr.z1 - fr.z0).nS + 1 : 1, framed ? doorMids(ds, fr.x1 - fr.x0, fr.z1 - fr.z0).nR + 1 : 1, bored && fr.type === 'door' ? fr.hinge || 'N' : 'N'];
     const key = row.join('|'), e = lines.get(key) || { row, qty: 0, cabs: [] };
@@ -1558,7 +1562,7 @@ function buyoutOrderCSV(units) {
   buyPanelList().forEach(({ rm, c, ds, w: pw, h: ph }) => {
     const w = (k, d) => r(+ds[k] || d), m = doorMids(ds, pw, ph);
     const row = [txt(ds.vName, ds.name), 'End Panel', txt(ds.vWood, (mat(ds.mat) || {}).name), txt(ds.vFace), txt(ds.vPanel, (mat(ds.type === 'fivepiece' ? ds.panelMat : ds.mat) || mat(ds.mat) || {}).name),
-      txt(ds.vSR), txt(ds.vEdge, (EDGE_PROFILES.find(x => x.v === ds.edgeProfile) || {}).l),
+      txt(ds.vSR, ds.insideProfile === 'bevel' ? 'Bevel' : ''), txt(ds.vEdge, (EDGE_PROFILES.find(x => x.v === ds.edgeProfile) || {}).l),
       w('topRail', ds.rail), w('botRail', ds.rail), w('leftStile', ds.stile), w('rightStile', ds.stile), w('horizRail', ds.midRailW || ds.rail), w('vertRail', ds.midStileW || ds.stile),
       'None', r(pw), r(ph), m.nS + 1, m.nR + 1, 'N'];
     const key = row.join('|'), e = lines.get(key) || { row, qty: 0, cabs: [] };
@@ -1585,7 +1589,7 @@ function bywaterStyle(ds, framed) {
   return { product: pick('Product', slab ? 'Hardwood Slab' : BYWATER.product[0]), folder: pick('Folder', BYWATER.folder[0]), wood: pick('Wood', wd || BYWATER.wood[0]),
     face: ds.grainH ? 'Horizontal Grain' : pick('Face', slab ? 'Horizontal Grain' : BYWATER.face[0]),
     // Hardwood Slab has no panel or stile and rail fields, so those columns stay empty.
-    profile: slab ? '' : pick('Profile', BYWATER.profile[0]), panel: slab ? '' : pick('Panel', wd === 'Maple Soft (Paint Grade)' ? '1/4" MDF No Veneer' : BYWATER.panel[0]), sr: slab ? '' : pick('SR', BYWATER.sr[0]),
+    profile: slab ? '' : pick('Profile', BYWATER.profile[0]), panel: slab ? '' : pick('Panel', wd === 'Maple Soft (Paint Grade)' ? '1/4" MDF No Veneer' : BYWATER.panel[0]), sr: slab ? '' : pick('SR', ds.insideProfile === 'bevel' ? 'SR4- Bevel' : BYWATER.sr[0]),
     edge: pick('Edge', BYWATER.edge[0]) };
 }
 function bywaterRows() {

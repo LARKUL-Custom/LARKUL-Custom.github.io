@@ -193,6 +193,8 @@ const DOOR_DEFAULTS = {
   // 0.64.45: a bead line routed around the face (Provincial bead / Bead line border): how far in from the edge, and the
   // radius of the curved notch at the top and bottom corners (Provincial only).
   beadInset: 1.5, beadTopR: 2.5, beadBotR: 1,
+  // 0.64.75: a Bevel inside edge (Shaker bevel): how far the bevel runs in from the frame, falling to the panel.
+  bevelW: 0.25,
 };
 // Gallery groups in the door designer. A style with no category is placed by its shape.
 const DOOR_CATS = [{ v: 'slab', l: 'Slab' }, { v: 'shaker', l: 'Shaker styles' }, { v: 'specialty', l: 'Specialty styles' }, { v: 'split', l: 'Split styles' }];
@@ -246,6 +248,7 @@ const DOOR_PRESETS = [
   { id: 'threepanel', name: 'Three-panel shaker', type: 'routed', stile: 2.25, rail: 2.25, midRails: 2, panelType: 'flat' },
   { id: 'toplite', name: 'Short top panel shaker', type: 'routed', stile: 2.25, rail: 2.25, midRails: 1, panelType: 'flat', splitH: ['H/4', ''] },
   { id: 'twopc', name: 'Two-piece shaker (3/8 HDF panel)', type: 'twopiece', stile: 2.25, rail: 2.25, panelType: 'flat', panelMat: 'm-hdf38' },
+  { id: 'shbevel', name: 'Shaker bevel', type: 'twopiece', stile: 2.5, rail: 2.5, panelType: 'flat', design: 'none', insideProfile: 'bevel', bevelW: 0.25, panelMat: 'm-hdf38', recessW: 0.8125, recessD: 0.375, cncGroup: '60' },
   { id: 'pair', name: 'Two-wide shaker', type: 'routed', stile: 2.25, rail: 2.25, midStiles: 1, panelType: 'flat' },
   { id: 'farm', name: 'Farmhouse X', type: 'fivepiece', stile: 3, rail: 3, panelType: 'flat', design: 'xbrace', grooveW: 2 },
   { id: 'prov', name: 'French Provincial', type: 'slab', design: 'provincial', beadInset: 1.5, beadTopR: 2.5, beadBotR: 1, grooveW: 0.1875, grooveDepth: 0.125, edgeProfile: 'eased' },
@@ -726,7 +729,7 @@ function migrate(s) {
   // 0.55.7: the 0.55.4 Mini Display Cabinet left My library for the Dollhouse set; jobs that got it lose it unless one is drawn.
   if (!s.miniGone) { const used = s.rooms.some(r => (r.cabinets || []).some(c => c.libId === 'mini-ad')), L = !s.libSet || s.libSet === 'main' ? s.library : (s.libSets || {}).main;
     if (!used && Array.isArray(L)) { const i = L.findIndex(l => l.id === 'mini-ad'); if (i >= 0) L.splice(i, 1); } s.miniGone = 1; }
-  const out = attachRoom(ensureShapeNames(ensureMatSets(ensureRusticWhiteOak(ensureMatGroups(ensureVeneerNames(ensureLewisDoors(ensureGoldenOak(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s))))))))))))))));
+  const out = attachRoom(ensureShapeNames(ensureMatSets(ensureRusticOakFinish(ensureRusticWhiteOak(ensureMatGroups(ensureVeneerNames(ensureShakerBevel(ensureLewisDoors(ensureGoldenOak(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s))))))))))))))))));
   // 0.64.56: seen panels left on the box sheet follow the finish; material words come off finish panels' names.
   if (!out.finShapes && typeof ensureFinishShapes === 'function') ensureFinishShapes(out);
   // 0.57.3: bid shelves and products were placed from the wall's centerline end, half the corner wall's thickness inside it.
@@ -946,6 +949,35 @@ function ensureMatGroups(s) {
 // 0.64.68 (Ayden 2026-11-30: "also add a rustic white oak i think it cost me like $100 per sheet 48x96"). Added once
 // (s.rwOak), so deleting it keeps it gone.
 const RWOAK_MAT = { id: 'm-rwoak', name: 'Rustic White Oak Veneer 3/4', kind: 'sheet', thick: 0.75, sheetW: 48, sheetL: 96, grain: true, cost: 125, color: '#caaf90', texture: 'textures/Wood/Oak/Oak Natural.jpg', procedural: null, texScale: 36, group: 'Veneers' };
+/* 0.64.71 (Ayden 2026-11-30: "there is no rustic white oak finish, also lets categorize finish so like Oak and then have all the
+   oak and things like that"). A Rustic White Oak finish (finish = material: fronts, panels and finished sheets are the Rustic
+   White Oak Veneer 3/4, like the Rift White Oak finish; there is no 1/4 rustic sheet yet), and finishes listed under
+   their wood (Oak, Maple, Walnut...), painted and melamine/laminate finishes in their own groups. f.group overrides the guess. */
+const FIN_WOODS = [['Oak', /\boak\b/], ['Maple', /\bmaple\b/], ['Walnut', /walnut/], ['Cherry', /cherry/], ['Alder', /alder/], ['Hickory', /hickory/],
+  ['Birch', /birch/], ['Ash', /\bash\b/], ['Poplar', /poplar/], ['Sapele', /sapele|mahogany/], ['Rubberwood', /rubberwood/], ['Pine', /\bpine\b/]];
+const FIN_LAST = ['Painted', 'Melamine and laminate', 'Other'];
+function finishGroup(f) {
+  if (!f) return 'Other';
+  if (f.group) return f.group;
+  const m = (S && Array.isArray(S.materials) ? S.materials : []).find(x => x.id === f.front) || {};
+  const n = `${f.name || ''} ${m.name || ''}`.toLowerCase();
+  if (/paint|\bmdf\b|\bhdf\b|\bhdm\b|primed/.test(n) || m.fin === 'paint' && !/oak|walnut|cherry|alder|hickory/.test(String(f.name || '').toLowerCase())) return 'Painted';
+  if (/melamine|laminate|\bhpl\b|\bplam\b|\btfl\b|thermofused/.test(n)) return 'Melamine and laminate';
+  const w = FIN_WOODS.find(([, re]) => re.test(n)); return w ? w[0] : 'Other';
+}
+// Finish pick options: wood groups A to Z, then Painted, Melamine and laminate, Other; names A to Z inside each.
+function finOpts() {
+  const rank = g => { const i = FIN_LAST.indexOf(g); return i < 0 ? 0 : i + 1; };
+  return finishList().map(f => ({ v: f.id, l: f.name, g: finishGroup(f) }))
+    .sort((p, q) => rank(p.g) - rank(q.g) || p.g.localeCompare(q.g) || String(p.l).localeCompare(String(q.l), undefined, { numeric: true }));
+}
+const RWOAK_FIN = { id: 'fin-rwoak', name: 'Rustic White Oak', front: 'm-rwoak', panel: 'm-rwoak', sheet: 'm-rwoak', solid: 'm-rwoak' };
+function ensureRusticOakFinish(s) {
+  if (!s || s.rwOakFin || !Array.isArray(s.finishes) || !Array.isArray(s.materials)) return s;
+  s.rwOakFin = 1;
+  if (!s.materials.some(m => m.id === 'm-rwoak') || s.finishes.some(f => f.id === RWOAK_FIN.id || f.front === 'm-rwoak')) return s;
+  s.finishes.push(clone(RWOAK_FIN)); return s;
+}
 function ensureRusticWhiteOak(s) {
   if (!s || s.rwOak || !Array.isArray(s.materials)) return s;
   s.rwOak = 1;
@@ -1028,6 +1060,35 @@ function ensureLewisDoors(s) {
     s.doorTemplates.push(t);
   }
   s.lewis118 = 1; return s;
+}
+/* 0.64.75 (Ayden 2026-11-30: "we also need a shaker bevel style, same rules so if its hdm we cut if not then its a buyout door").
+   Shaker bevel = a shaker with a bevelled inside edge on the frame (insideProfile 'bevel', bevelW how far the bevel runs in).
+   Same rules as the Routed shaker: in HDM/MDF the shop cuts it (cut list, CNC, the Routed shaker's price per sq ft); in any
+   other finish frontStyle makes it a buyout (door order, no cut parts). It is cut the way Ayden's Mozaik 60° bevel door test
+   was (CNC Cutlist's built-in "60 panel" tool group, id '60'): a 60° V-bit bevel on a line 2 1/2" in, the center freed, a
+   3/8 deep rabbet 13/16 wide on the back, and a 3/8 HDF panel dropped in from the back. So it is a two-piece style: 2 1/2"
+   stiles and rails, recess 13/16 x 3/8, panel = opening + 1 5/8 - 1/16. Bought, it orders as Bywater SR4- Bevel / "Bevel". */
+const BEVEL_STYLES = [
+  { id: 'd-shbevel', name: 'Shaker bevel', type: 'twopiece', mat: 'm-mdf', stile: 2.5, rail: 2.5, pocketDepth: 0.25, tenon: 0, panelMat: 'm-hdf38', panelType: 'flat', design: 'none', cat: 'shaker', insideProfile: 'bevel', bevelW: 0.25, edgeProfile: 'square', source: 'make',
+    recessW: 0.8125, recessD: 0.375, panelGap: 0.0625, cncGroup: '60' },
+];
+const BEVEL_TPL = { id: 'door-shbevel', name: 'Shaker bevel, paint grade', door: 'd-shbevel', drawer: 'd-shbevel', falseFront: 'd-slab-mdf', minFrameHeight: 7, pull: 'hw-pull128', drawerPull: 'hw-pull128', pullFromEdge: 2, pullFromEnd: 3, drawerPullFromTop: 0 };
+// Once per job and the shop library, so a deleted Shaker bevel stays gone. Priced like the Routed shaker it is copied from.
+function ensureShakerBevel(s) {
+  if (!s || s.shBevel || !Array.isArray(s.doorStyles) || !Array.isArray(s.doorTemplates)) return s;
+  const rs = s.doorStyles.find(x => x.id === 'd-rshaker') || {};
+  BEVEL_STYLES.forEach(d => { if (s.doorStyles.some(x => x.id === d.id)) return;
+    const n = { ...DOOR_DEFAULTS, ...clone(d) }; ['rate', 'min', 'each', 'matCost', 'midAdd'].forEach(k => { if (rs[k] !== undefined) n[k] = rs[k]; });
+    // A Routed shaker not priced yet starts at the routed $16/sq ft (not the two-piece $18), so the two price the same.
+    if (rs.rate === undefined) n.rate = 16;
+    s.doorStyles.push(n); });
+  if (!s.doorTemplates.some(t => t.id === BEVEL_TPL.id)) {
+    const t = clone(BEVEL_TPL), t0 = s.doorTemplates.find(x => x.id === 'door-shaker') || s.doorTemplates[0] || {}, hasHw = id => (s.hardware || []).some(h => h.id === id);
+    if (!hasHw(t.pull)) t.pull = t0.pull || ''; if (!hasHw(t.drawerPull)) t.drawerPull = t0.drawerPull || t.pull;
+    if (!(s.doorStyles.some(x => x.id === t.falseFront))) t.falseFront = t0.falseFront || t.door;
+    s.doorTemplates.push(t);
+  }
+  s.shBevel = 1; return s;
 }
 const PROV_TPL = { id: 'door-prov', name: 'French Provincial, bead line drawers', door: 'd-prov', drawer: 'd-prov-dr', falseFront: 'd-prov-dr', minFrameHeight: 0, pull: 'hw-knob', drawerPull: 'hw-pull96', pullFromEdge: 2, pullFromEnd: 3, drawerPullFromTop: 0 };
 /* 0.64.47 (Ayden 2026-11-30: "red oak is over 120 a sheet, 48.5x96.5", "we need to charge appropriately for the door", "we would
@@ -1215,7 +1276,10 @@ const finishRole = (c, role) => { const f = finishOf(c); return f ? f[role] || f
 // A door style is shape only: its material comes from the finish of the cabinet (or the open room when there is none).
 function withFinish(ds, c) {
   const f = S && Array.isArray(S.finishes) ? finishOf(c) : null; if (!f) return ds;
-  const front = f.front || f.sheet, panel = ds.panelType === 'raised' ? front : f.panel || front;
+  const front = f.front || f.sheet, fp = f.panel || front, th = id => (mat(id) || {}).thick || 0;
+  // 0.64.75: a two-piece door (Shaker bevel) drops its panel into a rabbet on the back, so a finish with no thin panel sheet
+  // (MDF: its panel is the 3/4 front sheet) keeps the style's own thin panel (3/8 HDF) instead of a 3/4 one.
+  const panel = ds.panelType === 'raised' ? front : ds.type === 'twopiece' && mat(ds.panelMat) && th(fp) >= th(front) && th(ds.panelMat) < th(front) ? ds.panelMat : fp;
   return boughtFronts({ ...ds, mat: front, panelMat: panel });
 }
 /* ---------- Bought fronts (0.58.7, Ayden 2026-11-18): a material whose doors come from the door maker ----------

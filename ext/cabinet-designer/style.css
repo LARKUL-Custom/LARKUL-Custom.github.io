@@ -4186,3 +4186,4 @@ main.lib-on > .page > .pagehead:first-child h2::before{box-shadow:none}
 .mp-final span{font-size:11pt;font-weight:600;text-transform:uppercase;letter-spacing:.08em}
 .mp-final b{font-size:26pt;line-height:1.15;font-variant-numeric:tabular-nums}
 tr[data-ctrow]{cursor:pointer}
+.fin-grp{grid-column:1/-1;margin:10px 0 2px;cursor:default}

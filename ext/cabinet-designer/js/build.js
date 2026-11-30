@@ -509,7 +509,7 @@ function archGeom(ds, lay, fh) {
   }).filter(Boolean);
 }
 // A mitered frame: the outside stiles and rails meet on 45° lines at the four corners.
-const miterFrame = ds => !!ds && ds.joint === 'miter' && ds.type === 'fivepiece' && !onePieceFrame(ds);
+const miterFrame = ds => !!ds && ds.joint === 'miter' && ds.type !== 'slab' && !onePieceFrame(ds);
 // The four outside frame pieces of a front as polygons [[x, z], ...] in front-local inches, each with its kind: square-cut
 // (stiles full height, rails between them) or mitered (each piece runs to the corner on a 45° line). Mid rails and stiles
 // are always square-cut. Used for the joint lines and the grain direction in elevation, door previews and 3D.
@@ -524,7 +524,12 @@ function framePolys(ds, lay, fw, fh) {
     ...lay.frame.filter(m => m.kind !== 'stile' && m.kind !== 'rail').map(m => ({ kind: m.kind, pts: [[m.x0, m.z0], [m.x1, m.z0], [m.x1, m.z1], [m.x0, m.z1]] })),
   ];
 }
-const onePieceFrame = ds => !!ds && (cncFramed(ds) || (ds.type === 'fivepiece' && ds.source !== 'buyout' && !ds.bwBuy && typeof shopMadeDoorMat === 'function' && shopMadeDoorMat(mat(ds.mat))));
+// 0.64.73 (Ayden 2026-11-30: "when its a buyout door i want those settings to take affect"): a bought framed door (Buyout,
+// Bywater, or any frame material but HDM/MDF, routed and two-piece styles too) is a real five-piece door, so it shows its
+// joints, Traditional/Mitered, and rails with the grain across. Only a shop-made HDM/MDF frame is one solid piece.
+const boughtFrame = ds => !!ds && ds.type !== 'slab' && (ds.source === 'buyout' || !!ds.bwBuy || (typeof shopMadeDoorMat === 'function' && !shopMadeDoorMat(mat(ds.mat))));
+const fivePieceLook = ds => !!ds && ds.type !== 'slab' && !onePieceFrame(ds);
+const onePieceFrame = ds => !!ds && (cncFramed(ds) || ds.type === 'fivepiece') && !boughtFrame(ds);
 function frontStyle(c, f) {
   const dt = doorTpl(cabSet(c, 'doorT'));
   let ds = frontBaseStyle(c, f, dt);
@@ -659,8 +664,11 @@ function splitDs(ds, fw, fh, kind, man) {
 // (past a scribe strip). null = no mids, keep the one recess.
 function panelFieldPockets(ds, L, W, y0, depth, face) {
   if (!ds || ds.type === 'slab') return null;
-  const m = doorMids(ds, W, L); if (!m.nS && !m.nR && !ds._own) return null;
-  const lay = doorLayout(ds, W, L, true); if (lay.fields.length < 2 && !ds._own) return null;
+  // 0.64.70: a panel with its own outside stile or rail width (like the 6" bottom rail on base end panels) needs its recess
+  // placed from the layout too, not centred on the style's frame width.
+  const own = ds._own || ['sL', 'sR', 'rT', 'rB'].some(k => +ds[k] > 0);
+  const m = doorMids(ds, W, L); if (!m.nS && !m.nR && !own) return null;
+  const lay = doorLayout(ds, W, L, true); if (lay.fields.length < 2 && !own) return null;
   return lay.fields.map(fl => ({ type: 'pocket', x: r3(fl.z0), y: r3(y0 + fl.x0), w: r3(fl.z1 - fl.z0), h: r3(fl.x1 - fl.x0), depth: depth || 0.25, face, why: 'panel recess' }));
 }
 // Opening sizes across one direction of a split door. Each entry is a size or a formula of W and H (the door's width
@@ -1306,7 +1314,10 @@ function buildParts(c) {
       const nGlass = lay.fields.filter(fl => fl.pt === 'glass').length;
       if (nGlass) addB('Glass retainer clips', 8 * nGlass);
     } else {
-      const ops = [...cupOps, ...pullOps, ...edgeOp], inserts = {};
+      // 0.64.75: on a framed door whose opening is cut out for a separate panel (two-piece, Shaker bevel), a pull hole
+      // inside the opening would land in the part that drops out, so it is drilled through that panel instead.
+      const inOpen = o => framed && lay.fields.some(fl => (fl.pt === 'insert' || twoPt(ds, fl.pt) === 'insert') && o.x > fl.z0 && o.x < fl.z1 && o.y > fl.x0 && o.y < fl.x1);
+      const ops = [...cupOps, ...pullOps.filter(o => !inOpen(o)), ...edgeOp], inserts = {};
       lay.fields.forEach(fl => {
         const pk = { x: fl.z0, y: fl.x0, w: fl.z1 - fl.z0, h: fl.x1 - fl.x0 };
         if (!framed) { ops.push(...grooveOps(fl)); return; }
@@ -1317,8 +1328,10 @@ function buildParts(c) {
             // A separate panel dropped into a rabbet from the back, cut from the panel material.
             const two = ds.type === 'twopiece', rw = two ? +ds.recessW || 0.375 : 0.375, rd = two ? +ds.recessD || 0.375 : 0.375, gap = two ? +ds.panelGap || 0 : 0.0625;
             ops.push({ type: 'rabbet', ...pk, width: rw, depth: rd, face: 'back', why: 'panel rabbet' });
-            const L = pk.w + 2 * rw - gap, Wd = pk.h + 2 * rw - gap, k = L.toFixed(3) + Wd.toFixed(3);
-            (inserts[k] = inserts[k] || { L, Wd, ops: grooveOps({ x0: 0, z0: 0, x1: Wd, z1: L }), qty: 0 }).qty++;
+            const L = pk.w + 2 * rw - gap, Wd = pk.h + 2 * rw - gap, off = rw - gap / 2, pt = (mat(ds.panelMat) || dm).thick;
+            const ph = pullOps.filter(o => o.x > fl.z0 && o.x < fl.z1 && o.y > fl.x0 && o.y < fl.x1).map(o => ({ ...o, x: r3(o.x - fl.z0 + off), y: r3(o.y - fl.x0 + off), depth: pt }));
+            const k = L.toFixed(3) + Wd.toFixed(3) + ph.map(o => o.x + ',' + o.y).join(';');
+            (inserts[k] = inserts[k] || { L, Wd, ops: [...grooveOps({ x0: 0, z0: 0, x1: Wd, z1: L }), ...ph], qty: 0 }).qty++;
           }
           return;
         }
@@ -1328,7 +1341,8 @@ function buildParts(c) {
       });
       const fp = part(label, dm, fh, fw, { kind: label === 'Drawer front' ? 'drawerFront' : 'door', ops });
       // CNC Cutlist cuts the recess and edges of a made door with its own panel tool group.
-      if (ds.cncGroup) fp.cncGroup = ds.cncGroup;
+      // 0.64.75: only when it shows its frame; a front too small for one is a slab and gets no frame cuts.
+      if (ds.cncGroup && framed) fp.cncGroup = ds.cncGroup;
       Object.values(inserts).forEach(pn => part(label + (ds.type === 'twopiece' ? ' panel' : ' insert panel'), mat(ds.panelMat) || dm, pn.L, pn.Wd, { qty: pn.qty, kind: 'frame', ops: pn.ops }));
     }
   };

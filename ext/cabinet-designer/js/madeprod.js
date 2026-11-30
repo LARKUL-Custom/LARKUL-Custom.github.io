@@ -141,8 +141,8 @@ const MADE = {
         const fw = q.w, f = { type: 'door', x0: q.x, x1: q.x + fw, z0: q.z, z1: q.z + q.h, ...fMids(q) }, st = apStyle(c, f), ds = st.ds, dm = mat(ds.mat) || x.fm;
         const name = fr.length > 1 ? `Panel front ${i + 1}` : 'Panel front';
         if (ds.source === 'buyout') { x.bom[`${name}, ${ds.name} ${fmtLen(fw, 1)} × ${fmtLen(q.h, 1)} (buyout)`] = 1; x.note(`${name} is bought from the door maker`); }
-        const ops = st.framed && ds.type === 'routed' ? panelFieldPockets(ds, q.h, fw, 0, r3(+ds.pocketDepth || 0.25), 'front') || [{ type: 'pocket', x: r3(ds.rail), y: r3(ds.stile), w: r3(q.h - 2 * ds.rail), h: r3(fw - 2 * ds.stile), depth: r3(+ds.pocketDepth || 0.25), face: 'front', why: 'shaker field' }] : [];
-        if (st.framed && ds.type !== 'routed' && ds.source !== 'buyout') x.warn.push(`${name}: a ${ds.name} front is cut here as one panel; build it like the room's doors.`);
+        const ops = st.framed && cncFramed(ds) ? panelFieldPockets(ds, q.h, fw, 0, r3(+ds.pocketDepth || 0.25), 'front') || [{ type: 'pocket', x: r3(ds.rail), y: r3(ds.stile), w: r3(q.h - 2 * ds.rail), h: r3(fw - 2 * ds.stile), depth: r3(+ds.pocketDepth || 0.25), face: 'front', why: 'shaker field' }] : [];
+        if (st.framed && !cncFramed(ds) && ds.source !== 'buyout') x.warn.push(`${name}: a ${ds.name} front is cut here as one panel; build it like the room's doors.`);
         if (ds.source !== 'buyout') { const pt = x.part(name, dm, r3(q.h), r3(fw), { kind: 'door', ops }); pt.fin = true; pt.front = true; pt.pos = { x: q.x, y: q.z, z: 0, dx: fw, dy: q.h, dz: c.d }; }
         const pull = apPull(c, fx, q, fr);
         if (pull) x.bom[pull.name] = (x.bom[pull.name] || 0) + 1;
@@ -166,8 +166,8 @@ const MADE = {
         const R = n === 2 && i === 1, x0 = R ? r3(c.w - fw) : 0, f = { type: 'door', x0, x1: r3(x0 + fw), z0: 0, z1: c.h, hinge: R ? 'R' : 'L' };
         const st = apStyle(c, f), ds = st.ds, dm = mat(ds.mat) || x.fm, name = n > 1 ? `Pocket door ${R ? 'right' : 'left'}` : 'Pocket door';
         if (ds.source === 'buyout') { x.bom[`${name}, ${ds.name} ${fmtLen(fw, 1)} × ${fmtLen(c.h, 1)} (buyout)`] = 1; x.note(`${name} is bought from the door maker`); }
-        const ops = st.framed && ds.type === 'routed' ? panelFieldPockets(ds, c.h, fw, 0, r3(+ds.pocketDepth || 0.25), 'front') || [{ type: 'pocket', x: r3(ds.rail), y: r3(ds.stile), w: r3(c.h - 2 * ds.rail), h: r3(fw - 2 * ds.stile), depth: r3(+ds.pocketDepth || 0.25), face: 'front', why: 'shaker field' }] : [];
-        if (st.framed && ds.type !== 'routed' && ds.source !== 'buyout') x.warn.push(`${name}: a ${ds.name} front is cut here as one panel; build it like the room's doors.`);
+        const ops = st.framed && cncFramed(ds) ? panelFieldPockets(ds, c.h, fw, 0, r3(+ds.pocketDepth || 0.25), 'front') || [{ type: 'pocket', x: r3(ds.rail), y: r3(ds.stile), w: r3(c.h - 2 * ds.rail), h: r3(fw - 2 * ds.stile), depth: r3(+ds.pocketDepth || 0.25), face: 'front', why: 'shaker field' }] : [];
+        if (st.framed && !cncFramed(ds) && ds.source !== 'buyout') x.warn.push(`${name}: a ${ds.name} front is cut here as one panel; build it like the room's doors.`);
         if (ds.source !== 'buyout') { const pt = x.part(name, dm, r3(c.h), fw, { kind: 'door', ops }); pt.fin = true; pt.front = true; pt.pos = { x: x0, y: 0, z: 0, dx: fw, dy: c.h, dz: c.d }; }
         x.bom[POCKET_HW] = (x.bom[POCKET_HW] || 0) + 1;
         // The room's pull, upright near the edge the door opens from, at hand height.
@@ -568,6 +568,8 @@ function madeFrontSVG(c, ex, by, opts = {}) {
     const m = typeof texLook === 'function' ? texLook(o.m, 'finished', c) : o.m, { f, ds } = o, fw = f.x1 - f.x0, fh = f.z1 - f.z0;
     let svg = `<rect ${fillFor(m, 'ev-box')} x="${r3(ex + f.x0)}" y="${r3(by - f.z1)}" width="${r3(fw)}" height="${r3(fh)}"/>`;
     if (o.framed) svg += `<rect class="ev-inner nss" fill="none" x="${r3(ex + f.x0 + ds.stile)}" y="${r3(by - f.z1 + ds.rail)}" width="${r3(Math.max(0, fw - 2 * ds.stile))}" height="${r3(Math.max(0, fh - 2 * ds.rail))}"/>`;
+    // 0.64.75: a Shaker bevel panel shows its bevel inside the frame.
+    if (o.framed && typeof bevelSVG === 'function') svg += bevelSVG(ds, ex + f.x0 + ds.stile, by - f.z1 + ds.rail, Math.max(0, fw - 2 * ds.stile), Math.max(0, fh - 2 * ds.rail));
     // 0.61.5: the appliance pull.
     const p = o.pull; if (p) svg += apPullSVG(p, ex, by);
     faces.push({ z: c.d + 1, m, svg });
