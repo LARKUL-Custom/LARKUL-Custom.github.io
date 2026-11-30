@@ -911,11 +911,17 @@ function libUsage(ps) {
       const b = buildParts(c);
       (b.buyPanels || []).forEach(pt => add(doors, pt.ds.id, pt.L * pt.W * pt.qty / 144, pt.qty));
       b.parts.forEach(pt => { if (pt.cabId !== c.id) return; if (pt.kind === 'applied') add(doors, panelDoor(c).id, pt.L * pt.W * pt.qty / 144, pt.qty); if (pt.mat && !(ps.doors.on && (FRONT_KINDS.includes(pt.kind) || pt.kind === 'applied'))) add(mats, pt.mat, pt.L * pt.W * pt.qty / 144, pt.qty); });
-      (c.inserts || []).forEach(it => add(ins, insertType(it.type).id, 0));
+      // 0.64.95 (Ayden 2026-11-30): each insert line says which cabinets it is on (#104) and which product it is.
+      (c.inserts || []).forEach(it => { const id = insertType(it.type).id; add(ins, id, 0); const x = it.item && typeof intItem === 'function' && intItem(it.item), nm = (x && x.name) || it.name || insertType(it.type).name; (ins[id].on = ins[id].on || []).push({ lbl: (typeof LBL !== 'undefined' && LBL[c.id]) || c.name || '', nm }); });
     });
     (S.shapes || []).forEach(s => { const bx = shapeBox(s.pts || []); const sm = shapeMatId(s); if (sm) add(mats, sm, bx.w * bx.h / 144); });
   }));
   return { doors, ins, mats };
+}
+// "Corbel on #104, #105 · Utensil on #107": the products of one insert kind and the cabinets they are on.
+function insOnNote(on) {
+  const by = new Map(); (on || []).forEach(o => { const a = by.get(o.nm) || []; if (o.lbl && !a.includes(o.lbl)) a.push(o.lbl); by.set(o.nm, a); });
+  return [...by].map(([nm, l]) => `${esc(nm)}${l.length ? ' on ' + esc(l.join(', ')) : ''}`).join(' · ');
 }
 function jobPriceCard(ps) {
   ensureLibPrices(ps);
@@ -925,7 +931,7 @@ function jobPriceCard(ps) {
   const dIds = Object.keys(u.doors).filter(id => S.doorStyles.some(d => d.id === id));
   if (dIds.length) rows.push(`<tr><td colspan="5" class="grouprow"><b>Door styles (doors, fronts and applied panels), $/sq ft</b> ${lib('doors')}</td></tr>`, ...dIds.map(id => { const d = doorStyle(id), x = u.doors[id]; return `<tr><td>${esc(d.name)}${d.source === 'buyout' ? ' <span class="muted">buyout</span>' : ''}</td><td class="n">${x.n} · ${sqft(x.sq)} sq ft</td><td class="n">${money(+d.rate || 0)}</td><td style="width:120px">${ov(O('door')(id), 'rate', jobOver('door', id).rate, +d.rate || 0, d.name + ' price for this job')}</td><td class="n">${ps.doors.on ? money(x.sq * doorRate(d)) : '<span class="muted">Not added</span>'}</td></tr>`; }));
   const iIds = Object.keys(u.ins);
-  if (iIds.length) rows.push(`<tr><td colspan="5" class="grouprow"><b>Inserts, each</b> ${lib('inserts')}</td></tr>`, ...iIds.map(id => { const t = insertType(id), l = insLib(id), o = jobOver('ins', id), per = t.fields.includes('n'); return `<tr><td>${esc(t.name)}</td><td class="n">${u.ins[id].n}</td><td class="n">${money(+l.each || 0)}${per && +l.per ? ` + ${money(+l.per)} per piece` : ''}</td><td style="width:120px">${ov(O('ins')(id), 'each', o.each, +l.each || 0, t.name + ' price for this job')}${per ? ov(O('ins')(id), 'per', o.per, +l.per || 0, t.name + ' per piece for this job') : ''}</td><td class="n">${money(allCabs().reduce((a, c) => a + (c.inserts || []).filter(it => insertType(it.type).id === id).reduce((b, it) => b + insertPrice(it), 0), 0))}</td></tr>`; }));
+  if (iIds.length) rows.push(`<tr><td colspan="5" class="grouprow"><b>Inserts, each</b> ${lib('inserts')}</td></tr>`, ...iIds.map(id => { const t = insertType(id), l = insLib(id), o = jobOver('ins', id), per = t.fields.includes('n'); return `<tr><td>${esc(t.name)}<div class="note help">${insOnNote(u.ins[id].on)}</div></td><td class="n">${u.ins[id].n}</td><td class="n">${money(+l.each || 0)}${per && +l.per ? ` + ${money(+l.per)} per piece` : ''}</td><td style="width:120px">${ov(O('ins')(id), 'each', o.each, +l.each || 0, t.name + ' price for this job')}${per ? ov(O('ins')(id), 'per', o.per, +l.per || 0, t.name + ' per piece for this job') : ''}</td><td class="n">${money(allCabs().reduce((a, c) => a + (c.inserts || []).filter(it => insertType(it.type).id === id).reduce((b, it) => b + insertPrice(it), 0), 0))}</td></tr>`; }));
   const mIds = Object.keys(u.mats).filter(id => mat(id));
   if (mIds.length) rows.push(`<tr><td colspan="5" class="grouprow"><b>Materials, $/sheet</b> ${lib('materials')}</td></tr>`, ...mIds.map(id => { const m = mat(id), x = u.mats[id]; return `<tr><td>${swatch(m, 16)} ${esc(m.name)}</td><td class="n">${x.n} parts · ${sqft(x.sq)} sq ft</td><td class="n">${money(+m.cost || 0)}</td><td style="width:120px">${ov(O('mat')(id), 'cost', jobOver('mat', id).cost, +m.cost || 0, m.name + ' price for this job')}</td><td class="n">${ps.materials.on ? money(x.sq * 144 * matSqIn(m, ps)) : '<span class="muted">Not added</span>'}</td></tr>`; }));
   const n = ['door', 'mat', 'ins'].reduce((a, g) => a + Object.values((S.job.priceOver || {})[g] || {}).filter(o => Object.values(o).some(v => v !== '' && v != null)).length, 0);
@@ -1129,10 +1135,10 @@ document.addEventListener('input', e => { const f = e.target.closest && e.target
 /* ---------- Libraries › Inserts: each insert has its own price ---------- */
 function renderInserts() {
   ensureLibPrices();
-  const n = {}; allCabs().forEach(c => (c.inserts || []).forEach(it => { const id = insertType(it.type).id; n[id] = (n[id] || 0) + 1; }));
+  const n = {}, on = {}; S.rooms.forEach(r => r.cabinets.forEach(c => (c.inserts || []).forEach(it => { const id = insertType(it.type).id, x = it.item && typeof intItem === 'function' && intItem(it.item); n[id] = (n[id] || 0) + 1; (on[id] = on[id] || []).push({ lbl: (typeof LBL !== 'undefined' && LBL[c.id]) || c.name || '', nm: (x && x.name) || it.name || insertType(it.type).name }); })));
   const rows = INSERT_TYPES.map(t => {
     const R = 'insp:' + t.id, l = insLib(t.id), per = t.fields.includes('n');
-    return `<tr><td><b>${esc(t.name)}</b>${t.hint ? `<div class="note help">${esc(t.hint)}</div>` : ''}</td><td class="n">${n[t.id] || 0}</td>
+    return `<tr><td><b>${esc(t.name)}</b>${t.hint ? `<div class="note help">${esc(t.hint)}</div>` : ''}${on[t.id] ? `<div class="note help">${insOnNote(on[t.id])}</div>` : ''}</td><td class="n">${n[t.id] || 0}</td>
       <td style="width:120px">${ctl(R, 'each', l.each ?? 0, 'num', { label: t.name + ' price each' })}</td>
       <td style="width:120px">${per ? ctl(R, 'per', l.per ?? 0, 'num', { label: t.name + ' price per piece' }) : '<span class="muted">–</span>'}</td></tr>`;
   }).join('');

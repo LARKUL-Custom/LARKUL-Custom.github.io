@@ -4,8 +4,20 @@
    opening is listed under it, and the × on a line takes one out. Inserts that fill an opening top to bottom
    (SHELF_BLOCKERS) never share it with adjustable shelves. */
 // Kinds of interior item. Each library item is one of these, so the build knows how to make it.
-const INT_KINDS = [['shelf', 'Adjustable shelf'], ['fixed', 'Fixed shelf'], ['rollout', 'Roll-out shelf'], ['rotray', 'Roll-out tray'], ['roshelf', 'Roll-out shelf, lip only'], ['trash', 'Waste bin pull-out'], ['traydiv', 'Tray divider'], ['lazy', 'Lazy susan'], ['rod', 'Closet rod'], ['separator', 'Separator'], ['pullout', 'Full-height pull-out'], ['other', 'Other insert'], ['divider', 'Vertical divider'], ['finint', 'Finished interior']];
-const INT_FOLDERS = ['Shelves', 'Pull-outs', 'Blum inner drawers', 'Waste bins', 'Lazy susans', 'Organizers', 'Closet', 'Whole cabinet', 'Other'];
+const INT_KINDS = [['shelf', 'Adjustable shelf'], ['fixed', 'Fixed shelf'], ['rollout', 'Roll-out shelf'], ['rotray', 'Roll-out tray'], ['roshelf', 'Roll-out shelf, lip only'], ['trash', 'Waste bin pull-out'], ['traydiv', 'Tray divider'], ['lazy', 'Lazy susan'], ['rod', 'Closet rod'], ['separator', 'Separator'], ['pullout', 'Full-height pull-out'], ['other', 'Accessory (hardware list only)'], ['divider', 'Vertical divider'], ['finint', 'Finished interior']];
+const INT_FOLDERS = ['Shelves', 'Pull-outs', 'Blum inner drawers', 'Waste bins', 'Lazy susans', 'Organizers', 'Closet', 'Corbels and brackets', 'Whole cabinet', 'Accessories'];
+// 0.64.95 (Ayden 2026-11-30): no folder called just "Other". A product with no folder, or one left in "Other", shows under
+// the folder its kind and name say (intFolderOf).
+function intFolderOf(x) {
+  const f = (x.folder || '').trim(); if (f && f.toLowerCase() !== 'other') return f;
+  const n = (x.name || '').toLowerCase();
+  if (/corbel|bracket/.test(n)) return 'Corbels and brackets';
+  if (/utensil|organi[sz]er|tray div|trey div/.test(n)) return 'Organizers';
+  if (/spice|paper towel|pull ?-?out/.test(n)) return 'Pull-outs';
+  if (/trash|waste|recycl/.test(n)) return 'Waste bins';
+  if (/susan/.test(n)) return 'Lazy susans';
+  return { shelf: 'Shelves', fixed: 'Shelves', rollout: 'Pull-outs', rotray: 'Pull-outs', roshelf: 'Pull-outs', pullout: 'Pull-outs', trash: 'Waste bins', lazy: 'Lazy susans', traydiv: 'Organizers', separator: 'Organizers', rod: 'Closet', divider: 'Whole cabinet', finint: 'Whole cabinet' }[x.kind] || 'Accessories';
+}
 // Ayden's Mozaik insert library (2026 Larkul) and Mozaik's Blum inner drawers, with Mozaik's names so imported jobs
 // match, its prices (CostEach), and the fixed sizes it gives as the smallest opening each one needs.
 const MOZ_INT_LIB = [{"id":"mz-lazy-susan-round","name":"Lazy Susan Round","kind":"lazy","folder":"Lazy susans","part":"","price":195.0,"minW":"","minH":"","minD":"","src":"Mozaik"},
@@ -86,6 +98,8 @@ function ensureInteriorLib(s) {
     s.interiorLib.forEach(x => { const m = x.src === 'Mozaik' && !x.parts && MOZ_INS.find(y => y.id === x.id); if (m && m.parts) { x.parts = clone(m.parts); if (m.params) x.params = clone(m.params); } });
     s.interiorLibParts = 1;
   }
+  // 0.64.95: products saved in the old "Other" folder move to a real one (Corbel to Corbels and brackets, Utensil to Organizers).
+  if (!s.intFold1130) { s.interiorLib.forEach(x => { if (!x.folder || x.folder.trim().toLowerCase() === 'other') x.folder = intFolderOf(x); }); s.intFold1130 = 1; }
   s.interiorLibMz = 1; return s;
 }
 const intItem = id => (S.interiorLib || []).find(x => x.id === id);
@@ -132,14 +146,14 @@ function intLibrary(c, qr) {
   const hit = x => !q || (x.name + ' ' + (x.part || '') + ' ' + (x.folder || '')).toLowerCase().includes(q);
   const item = x => `<div class="il-row"><button class="il-item${ok && !fits(x) ? ' nofit' : ''}" draggable="true" data-act="int-add" data-id="${esc(x.id)}" data-intdrag="${esc(x.id)}" title="${esc(x.name)}${x.part ? ' · ' + esc(x.part) : ''}${x.note ? ' · ' + esc(x.note) : ''}${ok && !fits(x) ? ' · ' + esc(intFitWhy(c, qr, x)) : ''}">${intThumb(x)}<span><b>${esc(x.name)}</b>${x.part || x.minW ? `<small>${[x.part, x.minW ? 'needs ' + fmtLen(+x.minW) + ' wide' : ''].filter(Boolean).map(esc).join(' · ')}</small>` : ''}</span></button><button class="favbtn${favs.includes(x.id) ? ' on' : ''}" data-act="int-fav" data-id="${esc(x.id)}" aria-label="Favorite ${esc(x.name)}">★</button></div>`;
   const list = (S.interiorLib || []).filter(hit);
-  const folders = [...new Set([...INT_FOLDERS, ...list.map(x => x.folder || 'Other')])].filter(f => list.some(x => (x.folder || 'Other') === f));
+  const folders = [...new Set([...INT_FOLDERS, ...list.map(intFolderOf)])].filter(f => list.some(x => intFolderOf(x) === f));
   const head = (k, label, n, shut) => `<button class="lfold-h" data-act="int-fold" data-id="${esc(k)}" aria-expanded="${!shut}"><span class="arr" aria-hidden="true">${shut ? '▸' : '▾'}</span><span>${esc(label)}</span><span class="ct">${n}</span></button>`;
   const fav = list.filter(x => favs.includes(x.id));
   return `<div class="psec box intlib"><div class="il-head">${secHead('shelf', 'Interior library', 'teal')}<button class="btn sm danger" data-act="qe-clear-all" data-id="${c.id}" title="Take out every shelf, insert and divider. Doors, drawers and their boxes stay."${any ? '' : ' disabled'}>${icon('trash')}Clear interior</button></div>
     <div class="note">${ok ? `Drag onto an opening in the drawing, or click to add to opening ${qr + 1}.` : 'Pick a door or open opening in the drawing first.'}</div>
     <input type="search" id="intfind" class="il-find" placeholder="Search…" value="${esc(ui.intFind || '')}" aria-label="Search the interior library">
     <div class="il-tree">${fav.length ? `<div class="lfold">${head('★', '★ Favorites', fav.length, !q && fold['★'])}${!q && fold['★'] ? '' : fav.map(item).join('')}</div>` : ''}
-    ${folders.map(f => { const fi = list.filter(x => (x.folder || 'Other') === f), shut = !q && fold[f]; return `<div class="lfold">${head(f, f, fi.length, shut)}${shut ? '' : fi.map(item).join('')}</div>`; }).join('') || '<div class="note show">Nothing matches.</div>'}</div>
+    ${folders.map(f => { const fi = list.filter(x => intFolderOf(x) === f), shut = !q && fold[f]; return `<div class="lfold">${head(f, f, fi.length, shut)}${shut ? '' : fi.map(item).join('')}</div>`; }).join('') || '<div class="note show">Nothing matches.</div>'}</div>
     <button class="linkbtn" data-act="tab" data-id="inserts">Add your own products in Libraries › Inserts</button>
   </div>`;
 }
@@ -342,8 +356,7 @@ function mozCatalogView() {
     </div></div></div>`;
 }
 function mzcToProduct(m) {
-  const fold = { lazy: 'Lazy susans', trash: 'Waste bins', pullout: 'Pull-outs', rollout: 'Pull-outs', traydiv: 'Organizers', rod: 'Closet' }[m.kind];
-  return { id: m.id, name: m.name, kind: m.kind, folder: m.lib === '2026 Larkul' ? (fold || 'Other') : m.lib, part: '', price: m.price, minW: m.minW, minH: m.minH, minD: m.minD, img: m.img || '', model: m.model || '', ...(m.parts ? { parts: clone(m.parts) } : {}), ...(m.params ? { params: clone(m.params) } : {}), ...(m.note ? { note: m.note } : {}), src: 'Mozaik' };
+  return { id: m.id, name: m.name, kind: m.kind, folder: m.lib === '2026 Larkul' ? intFolderOf({ name: m.name, kind: m.kind }) : m.lib, part: '', price: m.price, minW: m.minW, minH: m.minH, minD: m.minD, img: m.img || '', model: m.model || '', ...(m.parts ? { parts: clone(m.parts) } : {}), ...(m.params ? { params: clone(m.params) } : {}), ...(m.note ? { note: m.note } : {}), src: 'Mozaik' };
 }
 function interiorLibCard() {
   ensureInteriorLib(S);

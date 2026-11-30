@@ -122,7 +122,7 @@ const INSERT_TYPES = [
   { id: 'rod', name: 'Closet rod', fields: ['name'], def: { name: 'Closet rod' }, hint: 'A rod across the opening, with a pair of flanges. Goes on the hardware list with its length.' },
   { id: 'separator', name: 'Separator', fields: ['x'], def: { x: '*' }, hint: 'An upright panel splitting this one opening.' },
   { id: 'pullout', name: 'Full-height pull-out', fields: ['name'], def: { name: 'Pull-out' }, hint: 'A pull-out that fills its opening, like a spice, paper towel or organizer pull-out. Goes on the hardware list.' },
-  { id: 'other', name: 'Other insert', fields: ['name'], def: { name: 'Insert' }, hint: 'Goes on the hardware list only.' },
+  { id: 'other', name: 'Accessory (hardware list only)', fields: ['name'], def: { name: 'Accessory' }, hint: 'Corbels, utensil organizers and other bought pieces that build nothing. Goes on the hardware list with its name.' },
 ];
 // Part kinds for edgebanding. Edges follow the part's machining coordinates:
 // L1 runs along the length at y = 0, L2 along the length at y = width, W1 across the width at x = 0, W2 at x = length.
