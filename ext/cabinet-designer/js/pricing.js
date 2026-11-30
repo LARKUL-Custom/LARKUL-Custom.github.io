@@ -496,7 +496,9 @@ function priceFront(ds, sq, ps, w, h) {
     return { labor, material, total: labor + material };
   }
   // 0.63.35: each mid stile or rail added past the style's own (split rules or the Face tab) adds the style's Each extra mid.
-  const material = sq * doorMatRate(ds, ps), total = Math.max(doorMin(ds), sq * doorRate(ds) + material) + (ds._extraMids | 0) * (+ds.midAdd || 0);
+  // 0.64.52 (Ayden 2026-11-30: "try to get an accurate sqft cost" from Lewis): a style can also carry a charge per front
+  // (Per front), like a door maker's price: each + size x rate + material, never under the minimum.
+  const material = sq * doorMatRate(ds, ps), total = Math.max(doorMin(ds), (+ds.each || 0) + sq * doorRate(ds) + material) + (ds._extraMids | 0) * (+ds.midAdd || 0);
   return { labor: total - material, material, total };
 }
 // Material cost per square foot of door: the style's own number (what a buyout door costs you, say),

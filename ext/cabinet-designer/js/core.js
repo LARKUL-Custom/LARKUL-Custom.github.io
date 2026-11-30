@@ -933,9 +933,9 @@ const GOAK_MATS = [
 ];
 const GOAK_FIN = { id: 'fin-goak', name: 'Golden Oak', front: 'm-goak', panel: 'm-goak14', sheet: 'm-goak', solid: 'm-goak' };
 const PROV_STYLES = [
-  { id: 'd-prov', name: 'French Provincial', type: 'slab', mat: 'm-goak', stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-goak14', cat: 'specialty', source: 'make', rate: 19, min: 20,
+  { id: 'd-prov', name: 'French Provincial', type: 'slab', mat: 'm-goak', stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-goak14', cat: 'specialty', source: 'make', each: 23, rate: 11, min: 70,
     design: 'provincial', beadInset: 1.5, beadTopR: 2.5, beadBotR: 1, grooveW: 0.1875, grooveDepth: 0.125, edgeProfile: 'eased' },
-  { id: 'd-prov-dr', name: 'Bead line drawer front', type: 'slab', mat: 'm-goak', stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-goak14', cat: 'specialty', source: 'make', rate: 19, min: 20,
+  { id: 'd-prov-dr', name: 'Bead line drawer front', type: 'slab', mat: 'm-goak', stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-goak14', cat: 'specialty', source: 'make', each: 8, rate: 11, min: 21,
     design: 'beadline', beadInset: 1, grooveW: 0.1875, grooveDepth: 0.125, edgeProfile: 'eased' },
 ];
 const PROV_TPL = { id: 'door-prov', name: 'French Provincial, bead line drawers', door: 'd-prov', drawer: 'd-prov-dr', falseFront: 'd-prov-dr', minFrameHeight: 0, pull: 'hw-knob', drawerPull: 'hw-pull96', pullFromEdge: 2, pullFromEnd: 3, drawerPullFromTop: 0 };
@@ -944,19 +944,25 @@ const PROV_TPL = { id: 'door-prov', name: 'French Provincial, bead line drawers'
    veneer slab with the bead routed on the CNC (an exception Ayden made to "only HDM/MDF framed doors are made in shop", which
    is about framed doors; these are slabs). Priced like the routed shaker, $16 per sq ft labor plus the red oak sheet with
    waste, $20 minimum; staining is priced with the paint/finish square feet. Red oak sheet 48 1/2 x 96 1/2 at $125.
-   0.64.52 (Ayden 2026-11-30, a close bought door: red oak double arch 5-piece 15x30 is $73.68 "this is that price for that
-   door"): $19 per sq ft, so a 15x30 French Provincial comes to about $73 with the oak, the same as buying one (gOak 3). */
+   0.64.52 (Ayden 2026-11-30: price it like Lewis, "try to get an accurate sqft cost"). Lewis Cabinet Specialties prices,
+   red oak, no edge, 2026-11-30: (118) double flat top arch 5-piece door 12x15 $70.50, 10x30 $73.58, 15x30 $73.68,
+   18x30 $80.25, 15x42 $89.20, 24x30 $97.31, 24x40 $120.21, 30x42 $160.07 (about $23 a door + $15.30/sq ft, $70 least);
+   slab drawer front 24x6 $20.66, 24x8 $21.14, 30x10 $42.85, 24x12 $43.71, 15x30 $57.30, 24x30 $85.21 (about $11 + $14.90/sq ft,
+   $21 least). With the red oak at about $4.40/sq ft: French Provincial $23 per door + $11/sq ft, $70 minimum; Bead line
+   drawer front $8 + $11/sq ft, $21 minimum. 0.64.53: gOak 4 (0.64.52 had briefly set $19/sq ft, gOak 3). */
 function goakPrices(s) {
   (s.materials || []).forEach(m => { if ((m.id === 'm-goak' || m.id === 'm-goak14') && m.sheetW === 49 && m.sheetL === 97) { m.sheetW = 48.5; m.sheetL = 96.5; if (m.id === 'm-goak' && m.cost === 135) m.cost = 125; } });
-  (s.doorStyles || []).forEach(d => { if (d.id !== 'd-prov' && d.id !== 'd-prov-dr') return; if (!d.source) d.source = 'make'; if (d.rate == null) d.rate = 19; if (d.min == null) d.min = 20; });
+  (s.doorStyles || []).forEach(d => { if (d.id !== 'd-prov' && d.id !== 'd-prov-dr') return; if (!d.source) d.source = 'make'; if (d.rate == null) d.rate = 16; if (d.min == null) d.min = 20; });
 }
-const goakRate19 = s => (s.doorStyles || []).forEach(d => { if ((d.id === 'd-prov' || d.id === 'd-prov-dr') && +d.rate === 16) d.rate = 19; });
+const goakLewis = s => (s.doorStyles || []).forEach(d => {
+  const dr = d.id === 'd-prov-dr'; if ((d.id !== 'd-prov' && !dr) || (+d.rate !== 16 && +d.rate !== 19) || +d.min !== 20 || d.each) return;
+  d.each = dr ? 8 : 23; d.rate = 11; d.min = dr ? 21 : 70; });
 function ensureGoldenOak(s) {
   if (!s || !Array.isArray(s.materials) || !Array.isArray(s.finishes) || !Array.isArray(s.doorStyles) || !Array.isArray(s.doorTemplates)) return s;
   if (s.gOak === 1) { goakPrices(s); s.gOak = 2; }
-  if (s.gOak === 2) { goakRate19(s); s.gOak = 3; }
+  if (s.gOak === 2 || s.gOak === 3) { goakLewis(s); s.gOak = 4; }
   if (s.gOak) return s;
-  s.gOak = 3;
+  s.gOak = 4;
   GOAK_MATS.forEach(m => { if (!s.materials.some(x => x.id === m.id)) s.materials.push(clone(s.matGrouped && typeof matGroupGuess === 'function' ? { ...m, group: matGroupGuess(m) } : m)); });
   if (!s.finishes.some(f => f.id === GOAK_FIN.id)) s.finishes.push(clone(GOAK_FIN));
   PROV_STYLES.forEach(d => { if (!s.doorStyles.some(x => x.id === d.id)) s.doorStyles.push(clone(d)); });
