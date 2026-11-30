@@ -754,7 +754,8 @@ let openTurn = 0;
 function setOpen(ids, v) {
   if (ui.tab === 'room') clearOpenSolve(); else clearDoorLimits();
   const turn = ++openTurn;
-  ids.forEach(id => { if (v === undefined ? !ui.open[id] : v) ui.open[id] = ui.open[id] || turn; else delete ui.open[id]; });
+  ids.forEach(id => { const was = !!ui.open[id]; if (v === undefined ? !ui.open[id] : v) ui.open[id] = ui.open[id] || turn; else delete ui.open[id];
+    if (was !== !!ui.open[id] && typeof forgetOpen === 'function') forgetOpen(id); });
   animateOpen();
   if (ui.tab === 'designer') renderDesigner();
   else if (ui.tab === 'room') { renderRoom.keep3d = true; renderRoom(); }

@@ -347,7 +347,7 @@ function pairCap(c, f) {
 }
 // Opens one front as far as it goes before it meets a fixed obstacle or a front already placed.
 // Doors: the swing in radians. Drawers: how far out it slides.
-function openOne(c, f, placed, cap, shutAll) {
+function openOne(c, f, placed, cap, shutAll, turn) {
   const fr = frontFrame(c); if (!fr) return { v: f.type === 'door' ? DOOR_MAX : drawerTravel(c) };
   const z0 = (c.elev || 0) + f.z0, z1 = (c.elev || 0) + f.z1;
   // A pocket door ends up inside its own cabinet, so once open it is in nobody's way (pocket.js).
@@ -369,7 +369,13 @@ function openOne(c, f, placed, cap, shutAll) {
   const near = placed.filter(p => !(p.c.id === c.id && (frontKey3(p.c, p.f) === frontKey3(c, f) || frontKey3(p.c, p.f) === foldKey)) && p.z0 < z1 - 0.25 && p.z1 > z0 + 0.25);
   const fronts = near.filter(p => p.v <= 0).reduce((a, p) => a.concat(p.poly), [])
     .concat((shutAll || []).filter(q => q.key !== frontKey3(c, f) && q.key !== foldKey && q.z0 < z1 - 0.25 && q.z1 > z0 + 0.25).reduce((a, q) => a.concat(q.poly), []));
-  let moving = near.filter(p => p.v > 0).reduce((a, p) => a.concat(p.poly), []);
+  // 0.64.88 (Ayden 2026-11-30, Argil laundry corner: closing the corner door ran it through the open door beside it):
+  // an open front is in the way along its whole path back to shut (its sweep), not only where it stands, so a door
+  // opened next to it stops where the other can still close past it. Only for a cabinet opened after it: cabinets
+  // opened together (Open all) move together, as before.
+  const swept = p => turn !== undefined && p.turn !== undefined && p.turn < turn && p.sweep;
+  let moving = near.filter(p => p.v > 0 && !swept(p)).reduce((a, p) => a.concat(p.poly), []);
+  const sweeps = near.filter(p => p.v > 0 && swept(p)).reduce((a, p) => a.concat(p.sweep), []);
   const shut = f.type === 'door' ? (fold ? doorPoly(c, f, 1e-4, fr, 0) : doorPoly(c, f, 0, fr)) : drawerPoly(c, f, 0, fr);
   // 0.64.4 (Ayden 2026-11-26, the door left of the sink beside a dishwasher filler: it should open "close to the max"):
   // a filler or panel standing just in front of a door's hinge edge (up to 1/4" off its face, as Mozaik places the
@@ -379,9 +385,20 @@ function openOne(c, f, placed, cap, shutAll) {
   if (LS) shut.push([LS(f.x0, 0), LS(f.x1, 0), LS(f.x1, FRONT_T + SHUT_TOL), LS(f.x0, FRONT_T + SHUT_TOL)]);
   const clearShut = o => !shut.some(poly => polysHit(poly, o));
   if (fold) moving = moving.filter(clearShut);
-  const obs = fixedObstacles(c, z0, z1).filter(o => clearShut(o) && !(own && polysHit(own, o))).concat(fronts.filter(clearShut), moving);
+  // A sweep step touching this front shut (the other door folded back flat across its face) is shrunk, not dropped.
+  moving = moving.concat(sweeps.map(o => clearShut(o) ? o : shrinkPoly(o, SHUT_TOL)));
+  // 0.64.88 (Ayden 2026-11-30, Argil laundry: the corner's bi-fold swung back flat through the shut doors of the
+  // cabinet beside it): a bi-fold keeps the shut fronts it touches as obstacles, a little smaller (the touch is how
+  // they were placed), so the pair stops against their faces instead of passing through them.
+  const keepNear = fold ? fronts.filter(o => !clearShut(o)).map(o => shrinkPoly(o, SHUT_TOL)) : [];
+  const obs = fixedObstacles(c, z0, z1).filter(o => clearShut(o) && !(own && polysHit(own, o))).concat(fronts.filter(clearShut), keepNear, moving);
   // Boxes first: an obstacle whose box is clear of the front's box can't touch it (same answer, much less work).
+  // Only what this front can reach is checked: a circle round its hinge as wide as the door (and its bi-fold leaf).
   const ob = obs.map(o => [o, planBox(o)]);
+  if (f.type === 'door') {
+    const hx0 = f.hinge === 'R' ? f.x1 : f.x0, ctr = frontLocal(c, f, fr)(hx0, FRONT_T), rr = (f.x1 - f.x0) + (fold ? fold.x1 - fold.x0 : 0) + PULL_OUT + 2;
+    for (let i = ob.length - 1; i >= 0; i--) { const q = ob[i][1]; if (q.x1 < ctr.x - rr || q.x0 > ctr.x + rr || q.y1 < ctr.y - rr || q.y0 > ctr.y + rr) ob.splice(i, 1); }
+  }
   const hit = polys => polys.some(poly => { const b = planBox(poly); return ob.some(([o, q]) => !(q.x1 < b.x0 || q.x0 > b.x1 || q.y1 < b.y0 || q.y0 > b.y1) && polysHit(poly, o)); });
   if (f.type === 'door') {
     // a bi-fold pair stops at its hinge (185°) or where it meets something
@@ -391,15 +408,26 @@ function openOne(c, f, placed, cap, shutAll) {
     // could stop at is checked along the whole way there.
     if (fold) { v = 0; for (let m = max; m > 0.04; m -= 0.04) { let ok = true; for (let k = 0.1; k <= 1 + 1e-9 && ok; k += 0.1) if (hit(doorPoly(c, f, k * m, fr, cornerFoldShare(k)))) ok = false; if (ok) { v = m; break; } } }
     else for (let a = 0.04; a <= max + 1e-9; a += 0.02) if (hit(doorPoly(c, f, a, fr))) { v = Math.max(0, a - 0.06); break; }
-    return { v, poly: doorPoly(c, f, v, fr), z0, z1 };
+    return { v, poly: doorPoly(c, f, v, fr), sweep: doorSweep(c, f, v, fr, !!fold), z0, z1 };
   }
   // A drawer on a corner's angled face doesn't slide out in 3D; it stays shut but still blocks.
   const full = f.face ? 0 : drawerTravel(c); let v = full;
   if (full && hit(drawerPoly(c, f, full, fr))) { v = 0; for (let t = 0.25; t <= full; t += 0.25) { if (hit(drawerPoly(c, f, t, fr))) break; v = t; } }
   return { v, poly: drawerPoly(c, f, v, fr), z0, z1 };
 }
+// A door's path from shut to open v, as the door (and pull, and bi-fold leaf) at steps along the way.
+function doorSweep(c, f, v, fr, fold) {
+  const n = Math.max(1, Math.ceil(v / 0.12)), out = [];
+  for (let i = 0; i <= n; i++) { const k = i / n; out.push(...(fold ? doorPoly(c, f, k * v, fr, cornerFoldShare(k)) : doorPoly(c, f, k * v, fr))); }
+  return out;
+}
 const frontKey3 = (c, f) => c.id + ':' + (f.cell !== undefined ? f.cell : f.row) + ':' + f.idx + ':' + f.type;
 let openCache = null, shutCache = null;
+// 0.64.88 (Ayden 2026-11-30: closing the Argil laundry corner opened the cabinet beside it "and vice versa"): each
+// open front keeps the amount it opened to while other cabinets open and close, so only the cabinet clicked moves.
+// It is let go when its own cabinet opens or closes (forgetOpen, from setOpen). After an edit it can only open less.
+const heldOpen = {};
+function forgetOpen(id) { const pre = id + ':'; Object.keys(heldOpen).forEach(k => { if (k.startsWith(pre)) delete heldOpen[k]; }); }
 function clearDoorLimits() { openCache = null; shutCache = null; }
 // Only which cabinets are open changed (setOpen): the shut fronts of the room are the same, so they are kept.
 function clearOpenSolve() { openCache = null; }
@@ -427,13 +455,23 @@ function openSolve() {
     shutAll.push({ key: frontKey3(c, f), z0, z1, poly: f.type === 'door' ? doorPoly(c, f, 0, fr) : drawerPoly(c, f, 0, fr) }); }); });
   shutCache = { cabs: S.cabinets, list: shutAll };
   const placed = [], byKey = {}, SQUARE = Math.PI / 2 - 0.02;
-  items.forEach(it => { const r = openOne(it.c, it.f, placed, SQUARE, shutAll); const p = { c: it.c, f: it.f, ...r }; if (r.poly) placed.push(p); byKey[frontKey3(it.c, it.f)] = p; });
-  // Past 90° comes last for everyone: a door opened earlier keeps up to 90°, but gives back what it swung past
-  // square when a cabinet opened after it needs that room (it glides there, see glideLimit in view3d.js).
+  items.forEach(it => {
+    const k = frontKey3(it.c, it.f), h = heldOpen[k];
+    let r = openOne(it.c, it.f, placed, h !== undefined ? Math.max(h, 1e-3) : SQUARE, shutAll, turn(it));
+    // A drawer already out stays out as far as it was.
+    if (h !== undefined && it.f.type === 'drawer' && r.v > h) { const fr = frontFrame(it.c); r = { ...r, v: h, poly: drawerPoly(it.c, it.f, h, fr) }; }
+    const p = { c: it.c, f: it.f, ...r, held: h !== undefined, turn: turn(it) }; if (r.poly) placed.push(p); byKey[k] = p; });
+  // Past 90° comes last for the fronts just opened. A front opened earlier keeps what it had (heldOpen), past 90° too,
+  // so opening or closing a cabinet never moves the doors of another one.
   placed.forEach(p => {
-    if (p.f.type !== 'door' || p.v < SQUARE - 1e-6) return;
-    const r = openOne(p.c, p.f, placed, 0, shutAll); if (r.v > p.v) Object.assign(p, r);
+    if (p.f.type !== 'door' || p.held || p.v < SQUARE - 1e-6) return;
+    const r = openOne(p.c, p.f, placed, 0, shutAll, p.turn); if (r.v > p.v) Object.assign(p, r);
   });
+  // A bi-fold's second door straightens only when the pair swings out at all; a pair that can't open stays an L
+  // instead of the second door turning out through the cabinet beside it.
+  items.forEach(it => { if (it.f.type !== 'door' || typeof cornerFoldOf !== 'function') return; const g = cornerFoldOf(it.c, it.f), m = byKey[frontKey3(it.c, it.f)];
+    const gk = g && frontKey3(it.c, g); if (gk && byKey[gk] && m && m.v < 0.02) byKey[gk] = { ...byKey[gk], v: 0 }; });
+  Object.values(byKey).forEach(p => { heldOpen[frontKey3(p.c, p.f)] = p.v; });
   return (openCache = { placed, byKey, shutAll });
 }
 // How far one front opens: looked up when its cabinet is open, else worked out as if it opened last (closing animation).
