@@ -129,9 +129,12 @@ function cncPartFile(scoped) {
     (pair ? [[!cncFlip(p, top), ' (left)', '-L'], [cncFlip(p, top), ' (right)', '-R']] : [[cncFlip(p, top), '', '']]).forEach(([fl, nm, sfx]) => {
       const v = fl ? flipped(outline, edgeKeys, ops) : { outline, edgeKeys, ops: pair ? ops.map(o => ({ ...o })) : ops };
       const frontEdge = frontKey ? v.edgeKeys.indexOf(frontKey) : -1;
+      // For CNC Cutlist's part labels: which outline edges are banded (edge name + band), the room and the part's note.
+      const eb = p.edgebanding || {}, bands = v.edgeKeys.map(k => k && eb[k] ? { edge: eb[k].edge, band: eb[k].band } : null);
       parts.push({
         id: `${ri + 1}-${c.label}-${pi + 1}${sfx}`, name: p.name + nm, cabinet: c.label, ...(c.category ? { cabinetType: String(c.category).toLowerCase() } : {}), material: m.id, quantity: pair ? p.qty / 2 : p.qty,
         outline: v.outline, grain: m.grain ? 'x' : 'none', ...(frontEdge >= 0 ? { frontEdge } : {}), ...(group ? { panelGroup: group } : {}), ops: v.ops,
+        room: rm.name, ...(bands.some(Boolean) ? { bands } : {}), ...(p.comment ? { comment: String(p.comment) } : {}),
       });
     });
   })));
@@ -141,7 +144,7 @@ function cncPartFile(scoped) {
     const m = S.materials.find(x => x.id === s.material);
     if (!m || m.kind !== 'sheet') { skipped.push(`${rm.name} · ${s.name}: not a sheet material, left off`); return; }
     used.add(m.id);
-    parts.push({ id: `${ri + 1}-S${si + 1}`, name: s.name, cabinet: 'Shapes', material: m.id, quantity: 1, outline: s.outline, grain: m.grain ? 'x' : 'none', ops: [] });
+    parts.push({ id: `${ri + 1}-S${si + 1}`, name: s.name, cabinet: 'Shapes', room: rm.name, material: m.id, quantity: 1, outline: s.outline, grain: m.grain ? 'x' : 'none', ops: [] });
   }));
   // Carve tab signs set to "Cut it with the job": their cut-out shapes (or the whole board) as parts (js/vclib.js).
   if (typeof vcJobParts === 'function' && (!scoped || ui.cutRoom === 'all' || !roomById(ui.cutRoom))) { const v = vcJobParts(); v.parts.forEach(p => { used.add(p.material); parts.push(p); }); skipped.push(...v.skipped); }

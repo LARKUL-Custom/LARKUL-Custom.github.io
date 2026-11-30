@@ -713,7 +713,7 @@ function mozCornerFit(rm) {
 function mozMaterials(rm, src, data) {
   const m = src.mats || {}, miss = [], words = t => String(t || '').toLowerCase();
   const pick = (k, list, name, test, alt) => { const hit = list.find(x => test(words(name), words(x.name), x)) || (alt && list.find(x => alt(words(name), words(x.name)))); if (hit) rm.settings[k] = hit.id; else miss.push(name); };
-  const wood = n => /white ?oak|rift/.test(n) ? 'oak' : /alder/.test(n) ? 'alder' : /maple/.test(n) ? 'maple' : /walnut/.test(n) ? 'walnut' : /cherry/.test(n) ? 'cherry'
+  const wood = n => /white ?oak|rift/.test(n) ? 'oak' : /alder/.test(n) ? 'alder' : /maple|\bply\b|rubberwood/.test(n) ? 'maple' : /walnut/.test(n) ? 'walnut' : /cherry/.test(n) ? 'cherry'
     : /melamine|\bmel\b|thermofoil|laminate/.test(n) ? 'melamine' : /mdf|hdm|paint/.test(n) ? 'paint' : '';
   const same = (a, b) => { const x = wood(a); return !!x && (x === wood(b) || (x === 'paint' && /mdf|paint/.test(b)) || (x === 'melamine' && /melamine|laminate/.test(b))); };
   // "White Oak/ White Melamine" is the outside / the inside: the cabinet material is the inside (the finished outside comes

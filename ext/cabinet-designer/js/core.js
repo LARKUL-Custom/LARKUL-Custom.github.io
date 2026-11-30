@@ -352,22 +352,22 @@ function seed() {
       defaults: { cabMatT: 'mt-maple', drawerMatT: 'dt-bb58', doorT: 'door-shaker', pull: '', slide: 'hw-563h', hinge: 'hw-cliptop', shelfpin: 'hw-pin5', panelStyle: 'p-routed', countertop: 'top-quartz', molding: 'mo-crown', partT: 'pt-std' },
     },
     materials: [
-      { id: 'm-ply', name: '3/4 Prefinished Maple Ply', kind: 'sheet', thick: 0.71875, sheetW: 49, sheetL: 97, grain: true, cost: 118, color: '#e6d3b3', texture: null, procedural: 'maple', texScale: 24 },
-      { id: 'm-back', name: '1/4 Maple Ply (backs)', kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: true, cost: 52, color: '#e9d8bb', texture: null, procedural: 'maple', texScale: 24 },
+      { id: 'm-ply', name: 'Ply 3/4 (prefinished)', kind: 'sheet', thick: 0.71875, sheetW: 49, sheetL: 97, grain: true, cost: 118, color: '#e6d3b3', texture: null, procedural: 'maple', texScale: 24 },
+      { id: 'm-back', name: 'Maple Veneer 1/4 (backs)', kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: true, cost: 52, color: '#e9d8bb', texture: null, procedural: 'maple', texScale: 24 },
       { id: 'm-bb', name: '5/8 Baltic Birch', kind: 'sheet', thick: 0.625, sheetW: 49, sheetL: 96, grain: false, cost: 74, color: '#eadcc0', texture: null, procedural: 'birch', texScale: 18 },
       { id: 'm-bb12', name: '1/2 Baltic Birch', kind: 'sheet', thick: 0.5, sheetW: 49, sheetL: 96, grain: false, cost: 62, color: '#eadcc0', texture: null, procedural: 'birch', texScale: 18 },
       { id: 'm-bot', name: '1/4 Baltic Birch', kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 96, grain: false, cost: 36, color: '#eadcc0', texture: null, procedural: 'birch', texScale: 18 },
       { id: 'm-mdf', name: '3/4 MDF (paint grade)', kind: 'sheet', thick: 0.75, sheetW: 49, sheetL: 97, grain: false, cost: 46, color: '#f1f0ec', texture: null, procedural: null, texScale: 24 },
       { id: 'm-hdf38', name: '3/8 HDF (door panels)', kind: 'sheet', thick: 0.375, sheetW: 49, sheetL: 97, grain: false, cost: 38, color: '#b89a74', texture: null, procedural: null, texScale: 24 },
       { id: 'm-mdf-sage', name: '3/4 MDF painted sage', kind: 'sheet', thick: 0.75, sheetW: 49, sheetL: 97, grain: false, cost: 46, color: '#8f9f86', texture: null, procedural: null, texScale: 24 },
-      { id: 'm-wo', name: '3/4 Rift White Oak Ply', kind: 'sheet', thick: 0.75, sheetW: 49, sheetL: 97, grain: true, cost: 168, color: '#c9a77a', texture: null, procedural: 'oak', texScale: 30 },
+      { id: 'm-wo', name: 'Rift White Oak Veneer 3/4', kind: 'sheet', thick: 0.75, sheetW: 49, sheetL: 97, grain: true, cost: 168, color: '#c9a77a', texture: null, procedural: 'oak', texScale: 30 },
       { id: 'm-quartz', name: '3 cm Quartz, white', kind: 'top', thick: 1.1875, sheetW: 63, sheetL: 120, grain: false, cost: 1400, color: '#f2f1ee', texture: null, procedural: 'stone', texScale: 40 },
       { id: 'm-lam', name: 'Laminate top', kind: 'top', thick: 1.5, sheetW: 25.5, sheetL: 144, grain: false, cost: 190, color: '#7c7468', texture: null, procedural: null, texScale: 24 },
       { id: 'm-butcher', name: 'Maple butcher block', kind: 'top', thick: 1.5, sheetW: 25, sheetL: 120, grain: true, cost: 420, color: '#d6b07c', texture: null, procedural: 'maple', texScale: 24 },
     ],
     matTemplates: {
       cabinet: [
-        { id: 'mt-maple', name: 'Prefinished maple cabinet', carcass: 'm-ply', back: 'm-back', shelf: 'm-ply', toeKick: 'm-ply' },
+        { id: 'mt-maple', name: 'Prefinished ply cabinet', carcass: 'm-ply', back: 'm-back', shelf: 'm-ply', toeKick: 'm-ply' },
         { id: 'mt-oak', name: 'White oak cabinet (furniture grade)', carcass: 'm-wo', back: 'm-back', shelf: 'm-wo', toeKick: 'm-wo' },
       ],
       drawer: [
@@ -726,7 +726,7 @@ function migrate(s) {
   // 0.55.7: the 0.55.4 Mini Display Cabinet left My library for the Dollhouse set; jobs that got it lose it unless one is drawn.
   if (!s.miniGone) { const used = s.rooms.some(r => (r.cabinets || []).some(c => c.libId === 'mini-ad')), L = !s.libSet || s.libSet === 'main' ? s.library : (s.libSets || {}).main;
     if (!used && Array.isArray(L)) { const i = L.findIndex(l => l.id === 'mini-ad'); if (i >= 0) L.splice(i, 1); } s.miniGone = 1; }
-  const out = attachRoom(ensureShapeNames(ensureMatSets(ensureMatGroups(ensureGoldenOak(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s)))))))))))));
+  const out = attachRoom(ensureShapeNames(ensureMatSets(ensureMatGroups(ensureVeneerNames(ensureGoldenOak(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s))))))))))))));
   // 0.57.3: bid shelves and products were placed from the wall's centerline end, half the corner wall's thickness inside it.
   if (!out.bidFace && typeof bidFaceFix === 'function') { const keep = S; S = out; try { bidFaceFix(out); } catch (_) {} finally { S = keep; } out.bidFace = 1; }
   // 0.59.27 (Ayden 2026-11-19: "fix what he did"): jobs imported from a bid before this get the support panels at the open ends
@@ -898,7 +898,7 @@ function matGroupGuess(m) {
   if (/baltic/.test(n)) return 'Baltic birch';
   if (/\bhdf\b|hardboard/.test(n)) return 'HDF';
   if (/\bmdf\b/.test(n)) return 'MDF';
-  if (/\bply|plywood/.test(n)) return 'Plywood';
+  if (/\bply|plywood|\bveneer\b/.test(n)) return 'Plywood';
   return 'Other';
 }
 function ensureMatGroups(s) {
@@ -911,7 +911,7 @@ function ensureMatGroups(s) {
 // Added once (s.pMaple), so deleting it keeps it gone.
 const PMAPLE_MATS = [
   { id: 'm-pmaple', name: '3/4 Maple Ply (paint grade)', kind: 'sheet', thick: 0.75, sheetW: 49, sheetL: 97, grain: false, cost: 120, color: '#f1f0ec', texture: null, procedural: null, texScale: 24, fin: 'paint' },
-  { id: 'm-pmaple14', name: '1/4 Maple Ply (paint grade door panels)', kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: false, cost: 60, color: '#f1f0ec', texture: null, procedural: null, texScale: 24, fin: 'paint' },
+  { id: 'm-pmaple14', name: 'Maple Veneer 1/4 (paint grade door panels)', kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: false, cost: 60, color: '#f1f0ec', texture: null, procedural: null, texScale: 24, fin: 'paint' },
 ];
 function ensurePaintedMaple(s) {
   if (!s || s.pMaple || !Array.isArray(s.materials) || !Array.isArray(s.finishes)) return s;
@@ -928,20 +928,31 @@ function ensurePaintedMaple(s) {
    (plain rectangle), plus a door template that uses them. Every job and the shop library get them once. */
 const GOAK_TEX = 'textures/Wood/Oak/Oak Golden Stain.jpg';
 const GOAK_MATS = [
-  { id: 'm-goak', name: '3/4 Red Oak Ply (golden oak stain)', kind: 'sheet', thick: 0.75, sheetW: 49, sheetL: 97, grain: true, cost: 135, color: '#ac7238', texture: GOAK_TEX, procedural: null, texScale: 36, fin: 'paint' },
-  { id: 'm-goak14', name: '1/4 Red Oak Ply (golden oak stain panels)', kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: true, cost: 62, color: '#ac7238', texture: GOAK_TEX, procedural: null, texScale: 36, fin: 'paint' },
+  { id: 'm-goak', name: '3/4 Red Oak Ply (golden oak stain)', kind: 'sheet', thick: 0.75, sheetW: 48.5, sheetL: 96.5, grain: true, cost: 125, color: '#ac7238', texture: GOAK_TEX, procedural: null, texScale: 36, fin: 'paint' },
+  { id: 'm-goak14', name: '1/4 Red Oak Ply (golden oak stain panels)', kind: 'sheet', thick: 0.25, sheetW: 48.5, sheetL: 96.5, grain: true, cost: 62, color: '#ac7238', texture: GOAK_TEX, procedural: null, texScale: 36, fin: 'paint' },
 ];
 const GOAK_FIN = { id: 'fin-goak', name: 'Golden Oak', front: 'm-goak', panel: 'm-goak14', sheet: 'm-goak', solid: 'm-goak' };
 const PROV_STYLES = [
-  { id: 'd-prov', name: 'French Provincial', type: 'slab', mat: 'm-goak', stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-goak14', cat: 'specialty',
+  { id: 'd-prov', name: 'French Provincial', type: 'slab', mat: 'm-goak', stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-goak14', cat: 'specialty', source: 'make', rate: 16, min: 20,
     design: 'provincial', beadInset: 1.5, beadTopR: 2.5, beadBotR: 1, grooveW: 0.1875, grooveDepth: 0.125, edgeProfile: 'eased' },
-  { id: 'd-prov-dr', name: 'Bead line drawer front', type: 'slab', mat: 'm-goak', stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-goak14', cat: 'specialty',
+  { id: 'd-prov-dr', name: 'Bead line drawer front', type: 'slab', mat: 'm-goak', stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-goak14', cat: 'specialty', source: 'make', rate: 16, min: 20,
     design: 'beadline', beadInset: 1, grooveW: 0.1875, grooveDepth: 0.125, edgeProfile: 'eased' },
 ];
 const PROV_TPL = { id: 'door-prov', name: 'French Provincial, bead line drawers', door: 'd-prov', drawer: 'd-prov-dr', falseFront: 'd-prov-dr', minFrameHeight: 0, pull: 'hw-knob', drawerPull: 'hw-pull96', pullFromEdge: 2, pullFromEnd: 3, drawerPullFromTop: 0 };
+/* 0.64.47 (Ayden 2026-11-30: "red oak is over 120 a sheet, 48.5x96.5", "we need to charge appropriately for the door", "we would
+   be making them", "and drawers"). The French Provincial doors and Bead line drawer fronts are MADE in the shop: a red oak
+   veneer slab with the bead routed on the CNC (an exception Ayden made to "only HDM/MDF framed doors are made in shop", which
+   is about framed doors; these are slabs). Priced like the routed shaker, $16 per sq ft labor plus the red oak sheet with
+   waste, $20 minimum; staining is priced with the paint/finish square feet. Red oak sheet 48 1/2 x 96 1/2 at $125. */
+function goakPrices(s) {
+  (s.materials || []).forEach(m => { if ((m.id === 'm-goak' || m.id === 'm-goak14') && m.sheetW === 49 && m.sheetL === 97) { m.sheetW = 48.5; m.sheetL = 96.5; if (m.id === 'm-goak' && m.cost === 135) m.cost = 125; } });
+  (s.doorStyles || []).forEach(d => { if (d.id !== 'd-prov' && d.id !== 'd-prov-dr') return; if (!d.source) d.source = 'make'; if (d.rate == null) d.rate = 16; if (d.min == null) d.min = 20; });
+}
 function ensureGoldenOak(s) {
-  if (!s || s.gOak || !Array.isArray(s.materials) || !Array.isArray(s.finishes) || !Array.isArray(s.doorStyles) || !Array.isArray(s.doorTemplates)) return s;
-  s.gOak = 1;
+  if (!s || !Array.isArray(s.materials) || !Array.isArray(s.finishes) || !Array.isArray(s.doorStyles) || !Array.isArray(s.doorTemplates)) return s;
+  if (s.gOak === 1) { goakPrices(s); s.gOak = 2; }
+  if (s.gOak) return s;
+  s.gOak = 2;
   GOAK_MATS.forEach(m => { if (!s.materials.some(x => x.id === m.id)) s.materials.push(clone(s.matGrouped && typeof matGroupGuess === 'function' ? { ...m, group: matGroupGuess(m) } : m)); });
   if (!s.finishes.some(f => f.id === GOAK_FIN.id)) s.finishes.push(clone(GOAK_FIN));
   PROV_STYLES.forEach(d => { if (!s.doorStyles.some(x => x.id === d.id)) s.doorStyles.push(clone(d)); });
@@ -952,11 +963,37 @@ function ensureGoldenOak(s) {
   }
   return s;
 }
+/* 0.64.51 (Ayden 2026-11-30: "change all materials that are ply and just call them by their name and thickness like Maple
+   Veneer 3/4, the only exception would be maple ply 3/4"). "3/4 Red Oak Ply (golden oak stain)" is "Red Oak Veneer 3/4
+   (golden oak stain)"; 3/4 maple ply keeps the word Ply: the paint grade one keeps its name, and the shop's cabinet box sheet is just
+   "Ply 3/4 (prefinished)" (Ayden: "call the maple ply for cabinets ... just ply"). Names only:
+   everything points at a material by id, so cut lists, prices and picks stay the same. Once per job and the shop copy,
+   so a name changed back by hand stays. */
+function veneerName(name) {
+  const n = String(name || ''); if (!/\b(ply|plywood)\b/i.test(n)) return n;
+  if (/^\s*(ply|plywood)\b/i.test(n)) return n; // no wood named: "Ply 3/4 (prefinished)", the box sheet
+  const m = /^\s*([\d\/.]+(?:\s*(?:mm|cm|"|in))?)\s+(.*?)\s*\b(?:ply|plywood)\b\s*(.*)$/i.exec(n);
+  if (!m) return n.replace(/\s*\b(ply|plywood)\b/i, ' Veneer').replace(/\s+/g, ' ').trim();
+  const [, th, wood, rest] = m;
+  if (/maple/i.test(wood) && /^(3\/4|0?\.75|0?\.71875)$/.test(th.trim())) return n;
+  if (!wood.trim()) return n;
+  return `${wood.trim()} Veneer ${th.trim()}${rest.trim() ? ' ' + rest.trim() : ''}`;
+}
+function ensureVeneerNames(s) {
+  if (!s || s.veneerNames || !Array.isArray(s.materials)) return s;
+  // The cabinet box sheet (Ayden: "call the maple ply for cabinets ... just ply") is "Ply 3/4 (prefinished)".
+  const box = s.materials.find(m => m && m.id === 'm-ply' && /^\s*3\/4\s+prefinished\s+maple\s+ply\s*$/i.test(m.name || ''));
+  if (box) box.name = 'Ply 3/4 (prefinished)';
+  const bt = ((s.matTemplates || {}).cabinet || []).find(t => t && t.id === 'mt-maple' && /^prefinished maple cabinet$/i.test(t.name || ''));
+  if (bt) bt.name = 'Prefinished ply cabinet';
+  s.materials.forEach(m => { if (m && (m.kind || 'sheet') === 'sheet' && m.name) m.name = veneerName(m.name); });
+  s.veneerNames = 1; return s;
+}
 function ensureFinishes(s) {
   if (!s || !Array.isArray(s.materials) || !Array.isArray(s.doorStyles)) return s;
   if (Array.isArray(s.finishes)) return s;
   const mats = s.materials, byId = id => mats.find(m => m.id === id), list = [];
-  const nameOf = m => (m.name || 'Finish').replace(/^\s*[\d\/.]+\s*(mm|cm|"|in)?\s+/i, '').replace(/\s+(ply|plywood)\b/i, '').replace(/\s*\((doors?|backs?|door panels)\)/i, '').trim() || m.name;
+  const nameOf = m => (m.name || 'Finish').replace(/^\s*[\d\/.]+\s*(mm|cm|"|in)?\s+/i, '').replace(/\s+(ply|plywood|veneer)\b/i, '').replace(/\s+[\d\/.]+\s*(mm|cm|"|in)?(?=\s*(\(|$))/i, '').replace(/\s*\((doors?|backs?|door panels)\)/i, '').trim() || m.name;
   const add = (front, panel, name) => {
     let f = list.find(x => x.front === front); if (f) return f;
     const m = byId(front); if (!m) return null;
@@ -969,8 +1006,8 @@ function ensureFinishes(s) {
   if (!list.some(f => /alder/i.test(f.name))) {
     const al = mats.filter(m => /alder/i.test(m.name || '') && (m.kind || 'sheet') === 'sheet');
     if (!al.length) {
-      al.push({ id: 'm-alder', name: '3/4 Alder Ply', kind: 'sheet', thick: 0.75, sheetW: 49, sheetL: 97, grain: true, cost: 150, color: '#c98f63', texture: null, procedural: 'oak', texScale: 26 },
-        { id: 'm-alder14', name: '1/4 Alder Ply (door panels)', kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: true, cost: 70, color: '#cb9468', texture: null, procedural: 'oak', texScale: 26 });
+      al.push({ id: 'm-alder', name: 'Alder Veneer 3/4', kind: 'sheet', thick: 0.75, sheetW: 49, sheetL: 97, grain: true, cost: 150, color: '#c98f63', texture: null, procedural: 'oak', texScale: 26 },
+        { id: 'm-alder14', name: 'Alder Veneer 1/4 (door panels)', kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: true, cost: 70, color: '#cb9468', texture: null, procedural: 'oak', texScale: 26 });
       mats.push(...al);
     }
     const thick = al.slice().sort((a, b) => (b.thick || 0) - (a.thick || 0)), thin = al.find(m => (m.thick || 1) < 0.4);

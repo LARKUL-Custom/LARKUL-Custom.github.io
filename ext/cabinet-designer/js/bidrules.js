@@ -200,7 +200,7 @@ function bidFinishLook(tk, done) {
 // job (tk.brief: box material, finish type, door style, construction, hardware, custom millwork described, and every
 // issue it isn't sure of). The job's own picks change only where the bid names something this job has a template for;
 // everything else, and every issue, goes in Job › Notes with what to do about it.
-const BRIEF_BOX = { plywood: t => /\bply|plywood|prefinished maple|birch/i.test(t) && !/melamine|tfm/i.test(t), melamine: t => /melamine|tfm|particle|furniture board/i.test(t), mdf: t => /\bmdf\b/i.test(t) };
+const BRIEF_BOX = { plywood: t => /\bply|plywood|veneer|prefinished maple|birch/i.test(t) && !/melamine|tfm/i.test(t), melamine: t => /melamine|tfm|particle|furniture board/i.test(t), mdf: t => /\bmdf\b/i.test(t) };
 const BRIEF_FIN = { laminate: t => /laminate|\bp-?lam\b|\bhpl\b/i.test(t) && !/melamine/i.test(t), melamine: t => /melamine|tfm/i.test(t), wood: t => /veneer|stain|\boak\b|maple|walnut|cherry|alder|hickory|\bwood\b/i.test(t) && !/paint|melamine|laminate|tfm/i.test(t), paint: t => /paint/i.test(t), thermofoil: t => /thermofoil|\brtf\b/i.test(t) };
 const BRIEF_PLAM = /\bhpl\b|\bp-?lam\b|plastic\s*laminate|high[- ]pressure\s*laminate|formica|wilsonart|pionite|nevamar|arborite|\bpl-?\d+\b/i;
 // The bid's plastic laminate as this job's finish (0.64.39): a finish already named for that laminate (its color words),

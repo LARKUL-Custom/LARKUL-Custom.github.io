@@ -37,7 +37,7 @@ function renderQuickMat() {
   el.innerHTML = `<div class="qe qm-dlg" role="dialog" aria-modal="true" aria-labelledby="qm-title">
     <div class="qe-head"><b id="qm-title">${icon('plus')}Add material</b><span class="muted">${q.room ? esc(q.room) : 'Whole job'}</span><button class="btn sm qe-x" data-act="qm-close" aria-label="Close">${icon('close')}</button></div>
     <div class="qm-body">
-      ${row('Name', txt('qm-name', q.name, ' placeholder="Like 3/4 Walnut ply" maxlength="60" autocomplete="off"'))}
+      ${row('Name', txt('qm-name', q.name, ' placeholder="Like Walnut Veneer 3/4" maxlength="60" autocomplete="off"'))}
       ${row('Group', txt('qm-group', q.group, ' placeholder="No group" list="qm-groups"'))}<datalist id="qm-groups">${groups.map(g => `<option value="${esc(g)}">`).join('')}</datalist>
       <div class="qm-grid">${row('Thickness', txt('qm-thick', fmtThick(q.thick), ' inputmode="decimal" class="num"'))}${row('Sheet width', txt('qm-sheetW', fmtLen(q.sheetW), ' inputmode="decimal" class="num"'))}${row('Sheet length', txt('qm-sheetL', fmtLen(q.sheetL), ' inputmode="decimal" class="num"'))}${row('Cost per sheet', txt('qm-cost', String(q.cost), ' inputmode="decimal" class="num"'))}</div>
       <div class="qm-grid">${row('Color', `<input type="color" id="qm-color" value="${esc(q.color)}">`)}<label class="f chk"><input type="checkbox" id="qm-grain"${q.grain ? ' checked' : ''}><span>Has grain</span></label></div>

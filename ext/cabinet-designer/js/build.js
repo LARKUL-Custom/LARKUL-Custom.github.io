@@ -727,13 +727,23 @@ function pullPlacement(c, f) {
   // 0.64.31 (Ayden 2026-11-27: "handles dont line up correctly, they need to be closer to the center of the stile same height"):
   // on a framed door the pull sits on the middle of its latch-side stile, so a pair's pulls line up on the meeting stiles.
   // A slab door (or one too small for its frame) keeps the template's From edge.
-  let edge = dt.pullFromEdge;
+  let edge = dt.pullFromEdge, endLo = dt.pullFromEnd, endHi = dt.pullFromEnd, ds = null;
   try {
-    const { ds, framed } = frontStyle(c, f);
-    if (framed) { const sw = f.hinge === 'L' ? (+ds.sR > 0 ? +ds.sR : ds.stile) : (+ds.sL > 0 ? +ds.sL : ds.stile); if (sw > 0) edge = sw / 2; }
+    const fs = frontStyle(c, f); ds = fs.ds;
+    if (fs.framed) { const sw = f.hinge === 'L' ? (+ds.sR > 0 ? +ds.sR : ds.stile) : (+ds.sL > 0 ? +ds.sL : ds.stile); if (sw > 0) edge = sw / 2; }
+    // 0.64.47 (Ayden 2026-11-30: "content aware handles or a place for me to put handles so they dont overlap door specialtys
+    // like the arches"): on a bead line door the pull goes inside the bead, clear of the line and of its corner curves.
+    else if (ds.design === 'provincial' || ds.design === 'beadline') {
+      const i = Math.min(+ds.beadInset || 1.5, fw / 4, fh / 4), pw = Math.max(p.ccMM ? 0.5 : p.lengthMM * MM, 0.5), clear = 0.75;
+      const curve = r => ds.design === 'provincial' ? Math.max(0, Math.min(+r || 0, (fw - 2 * i) / 3, (fh - 2 * i) / 3)) : 0;
+      edge = i + clear + pw / 2; endHi = i + curve(ds.beadTopR) + clear; endLo = i + curve(ds.beadBotR) + clear;
+    }
+    // The door style's own pull spot wins (Door designer › Pulls): from the latch edge, from the top (base) or bottom (wall).
+    if (+ds.pullEdge > 0) edge = +ds.pullEdge;
+    if (+ds.pullEnd > 0) endLo = endHi = +ds.pullEnd;
   } catch (_) {}
   const x = f.hinge === 'L' ? fw - edge : edge;
-  const lo = dt.pullFromEnd + len / 2, hi = fh - dt.pullFromEnd - len / 2;
+  const lo = endLo + len / 2, hi = fh - endHi - len / 2;
   let z;
   if (c.cat === 'Wall') z = lo;
   else if (c.cat === 'Tall') z = 40 - c.elev - f.z0;

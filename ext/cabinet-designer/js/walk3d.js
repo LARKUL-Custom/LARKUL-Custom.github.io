@@ -258,7 +258,7 @@ function walkStart() {
 
 function walkStop() {
   if (!WALK.on) return;
-  walkFull(false);
+  walkFull(false); WALK.noLock = false; WALK.lockFails = 0;
   const v = WALK.v; WALK.on = false; v.walk = false; WALK.keys = {}; WALK.stick = null; WALK.vx = WALK.vz = WALK.turnV = 0;
   if (WALK.raf) cancelAnimationFrame(WALK.raf); WALK.raf = 0;
   // Lights back on: lights off is only for the walk.
@@ -555,8 +555,11 @@ function walkFull(on) {
   const card = v.host.parentElement, el = v.renderer.domElement;
   if (on) {
     if (!WALK.on) return;
-    try { const p = card.requestFullscreen ? card.requestFullscreen() : card.webkitRequestFullscreen && card.webkitRequestFullscreen(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+    WALK.noLock = false; WALK.lockFails = 0;   // 0.64.48: every Full screen press tries the lock afresh
+    // 0.64.48: the mouse lock is asked for FIRST. Going full screen uses up the click, so a lock asked for after it
+    // was always refused ("a user gesture is required") and the mouse only locked on the next click.
     walkLock();
+    try { const p = card.requestFullscreen ? card.requestFullscreen() : card.webkitRequestFullscreen && card.webkitRequestFullscreen(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
     // 0.64.28: a phone that won't fill the screen (iPhone Safari allows it only for videos) says so.
     setTimeout(() => { if (WALK.on && !document.fullscreenElement && !document.webkitFullscreenElement && matchMedia('(pointer: coarse)').matches) walkNote('This phone doesn\'t allow full screen here. Turn it sideways for a bigger view.'); }, 800);
   } else {
@@ -568,7 +571,19 @@ function walkLock() {
   const el = WALK.v && WALK.v.renderer.domElement; if (!el || !el.requestPointerLock) return;
   if (matchMedia('(pointer: coarse)').matches) return;   // a finger looks by dragging, full screen or not
   if (WALK.noLock) return;
-  try { const p = el.requestPointerLock(); if (p && p.catch) p.catch(walkNoLock); } catch (_) { walkNoLock(); }
+  try { const p = el.requestPointerLock(); if (p && p.catch) p.catch(walkLockRefused); } catch (_) { walkLockRefused(); }
+}
+// 0.64.48 (Ayden 2026-11-30: "whenever i go into walk and fullscreen it doesnt lock my mouse"): one refused lock used to
+// turn the lock off until the page was reloaded. Chrome refuses a lock asked for within about a second of Esc leaving
+// one (and when the window isn't focused yet), so going back into full screen soon after left the mouse loose for good.
+// Now a refusal only counts for this full screen: a click asks again, and only after 3 refusals in a row (a page that
+// may never lock, like a sandboxed one) does it settle on drag-to-look. Each Full screen press starts the count over.
+function walkLockRefused() {
+  // The browser may say no twice for one ask (the pointerlockerror event and the refused promise).
+  const now = performance.now(); if (now - (WALK.lockFailT || 0) < 250) return; WALK.lockFailT = now;
+  WALK.lockFails = (WALK.lockFails || 0) + 1;
+  if (WALK.lockFails >= 3) { walkNoLock(); return; }
+  if (WALK.on) walkNote('Click to lock the mouse and look around · Esc leaves full screen');
 }
 // 0.64.28 (Ayden 2026-11-27: the shared link "freezes" and full screen doesn't work on the PC): a page that may not
 // lock the mouse (the website's walk page is sandboxed, some browsers ask first) keeps full screen and looks by
@@ -577,12 +592,13 @@ function walkNoLock() {
   if (WALK.noLock) return; WALK.noLock = true;
   if (WALK.on) walkNote('Drag to look · W A S D to walk · Esc leaves full screen');
 }
-document.addEventListener('pointerlockerror', walkNoLock);
+document.addEventListener('pointerlockerror', () => { if (WALK.on) walkLockRefused(); });
 // Leaving one leaves the other: the browser's own Esc may only drop the mouse lock or only the full screen.
 document.addEventListener('pointerlockchange', () => {
   if (!WALK.v) return;
   const locked = document.pointerLockElement === WALK.v.renderer.domElement;
   if (WALK.ui) WALK.ui.classList.toggle('locked', locked);
+  if (locked) WALK.lockFails = 0;
   if (!locked) { WALK.fullLeft = performance.now(); WALK.keys = {}; if (document.fullscreenElement === WALK.v.host.parentElement) walkFull(false); }
   else walkNote('Move the mouse to look · click to open · Esc leaves full screen');
 });

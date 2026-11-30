@@ -634,6 +634,9 @@ function doorDesigner() {
       ${two ? `<div class="dsec">${secHead('box', 'Panel recess', 'teal')}
         <div class="grid2">${fld('Recess width', R, 'recessW', d.recessW, 'len')}${fld('Recess depth', R, 'recessD', d.recessD, 'len')}${fld('Panel clearance', R, 'panelGap', d.panelGap, 'len')}</div>
         <div class="note">The CNC cuts the frame from the 3/4 material, cuts out each opening and rabbets the back. The panel drops into the rabbet from the back: opening plus twice the recess width, less the clearance.</div></div>` : ''}
+      <div class="dsec">${secHead('magnet', 'Pulls', 'slate')}
+        <div class="grid2">${fld('From latch edge', R, 'pullEdge', d.pullEdge ?? '', 'len', { blank: true, ph: 'Auto' })}${fld('From top (base) / bottom (wall)', R, 'pullEnd', d.pullEnd ?? '', 'len', { blank: true, ph: 'Auto' })}</div>
+        <div class="note">Where door pulls go on this style, to the middle of the pull. Auto: on the latch stile of a framed door, inside the bead line (clear of its curves) on a bead door, else the door template's spots.</div></div>
       <div class="dsec">${secHead('ruler', 'Size rules', 'slate')}
         <div class="grid2">${fld('Min width', R, 'minW', d.minW, 'len', { blank: true, ph: 'none' })}${fld('Max width', R, 'maxW', d.maxW, 'len', { blank: true, ph: 'none' })}${fld('Min height', R, 'minH', d.minH, 'len', { blank: true, ph: 'none' })}${fld('Max height', R, 'maxH', d.maxH, 'len', { blank: true, ph: 'none' })}</div>
         ${fld('Outside these, use', R, 'swap', d.swap || '', 'select', { options: [{ v: '', l: 'This style anyway' }, ...S.doorStyles.filter(x => x.id !== d.id).map(x => ({ v: x.id, l: x.name }))], wide: true })}
