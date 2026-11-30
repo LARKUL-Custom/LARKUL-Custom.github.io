@@ -759,6 +759,8 @@ function wallSnap(p, skip) {
   const ch = ui.drawing && ui.drawing.chain, own = ch ? ch.ids : [];
   // 0.63.63: while drawing walls, each wall end and end cap offers its center line and both corners (attachPts).
   if (ui.drawWalls) attachPts(own).forEach(q => pts.push(q));
+  // 0.64.82: cabinet, filler and panel corners too (after the wall points, so a wall corner in the same spot wins).
+  if (ui.drawWalls) cabAttachPts().forEach(q => pts.push(q));
   else S.walls.forEach(w => { if (!own.includes(w.id)) [[w.x1, w.y1], [w.x2, w.y2]].forEach(([x, y]) => { if (!skip || !samePt(x, y, skip)) pts.push({ x, y }); }); });
   if (ch) ch.pts.forEach(q => { if (!samePt(q.x, q.y, ui.drawing)) pts.push({ x: q.x, y: q.y }); });
   else if (ui.drawing && ui.drawing.first && !samePt(ui.drawing.first.x, ui.drawing.first.y, ui.drawing)) pts.push(ui.drawing.first);
@@ -767,6 +769,8 @@ function wallSnap(p, skip) {
   if (best) return { x: best.x, y: best.y, at: true, att: best.att };
   // Starting a wall: the side of a wall (its center line or either face) is an attach point too.
   if (ui.drawWalls && !ui.drawing) { const sd = attachSide(p, reach, own); if (sd) return sd; }
+  // 0.64.82: the left or right side of a cabinet, filler or panel, to start or stop a wall tight against it.
+  if (ui.drawWalls) { const cs = cabAttachSide(p, reach); if (cs) return cs; }
   const g = ly.grid > 0 ? ly.grid : 1, out = { x: Math.round(p.x / g) * g, y: Math.round(p.y / g) * g, guides: [] };
   let bx = 10 * px, by = 10 * px;
   pts.forEach(q => {

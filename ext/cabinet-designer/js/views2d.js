@@ -109,6 +109,8 @@ function wallDrawSVG(fs, px) {
   let s = '';
   // 0.63.63: while drawing walls, every attach point shows as a small ring.
   if (ui.drawWalls) attachPts(ui.drawing && ui.drawing.chain ? ui.drawing.chain.ids : []).forEach(q => { s += `<circle class="attdot nss${q.att.kind === 'center' ? ' mid' : ''}" cx="${q.x}" cy="${q.y}" r="${4 * px}"/>`; });
+  // 0.64.82: cabinet, filler and panel corners show as small squares.
+  if (ui.drawWalls) cabAttachPts().forEach(q => { const h = 3 * px; s += `<rect class="attdot cab nss" x="${q.x - h}" y="${q.y - h}" width="${2 * h}" height="${2 * h}"/>`; });
   if (ui.drawing) {
     const e = wallPreviewEnd();
     if (e) {
@@ -342,6 +344,56 @@ function attachPts(skip) {
   });
   return out;
 }
+// 0.64.82 (Ayden 2026-11-30: "101 is the filler i want this wall to be pressed against"): cabinets, fillers and panels
+// are attach points too. Each corner of a piece's box (cabPoly) snaps, and so does any point along its left or right
+// side, so a wall can start, run along or stop tight against a piece's side. A wall run along a piece's side puts its
+// thickness away from the piece (cabHugSign), so its room face is pressed flat against it.
+function cabAttachPolys() {
+  const out = [];
+  (S.cabinets || []).forEach(c => {
+    if (!c.wall || c.hidden || !(c.w > 0) || !(c.d > 0)) return;
+    // End panels you turned on take room beside the box, so a wall presses against the panel, not the box under it.
+    let a0 = c.off, a1 = c.off + c.w;
+    try { if (typeof panelSpans === 'function') panelSpans(c, true).forEach(sp => { a0 = Math.min(a0, sp.a[0]); a1 = Math.max(a1, sp.a[1]); }); } catch (_) {}
+    const p = cabPoly({ ...c, off: a0, w: a1 - a0 }); if (p && p.every(q => isFinite(q.x) && isFinite(q.y))) out.push({ c, p });
+  });
+  return out;
+}
+function cabAttachPts() {
+  const out = [];
+  cabAttachPolys().forEach(({ c, p }) => p.forEach(q => out.push({ x: r3(q.x), y: r3(q.y), att: { kind: 'cab', id: c.id } })));
+  return out;
+}
+// A point on a cabinet's left or right side (its box edge from back to front), nearest p within reach.
+function cabAttachSide(p, reach) {
+  let best = null, bd = reach;
+  cabAttachPolys().forEach(({ c, p: P }) => [[P[0], P[3]], [P[1], P[2]]].forEach(([a, b]) => {
+    const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy); if (L < 1e-6) return;
+    const ux = dx / L, uy = dy / L, gr = lay().grid > 0 ? lay().grid : 1;
+    const t0 = (p.x - a.x) * ux + (p.y - a.y) * uy; if (t0 < -reach || t0 > L + reach) return;
+    const t = Math.min(L, Math.max(0, Math.round(t0 / gr) * gr)), d = Math.hypot(p.x - a.x - ux * Math.min(L, Math.max(0, t0)), p.y - a.y - uy * Math.min(L, Math.max(0, t0)));
+    if (d < bd) { bd = d; best = { x: r3(a.x + ux * t), y: r3(a.y + uy * t), at: true, att: { kind: 'cabside', id: c.id } }; }
+  }));
+  return best;
+}
+// +1 / -1 when a segment of the drawn chain runs along a side of a cabinet (on its line, overlapping it): the room is
+// on that cabinet's side. 0 when no segment does.
+function cabHugSign(pts, U, N) {
+  const polys = cabAttachPolys();
+  for (let i = 0; i < U.length; i++) {
+    const a = pts[i], u = U[i], n = N[i], L = Math.hypot(pts[i + 1].x - a.x, pts[i + 1].y - a.y);
+    for (const { p } of polys) {
+      for (let k = 0; k < 4; k++) {
+        const e0 = p[k], e1 = p[(k + 1) % 4], off = q => (q.x - a.x) * n.x + (q.y - a.y) * n.y, al = q => (q.x - a.x) * u.x + (q.y - a.y) * u.y;
+        if (Math.abs(off(e0)) > 0.05 || Math.abs(off(e1)) > 0.05) continue;
+        if (Math.min(L, Math.max(al(e0), al(e1))) - Math.max(0, Math.min(al(e0), al(e1))) < 0.5) continue;
+        const cx = p.reduce((s, q) => s + q.x, 0) / 4, cy = p.reduce((s, q) => s + q.y, 0) / 4, d = (cx - a.x) * n.x + (cy - a.y) * n.y;
+        if (Math.abs(d) > 0.01) return d > 0 ? 1 : -1;
+      }
+    }
+  }
+  return 0;
+}
 // A point on a wall's center line or either face, for a wall that tees into its side.
 function attachSide(p, reach, skip) {
   let best = null, bd = reach;
@@ -383,6 +435,7 @@ function wallEndAt(p, skip) {
 function drawEnds() {
   const ch = ui.drawing && ui.drawing.chain, skip = ch ? ch.ids : [], out = [];
   attachPts(skip).forEach(q => out.push({ x: q.x, y: q.y }));
+  cabAttachPts().forEach(q => out.push({ x: q.x, y: q.y }));
   if (ch) ch.pts.forEach(q => out.push({ x: q.x, y: q.y }));
   return out;
 }
@@ -398,7 +451,8 @@ function wallChainGeom(pts, t, pins, skip, center, sgFix) {
   const U = [], N = [];
   for (let i = 0; i < n; i++) { const dx = pts[i + 1].x - pts[i].x, dy = pts[i + 1].y - pts[i].y, L = Math.hypot(dx, dy) || 1; U.push({ x: dx / L, y: dy / L }); N.push({ x: -dy / L, y: dx / L }); }
   // sg = 1 when the room is on the n side of each segment (screen y runs down, so a clockwise chain has area > 0).
-  let sg = sgFix || (area > 1e-6 ? 1 : area < -1e-6 ? -1 : 0);
+  // 0.64.82: a wall drawn along a cabinet's side keeps that cabinet in the room, so the wall sits tight against it.
+  let sg = cabHugSign(pts, U, N) || sgFix || (area > 1e-6 ? 1 : area < -1e-6 ? -1 : 0);
   if (!sg) {
     const others = S.walls.filter(w => !skip.includes(w.id));
     if (others.length) {
@@ -572,7 +626,7 @@ function renderHint() {
   if (ui.placeLight) { h.innerHTML = 'Click where each ceiling light goes. <b>Right-click</b> or <b>Esc</b> to stop.'; return; }
   if (ui.drawMold) { h.innerHTML = ui.moldFrom ? `Click where the ${ui.drawMold === 'top' ? 'top' : 'run'} ends. Keep clicking to add more. <b>Right-click</b> or <b>Esc</b> to stop.` : `Click on a wall face where the ${ui.drawMold === 'top' ? 'top' : 'molding'} starts.`; return; }
   if (ui.drawWalls) {
-    if (!ui.drawing) h.innerHTML = 'Click to start a wall. The line is the inside of the room; the thickness goes behind it. To attach, start on a wall end\'s center dot (thickness split, seamless) or a corner ring (thickness goes the same way as that wall), or on the side of a wall.';
+    if (!ui.drawing) h.innerHTML = 'Click to start a wall. The line is the inside of the room; the thickness goes behind it. To attach, start on a wall end\'s center dot (thickness split, seamless) or a corner ring (thickness goes the same way as that wall), or on the side of a wall. Cabinet, filler and panel corners (small squares) and sides snap too: a wall drawn along a cabinet\'s side sits flat against it.';
     else h.innerHTML = `Type a length and press <b>Enter</b>, or click. Click the first corner to close the room. <b>Shift</b> for any angle. <b>Right-click</b> or <b>Esc</b> to stop.`;
   } else if (ui.placing && String(ui.placing).startsWith('fixt:')) {
     const l = fixtPreset(ui.placing.slice(5));
