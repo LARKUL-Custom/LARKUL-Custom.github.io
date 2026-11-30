@@ -933,9 +933,9 @@ const GOAK_MATS = [
 ];
 const GOAK_FIN = { id: 'fin-goak', name: 'Golden Oak', front: 'm-goak', panel: 'm-goak14', sheet: 'm-goak', solid: 'm-goak' };
 const PROV_STYLES = [
-  { id: 'd-prov', name: 'French Provincial', type: 'slab', mat: 'm-goak', stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-goak14', cat: 'specialty', source: 'make', rate: 16, min: 20,
+  { id: 'd-prov', name: 'French Provincial', type: 'slab', mat: 'm-goak', stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-goak14', cat: 'specialty', source: 'make', rate: 19, min: 20,
     design: 'provincial', beadInset: 1.5, beadTopR: 2.5, beadBotR: 1, grooveW: 0.1875, grooveDepth: 0.125, edgeProfile: 'eased' },
-  { id: 'd-prov-dr', name: 'Bead line drawer front', type: 'slab', mat: 'm-goak', stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-goak14', cat: 'specialty', source: 'make', rate: 16, min: 20,
+  { id: 'd-prov-dr', name: 'Bead line drawer front', type: 'slab', mat: 'm-goak', stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-goak14', cat: 'specialty', source: 'make', rate: 19, min: 20,
     design: 'beadline', beadInset: 1, grooveW: 0.1875, grooveDepth: 0.125, edgeProfile: 'eased' },
 ];
 const PROV_TPL = { id: 'door-prov', name: 'French Provincial, bead line drawers', door: 'd-prov', drawer: 'd-prov-dr', falseFront: 'd-prov-dr', minFrameHeight: 0, pull: 'hw-knob', drawerPull: 'hw-pull96', pullFromEdge: 2, pullFromEnd: 3, drawerPullFromTop: 0 };
@@ -943,16 +943,20 @@ const PROV_TPL = { id: 'door-prov', name: 'French Provincial, bead line drawers'
    be making them", "and drawers"). The French Provincial doors and Bead line drawer fronts are MADE in the shop: a red oak
    veneer slab with the bead routed on the CNC (an exception Ayden made to "only HDM/MDF framed doors are made in shop", which
    is about framed doors; these are slabs). Priced like the routed shaker, $16 per sq ft labor plus the red oak sheet with
-   waste, $20 minimum; staining is priced with the paint/finish square feet. Red oak sheet 48 1/2 x 96 1/2 at $125. */
+   waste, $20 minimum; staining is priced with the paint/finish square feet. Red oak sheet 48 1/2 x 96 1/2 at $125.
+   0.64.52 (Ayden 2026-11-30, a close bought door: red oak double arch 5-piece 15x30 is $73.68 "this is that price for that
+   door"): $19 per sq ft, so a 15x30 French Provincial comes to about $73 with the oak, the same as buying one (gOak 3). */
 function goakPrices(s) {
   (s.materials || []).forEach(m => { if ((m.id === 'm-goak' || m.id === 'm-goak14') && m.sheetW === 49 && m.sheetL === 97) { m.sheetW = 48.5; m.sheetL = 96.5; if (m.id === 'm-goak' && m.cost === 135) m.cost = 125; } });
-  (s.doorStyles || []).forEach(d => { if (d.id !== 'd-prov' && d.id !== 'd-prov-dr') return; if (!d.source) d.source = 'make'; if (d.rate == null) d.rate = 16; if (d.min == null) d.min = 20; });
+  (s.doorStyles || []).forEach(d => { if (d.id !== 'd-prov' && d.id !== 'd-prov-dr') return; if (!d.source) d.source = 'make'; if (d.rate == null) d.rate = 19; if (d.min == null) d.min = 20; });
 }
+const goakRate19 = s => (s.doorStyles || []).forEach(d => { if ((d.id === 'd-prov' || d.id === 'd-prov-dr') && +d.rate === 16) d.rate = 19; });
 function ensureGoldenOak(s) {
   if (!s || !Array.isArray(s.materials) || !Array.isArray(s.finishes) || !Array.isArray(s.doorStyles) || !Array.isArray(s.doorTemplates)) return s;
   if (s.gOak === 1) { goakPrices(s); s.gOak = 2; }
+  if (s.gOak === 2) { goakRate19(s); s.gOak = 3; }
   if (s.gOak) return s;
-  s.gOak = 2;
+  s.gOak = 3;
   GOAK_MATS.forEach(m => { if (!s.materials.some(x => x.id === m.id)) s.materials.push(clone(s.matGrouped && typeof matGroupGuess === 'function' ? { ...m, group: matGroupGuess(m) } : m)); });
   if (!s.finishes.some(f => f.id === GOAK_FIN.id)) s.finishes.push(clone(GOAK_FIN));
   PROV_STYLES.forEach(d => { if (!s.doorStyles.some(x => x.id === d.id)) s.doorStyles.push(clone(d)); });
