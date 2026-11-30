@@ -67,10 +67,16 @@ function texPatterns(list) {
   list.forEach(([id, href, k, rot]) => {
     let p = document.getElementById(id);
     if (p && p.parentNode !== defs) p = null;
-    if (!p) { p = document.createElementNS(MORPH_SVG, 'pattern'); p.id = id; p.setAttribute('patternUnits', 'userSpaceOnUse'); p.innerHTML = '<image preserveAspectRatio="none"/>'; defs.appendChild(p); }
-    const im = p.firstChild;
-    if (p.getAttribute('width') !== String(k)) { p.setAttribute('width', k); p.setAttribute('height', k); im.setAttribute('width', k); im.setAttribute('height', k); }
-    if (im.getAttribute('href') !== href) im.setAttribute('href', href);
+    // 0.64.58 (Ayden 2026-11-30: "the texture is roughly cut in half and looks odd"): the picture is mirrored at each repeat
+    // (bookmatched, like the 3D view), so a small or uneven photo never shows a hard seam: a 2k tile of four flipped copies.
+    if (!p) { p = document.createElementNS(MORPH_SVG, 'pattern'); p.id = id; p.setAttribute('patternUnits', 'userSpaceOnUse'); p.innerHTML = '<image preserveAspectRatio="none"/>'.repeat(4); defs.appendChild(p); }
+    const ims = [...p.children];
+    if (p.getAttribute('width') !== String(2 * k)) {
+      p.setAttribute('width', 2 * k); p.setAttribute('height', 2 * k);
+      const tf = ['', `translate(${2 * k},0) scale(-1,1)`, `translate(0,${2 * k}) scale(1,-1)`, `translate(${2 * k},${2 * k}) scale(-1,-1)`];
+      ims.forEach((im, i) => { im.setAttribute('width', k); im.setAttribute('height', k); if (tf[i]) im.setAttribute('transform', tf[i]); else im.removeAttribute('transform'); });
+    }
+    ims.forEach(im => { if (im.getAttribute('href') !== href) im.setAttribute('href', href); });
     // 0.64.45: the same picture turned a quarter, for grain running across (door rails).
     if (rot && p.getAttribute('patternTransform') !== 'rotate(90)') p.setAttribute('patternTransform', 'rotate(90)');
   });

@@ -16,7 +16,9 @@ function mat3(m, opts = {}) {
   const mm = new THREE.MeshStandardMaterial({ color: tx ? 0xffffff : new THREE.Color(m.color || '#cccccc'), roughness: m.kind === 'top' ? 0.35 : 0.8, metalness: 0 });
   if (tx) {
     const t = new THREE.TextureLoader().load(tx, () => viewers.forEach(v => v.requestRender()));
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    // 0.64.58 (Ayden 2026-11-30: "the texture is roughly cut in half and looks odd"): photos are mirrored at each repeat
+    // (bookmatched, like real veneer), so a small or uneven photo never shows a hard seam across a door or panel.
+    t.wrapS = t.wrapT = THREE.MirroredRepeatWrapping;
     if ('encoding' in t && THREE.sRGBEncoding) t.encoding = THREE.sRGBEncoding;
     mm.map = t; mm.userData.texScale = m.texScale || 24;
   }
@@ -129,7 +131,7 @@ function realMat3(m, opts) {
   if (look.canvas) t = new THREE.CanvasTexture(look.canvas);
   else if (look.url) t = new THREE.TextureLoader().load(look.url, () => viewers.forEach(v => v.requestRender()));
   if (t) {
-    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
+    t.wrapS = t.wrapT = look.url ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping; t.anisotropy = 8;
     if ('encoding' in t && THREE.sRGBEncoding) t.encoding = THREE.sRGBEncoding;
     mm.map = t; mm.userData.texScale = look.scale;
   } else mm.color = new THREE.Color(m.color || '#cccccc');
@@ -477,8 +479,11 @@ function doorMeshes(ds, framed, f, ft, fmM, panelM, D, add) {
     else if (miterFrame(ds)) framePolys(ds, lay, fw, fh).forEach(p => add(piece3(p.pts, ft, fmM, p.kind === 'rail' || p.kind === 'midrail', f.x0, f.z0, D)));
     else lay.frame.forEach(m => box(m.x0, m.z0, m.x1, m.z1, ft, D + ft / 2, (m.kind === 'rail' || m.kind === 'midrail') ? grainAcross3(fmM) : fmM, !one));
     // 0.64.55: arched rails (Lewis 118): the shoulders between the rail and the arch, full thickness, grain across.
-    archGeom(ds, lay, fh).forEach(g => g.pieces.forEach(pts => add(piece3(pts, ft, fmM, true, f.x0, f.z0, D))));
+    const arches = archGeom(ds, lay, fh);
+    arches.forEach(g => g.pieces.forEach(pts => add(piece3(pts, ft, fmM, true, f.x0, f.z0, D))));
     lay.fields.forEach(fl => {
+      // 0.64.58: a dropped panel (Lewis P1 Dropped scoop) sits deep in the frame with a scoop falling to it from the frame.
+      if (droppedPanel(ds, fl) && !routed) { const g = arches.find(a => a.fl === fl); return add(dropPanel3(g ? g.out : [[fl.x0, fl.z0], [fl.x1, fl.z0], [fl.x1, fl.z1], [fl.x0, fl.z1]], ft, pM(panelM), f.x0, f.z0, D)); }
       const w = fl.x1 - fl.x0, h = fl.z1 - fl.z0, r = Math.min(ds.raiseW, w / 2 - 0.5, h / 2 - 0.5);
       if (fl.pt === 'glass') { const g = box3(w, h, 0.15, glass3(), X((fl.x0 + fl.x1) / 2), Z((fl.z0 + fl.z1) / 2), D + ft * 0.4, false); add(g); g.userData.layer = 'glass'; return; }
       if (fl.pt === 'open') return;
@@ -511,6 +516,29 @@ function piece3(pts, ft, m, across, x0, z0, D) {
   const me = new THREE.Mesh(g, m); me.position.set(x0, z0, D);
   if (!R3) { const ol = new THREE.LineSegments(new THREE.EdgesGeometry(g, 30), edgeMat3()); me.add(ol); }
   return me;
+}
+/* 0.64.58 (Ayden 2026-11-30: "doors still dont have depth"): a dropped panel with a scoop, like Lewis's (P 1) Dropped scoop.
+   out = the opening's outline (front-local inches, arched or square). A ring slopes from just under the frame face at the
+   outline down to the flat of the panel, 5/8" in, which sits most of the frame's thickness below the face. */
+const droppedPanel = (ds, fl) => !!ds && ds.type === 'fivepiece' && (fl.pt || ds.panelType) === 'flat' && /dropped/i.test(ds.vPanel || '');
+function scoopInset(pts, w) {
+  const P = pts.filter((p, i) => { const q = pts[(i + pts.length - 1) % pts.length]; return Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-3; }), n = P.length;
+  const area = P.reduce((a, p, i) => { const q = P[(i + 1) % n]; return a + p[0] * q[1] - q[0] * p[1]; }, 0), sg = area > 0 ? 1 : -1;
+  const nrm = (a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1; return [-dz / l * sg, dx / l * sg]; };
+  return { P, I: P.map((p, i) => { const a = nrm(P[(i + n - 1) % n], p), b = nrm(p, P[(i + 1) % n]); let x = a[0] + b[0], z = a[1] + b[1]; const l = Math.hypot(x, z) || 1; x /= l; z /= l; const c = Math.max(0.5, x * a[0] + z * a[1]); return [p[0] + x * w / c, p[1] + z * w / c]; }) };
+}
+function dropPanel3(out, ft, m, x0, z0, D) {
+  const g = new THREE.Group(), w = 0.625, zTop = ft * 0.8, zFlat = ft * 0.25, { P, I } = scoopInset(out, w), n = P.length, k = (m.userData && m.userData.texScale) || 24;
+  const pos = [], uv = [], v = (x, z, y) => { pos.push(x, z, y); uv.push(z / k, x / k); };
+  for (let i = 0; i < n; i++) { const j = (i + 1) % n, a = P[i], b = P[j], c = I[j], d = I[i]; v(a[0], a[1], zTop); v(b[0], b[1], zTop); v(c[0], c[1], zFlat); v(a[0], a[1], zTop); v(c[0], c[1], zFlat); v(d[0], d[1], zFlat); }
+  const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); rg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); rg.computeVertexNormals();
+  const ring = new THREE.Mesh(rg, m); ring.material = m; if (ring.material.side !== THREE.DoubleSide) { ring.material = m.clone(); ring.material.side = THREE.DoubleSide; }
+  g.add(ring);
+  const sh = new THREE.Shape(I.map(([x, z]) => new THREE.Vector2(x, z))), fg = new THREE.ShapeGeometry(sh), fu = fg.attributes.uv, fp = fg.attributes.position;
+  for (let i = 0; i < fu.count; i++) fu.setXY(i, fp.getY(i) / k, fp.getX(i) / k);
+  const flat = new THREE.Mesh(fg, m); flat.position.z = zFlat; g.add(flat);
+  if (!R3) { const ol = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(I.map(([x, z]) => new THREE.Vector3(x, z, zFlat + 0.01))), edgeMat3()); g.add(ol); }
+  g.position.set(x0, z0, D); return g;
 }
 // One-piece door frame: the whole face with a hole for each opening, eased on its outside and inside edges in Realistic.
 // Front-local x right and z up, placed with its back on D. UVs in inches over the material's scale, grain running up.

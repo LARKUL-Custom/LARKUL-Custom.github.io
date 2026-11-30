@@ -36,8 +36,18 @@ async function walkExport(opt = {}) {
       const H = (typeof houseOf === 'function' ? houseOf(r.id) : [{ r, M: { c: 1, s: 0, x: 0, y: 0 } }]).filter(h => !done.has(h.r.id));
       H.forEach(h => done.add(h.r.id));
       if (S.roomId !== r.id) { S.roomId = r.id; if (v) v.fitted = false; }
-      buildRoom3D(); await wxModels(); buildRoom3D(); v.fitShadow(); await wxFrames(1);
-      const k = scenes.length; scenes.push(await wxScene(v, ctx, k));
+      // 0.64.57: the room goes in with daylight as usual, plus what Only through windows adds (the invisible shell that
+      // keeps the sun out but at the windows, and the sky light at each window), shown only when that light is picked.
+      const L0 = S.job.layout;
+      let sc;
+      try {
+        S.job.layout = { ...(L0 || {}), winOnly: false };
+        buildRoom3D(); await wxModels(); buildRoom3D(); v.fitShadow(); await wxFrames(1);
+        sc = await wxScene(v, ctx, scenes.length);
+        S.job.layout = { ...(L0 || {}), winOnly: true }; buildRoom3D();
+        const wo = await wxWinOnly(v, ctx); if (wo) sc.children.push(wo);
+      } finally { S.job.layout = L0; }
+      const k = scenes.length; scenes.push(sc);
       H.forEach(h => { if (list.includes(h.r)) rooms.push(withRoom(h.r, () => wxRoom(h.r, k, h.M, h.r.id === keep.room && h.r.id === r.id ? keep.cam : null))); });
     }
     if (!rooms.length) throw new Error('this job has no rooms to walk');
@@ -168,7 +178,9 @@ function wxMat(m, ctx) {
 // What the walk file keeps from each object's notes: what blocks the way, what opens, and nothing about parts.
 function wxUserData(o) {
   const u = o.userData || {}, out = {};
-  ['noBounds', 'cut', 'layer', 'fixtId', 'wall', 'land', 'noAO', 'wallDetail', 'room', 'hw', 'hwHide'].forEach(k => { if (u[k] !== undefined && typeof u[k] !== 'object') out[k] = u[k]; });
+  // 0.64.57: ceiling cans (puck, k0: they ease off as daylight comes up, and Lights off reaches them) and the window sky
+  // lights (winSky, winBounce) keep their notes, as in the app.
+  ['noBounds', 'cut', 'layer', 'fixtId', 'wall', 'land', 'noAO', 'wallDetail', 'room', 'hw', 'hwHide', 'puck', 'k0', 'winSky', 'winBounce'].forEach(k => { if (u[k] !== undefined && typeof u[k] !== 'object') out[k] = u[k]; });
   // 0.64.21: hinge links and guide middle members follow their door or drawer (hwFollow) in the file too.
   if (u.hwLink) out.hwLink = u.hwLink; if (u.hwP) out.hwP = u.hwP; if (u.hwHalf) out.hwHalf = true;
   if (u.cabId) out.cabId = u.cabId;
@@ -205,6 +217,9 @@ function wxNode(o, ctx) {
   if (o.renderOrder) j.renderOrder = o.renderOrder;
   if (o.frustumCulled === false) j.frustumCulled = false;
   const ud = wxUserData(o); if (ud) j.userData = ud; else delete j.userData;
+  // 0.64.57: a spot light's aim (ceiling cans shine straight down, window sky lights into the room). The aim point is
+  // not packed on its own, so the cans in the file all pointed at one spot on the floor.
+  if (o.isSpotLight && o.target && o.target.parent === o.parent) j.userData = { ...(j.userData || {}), tgt: o.target.position.toArray() };
   const kids = o.children.map(c => wxNode(c, ctx)).filter(Boolean);
   if (kids.length) j.children = kids;
   if (j.type === 'Group' && !kids.length && !(ud && ud.open)) return null;
@@ -216,6 +231,14 @@ async function wxScene(v, ctx, k) {
   await wxPrepMats(v, ctx);
   const kids = v.root.children.map(c => wxNode(c, ctx)).filter(Boolean);
   return { uuid: THREE.MathUtils.generateUUID(), type: 'Group', matrix: new THREE.Matrix4().toArray(), userData: { scene: k }, children: kids };
+}
+// 0.64.57: what Only through windows adds to the room just built (winSeal3 shell, windowSky3 lights), in one group the
+// walk file shows only with that light picked.
+async function wxWinOnly(v, ctx) {
+  v.root.updateMatrixWorld(true);
+  const seal = c => { let s = false; c.traverse(x => { if (x.userData.seal) s = true; }); return s; };
+  const kids = v.root.children.filter(c => (c.isLight && (c.userData.winSky || c.userData.winBounce)) || (!c.isLight && seal(c))).map(c => wxNode(c, ctx)).filter(Boolean);
+  return kids.length ? { uuid: THREE.MathUtils.generateUUID(), type: 'Group', matrix: new THREE.Matrix4().toArray(), userData: { winOnly: 1 }, children: kids } : null;
 }
 // One room as the Walk needs it (the open room's own plan), in scene k at place M.
 function wxRoom(r, k, M, cam) {
@@ -259,7 +282,7 @@ async function wxFile(rooms, scenes, ctx) {
   const [three, orbit, icons, walk, logo] = await Promise.all([wxText('vendor/three.min.js'), wxText('vendor/OrbitControls.js'), wxText('js/icons.js'), wxText('js/walk3d.js'), wxDataUrl('img/logo.png')]);
   const meta = ctx.meta, vals = o => Object.values(o);
   const data = {
-    v: 1, phone: !!WX.phone, name: S.job.name || 'Your job', made: new Date().toISOString().slice(0, 10), sun: typeof SUN === 'object' ? SUN.hour : 15,
+    v: 1, phone: !!WX.phone, name: S.job.name || 'Your job', made: new Date().toISOString().slice(0, 10), sun: typeof SUN === 'object' ? SUN.hour : 15, winOnly: typeof lay === 'function' && !!lay().winOnly,
     rooms,
     scene: { metadata: { version: 4.5, type: 'Object', generator: 'Cabinet Designer walk file' }, geometries: vals(meta.geometries), materials: vals(meta.materials), textures: vals(meta.textures), images: vals(meta.images), object: { uuid: THREE.MathUtils.generateUUID(), type: 'Group', matrix: new THREE.Matrix4().toArray(), children: scenes } },
   };
@@ -335,6 +358,8 @@ function openable(c) { return !!c && WXP.opens.has(c.id); }
 function clearDoorLimits() {}
 function setOpen(ids, v) { ids.forEach(id => { if (v === undefined ? !ui.open[id] : v) ui.open[id] = true; else delete ui.open[id]; }); wxAnimateOpen(); }
 function roomLights() { return WXP.lamps ? [{ kind: 'ceiling' }] : []; }
+// 0.64.57: the light picked in the walk file (Daylight + lights, Lights only, Window light only).
+function winOnlyNow() { return !!WXP.winOnly; }
 function realCeil3() { return WXP.ceil || (WXP.ceil = new THREE.MeshStandardMaterial()); }
 function onAllFingersUp() {}
 // 0.64.28: problems after the walkthrough opened are listed in a small box at the bottom (tap it to hide), so a phone
@@ -472,9 +497,48 @@ function wxPlayer(W) {
   };
   const now0 = () => performance.now();
   if (liteQ === '1') wxLite('asked');
+  // 0.64.57 (Ayden 2026-11-30: "no option in the walk file for lights only, window light only"): the Walk bar picks the
+  // light. Daylight + lights: as the app shows it. Lights only: no daylight at all (the sun, sky and outside go dark,
+  // as at night), only the room's lights. Window light only: the app's Only through windows (daylight comes in only
+  // at the windows, the sun's patches move with the time of day, the room's lights stay on). Lights off still turns
+  // the room's lights off with any of them.
+  const sunAt0 = sunAt;
+  sunAt = h => sunAt0(WXP.noDay ? 2 : h);
+  WXP.mode = D.winOnly ? 'win' : 'day';
+  window.wxLightMode = m => {
+    WXP.mode = m; WXP.winOnly = m === 'win'; WXP.noDay = m === 'night';
+    Object.values(WXP.scenes).flat().forEach(o => { if (o.userData.winOnly) o.visible = WXP.winOnly; });
+    const sl = WALK.ui && WALK.ui.querySelector('.walksun input');
+    if (sl) { sl.disabled = WXP.noDay; sl.parentElement.title = WXP.noDay ? 'No daylight with Lights only' : 'Time of day'; }
+    v.fitShadow(); v.renderer.shadowMap.needsUpdate = true; v.requestRender();
+  };
+  const LIGHTS = [['day', 'Daylight + lights'], ['night', 'Lights only'], ['win', 'Window light only']];
+  const walkUI0 = walkUI;
+  walkUI = function (v2, on) {
+    walkUI0(v2, on);
+    const lb = on && WALK.ui && WALK.ui.querySelector('[data-walk=lights]'); if (!lb) return;
+    const lab = document.createElement('label'); lab.className = 'walklight'; lab.title = 'Light in the room';
+    lab.innerHTML = `<select aria-label="Light">${LIGHTS.map(([k, t]) => `<option value="${k}"${k === WXP.mode ? ' selected' : ''}>${t}</option>`).join('')}</select>`;
+    lb.before(lab);
+    const sel = lab.querySelector('select');
+    ['pointerdown', 'click'].forEach(t => lab.addEventListener(t, e => e.stopPropagation()));
+    sel.addEventListener('change', () => { wxLightMode(sel.value); sel.blur(); walkNote(LIGHTS.find(x => x[0] === sel.value)[1]); });
+    wxLightMode(WXP.mode);
+  };
+  // Walk only: no Stop walking (the button is hidden, Esc only leaves full screen); a room picked from the list is
+  // walked from its own start.
+  const walkStop0 = walkStop;
+  walkStop = () => { if (WXP.switching) walkStop0(); };
+  window.wxGoRoom = id => {
+    const dark = !!WALK.dark;
+    WXP.switching = true; try { walkStop0(); wxShow(id); walkStart(); } finally { WXP.switching = false; }
+    if (dark) { WALK.dark = true; walkLights(v); walkLightsBtn(); v.requestRender(); }
+  };
   const say = t => { const m = document.getElementById('wxmsg'); if (m) m.textContent = t; };
   new THREE.ObjectLoader().parseAsync(D.scene).then(all => {
     all.children.forEach(g => { WXP.scenes[g.userData.scene] = g.children.slice(); });
+    // 0.64.57: spot lights aimed where they were in the app.
+    all.traverse(x => { const t = x.userData.tgt; if (x.isSpotLight && t && x.parent) { x.target.position.fromArray(t); x.parent.add(x.target); } });
     Object.values(WXP.scenes).flat().forEach(o => o.traverse(x => {
       if (x.userData.open && x.userData.cabId) WXP.opens.add(x.userData.cabId);
       if (x.material) [].concat(x.material).forEach(m => { if (m && m.userData && m.userData.ceil) WXP.ceil = m; });
@@ -488,6 +552,9 @@ function wxPlayer(W) {
     requestAnimationFrame(() => setTimeout(() => {
       try { v.renderer.compile(v.scene, v.cam); } catch (_) {}
       v.draw(); WXP.shownOnce = true;
+      // 0.64.57 (Ayden 2026-11-30: "it still asks if you want to look around in 3d like a pan camera instead of the walk
+      // only option"): the file opens straight into Walk; there is no turn-around view to pick.
+      try { walkStart(); } catch (e) { wxLog('Walk could not start: ' + (e && e.message || e)); }
       const l = document.getElementById('wxload'); if (l) l.remove();
     }, 0));
   }).catch(e => { say('This walkthrough could not open: ' + (e && e.message || e)); const l = document.getElementById('wxload'); if (l) l.className = 'wx-load'; });
@@ -498,7 +565,7 @@ function wxPlayer(W) {
     const same = WXP.shown === r.scene;
     if (!same) {
       while (v.root.children.length) v.root.remove(v.root.children[0]);
-      (WXP.scenes[r.scene] || []).forEach(o => v.root.add(o)); WXP.shown = r.scene;
+      (WXP.scenes[r.scene] || []).forEach(o => { if (o.userData.winOnly) o.visible = !!WXP.winOnly; v.root.add(o); }); WXP.shown = r.scene;
     }
     S.roomId = id; S.walls = r.walls || []; S.fixtures = r.fixtures || []; S.cabinets = r.cabs || []; WXP.lamps = !!r.lamps; WXP.sunFace = r.sunFace || null;
     if (!same) { WXP.ceil = null; v.root.traverse(x => { if (x.material) [].concat(x.material).forEach(m => { if (m && m.userData && m.userData.ceil) WXP.ceil = m; }); }); v.fitShadow(); }
@@ -536,24 +603,15 @@ function wxPlayer(W) {
   // The page around the 3D: logo and job name, room picker, time of day, Walk; a welcome card to start.
   function wxUI() {
     const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    const coarse = matchMedia('(pointer: coarse)').matches;
     const top = document.createElement('div'); top.className = 'wx-top';
     top.innerHTML = `<img src="${logo}" alt="LARKUL Custom"><div><b>${esc(D.name)}</b><span id="wxrname"></span></div>`;
+    // 0.64.57: the file is Walk only, so the bar below holds just the room picker (time of day and light are in the
+    // Walk bar at the top).
     const bar = document.createElement('div'); bar.className = 'wx-bar';
-    bar.innerHTML = (D.rooms.length > 1 ? `<select id="wxroom" aria-label="Room">${D.rooms.map(r => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('')}</select>` : '')
-      + `<label class="wx-sun" title="Time of day">${icon('sun')}<input type="range" id="wxsun" min="5" max="22" step="0.25" value="${SUN.hour}" aria-label="Time of day"><span id="wxsunl">${sunLabel(SUN.hour)}</span></label>`
-      + `<button class="btn primary" id="walk3d" data-act="walk3d"></button>`;
-    const card = document.createElement('div'); card.className = 'wx-card'; card.id = 'wxcard';
-    card.innerHTML = `<img src="${logo}" alt=""><h1>${esc(D.name)}</h1><p>See your new ${D.rooms.length > 1 ? 'rooms' : 'room'} in 3D. ${coarse ? 'Drag to turn it, pinch to zoom.' : 'Drag to turn it, scroll to zoom.'} Or walk through it: ${coarse ? 'the stick at the bottom left walks, or tap the floor.' : 'W A S D or the arrow keys walk.'} ${coarse ? 'Tap' : 'Click'} a cabinet to open it.</p>`
-      + `<button class="btn primary big" data-go="look">Look around in 3D</button><button class="btn big" data-go="walk">${icon('walk')}Walk through it</button>`
-      + `<small>Designed by LARKUL Custom · ${esc(D.made)}</small>`;
+    bar.innerHTML = D.rooms.length > 1 ? `<select id="wxroom" aria-label="Room">${D.rooms.map(r => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('')}</select>` : '';
     const fl = document.createElement('div'); fl.className = 'wx-flash'; fl.id = 'wxflash'; fl.hidden = true;
-    wrap.append(top, bar, card, fl);
-    card.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (!b) return; card.remove(); if (b.dataset.go === 'walk') walkStart(); });
-    bar.querySelector('#walk3d').addEventListener('click', () => { const c = document.getElementById('wxcard'); if (c) c.remove(); walkToggle(); });
-    const rs = bar.querySelector('#wxroom'); if (rs) rs.addEventListener('change', () => { const on = WALK.on; if (on) walkStop(); wxShow(rs.value); if (on) walkStart(); });
-    bar.querySelector('#wxsun').addEventListener('input', e => { SUN.hour = +e.target.value; document.getElementById('wxsunl').textContent = sunLabel(SUN.hour); v.fitShadow(); v.requestRender(); });
-    wxBtn();
+    wrap.append(top, bar, fl);
+    const rs = bar.querySelector('#wxroom'); if (rs) rs.addEventListener('change', () => { rs.blur(); wxGoRoom(rs.value); });
   }
   window.wxBtn = () => { if (typeof renderRoomWalkBtn === 'function') renderRoomWalkBtn(); };
 }
@@ -564,6 +622,11 @@ const WX_CSS = `
 .wx-wrap{position:fixed;inset:0}.wx-host{position:absolute;inset:0}.wx-host canvas{display:block;width:100%!important;height:100%!important;touch-action:none}
 .walkui{position:absolute;inset:0}
 .wx-wrap:has(.walkui) #walk3d,.wx-wrap:has(.walkui) .wx-sun{display:none}
+.wx-wrap [data-walk=stop]{display:none}.wx-bar:empty{display:none}
+.walklight{display:flex}.walklight select{font:inherit;font-size:12px;font-weight:600;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:5px 6px;background:var(--panel);cursor:pointer}
+.walksun:has(input:disabled){opacity:.45}
+/* 0.64.57: the file is always walking, so the job name moves to the bottom left, clear of the Walk bar at the top. */
+.wx-wrap:has(.walkui) .wx-top{top:auto;bottom:max(12px,env(safe-area-inset-bottom))}
 .ic{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:7px 12px;font:inherit;font-weight:600;cursor:pointer}
 .btn.sm{padding:4px 9px;font-size:12px}.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
@@ -573,8 +636,6 @@ const WX_CSS = `
 .wx-bar{position:absolute;left:50%;transform:translateX(-50%);bottom:max(14px,env(safe-area-inset-bottom));display:flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px;z-index:6;max-width:calc(100% - 24px)}
 .wx-bar select{font:inherit;border:1px solid var(--line);border-radius:8px;padding:7px 8px;background:#fff;max-width:40vw}
 .wx-sun{display:flex;align-items:center;gap:6px;color:var(--t-n);font-size:12px;white-space:nowrap}.wx-sun input{width:110px;accent-color:var(--accent)}
-.wx-card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,calc(100% - 32px));background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px;text-align:center;z-index:8;display:flex;flex-direction:column;align-items:center;gap:12px}
-.wx-card img{height:64px}.wx-card h1{font-size:20px;margin:0}.wx-card p{margin:0;color:var(--t-n)}.wx-card small{color:var(--t-n);font-size:11px}
 .wx-load{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#f4f3f0;z-index:20;padding:16px;text-align:center}.wx-load img{height:80px}.wx-load span{color:var(--t-n)}
 .wx-load.run span::before{content:'';display:block;width:26px;height:26px;margin:4px auto 10px;border:3px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:wxspin .8s linear infinite}
 @keyframes wxspin{to{transform:rotate(360deg)}}
@@ -594,9 +655,9 @@ button,select,input{touch-action:manipulation}
 .walkbar .walklights[aria-pressed=true]{background:var(--ink);color:#fff}
 .walkhint{position:absolute;top:calc(100% + 8px);left:50%;transform:translateX(-50%);background:rgba(29,37,51,.88);color:#fff;font-size:13px;padding:7px 12px;border-radius:9px;white-space:normal;width:max-content;max-width:min(92vw,420px);text-align:center;pointer-events:none}
 .walkbar:has(.walkhint){padding-left:5px}
-.walksun span{display:none}.walksun input{width:min(34vw,140px)}
+.walksun span{display:none}.walksun input{width:min(24vw,140px)}
+.walklight select{height:44px;max-width:42vw;font-size:13px;padding:4px}
+.wx-wrap:has(.walkui) .wx-top{display:none}
 .walkstick{width:128px;height:128px;left:max(18px,env(safe-area-inset-left));bottom:max(22px,env(safe-area-inset-bottom))}.walkstick i{width:52px;height:52px}
-.wx-card{max-height:calc(100% - 24px);overflow:auto}
 }
-@media (pointer:coarse) and (max-height:500px){.wx-card{padding:14px;gap:8px}.wx-card img{height:40px}.wx-card h1{font-size:17px}.btn.big{padding:9px 18px}}
 `;

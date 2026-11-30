@@ -983,7 +983,10 @@ function doorFaceSVG(ds, framed, x, y, w, h, fm) {
   const lay = doorLayout(ds, w, h, framed), Y = z => y + h - z;
   let s = '';
   if (framed && ds.type === 'fivepiece' && !onePieceFrame(ds)) s += frameGrainSVG(ds, lay, w, h, fm, x, y, 'ev-frame nss');
-  const arch = framed ? archSVG(ds, lay, w, h, fm, x, y, 'ev-front', 'stroke:#000;stroke-opacity:.55;stroke-width:0.12') : '';
+  let arch = framed ? archSVG(ds, lay, w, h, fm, x, y, 'ev-front', 'stroke:#000;stroke-opacity:.55;stroke-width:0.12') : '';
+  // 0.64.58: a dropped scoop panel shows where its scoop meets the flat, 5/8" in from the opening.
+  if (framed && typeof scoopInset === 'function') { const ag = archGeom(ds, lay, h); lay.fields.filter(fl => droppedPanel(ds, fl)).forEach(fl => { const g = ag.find(a => a.fl === fl), out = g ? g.out : [[fl.x0, fl.z0], [fl.x1, fl.z0], [fl.x1, fl.z1], [fl.x0, fl.z1]];
+    arch += `<polygon points="${scoopInset(out, 0.625).I.map(([a, z]) => `${r3(x + a)},${r3(Y(z))}`).join(' ')}" style="fill:#000;fill-opacity:.06;stroke:#000;stroke-opacity:.3;stroke-width:0.1"/>`; }); }
   lay.fields.forEach(fl => {
     const fx = x + fl.x0, fy = Y(fl.z1), fw = fl.x1 - fl.x0, fh = fl.z1 - fl.z0;
     if (framed) {
