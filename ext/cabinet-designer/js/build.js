@@ -737,6 +737,15 @@ function pullPlacement(c, f) {
       const i = Math.min(+ds.beadInset || 1.5, fw / 4, fh / 4), pw = Math.max(p.ccMM ? 0.5 : p.lengthMM * MM, 0.5), clear = 0.75;
       const curve = r => ds.design === 'provincial' ? Math.max(0, Math.min(+r || 0, (fw - 2 * i) / 3, (fh - 2 * i) / 3)) : 0;
       edge = i + clear + pw / 2; endHi = i + curve(ds.beadTopR) + clear; endLo = i + curve(ds.beadBotR) + clear;
+      // 0.64.54 (Ayden 2026-11-30: "they should be at the top left and right of doors here, that way they avoid the groove and
+      // are closest to the center gap"): a knob on a French Provincial door sits in the corner pocket outside the bead, where
+      // the line curves in, on the latch side: top corner on a base door, bottom on a wall door. The spot is the point on the
+      // corner's diagonal as far from the door edges as from the curve (t = (R + i*sqrt2) / (1 + sqrt2) in from both edges).
+      // A bar pull, or a pocket too small for the knob, stays inside the bead.
+      const knob = !p.ccMM || len <= 1.5, wall = c.cat === 'Wall', R = curve(wall ? ds.beadBotR : ds.beadTopR);
+      const t = (R + i * Math.SQRT2) / (1 + Math.SQRT2), kr = Math.max(len, 0.5) / 2;
+      if (ds.design === 'provincial' && knob && c.cat !== 'Tall' && !(+ds.pullEdge > 0) && !(+ds.pullEnd > 0) && t - kr >= 0.35)
+        return { hw: p, x: f.hinge === 'L' ? fw - t : t, z: wall ? t : fh - t, vertical: true };
     }
     // The door style's own pull spot wins (Door designer › Pulls): from the latch edge, from the top (base) or bottom (wall).
     if (+ds.pullEdge > 0) edge = +ds.pullEdge;

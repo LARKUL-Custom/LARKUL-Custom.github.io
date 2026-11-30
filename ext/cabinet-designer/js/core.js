@@ -918,7 +918,7 @@ function ensurePaintedMaple(s) {
   s.pMaple = 1;
   if (s.finishes.some(f => /painted maple/i.test(f.name || ''))) return s;
   PMAPLE_MATS.forEach(m => { if (!s.materials.some(x => x.id === m.id)) s.materials.push(clone(s.matGrouped && typeof matGroupGuess === 'function' ? { ...m, group: matGroupGuess(m) } : m)); });
-  s.finishes.push({ id: 'fin-pmaple', name: 'Painted Maple', front: 'm-pmaple', panel: 'm-pmaple14', sheet: 'm-pmaple', solid: 'm-pmaple' });
+  s.finishes.push({ id: 'fin-pmaple', name: 'Maple (paint grade)', front: 'm-pmaple', panel: 'm-pmaple14', sheet: 'm-pmaple', solid: 'm-pmaple' });
   return s;
 }
 /* 0.64.45 (Ayden 2026-11-30, the Johnson kitchen photos: "copy the look, thats oak with some kind of yellowish stain, and
@@ -926,12 +926,32 @@ function ensurePaintedMaple(s) {
    door style"). A Golden Oak finish (red oak ply in a golden honey stain, its own texture in the Wood › Oak photos), and two
    slab styles with a routed bead line: Provincial bead (doors, curved notches at the corners) and Bead line drawer front
    (plain rectangle), plus a door template that uses them. Every job and the shop library get them once. */
-const GOAK_TEX = 'textures/Wood/Oak/Oak Golden Stain.jpg';
+const GOAK_TEX = 'textures/Wood/Oak/Oak Golden Stain.jpg', ROAK_TEX = 'textures/Wood/Oak/Oak-Red.jpg';
+/* 0.64.54 (Ayden 2026-11-30: "the finishes should just be material type then the textures are just what people see"). A finish
+   names only what the fronts are cut from and priced as: Golden Oak is now Red Oak (Red Oak Veneer 3/4 and 1/4, plain red oak
+   photo) and Painted Maple is Maple (paint grade). The golden stain is a Look (Wood › Oak › Oak Golden Stain); a job that used
+   the Golden Oak finish gets that Look on its doors, drawer fronts and finished ends once, so it looks the same (gOak 5). */
+function goakSplit(s) {
+  const F = s.finishes || [], M = s.materials || [];
+  const fg = F.find(f => f.id === 'fin-goak'); if (fg && fg.name === 'Golden Oak') fg.name = 'Red Oak';
+  const fp = F.find(f => f.id === 'fin-pmaple'); if (fp && fp.name === 'Painted Maple') fp.name = 'Maple (paint grade)';
+  M.forEach(m => {
+    if (m.id === 'm-goak' && /^(3\/4 Red Oak Ply|Red Oak Veneer 3\/4) \(golden oak stain\)$/.test(m.name || '')) m.name = 'Red Oak Veneer 3/4';
+    if (m.id === 'm-goak14' && /^(1\/4 Red Oak Ply|Red Oak Veneer 1\/4) \(golden oak stain panels\)$/.test(m.name || '')) m.name = 'Red Oak Veneer 1/4 (panels)';
+    if ((m.id === 'm-goak' || m.id === 'm-goak14') && m.texture === GOAK_TEX) { m.texture = ROAK_TEX; m.color = '#d58f5c'; }
+  });
+  // A job on the old Golden Oak finish keeps its golden look as a Look pick.
+  const rooms = Array.isArray(s.rooms) ? s.rooms : [], job = s.job;
+  if (!job) return;
+  const uses = o => o && (o.finish === 'fin-goak' || (o.settings && o.settings.finish === 'fin-goak') || (o.defaults && o.defaults.finish === 'fin-goak'));
+  if (!(uses(job) || rooms.some(r => uses(r) || (r.cabinets || []).some(uses)))) return;
+  job.tex = job.tex || {}; ['doors', 'drawers', 'finished'].forEach(k => { if (!job.tex[k]) job.tex[k] = GOAK_TEX; });
+}
 const GOAK_MATS = [
-  { id: 'm-goak', name: '3/4 Red Oak Ply (golden oak stain)', kind: 'sheet', thick: 0.75, sheetW: 48.5, sheetL: 96.5, grain: true, cost: 125, color: '#ac7238', texture: GOAK_TEX, procedural: null, texScale: 36, fin: 'paint' },
-  { id: 'm-goak14', name: '1/4 Red Oak Ply (golden oak stain panels)', kind: 'sheet', thick: 0.25, sheetW: 48.5, sheetL: 96.5, grain: true, cost: 62, color: '#ac7238', texture: GOAK_TEX, procedural: null, texScale: 36, fin: 'paint' },
+  { id: 'm-goak', name: 'Red Oak Veneer 3/4', kind: 'sheet', thick: 0.75, sheetW: 48.5, sheetL: 96.5, grain: true, cost: 125, color: '#d58f5c', texture: ROAK_TEX, procedural: null, texScale: 36, fin: 'paint' },
+  { id: 'm-goak14', name: 'Red Oak Veneer 1/4 (panels)', kind: 'sheet', thick: 0.25, sheetW: 48.5, sheetL: 96.5, grain: true, cost: 62, color: '#d58f5c', texture: ROAK_TEX, procedural: null, texScale: 36, fin: 'paint' },
 ];
-const GOAK_FIN = { id: 'fin-goak', name: 'Golden Oak', front: 'm-goak', panel: 'm-goak14', sheet: 'm-goak', solid: 'm-goak' };
+const GOAK_FIN = { id: 'fin-goak', name: 'Red Oak', front: 'm-goak', panel: 'm-goak14', sheet: 'm-goak', solid: 'm-goak' };
 const PROV_STYLES = [
   { id: 'd-prov', name: 'French Provincial', type: 'slab', mat: 'm-goak', stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-goak14', cat: 'specialty', source: 'make', each: 23, rate: 11, min: 70,
     design: 'provincial', beadInset: 1.5, beadTopR: 2.5, beadBotR: 1, grooveW: 0.1875, grooveDepth: 0.125, edgeProfile: 'eased' },
@@ -955,14 +975,16 @@ function goakPrices(s) {
   (s.doorStyles || []).forEach(d => { if (d.id !== 'd-prov' && d.id !== 'd-prov-dr') return; if (!d.source) d.source = 'make'; if (d.rate == null) d.rate = 16; if (d.min == null) d.min = 20; });
 }
 const goakLewis = s => (s.doorStyles || []).forEach(d => {
-  const dr = d.id === 'd-prov-dr'; if ((d.id !== 'd-prov' && !dr) || (+d.rate !== 16 && +d.rate !== 19) || +d.min !== 20 || d.each) return;
+  const dr = d.id === 'd-prov-dr'; if ((d.id !== 'd-prov' && !dr) || ![12, 16, 19].includes(+d.rate) || +d.min !== 20 || d.each) return;
   d.each = dr ? 8 : 23; d.rate = 11; d.min = dr ? 21 : 70; });
 function ensureGoldenOak(s) {
   if (!s || !Array.isArray(s.materials) || !Array.isArray(s.finishes) || !Array.isArray(s.doorStyles) || !Array.isArray(s.doorTemplates)) return s;
   if (s.gOak === 1) { goakPrices(s); s.gOak = 2; }
   if (s.gOak === 2 || s.gOak === 3) { goakLewis(s); s.gOak = 4; }
+  // 0.64.54: a job that priced before the styles had a rate got the slab default $12 (ensureLibPrices), which gOak 4 missed.
+  if (s.gOak === 4) { goakLewis(s); goakSplit(s); s.gOak = 5; }
   if (s.gOak) return s;
-  s.gOak = 4;
+  s.gOak = 5;
   GOAK_MATS.forEach(m => { if (!s.materials.some(x => x.id === m.id)) s.materials.push(clone(s.matGrouped && typeof matGroupGuess === 'function' ? { ...m, group: matGroupGuess(m) } : m)); });
   if (!s.finishes.some(f => f.id === GOAK_FIN.id)) s.finishes.push(clone(GOAK_FIN));
   PROV_STYLES.forEach(d => { if (!s.doorStyles.some(x => x.id === d.id)) s.doorStyles.push(clone(d)); });
