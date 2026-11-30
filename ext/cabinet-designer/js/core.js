@@ -603,18 +603,27 @@ function ensureMelBoxes(s) {
 // 0.58.10 (Ayden 2026-11-19): the shop's cabinet material is 3/4 Melamine, about $40 a sheet. Every job gets the material and a
 // "Melamine cabinet" material template once; new jobs start on it (blankJob). Saved jobs keep the cabinet material they had.
 const MEL_CAB_MAT = { id: 'm-mel34', name: '3/4 Melamine', kind: 'sheet', thick: 0.75, sheetW: 49, sheetL: 97, grain: false, cost: 40, color: '#f4f4f2', texture: null, procedural: null, texScale: 24, fin: 'pre' };
-const MEL_CAB_TPL = { id: 'mt-mel', name: 'Melamine cabinet', carcass: 'm-mel34', back: 'm-back', shelf: 'm-mel34', toeKick: 'm-mel34' };
+// 0.64.87 (Ayden 2026-11-30: "all the backs in tracy argiles kitchen are maple 1/4 instead of white melamine 1/4", "white
+// melamine 1/4 is the default"): melamine cabinets get 1/4 White Melamine backs. The template had pointed at the shop's
+// Maple Veneer 1/4 backs sheet since 0.58.10. The prefinished ply and white oak templates keep their maple backs.
+const MEL_BACK_MAT = { id: 'm-mel14', name: '1/4 White Melamine (backs)', kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: false, cost: 30, color: '#f4f4f2', texture: null, procedural: null, texScale: 24, fin: 'pre' };
+const MEL_CAB_TPL = { id: 'mt-mel', name: 'Melamine cabinet', carcass: 'm-mel34', back: 'm-mel14', shelf: 'm-mel34', toeKick: 'm-mel34' };
 function ensureMelCab(s) {
-  if (!s || s.melCab || !Array.isArray(s.materials) || !s.matTemplates || !Array.isArray(s.matTemplates.cabinet)) return s;
-  if (!s.materials.some(x => x.id === MEL_CAB_MAT.id)) s.materials.push(clone(s.matGrouped ? { ...MEL_CAB_MAT, group: matGroupGuess(MEL_CAB_MAT) } : MEL_CAB_MAT));
-  if (!s.matTemplates.cabinet.some(x => x.id === MEL_CAB_TPL.id)) {
-    const t = clone(MEL_CAB_TPL), tp = s.matTemplates.cabinet[0] || {};
-    // The back panel comes from the job's own first template when it has no m-back.
-    if (!s.materials.some(x => x.id === t.back)) t.back = tp.back || t.carcass;
+  if (!s || !Array.isArray(s.materials) || !s.matTemplates || !Array.isArray(s.matTemplates.cabinet)) return s;
+  const addMat = m => { if (!s.materials.some(x => x.id === m.id)) s.materials.push(clone(s.matGrouped ? { ...m, group: matGroupGuess(m) } : m)); };
+  if (!s.melCab) {
+    addMat(MEL_CAB_MAT); addMat(MEL_BACK_MAT);
     // At the end: the first template is the fallback for a blank pick, so saved jobs must not change.
-    s.matTemplates.cabinet.push(t);
+    if (!s.matTemplates.cabinet.some(x => x.id === MEL_CAB_TPL.id)) s.matTemplates.cabinet.push(clone(MEL_CAB_TPL));
+    s.melCab = 1; s.melBack = 1;
   }
-  s.melCab = 1; return s;
+  // Saved jobs: once, the Melamine cabinet template's back moves from the maple backs sheet to 1/4 White Melamine.
+  if (!s.melBack) {
+    const t = s.matTemplates.cabinet.find(x => x.id === MEL_CAB_TPL.id);
+    if (t && (!t.back || t.back === 'm-back' || !s.materials.some(x => x.id === t.back))) { addMat(MEL_BACK_MAT); t.back = MEL_BACK_MAT.id; }
+    s.melBack = 1;
+  }
+  return s;
 }
 // 0.59.4 (Ayden 2026-11-19: "2 sets of the same thing with a slightly different name"). Jobs saved before the Mozaik hardware
 // (0.43) still call the shop hinge and drawer guide by their old names, so the price sheet got each line twice. Same items
