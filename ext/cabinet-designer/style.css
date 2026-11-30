@@ -4185,3 +4185,4 @@ main.lib-on > .page > .pagehead:first-child h2::before{box-shadow:none}
 .mp-final{display:flex;flex-direction:column;align-items:center;gap:2px;width:fit-content;min-width:3.6in;margin:14px auto 6px;padding:10px 28px;border:2px solid #111;border-radius:6px;text-align:center;break-inside:avoid}
 .mp-final span{font-size:11pt;font-weight:600;text-transform:uppercase;letter-spacing:.08em}
 .mp-final b{font-size:26pt;line-height:1.15;font-variant-numeric:tabular-nums}
+tr[data-ctrow]{cursor:pointer}

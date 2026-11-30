@@ -1920,11 +1920,17 @@ function countertopRunsAll() {
       const out = (+s.outset || 0) + (+s.thick || 0); if (out > r.d && out < r.d + 48) r.d = r3(out);
     });
   });
+  runs.forEach(r => { r.key = r.wall + ':' + r.side + ':' + r.cabs[0]; });
+  // 0.64.65 (Ayden 2026-11-30, "just let me click then and press delete to remove them"): a deleted automatic top (o.del,
+  // with the cabinets it sat on in o.cabs) stays gone through Rebuild tops, and when its run's first cabinet changes
+  // (a cabinet added or removed at the start) the run that now sits on any of those cabinets stays off too.
+  // Leave off unticked (o.off === false) puts a top back.
+  const liveKeys = new Set(runs.map(r => r.key));
+  const gone = Object.entries(S.ctRuns).filter(([k, o]) => o && o.del && !liveKeys.has(k) && Array.isArray(o.cabs)).map(([, o]) => o.cabs);
   runs.forEach(r => {
-    r.key = r.wall + ':' + r.side + ':' + r.cabs[0];
     const o = S.ctRuns[r.key] || {}; r.o = o;
     r.tpl = countertop(o.top || roomSet('countertop'));
-    r.on = o.off !== true;
+    r.on = o.off === false || (o.off !== true && !o.del && !gone.some(cs => cs.some(id => r.cabs.includes(id))));
     // 0.63.78 (Ayden 2026-11-25, "only one countertop we would do and its butcherblock custom"): a top can be left out of
     // the price (o.price false: still drawn, someone else does it) or given its own $/sq ft (o.rate, blank = the room's).
     r.priced = o.price !== false; r.rate = o.rate;

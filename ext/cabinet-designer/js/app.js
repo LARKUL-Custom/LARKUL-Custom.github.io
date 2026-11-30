@@ -1002,7 +1002,8 @@ document.addEventListener('click', e => {
     case 'dash-csv': saveFile(new Blob([dashCSV()], { type: 'text/csv' }), `${fileSafe(S.job.name) || 'job'} rooms.csv`, 'Cabinet Designer'); break;
     case 'room-move': { const [rid, dir] = id.split(':'), i = S.rooms.findIndex(r => r.id === rid), j = i + +dir; if (i < 0 || j < 0 || j >= S.rooms.length) break; mutate(() => { const [r] = S.rooms.splice(i, 1); S.rooms.splice(j, 0, r); }); break; }
     case 'renumber': mutate(() => renumberRoom(curRoom())); flash('Cabinets renumbered in wall order'); break;
-    case 'tops-auto': mutate(() => { curRoom().autoTops = true; Object.values(S.ctRuns).forEach(o => { delete o.off; }); }); flash(`Countertops built on ${countertopRuns().filter(r => !r.generic).length} runs`); break;
+    // Rebuild clears Leave off but keeps deleted tops (o.del) deleted.
+    case 'tops-auto': mutate(() => { curRoom().autoTops = true; Object.values(S.ctRuns).forEach(o => { if (o.off === true) delete o.off; }); }); flash(`Countertops built on ${countertopRuns().filter(r => !r.generic && r.on).length} runs`); break;
     case 'tops-print': ui.mpPreset = 'pp-tops'; ui.cutRoom = 'all'; if (typeof printPicsClear === 'function') printPicsClear(); showMultiPrint(); break;
     case 'tops-auto-off': mutate(() => { curRoom().autoTops = false; }); flash('Automatic tops are off in this room'); break;
     case 'gtop-add': { const w = wall(ui.elevWall) || S.walls[0]; if (!w) { flash('Draw a wall first.'); break; } mutate(() => S.genTops.push({ id: uid('gt'), name: 'Top ' + (S.genTops.length + 1), wall: w.id, side: elevSide(w), off: 0, len: 36, depth: 25.5, z: 34.5 })); break; }
@@ -1613,6 +1614,13 @@ document.addEventListener('keydown', e => {
     if (e.key.toLowerCase() === 'z') { e.preventDefault(); undoRedo(e.shiftKey ? 1 : -1); return; }
     if (e.key.toLowerCase() === 'y') { e.preventDefault(); undoRedo(1); return; }
   }
+  // 0.64.65 (Ayden 2026-11-30): a top picked on the Countertops page or in the Room's Tops panel (ui.topRun) deletes with
+  // Delete or Backspace, same as one picked in plan, elevation or 3D (ui.sel type top).
+  if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && !ui.quick && (e.key === 'Delete' || e.key === 'Backspace') && ui.topRun
+    && (ui.tab === 'countertops' || (ui.tab === 'room' && ((ui.sel && ui.sel.type === 'top') || (!ui.sel && typeof ctjTopsMode === 'function' && ctjTopsMode())) && !ui.drawWalls))
+    && typeof topDelete === 'function' && $('#ctxmenu').hidden) {
+    e.preventDefault(); topDelete(ui.sel && ui.sel.type === 'top' ? ui.sel.id : ui.topRun); return;
+  }
   if (typing || ui.tab !== 'room' || e.ctrlKey || e.metaKey || e.altKey || ui.quick) return;
   if (e.key === 'Enter' && ui.sel && ui.sel.type === 'cab' && !ui.drawWalls) { e.preventDefault(); openEditor(ui.sel.id); return; }
   if (ui.drawWalls && ui.drawing) {
@@ -1643,7 +1651,7 @@ function deleteSelected() {
   if (s.type === 'cab') mutate(() => { S.cabinets = S.cabinets.filter(c => c.id !== s.id); });
   else if (s.type === 'shape') mutate(() => { S.shapes = S.shapes.filter(x => x.id !== s.id); });
   else if (s.type === 'fixt') mutate(() => { S.fixtures = (S.fixtures || []).filter(x => x.id !== s.id); });
-  else if (s.type === 'top') { ui.sel = s; topSelAct(String(s.id).startsWith('gen:') ? 'tsel-del' : 'tsel-off', s.id); return; }
+  else if (s.type === 'top') { ui.sel = s; topDelete(s.id); return; }
   else if (s.type === 'wall') mutate(() => { S.walls = S.walls.filter(w => w.id !== s.id); S.cabinets = S.cabinets.filter(c => c.wall !== s.id); S.shapes = S.shapes.filter(x => x.wall !== s.id); S.fixtures = (S.fixtures || []).filter(x => x.wall !== s.id); });
   render();
 }

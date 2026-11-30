@@ -107,7 +107,7 @@ function topItemBar(r) {
       ${ov('Left overhang', 'ovL', topEndL(r))}${ov('Right overhang', 'ovR', topEndR(r))}${ov('Front overhang', 'ovF', 'F')}${g ? box('Off the wall', 'out', Math.max(0, r.back || 0), 'Gap between the wall and the back of the top') : ''}
       <label class="ib-f ib-wide"><span>Style</span>${ctl(R, 'top', r.tpl.id, 'select', { options: opts(S.countertops), label: 'Countertop style' })}</label>${box('Backsplash', 'bs', r.bs, 'Backsplash height (0 for none)')}</div>
     <div class="ib-acts"><div class="ib-name"><span class="chip shape">${g ? 'Placed top' : 'Auto top'}</span> <b>${esc(name)}</b> · ${esc(wallName(wall(r.wall)))}</div>
-      <div class="ib-small">${sb('tsel-sides', 'edit', 'Sides…', 'Backsplash, side splashes, waterfalls and corner joints for each side')}${g ? sb('tsel-dup', 'copy', 'Copy', 'Duplicate this top') + sb('tsel-del', 'trash', 'Delete', 'Delete this top') : sb('tsel-reset', 'undo', 'Normal', 'Put its overhangs back to the style\'s') + sb('tsel-off', 'trash', 'Leave off', 'Leave this top off (turn it back on in the Tops tab)')}</div></div>
+      <div class="ib-small">${sb('tsel-sides', 'edit', 'Sides…', 'Backsplash, side splashes, waterfalls and corner joints for each side')}${g ? sb('tsel-dup', 'copy', 'Copy', 'Duplicate this top') + sb('tsel-del', 'trash', 'Delete', 'Delete this top') : sb('tsel-reset', 'undo', 'Normal', 'Put its overhangs back to the style\'s') + sb('tsel-del', 'trash', 'Delete', 'Delete this top (Delete key). Rebuild tops leaves it off; Leave off in the Tops tab puts it back')}</div></div>
   </div>`;
 }
 
@@ -143,11 +143,25 @@ function topSelAct(a, id) {
       mutate(() => { ng = { ...clone(g), id: uid('gt'), name: (g.name || 'Top') + ' copy', off: r3((+g.off || 0) + (+g.len || 0)) }; S.genTops.push(ng); });
       topSelect('gen:' + ng.id); flash('Copied. The copy sits next to it; move it where it goes.'); return true;
     }
-    case 'tsel-del': { const g = topGen(r); if (!g) return true; ui.sel = null; ui.topRun = ''; mutate(() => { S.genTops = S.genTops.filter(x => x.id !== g.id); }); render(); return true; }
+    case 'tsel-del': if (!topDelete(id)) flash('That top is gone.'); return true;
     case 'tsel-off': if (!r) return true; ui.sel = null; ui.topRun = ''; mutate(() => { (S.ctRuns[id] = S.ctRuns[id] || {}).off = true; }); render(); flash('Top left off. Turn it back on in the Tops tab (Leave off).'); return true;
     case 'tsel-reset': if (!r) return true; mutate(() => { const o = S.ctRuns[id] || {}; delete o.ovS; delete o.ovE; delete o.ovF; }); return true;
   }
   return false;
+}
+// 0.64.65 (Ayden 2026-11-30, "just let me click then and press delete to remove them"): deletes a top by its run key, one
+// undo step. A top placed by hand is removed; an automatic one is marked deleted with the cabinets under it (see
+// countertopRunsAll), so Rebuild tops does not bring it back.
+function topDelete(key) {
+  const r = topRunByKey(key); if (!r) return false;
+  const g = topGen(r), name = g ? (g.name || 'Top') : 'Top on ' + wallName(wall(r.wall));
+  if (ui.sel && ui.sel.type === 'top') ui.sel = null;
+  ui.topRun = '';
+  mutate(() => {
+    if (g) S.genTops = S.genTops.filter(x => x.id !== g.id);
+    else { const o = (S.ctRuns[key] = S.ctRuns[key] || {}); o.del = true; o.cabs = r.cabs.slice(); delete o.off; }
+  });
+  flash(`${name} deleted. Ctrl+Z brings it back.`); return true;
 }
 // The cabinet item bar's Top button: the top over this cabinet.
 function topOverCab(c) {
@@ -199,4 +213,16 @@ document.addEventListener('pointermove', e => {
 document.addEventListener('pointerup', () => {
   const d = topElevDrag; topElevDrag = null; if (!d) return;
   if (d.live) { undoStack.push(d.snap); redoStack = []; save(); render(); setTimeout(() => { ui.suppressClick = false; }, 0); }
+});
+
+// 0.64.65 (Ayden 2026-11-30, "just let me click then and press delete"): clicking a row in a tops table (Countertops page or
+// the Room's Tops panel) picks that top, lit in the plan and the row; Delete then removes it. Clicks in its boxes still edit.
+document.addEventListener('click', e => {
+  const t = e.target; if (!t.closest) return;
+  const row = t.closest('tr[data-ctrow]'); if (!row || t.closest('input,select,textarea,button,label,a')) return;
+  const key = row.dataset.ctrow; if (!topRunByKey(key)) return;
+  ui.topRun = ui.topRun === key ? '' : key;
+  if (ui.tab === 'countertops') renderCountertops();
+  else { if (ui.sel && ui.sel.type === 'top') ui.sel = null; renderPlan(); if (typeof renderDock === 'function') renderDock(); }
+  if (document.activeElement && document.activeElement !== document.body && document.activeElement.blur) document.activeElement.blur();
 });
