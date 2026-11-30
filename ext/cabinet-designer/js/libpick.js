@@ -19,7 +19,7 @@ function pickBar(key, items, label) {
     <label class="f pick-findf"><span>Find</span><input type="search" class="pick-find" data-key="${esc(key)}" value="${esc(q)}" placeholder="Type part of a name"></label>
     <span class="muted">${q ? `${list.length} of ${items.length}` : `${items.length} in all`}</span>${tools}</div>`;
 }
-// L3: items with a group (header) are listed under it, like Mozaik's "Plywood", "MDF", "Melamine" headers.
+// L3: items with a group (header) are listed under it, like Mozaik's "Plywood", "Veneers", "HDM" headers.
 function groupedOptions(items, id) {
   const opt = x => `<option value="${esc(x.id)}"${x.id === id ? ' selected' : ''}>${esc(x.name || x.id)}</option>`;
   if (!items.some(x => x.group)) return items.map(opt).join('');
@@ -110,7 +110,7 @@ const foldShut = k => !(pageFold()[k]);
 function foldToggle(k) { const f = pageFold(); if (f[k]) delete f[k]; else f[k] = 1; try { localStorage.setItem(KEY + '.pfold', JSON.stringify(f)); } catch (_) {} }
 function foldOpen(k) { const f = pageFold(); if (!f[k]) { f[k] = 1; try { localStorage.setItem(KEY + '.pfold', JSON.stringify(f)); } catch (_) {} } }
 const foldHead = (k, label, n, shut, cls) => `<button class="${cls}" data-act="pg-fold" data-id="${esc(k)}" aria-expanded="${!shut}"><span class="arr" aria-hidden="true">${shut ? '▸' : '▾'}</span><span>${label}</span>${n ? `<span class="ct">${n}</span>` : ''}</button>`;
-// The rows to show, in order, with a folding header before each group: [{hdr: 'MDF', n, shut}, item, item, …]. A closed group shows only its header.
+// The rows to show, in order, with a folding header before each group: [{hdr: 'HDM', n, shut}, item, item, …]. A closed group shows only its header.
 function libRows(key, arr) {
   pickState(); const q = ui.pickQ[key] || '', shown = arr.filter(x => pickMatch(x, q) || String(x.group || '').toLowerCase().includes(q.toLowerCase()));
   if (!arr.some(x => x.group)) return shown;

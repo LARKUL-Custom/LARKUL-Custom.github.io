@@ -218,7 +218,7 @@ function bidPlamFinish(text, d, set) {
     const base = mats.find(m => m.kind === 'sheet' && /\bhpl\b|plam/i.test(m.name || '')) || mats.find(m => m.id === 'm-mel34') || mats.find(m => m.kind === 'sheet');
     if (!base) return false;
     const tex = typeof bidFinishPick === 'function' ? bidFinishPick(color) : '';
-    const m = { ...JSON.parse(JSON.stringify(base)), id: uid('m'), name: `3/4 Melamine + HPL ${color} (PLAM)`, cost: /\bhpl\b|plam/i.test(base.name || '') ? base.cost : 150, grain: true, group: base.group || 'Melamine' };
+    const m = { ...JSON.parse(JSON.stringify(base)), id: uid('m'), name: `3/4 Melamine + HPL ${color} (PLAM)`, cost: /\bhpl\b|plam/i.test(base.name || '') ? base.cost : 150, grain: true, group: 'Laminate' };
     if (tex && /^textures\//.test(tex)) {
       m.texture = tex; m.texScale = m.texScale || 24;
       // And the 3D shows it, as bidFinishLook would have from the finish words.

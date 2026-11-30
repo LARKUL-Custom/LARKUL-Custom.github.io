@@ -726,7 +726,7 @@ function migrate(s) {
   // 0.55.7: the 0.55.4 Mini Display Cabinet left My library for the Dollhouse set; jobs that got it lose it unless one is drawn.
   if (!s.miniGone) { const used = s.rooms.some(r => (r.cabinets || []).some(c => c.libId === 'mini-ad')), L = !s.libSet || s.libSet === 'main' ? s.library : (s.libSets || {}).main;
     if (!used && Array.isArray(L)) { const i = L.findIndex(l => l.id === 'mini-ad'); if (i >= 0) L.splice(i, 1); } s.miniGone = 1; }
-  const out = attachRoom(ensureShapeNames(ensureMatSets(ensureMatGroups(ensureVeneerNames(ensureLewisDoors(ensureGoldenOak(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s)))))))))))))));
+  const out = attachRoom(ensureShapeNames(ensureMatSets(ensureRusticWhiteOak(ensureMatGroups(ensureVeneerNames(ensureLewisDoors(ensureGoldenOak(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s))))))))))))))));
   // 0.64.56: seen panels left on the box sheet follow the finish; material words come off finish panels' names.
   if (!out.finShapes && typeof ensureFinishShapes === 'function') ensureFinishShapes(out);
   // 0.57.3: bid shelves and products were placed from the wall's centerline end, half the corner wall's thickness inside it.
@@ -896,17 +896,64 @@ function matGroupGuess(m) {
   const n = String(m.name || '').toLowerCase();
   if (m.kind === 'top') return 'Countertops';
   if (m.kind === 'solid') return 'Solid wood';
+  return matSheetGroup(n) || 'Other';
+}
+/* 0.64.68 (Ayden 2026-11-30: "having two categorys for hdf and mdf are stupid", then "we have plywoods, and melaminem, and
+   laminate, and veneers and hdm"). Sheet goods fold into five groups:
+   - HDM: every HDF, HDM and MDF sheet (was HDF and MDF).
+   - Plywood: plain ply (the box sheet "Ply 3/4 (prefinished)", "3/4 Maple Ply (paint grade)") and Baltic birch.
+   - Veneers: wood veneer sheets, named "<Wood> Veneer <thick>" (see veneerName).
+   - Melamine, and Laminate (HPL / PLAM sheets).
+   Groups only: no material's id, price or cut list changes. */
+const MAT_SHEET_GROUPS = ['Plywood', 'Veneers', 'HDM', 'Melamine', 'Laminate'];
+function matSheetGroup(n) {
+  n = String(n || '').toLowerCase();
+  if (/\bhpl\b|\bplam\b|laminate/.test(n)) return 'Laminate';
   if (/melamine|\btfl\b|\blpl\b|thermofused/.test(n)) return 'Melamine';
-  if (/baltic/.test(n)) return 'Baltic birch';
-  if (/\bhdf\b|hardboard/.test(n)) return 'HDF';
-  if (/\bmdf\b/.test(n)) return 'MDF';
-  if (/\bply|plywood|\bveneer\b/.test(n)) return 'Plywood';
-  return 'Other';
+  if (/\b(hdf|mdf|hdm)\b|hardboard/.test(n)) return 'HDM';
+  if (/\bveneer\b/.test(n)) return 'Veneers';
+  if (/baltic|\bply\b|plywood/.test(n)) return 'Plywood';
+  return '';
+}
+// Old group names: HDF/MDF/HDM -> HDM, Baltic birch -> Plywood; the old Plywood group splits by name into Veneers and Plywood,
+// and HPL/PLAM sheets in Melamine move to Laminate. A group Ayden made himself stays as it is.
+function matGroupFold(g, m) {
+  const k = String(g || '').trim().toLowerCase(), n = (m && m.name) || '';
+  if (/^(hdf|mdf|hdm|hdf ?\/ ?mdf|mdf ?\/ ?hdf)$/.test(k)) return 'HDM';
+  if (/^baltic birch$/.test(k)) return 'Plywood';
+  if (/^(plywood|ply|veneers?|plywoods)$/.test(k)) return matSheetGroup(n) === 'Veneers' ? 'Veneers' : 'Plywood';
+  if (k === 'melamine' && matSheetGroup(n) === 'Laminate') return 'Laminate';
+  return g;
 }
 function ensureMatGroups(s) {
-  if (!s || !Array.isArray(s.materials) || s.matGrouped) return s;
-  if (!s.materials.some(m => m.group)) s.materials.forEach(m => { m.group = matGroupGuess(m); });
-  s.matGrouped = 1; return s;
+  if (!s || !Array.isArray(s.materials)) return s;
+  if (!s.matGrouped) {
+    if (!s.materials.some(m => m.group)) s.materials.forEach(m => { m.group = matGroupGuess(m); });
+    s.matGrouped = 1;
+  }
+  if (s.matGroups2) return s;
+  s.materials.forEach(m => { if (m && m.group) m.group = matGroupFold(m.group, m); });
+  if (Array.isArray(s.matGroupOrder)) {
+    const o = [];
+    s.matGroupOrder.forEach(g => { const k = String(g || '').trim().toLowerCase();
+      const to = /^(plywood|ply|veneers?|plywoods|baltic birch)$/.test(k) ? ['Plywood', 'Veneers'] : k === 'melamine' ? ['Melamine', 'Laminate'] : [matGroupFold(g)];
+      to.forEach(x => { if (!o.includes(x)) o.push(x); }); });
+    MAT_SHEET_GROUPS.forEach(x => { if (!o.includes(x)) o.push(x); });
+    s.matGroupOrder = o;
+  }
+  s.matGroups2 = 1; return s;
+}
+// 0.64.68 (Ayden 2026-11-30: "also add a rustic white oak i think it cost me like $100 per sheet 48x96"). Added once
+// (s.rwOak), so deleting it keeps it gone.
+const RWOAK_MAT = { id: 'm-rwoak', name: 'Rustic White Oak Veneer 3/4', kind: 'sheet', thick: 0.75, sheetW: 48, sheetL: 96, grain: true, cost: 125, color: '#caaf90', texture: 'textures/Wood/Oak/Oak Natural.jpg', procedural: null, texScale: 36, group: 'Veneers' };
+function ensureRusticWhiteOak(s) {
+  if (!s || s.rwOak || !Array.isArray(s.materials)) return s;
+  s.rwOak = 1;
+  if (!s.materials.some(x => x.id === RWOAK_MAT.id)) {
+    const m = clone(RWOAK_MAT); if (!s.matGrouped) delete m.group;
+    const at = s.materials.findIndex(x => x.id === 'm-wo'); at >= 0 ? s.materials.splice(at + 1, 0, m) : s.materials.push(m);
+  }
+  return s;
 }
 // 0.63.22 (Ayden 2026-11-24: "Ill make a painted Maple door style or you can"): a Painted Maple finish. The shop makes only
 // HDM/MDF doors, so framed doors and door-style end panels in it are bought (Buyout); slabs, boxes and fillers are cut here.

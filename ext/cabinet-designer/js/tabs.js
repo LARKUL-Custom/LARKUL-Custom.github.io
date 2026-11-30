@@ -193,7 +193,8 @@ function materialUsage() {
 // Materials page, Mozaik style: a grouped list with swatches on the left, one material's picture and boxes on the right.
 // Group names in the order shown: the saved order first, then any new ones A to Z, then No group.
 function matGroups() {
-  const all = [...new Set(S.materials.map(m => m.group || ''))], ord = (S.matGroupOrder || []).filter(g => all.includes(g));
+  // 0.64.68: the five sheet groups always show (Laminate too while it is empty), so a material can be dragged into one.
+  const all = [...new Set([...S.materials.map(m => m.group || ''), ...(S.matGroups2 && typeof MAT_SHEET_GROUPS !== 'undefined' ? MAT_SHEET_GROUPS : [])])], ord = (S.matGroupOrder || []).filter(g => all.includes(g));
   return [...ord, ...all.filter(g => !ord.includes(g)).sort((a, b) => (a === '') - (b === '') || a.localeCompare(b))];
 }
 // Drag a material onto another material (goes just above it, into its group) or onto a group heading (goes to the end of that group).

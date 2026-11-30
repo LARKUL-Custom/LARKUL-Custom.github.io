@@ -32,7 +32,7 @@ function renderQuickMat() {
   if (!q) { el.hidden = true; el.innerHTML = ''; return; }
   const sl = QM_SLOTS[q.k], row = (l, inp) => `<label class="f"><span>${l}</span>${inp}</label>`;
   const txt = (id, v, x = '') => `<input type="text" id="${id}" value="${esc(v)}"${x}>`;
-  const groups = [...new Set(S.materials.map(x => x.group).filter(Boolean))].sort();
+  const groups = [...new Set([...S.materials.map(x => x.group), ...(typeof MAT_SHEET_GROUPS !== 'undefined' ? MAT_SHEET_GROUPS : [])].filter(Boolean))].sort();
   el.hidden = false;
   el.innerHTML = `<div class="qe qm-dlg" role="dialog" aria-modal="true" aria-labelledby="qm-title">
     <div class="qe-head"><b id="qm-title">${icon('plus')}Add material</b><span class="muted">${q.room ? esc(q.room) : 'Whole job'}</span><button class="btn sm qe-x" data-act="qm-close" aria-label="Close">${icon('close')}</button></div>
