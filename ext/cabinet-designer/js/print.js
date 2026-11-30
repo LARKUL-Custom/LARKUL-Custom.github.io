@@ -439,19 +439,23 @@ function printPricePages(pr, rooms, head, part) {
   const ids = new Set(rooms.map(r => r.id)), R = q.rooms.filter(x => ids.has(x.r.id)), whole = R.length === q.rooms.length;
   const jl = q.jobLines.reduce((a, l) => a + (+l.amount || 0), 0), base = q.sub - jl, f = base > 0 ? (q.sub + q.markup) / base : 1, mm = v => money(v * f);
   const est = pr.estimate ? printEstSec() : '';
-  const roomTbl = x => `<h3 class="mp-nh">${esc(x.r.name)}</h3><table class="t mp-t mp-price"><thead><tr><th>#</th><th>Cabinet</th><th>Size (W × H × D)</th><th class="r">Price</th></tr></thead><tbody>
+  // Cabinet list off (Ayden 2026-11-30: "sometimes i do need it, but this time i dont"): each room shows its total only.
+  const brief = pr.priceList === false;
+  const roomTbl = x => brief ? `<h3 class="mp-nh">${esc(x.r.name)}</h3><table class="t mp-t mp-price"><tbody><tr><td><b>${esc(x.r.name)} total</b></td><td class="r"><b>${mm(x.total)}</b></td></tr></tbody></table>` : `<h3 class="mp-nh">${esc(x.r.name)}</h3><table class="t mp-t mp-price"><thead><tr><th>#</th><th>Cabinet</th><th>Size (W × H × D)</th><th class="r">Price</th></tr></thead><tbody>
     ${x.cabs.map(k => `<tr><td>${esc(k.label || '')}</td><td>${esc(k.c.name)}</td><td>${fmtLen(k.c.w)} × ${fmtLen(k.c.h)} × ${fmtLen(k.c.d)}</td><td class="r">${mm(k.total)}</td></tr>`).join('') || '<tr><td colspan="4">No cabinets</td></tr>'}
     ${x.lines.map(l => `<tr><td></td><td colspan="2">${esc(lineName(l.name))}</td><td class="r">${mm(l.amount)}</td></tr>`).join('')}</tbody>
     <tfoot><tr><td colspan="3"><b>${esc(x.r.name)} total</b></td><td class="r"><b>${mm(x.total)}</b></td></tr></tfoot></table>`;
   // Job charges and markup are spread over the room prices (as on the customer's quote), so the totals are the subtotal,
   // tax and total. Totals: the whole job's (with payments), or the rooms printed with tax on them when only some are.
+  // The final amount stands on its own, big and centred on the page, so nobody mistakes a subtotal for it (Ayden 2026-11-30).
+  const finalBox = (label, v) => `<div class="mp-final"><span>${esc(label)}</span><b>${money(v)}</b></div>`;
   const roomsSum = R.reduce((a, x) => a + x.total * f, 0), taxPart = roomsSum * (+ps.tax || 0) / 100;
   const totals = whole
     ? `<table class="t mp-t mp-ptot"><tbody><tr><td>Subtotal</td><td class="r">${money(roomsSum)}</td></tr>
-      ${q.tax ? `<tr><td>Tax ${ps.tax}%</td><td class="r">${money(q.tax)}</td></tr>` : ''}<tr class="grand"><td>${pr.estimate ? 'Estimated total' : 'Total'}</td><td class="r">${money(q.total)}</td></tr></tbody></table>
+      ${q.tax ? `<tr><td>Tax ${ps.tax}%</td><td class="r">${money(q.tax)}</td></tr>` : ''}</tbody></table>${finalBox(pr.estimate ? 'Estimated total' : 'Total', q.total)}
       ${(() => { const W = typeof whatIfPrintRows === 'function' ? whatIfPrintRows(ps, q) : []; return W.length ? `<table class="t mp-t mp-ptot mp-pwi"><thead><tr><th>Options</th><th class="r">Difference</th><th class="r">New total</th></tr></thead><tbody>${W.map(o => `<tr><td>${esc(o.name)}</td><td class="r">${wiSigned(o.diff)}</td><td class="r"><b>${money(o.total)}</b></td></tr>`).join('')}</tbody></table>` : ''; })()}
       ${q.payments.length ? `<table class="t mp-t mp-ptot"><thead><tr><th>Payment schedule</th><th class="r">Amount</th></tr></thead><tbody>${q.payments.map(x => `<tr><td>${esc(x.name)} (${x.pct}%)</td><td class="r">${money(x.amount)}</td></tr>`).join('')}</tbody></table>` : ''}`
-    : `<table class="t mp-t mp-ptot"><tbody><tr><td>${esc(R.map(x => x.r.name).join(', '))}</td><td class="r">${money(roomsSum)}</td></tr>${taxPart ? `<tr><td>Tax ${ps.tax}%</td><td class="r">${money(taxPart)}</td></tr>` : ''}<tr class="grand"><td>${pr.estimate ? 'Estimated total' : 'Total'} for these rooms</td><td class="r">${money(roomsSum + taxPart)}</td></tr></tbody></table>`;
+    : `<table class="t mp-t mp-ptot"><tbody><tr><td>${esc(R.map(x => x.r.name).join(', '))}</td><td class="r">${money(roomsSum)}</td></tr>${taxPart ? `<tr><td>Tax ${ps.tax}%</td><td class="r">${money(taxPart)}</td></tr>` : ''}</tbody></table>${finalBox((pr.estimate ? 'Estimated total' : 'Total') + ' for these rooms', roomsSum + taxPart)}`;
   const page = (what, body) => `<section class="mp-page mp-flow mp-draw mp-pricep">${head(what.room, what.sheet)}${body}</section>`;
   // Per room (Ayden 2026-11-19): one page per room at the end, plus a separate whole-job price page right after the
   // Notes sheet (part 'summary'); part 'rooms' gives the room pages only.
@@ -462,5 +466,6 @@ function printPricePages(pr, rooms, head, part) {
     return part === 'rooms' ? out : [sumPage, ...out];
   }
   if (part === 'summary') return [];
-  return [page({ room: whole ? 'All rooms' : R.map(x => x.r.name).join(', '), sheet: 'Price' }, R.map(roomTbl).join('') + totals + est)];
+  const body = brief ? `<table class="t mp-t mp-price"><thead><tr><th>Room</th><th class="r">Price</th></tr></thead><tbody>${R.map(x => `<tr><td>${esc(x.r.name)}</td><td class="r">${mm(x.total)}</td></tr>`).join('')}</tbody></table>` : R.map(roomTbl).join('');
+  return [page({ room: whole ? 'All rooms' : R.map(x => x.r.name).join(', '), sheet: 'Price' }, body + totals + est)];
 }

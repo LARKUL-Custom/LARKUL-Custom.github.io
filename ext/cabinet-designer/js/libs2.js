@@ -131,17 +131,18 @@ function mpPages(pr) {
   return out.join('');
 }
 function showMultiPrint() {
+  ui.mpRemoved = 0;
   let el = $('#multiprint'); if (!el) { el = document.createElement('div'); el.id = 'multiprint'; el.className = 'labelsheet mpsheet'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Print'); document.body.appendChild(el); }
   const pr = mpPreset(), pg = mpPaper(pr);
   // The bar stays at the top while the pages scroll, so Back to the job and Print are always in reach.
   el.innerHTML = `<div class="lbbar mp-bar"><div class="mp-barrow"><button class="btn mp-back" data-act="mp-close" title="Close Print and go back to the job (Esc)">${icon('back')}Back to the job</button><b class="mp-bt">Print</b>
-    <div class="row-actions"><button class="btn sm" data-act="mp-new">${icon('plus')}New preset</button>${PRINT_PRESETS.length > 1 ? `<button class="btn sm" data-act="mp-del">${icon('trash')}Delete preset</button>` : ''}<button class="btn primary" data-act="mp-print">${icon('print')}Print</button></div></div>
+    <div class="row-actions"><button class="btn sm" data-act="mp-new">${icon('plus')}New preset</button>${PRINT_PRESETS.length > 1 ? `<button class="btn sm" data-act="mp-del">${icon('trash')}Delete preset</button>` : ''}<button class="btn sm mp-putback" data-act="mp-putback" hidden title="Bring back the pages you took out">${icon('undo')}Put back pages</button><button class="btn primary" data-act="mp-print">${icon('print')}Print</button></div></div>
     <div class="mp-barrow"><label class="f"><span>Preset</span><select class="mp-pick" aria-label="Print preset">${PRINT_PRESETS.map(p => `<option value="${p.id}"${p.id === pr.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
     <label class="f"><span>Preset name</span><input type="text" class="mp-name" value="${esc(pr.name)}" aria-label="Preset name"></label>${S.rooms.length > 1 ? `<label class="f"><span>Rooms</span><select class="mp-room" aria-label="Rooms to print"><option value="all">Whole job (${S.rooms.length} rooms)</option>${S.rooms.map(r => `<option value="${r.id}"${ui.cutRoom === r.id ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>` : ''}
     <label class="f"><span>Title</span><input type="text" class="mp-title" value="${esc(pr.title || '')}" aria-label="Title (variables allowed)" placeholder="{JOB}"></label>
     <label class="f"><span>Paper</span><select class="mp-paper" aria-label="Paper size">${MP_PAPERS.map(([k, l]) => `<option value="${k}"${k === pg.id ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     <div class="f"><span>Pages</span><div class="seg mp-orient" role="group" aria-label="Page direction"><button data-act="mp-orient" data-id="land" aria-pressed="${!pg.port}">Sideways</button><button data-act="mp-orient" data-id="port" aria-pressed="${pg.port}">Upright</button></div></div></div>
-    <div class="mp-items">${MP_ITEMS.map(([k, l]) => `<label class="checkrow"><input type="checkbox" class="mp-item" value="${k}"${pr.items.includes(k) ? ' checked' : ''}> ${l}</label>${k === 'price' ? `<div class="seg mp-orient mp-priceby" role="group" aria-label="Price pages"><button data-act="mp-priceby" data-id="job" aria-pressed="${pr.priceBy !== 'room'}" title="One price page for the whole job">Whole job</button><button data-act="mp-priceby" data-id="room" aria-pressed="${pr.priceBy === 'room'}" title="A price page for each room, then a summary">Per room</button></div>` : ''}`).join('')}<label class="checkrow mp-colorrow"><input type="checkbox" class="mp-color"${pr.color ? ' checked' : ''}> Drawings in color</label><label class="checkrow mp-colorrow" title="Marks every page as an estimate and puts the estimated price on the Scope of work, with a note that the price can vary or change"><input type="checkbox" class="mp-est"${pr.estimate ? ' checked' : ''}> Estimate</label></div>
+    <div class="mp-items">${MP_ITEMS.map(([k, l]) => `<label class="checkrow"><input type="checkbox" class="mp-item" value="${k}"${pr.items.includes(k) ? ' checked' : ''}> ${l}</label>${k === 'price' ? `<div class="seg mp-orient mp-priceby" role="group" aria-label="Price pages"><button data-act="mp-priceby" data-id="job" aria-pressed="${pr.priceBy !== 'room'}" title="One price page for the whole job">Whole job</button><button data-act="mp-priceby" data-id="room" aria-pressed="${pr.priceBy === 'room'}" title="A price page for each room, then a summary">Per room</button></div><label class="checkrow mp-pricelist" title="Every cabinet with its size and price on the price sheet. Off shows only each room's total, then the job total."><input type="checkbox" class="mp-plist"${pr.priceList !== false ? ' checked' : ''}${pr.items.includes('price') ? '' : ' disabled'}> Cabinet list</label>` : ''}`).join('')}<label class="checkrow mp-colorrow"><input type="checkbox" class="mp-color"${pr.color ? ' checked' : ''}> Drawings in color</label><label class="checkrow mp-colorrow" title="Marks every page as an estimate and puts the estimated price on the Scope of work, with a note that the price can vary or change"><input type="checkbox" class="mp-est"${pr.estimate ? ' checked' : ''}> Estimate</label></div>
     ${pr.items.includes('scope') ? `<label class="f mp-scopef"><span>Scope of work notes (printed under the list; saved with the job)</span><textarea class="mp-scope" rows="2" placeholder="Anything else included or not included, e.g. Removal of old cabinets by others. Plumbing and electrical by others.">${esc(S.job.scope || '')}</textarea></label>` : ''}
     ${typeof PRINT_LAYOUTS !== 'undefined' ? `<div class="mp-lay"><label class="f"><span>Cover</span><select class="mp-lpick" data-k="cover" aria-label="Cover layout">${PRINT_LAYOUTS.filter(l => l.kind === 'cover').map(l => `<option value="${l.id}"${plFor(pr, 'cover') === l ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
       <label class="f"><span>Title block</span><select class="mp-lpick" data-k="block" aria-label="Title block layout"><option value="none"${pr.block === 'none' ? ' selected' : ''}>Plain strip</option>${PRINT_LAYOUTS.filter(l => l.kind === 'block').map(l => `<option value="${l.id}"${plFor(pr, 'block') === l ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
@@ -151,7 +152,7 @@ function showMultiPrint() {
   el.hidden = false;
   // Pages are drawn at paper size; a narrow window shows them smaller.
   const pgs = el.querySelector('.mp-pages'); if (pgs) pgs.style.zoom = String(Math.min(1, (el.clientWidth - 40) / (pg.w * 96 + 32)));
-  if (pgs) { mpPaginate(pgs); mpNumber(pgs); }
+  if (pgs) { mpPaginate(pgs); mpNumber(pgs); mpRemoveButtons(pgs); }
   mpFitText(el);
 }
 // Long sheets with a title block (Notes, Scope of work, price pages) are cut into paper-size sheets, each with its own
@@ -198,12 +199,22 @@ function mpPaginate(root) {
     src.remove();
   });
 }
+// Page numbers ("3 of 12"). Each page keeps its %%PG%% text, so the pages can be numbered again after one is taken out.
 function mpNumber(root) {
   const pages = [...root.querySelectorAll('.mp-page')];
   pages.forEach((p, i) => {
-    const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT), hit = [];
-    while (w.nextNode()) if (w.currentNode.nodeValue.includes('%%PG%%')) hit.push(w.currentNode);
-    hit.forEach(t => { t.nodeValue = t.nodeValue.split('%%PG%%').join(`${i + 1} of ${pages.length}`); });
+    if (!p._pg) { p._pg = []; const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT); while (w.nextNode()) if (w.currentNode.nodeValue.includes('%%PG%%')) p._pg.push([w.currentNode, w.currentNode.nodeValue]); }
+    p._pg.forEach(([t, v]) => { t.nodeValue = v.split('%%PG%%').join(`${i + 1} of ${pages.length}`); });
+  });
+}
+// Each page gets a Remove button on screen (Ayden 2026-11-30: "delete individual pages before printing"). A removed
+// page is left out of the print and the rest are numbered again; Put back pages (or any change to the preset) brings
+// them all back.
+function mpRemoveButtons(root) {
+  root.querySelectorAll('.mp-page').forEach(p => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'btn sm mp-rm'; 
+    b.title = 'Take this page out of the print'; b.setAttribute('aria-label', 'Remove this page'); b.innerHTML = icon('trash') + 'Remove page';
+    p.appendChild(b);
   });
 }
 // Nothing runs off a page: title block and cover text that is too long for its box gets smaller until it fits, and a
@@ -218,6 +229,14 @@ function mpFitText(el) {
     for (let i = 0, k = 1; i < 10 && p.scrollHeight > p.clientHeight + 1; i++) { k *= 0.9; lists.forEach(l => { l.style.zoom = String(k); }); }
   });
 }
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('#multiprint .mp-rm'); if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const pg = b.closest('.mp-page'), root = pg && pg.parentNode; if (!root) return;
+  if (root.querySelectorAll('.mp-page').length <= 1) { flash('Keep at least one page'); return; }
+  pg.remove(); mpNumber(root); ui.mpRemoved = (ui.mpRemoved || 0) + 1;
+  const pb = $('#multiprint .mp-putback'); if (pb) { pb.hidden = false; pb.lastChild.nodeValue = `Put back pages (${ui.mpRemoved})`; }
+}, true);
 // Esc leaves Print (the layout editor, when open over it, closes first).
 document.addEventListener('keydown', e => {
   const el = $('#multiprint'); if (e.key !== 'Escape' || !el || el.hidden) return;
@@ -233,6 +252,7 @@ document.addEventListener('change', e => {
   else if (t.classList.contains('mp-name')) pr.name = t.value || pr.name;
   else if (t.classList.contains('mp-title')) pr.title = t.value;
   else if (t.classList.contains('mp-color')) pr.color = t.checked;
+  else if (t.classList.contains('mp-plist')) pr.priceList = t.checked;
   else if (t.classList.contains('mp-est')) pr.estimate = t.checked;
   else if (t.classList.contains('mp-scope')) { mutate(() => { S.job.scope = t.value.trim(); }); showMultiPrint(); return; }
   else if (t.classList.contains('mp-paper')) { pr.paper = t.value; if (typeof printPicsClear === 'function') printPicsClear(); }
@@ -321,6 +341,7 @@ function libs2Act(a, id) {
     case 'mp-open': if (typeof printPicsClear === 'function') printPicsClear(); showMultiPrint(); return true;
     case 'mp-priceby': { const pr = mpPreset(); pr.priceBy = id === 'room' ? 'room' : 'job'; if (!pr.items.includes('price')) pr.items.push('price'); mpSave(); showMultiPrint(); return true; }
     case 'mp-orient': { const pr = mpPreset(); pr.orient = id === 'port' ? 'port' : 'land'; if (typeof printPicsClear === 'function') printPicsClear(); mpSave(); showMultiPrint(); return true; }
+    case 'mp-putback': showMultiPrint(); return true;
     case 'mp-close': { const el = $('#multiprint'); if (el) el.hidden = true; document.body.classList.remove('printing-multi'); return true; }
     case 'mp-print': {
       const st = document.createElement('style'); st.id = 'mp-atpage'; st.textContent = mpAtPage(mpPaper()); document.head.appendChild(st);
