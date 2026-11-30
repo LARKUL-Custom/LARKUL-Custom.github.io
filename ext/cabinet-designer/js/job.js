@@ -84,6 +84,7 @@ const SETTINGS = [
   // 0.63.47: only shown when Drawer materials is a solid wood template (woodbox.js).
   { k: 'drawerWood', label: 'Drawer wood', list: r => woodOpts(woodThick(drawerMatT(r ? roomSet('drawerMatT', r) : S.job.defaults.drawerMatT)), r ? (r.settings || {}).drawerWood : S.job.defaults.drawerWood), tab: 'materials', blank: 'Same as template' },
   { k: 'doorT', label: 'Door template', list: () => opts(S.doorTemplates), tab: 'doors' },
+  { k: 'doorJoint', label: 'Door joints', list: () => DOOR_JOINTS, tab: 'doors' },
   { k: 'pull', label: 'Pulls and knobs', list: () => opts(hwOf('pull')), tab: 'hardware', blank: 'From door template' },
   { k: 'slide', label: 'Drawer slides', list: () => opts(hwOf('slide')), tab: 'hardware' },
   { k: 'hinge', label: 'Hinges', list: () => opts(hwOf('hinge')), tab: 'hardware' },
@@ -142,7 +143,7 @@ function matSetPick() {
 }
 /* ---------- Templates and hardware: picture tiles by category, like Mozaik ---------- */
 const TPL_CATS = [
-  ['fronts', 'Doors and fronts', ['doorT', 'dt.door', 'dt.wallDoor', 'dt.drawerTop', 'dt.drawer', 'dt.drawerBot', 'dt.falseFront', 'pull', 'hinge']],
+  ['fronts', 'Doors and fronts', ['doorT', 'doorJoint', 'dt.door', 'dt.wallDoor', 'dt.drawerTop', 'dt.drawer', 'dt.drawerBot', 'dt.falseFront', 'pull', 'hinge']],
   ['drawers', 'Drawers', ['drawerMatT', 'drawerWood', 'slide']],
   ['box', 'Cabinet and panels', ['faceFrame', 'cabMatT', 'finish', 'panelDoor', 'panelStyle', 'shelfpin', 'jointU', 'jointF', 'leg', 'partT']],
   ['tops', 'Tops and molding', ['countertop', 'molding']],
@@ -187,9 +188,22 @@ function frontPic(ds, c, x, y, w, h, wd, ht) {
   o += `<path d="M${x + 0.6} ${y + h - 0.6} V${y + 0.6} H${x + w - 0.6}" fill="none" stroke="#fff" stroke-opacity=".8" stroke-width="1.2"/><path d="M${x + w - 0.6} ${y + 0.6} V${y + h - 0.6} H${x + 0.6}" fill="none" stroke="#000" stroke-opacity=".18" stroke-width="1.2"/>`;
   return o + `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1" fill="none" stroke="#555"/>`;
 }
+// A door template with a bought framed door, wall door or drawer front (the ones Door joints applies to).
+function buyFramedT(id) {
+  const t = doorTpl(id); if (!t) return false;
+  return ['door', 'wallDoor', 'drawerTop', 'drawer', 'drawerBot', 'falseFront'].some(k => {
+    if (!t[k]) return false; const ds = doorStyle(t[k]);
+    return ds.type !== 'slab' && (ds.source === 'buyout' || ds.bwBuy || (typeof shopMadeDoorMat === 'function' && !shopMadeDoorMat(mat(ds.mat))));
+  });
+}
 // A small drawing for each tile, in the colors of what is picked.
 function tplPic(k, id, lc) {
   const col = m => lc || (m && m.color) || '#d8d2c4', svg = b => `<svg viewBox="0 0 120 90" aria-hidden="true">${b}</svg>`;
+  if (k === 'doorJoint') {
+    // A door corner: square-cut stile and rail, or a 45° miter.
+    const mi = id === 'miter', c = '#d8b98a';
+    return svg(`<rect x="20" y="8" width="80" height="74" fill="${c}" stroke="#555"/><rect x="40" y="28" width="60" height="54" fill="#c9a676" stroke="#555"/>${mi ? '<path d="M20 8 L40 28" stroke="#555" stroke-width="1.4"/>' : '<path d="M40 8 V28" stroke="#555" stroke-width="1.4"/>'}`);
+  }
   if (k === 'doorT') {
     const t = doorTpl(id), ds = doorStyle(t.door), c = col(mat(ds.mat)), p = hw(t.pull);
     return svg(`${frontPic(ds, c, 33, 5, 54, 80, 15, 22)}<rect x="78" y="34" width="3" height="22" rx="1.5" fill="${(typeof txqColor === 'function' && texPickOf('pulls') && pickColor(texPickOf('pulls'))) || (p && p.finish) || '#333'}"/>`);
@@ -301,6 +315,8 @@ function renderTplTab() {
     }
     // Drawer wood only matters (and only shows) when the drawer boxes are a solid wood template.
     if (k === 'drawerWood' && !woodTpl(drawerMatT(scope ? roomSet('drawerMatT', scope) : d.drawerMatT))) return '';
+    // Door joints only show when the doors are bought (buyout) and have a frame.
+    if (k === 'doorJoint' && !buyFramedT(scope ? roomSet('doorT', scope) : d.doorT)) return '';
     const sd = SETTINGS.find(x => x.k === k), list = sd.list(scope);
     const v = scope ? (scope.settings || {})[k] || '' : d[k] || '', eff0 = scope ? roomSet(k, scope) : d[k] || '';
     const eff = k === 'drawerWood' && !eff0 ? drawerMatT(scope ? roomSet('drawerMatT', scope) : d.drawerMatT).sides : eff0;

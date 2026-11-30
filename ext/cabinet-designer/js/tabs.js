@@ -331,7 +331,7 @@ function doorRenderSVG(raw, w, h, o = {}) {
   const raise = (x, y, rw, rh, d, a = 1) => poly([[x, y], [x + rw, y], [x + rw - d, y + d], [x + d, y + d]], lit(0.34 * a)) + poly([[x, y], [x + d, y + d], [x + d, y + rh - d], [x, y + rh]], lit(0.18 * a)) + poly([[x, y + rh], [x + d, y + rh - d], [x + rw - d, y + rh - d], [x + rw, y + rh]], dark(0.26 * a)) + poly([[x + rw, y], [x + rw, y + rh], [x + rw - d, y + rh - d], [x + rw - d, y + d]], dark(0.16 * a));
   let s = `<rect ${fillFor(m, 'ev-front')} x="0" y="0" width="${w}" height="${h}"/>`;
   if (framed) {
-    if (ds.type === 'fivepiece' && !onePieceFrame(ds)) lay.frame.filter(f => f.kind !== 'stile').forEach(f => { s += rect(f.x0, Y(f.z1), f.x1 - f.x0, f.z1 - f.z0, 'fill="none" stroke="#000" stroke-opacity=".35" stroke-width="' + b * 0.25 + '"'); });
+    if (ds.type === 'fivepiece' && !onePieceFrame(ds)) s += frameGrainSVG(ds, lay, w, h, m, 0, 0, '', `stroke:#000;stroke-opacity:.35;stroke-width:${b * 0.25}`);
     lay.fields.forEach(fl => {
       const x = fl.x0, y = Y(fl.z1), fw = fl.x1 - fl.x0, fh = fl.z1 - fl.z0;
       if (fl.pt === 'glass') {
@@ -1540,7 +1540,7 @@ function buyoutOrderCSV(units) {
     if (fr.type === 'open') return;
     const { ds, framed } = frontStyle(c, fr); if (ds.source !== 'buyout') return;
     const w = (k, d) => framed ? r(+ds[k] || d) : '', bored = ds.vHinge === 'bored';
-    const row = [txt(ds.vName, ds.name), PT[fr.type] || fr.type, txt(ds.vWood, (mat(ds.mat) || {}).name), txt(ds.vFace), txt(ds.vPanel, framed ? (mat(ds.type === 'fivepiece' ? ds.panelMat : ds.mat) || mat(ds.mat) || {}).name : ''),
+    const row = [txt(ds.vName, ds.name) + (framed && ds.joint === 'miter' ? ' (mitered)' : ''), PT[fr.type] || fr.type, txt(ds.vWood, (mat(ds.mat) || {}).name), txt(ds.vFace), txt(ds.vPanel, framed ? (mat(ds.type === 'fivepiece' ? ds.panelMat : ds.mat) || mat(ds.mat) || {}).name : ''),
       txt(ds.vSR), txt(ds.vEdge, (EDGE_PROFILES.find(x => x.v === ds.edgeProfile) || {}).l),
       w('topRail', ds.rail), w('botRail', ds.rail), w('leftStile', ds.stile), w('rightStile', ds.stile), w('horizRail', ds.midRailW || ds.rail), w('vertRail', ds.midStileW || ds.stile),
       bored ? 'Bored' : 'None', r(fr.x1 - fr.x0), r(fr.z1 - fr.z0), framed ? doorMids(ds, fr.x1 - fr.x0, fr.z1 - fr.z0).nS + 1 : 1, framed ? doorMids(ds, fr.x1 - fr.x0, fr.z1 - fr.z0).nR + 1 : 1, bored && fr.type === 'door' ? fr.hinge || 'N' : 'N'];

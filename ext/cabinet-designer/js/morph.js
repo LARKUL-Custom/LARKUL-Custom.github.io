@@ -64,12 +64,14 @@ function texPatterns(list) {
     box.innerHTML = '<defs></defs>'; document.body.prepend(box);
   }
   const defs = box.firstChild;
-  list.forEach(([id, href, k]) => {
+  list.forEach(([id, href, k, rot]) => {
     let p = document.getElementById(id);
     if (p && p.parentNode !== defs) p = null;
     if (!p) { p = document.createElementNS(MORPH_SVG, 'pattern'); p.id = id; p.setAttribute('patternUnits', 'userSpaceOnUse'); p.innerHTML = '<image preserveAspectRatio="none"/>'; defs.appendChild(p); }
     const im = p.firstChild;
     if (p.getAttribute('width') !== String(k)) { p.setAttribute('width', k); p.setAttribute('height', k); im.setAttribute('width', k); im.setAttribute('height', k); }
     if (im.getAttribute('href') !== href) im.setAttribute('href', href);
+    // 0.64.45: the same picture turned a quarter, for grain running across (door rails).
+    if (rot && p.getAttribute('patternTransform') !== 'rotate(90)') p.setAttribute('patternTransform', 'rotate(90)');
   });
 }

@@ -472,7 +472,9 @@ function doorMeshes(ds, framed, f, ft, fmM, panelM, D, add) {
     // Realistic: rails (wider than tall) run their grain across, like a real five-piece door.
     // 0.64.20: a shop-made HDM/MDF frame is one solid piece (onePieceFrame), so no joints show where stiles meet rails.
     if (one && lay.frame.length) add(frame3(lay, fw, fh, ft, fmM, f.x0, f.z0, D));
-    else lay.frame.forEach(m => box(m.x0, m.z0, m.x1, m.z1, ft, D + ft / 2, R3 && m.x1 - m.x0 > m.z1 - m.z0 ? grainAcross3(fmM) : fmM, !one));
+    // 0.64.45: a mitered bought door: each outside piece runs to the corner on a 45° line, rails with the grain across.
+    else if (miterFrame(ds)) framePolys(ds, lay, fw, fh).forEach(p => add(piece3(p.pts, ft, fmM, p.kind === 'rail' || p.kind === 'midrail', f.x0, f.z0, D)));
+    else lay.frame.forEach(m => box(m.x0, m.z0, m.x1, m.z1, ft, D + ft / 2, (m.kind === 'rail' || m.kind === 'midrail') ? grainAcross3(fmM) : fmM, !one));
     lay.fields.forEach(fl => {
       const w = fl.x1 - fl.x0, h = fl.z1 - fl.z0, r = Math.min(ds.raiseW, w / 2 - 0.5, h / 2 - 0.5);
       if (fl.pt === 'glass') { const g = box3(w, h, 0.15, glass3(), X((fl.x0 + fl.x1) / 2), Z((fl.z0 + fl.z1) / 2), D + ft * 0.4, false); add(g); g.userData.layer = 'glass'; return; }
@@ -493,6 +495,19 @@ function doorMeshes(ds, framed, f, ft, fmM, panelM, D, add) {
       g.rotation.z = Math.atan2(l.z2 - l.z1, l.x2 - l.x1) - Math.PI / 2; add(g);
     }));
   }
+}
+// One flat piece of a door frame from its outline [[x, z], ...] (front-local inches), placed with its back on D. The grain runs
+// up, or across for a rail. Eased edges in Realistic, like the one-piece frame.
+function piece3(pts, ft, m, across, x0, z0, D) {
+  const V = (x, y) => new THREE.Vector2(x, y), sh = new THREE.Shape(pts.map(([x, z]) => V(x, z)));
+  const r = R3 && !BEVEL3.off && !m.transparent ? Math.min(0.05, ft / 6) : 0;
+  const g = new THREE.ExtrudeGeometry(sh, r ? { depth: ft - 2 * r, bevelEnabled: true, bevelThickness: r, bevelSize: r, bevelOffset: -r, bevelSegments: 2, curveSegments: 1 } : { depth: ft, bevelEnabled: false, curveSegments: 1 });
+  if (r) g.translate(0, 0, r);
+  const k = (m.userData && m.userData.texScale) || 24, uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i++) { const u = uv.getX(i) / k, v = uv.getY(i) / k; if (across) uv.setXY(i, v, u); else uv.setXY(i, u, v); }
+  const me = new THREE.Mesh(g, m); me.position.set(x0, z0, D);
+  if (!R3) { const ol = new THREE.LineSegments(new THREE.EdgesGeometry(g, 30), edgeMat3()); me.add(ol); }
+  return me;
 }
 // One-piece door frame: the whole face with a hole for each opening, eased on its outside and inside edges in Realistic.
 // Front-local x right and z up, placed with its back on D. UVs in inches over the material's scale, grain running up.

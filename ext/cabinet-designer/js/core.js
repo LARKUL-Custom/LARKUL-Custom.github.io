@@ -202,6 +202,10 @@ function doorCat(d) {
   if (d.type === 'slab') return d.design === 'none' ? 'slab' : 'specialty';
   return d.panelType === 'flat' && d.design === 'none' && d.insideProfile === 'square' ? 'shaker' : 'specialty';
 }
+// 0.64.45 (Ayden 2026-11-30: "our doors need two options when selecting some customers like mitered doors vs the traditional
+// doors ... default being traditional, only have these as an option when doors are marked as buyout"). Settings › Door joints,
+// per job or room; only buyout doors with a frame take it (the shop's own doors are made one way).
+const DOOR_JOINTS = [{ v: 'cope', l: 'Traditional (cope and stick)' }, { v: 'miter', l: 'Mitered' }];
 const DOOR_SOURCES = [{ v: 'make', l: 'Made in shop (cut list and CNC)' }, { v: 'buyout', l: 'Buyout (ordered from a door maker)' }];
 const VENDOR_HINGE = [{ v: 'none', l: 'None' }, { v: 'bored', l: 'Door maker bores the cups' }];
 // How buyout doors are exported (S.doorExport): Bywater's CSV import, or the door maker order form layout.

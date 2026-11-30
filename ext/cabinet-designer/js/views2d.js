@@ -958,14 +958,25 @@ function elevSide(w) {
 const fillFor = (m, cls) => { if (!m) return `class="${cls} nss"`; const tx = texURL(m); return tx ? `class="${cls} nss" style="fill:url(#tx-${m.id})"` : `class="${cls} nss" style="fill:${esc(m.color || '')}"`; };
 // The texture patterns live once in the page (texPatterns in morph.js), so redrawing never reloads the pictures.
 function texDefs(ids) {
-  texPatterns([...new Set(ids)].map(id => { const m = mat(id), tx = texURL(m); return tx ? ['tx-' + m.id, tx, m.texScale || 24] : null; }).filter(Boolean));
+  texPatterns([...new Set(ids)].flatMap(id => { const m = mat(id), tx = texURL(m); return tx ? [['tx-' + m.id, tx, m.texScale || 24], ['txr-' + m.id, tx, m.texScale || 24, 1]] : []; }));
   return '';
 }
+// 0.64.45 (Ayden 2026-11-30: "have the texture follow the door more, so like the rails and stiles have different directions of
+// grain from the inside panel"): rails of a five-piece door drawn over the face with the grain running across, and the
+// joints where they meet the stiles (square-cut, or 45° when the door is mitered). m = the front's material.
+function frameGrainSVG(ds, lay, fw, fh, m, x, y, cls, stroke) {
+  const tx = m && texURL(m), Y = z => y + fh - z;
+  return framePolys(ds, lay, fw, fh).map(p => {
+    const pts = p.pts.map(([a, z]) => `${r3(x + a)},${r3(Y(z))}`).join(' ');
+    const across = p.kind === 'rail' || p.kind === 'midrail';
+    return across && tx ? `<polygon class="${cls}" points="${pts}" style="fill:url(#txr-${m.id})${stroke ? ';' + stroke : ''}"/>` : p.kind === 'stile' && !miterFrame(ds) ? '' : `<polygon class="${cls}" points="${pts}" style="fill:none${stroke ? ';' + stroke : ''}"/>`;
+  }).join('');
+}
 // Face of one front in elevation: frame joints, panels by type, and the panel design. (x, y) is the top-left corner.
-function doorFaceSVG(ds, framed, x, y, w, h) {
+function doorFaceSVG(ds, framed, x, y, w, h, fm) {
   const lay = doorLayout(ds, w, h, framed), Y = z => y + h - z;
   let s = '';
-  if (framed && ds.type === 'fivepiece' && !onePieceFrame(ds)) lay.frame.filter(m => m.kind !== 'stile').forEach(m => { s += `<rect class="ev-frame nss" x="${x + m.x0}" y="${Y(m.z1)}" width="${m.x1 - m.x0}" height="${m.z1 - m.z0}"/>`; });
+  if (framed && ds.type === 'fivepiece' && !onePieceFrame(ds)) s += frameGrainSVG(ds, lay, w, h, fm, x, y, 'ev-frame nss');
   lay.fields.forEach(fl => {
     const fx = x + fl.x0, fy = Y(fl.z1), fw = fl.x1 - fl.x0, fh = fl.z1 - fl.z0;
     if (framed) {
@@ -1054,7 +1065,7 @@ function frontsSVG(c, ex, by, opts = {}) {
       return;
     }
     s += `<rect ${fillFor(fm, 'ev-front')} x="${x}" y="${y}" width="${w}" height="${h}"/>`;
-    s += doorFaceSVG(ds, framed, x, y, w, h);
+    s += doorFaceSVG(ds, framed, x, y, w, h, fm);
     if (typeof vGlassInside === 'function') s += vGlassInside(c, f, ds, x, y, w, h);
     if (f.type === 'door' && !opts.noSwing) {
       const hx = f.hinge === 'L' ? x : x + w, ox = f.hinge === 'L' ? x + w : x;

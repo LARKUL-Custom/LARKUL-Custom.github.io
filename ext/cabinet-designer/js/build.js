@@ -463,6 +463,22 @@ function frontBaseStyle(c, f, dt) {
 // 0.64.20 (Ayden 2026-11-26: "painted hdm doors dont have this 5 piece look because they are made from one piece with a panel put in"):
 // a shop-made HDM/MDF framed door is one solid frame, so it is drawn with no stile/rail joints, only the panel seam.
 // Bought framed doors (wood, Bywater 5 piece melamine) keep their five-piece joints.
+// A mitered frame: the outside stiles and rails meet on 45° lines at the four corners.
+const miterFrame = ds => !!ds && ds.joint === 'miter' && ds.type === 'fivepiece' && !onePieceFrame(ds);
+// The four outside frame pieces of a front as polygons [[x, z], ...] in front-local inches, each with its kind: square-cut
+// (stiles full height, rails between them) or mitered (each piece runs to the corner on a 45° line). Mid rails and stiles
+// are always square-cut. Used for the joint lines and the grain direction in elevation, door previews and 3D.
+function framePolys(ds, lay, fw, fh) {
+  const st = lay.frame.filter(m => m.kind === 'stile' || m.kind === 'rail');
+  if (!miterFrame(ds)) return lay.frame.map(m => ({ kind: m.kind, pts: [[m.x0, m.z0], [m.x1, m.z0], [m.x1, m.z1], [m.x0, m.z1]] }));
+  const L = st.find(m => m.side === 'L'), R = st.find(m => m.side === 'R'), B = st.find(m => m.side === 'B'), T = st.find(m => m.side === 'T');
+  const sl = L.x1, sr = R.x0, rb = B.z1, rt = T.z0;
+  return [
+    { kind: 'stile', pts: [[0, 0], [sl, rb], [sl, rt], [0, fh]] }, { kind: 'stile', pts: [[fw, 0], [fw, fh], [sr, rt], [sr, rb]] },
+    { kind: 'rail', pts: [[0, 0], [fw, 0], [sr, rb], [sl, rb]] }, { kind: 'rail', pts: [[0, fh], [sl, rt], [sr, rt], [fw, fh]] },
+    ...lay.frame.filter(m => m.kind !== 'stile' && m.kind !== 'rail').map(m => ({ kind: m.kind, pts: [[m.x0, m.z0], [m.x1, m.z0], [m.x1, m.z1], [m.x0, m.z1]] })),
+  ];
+}
 const onePieceFrame = ds => !!ds && (cncFramed(ds) || (ds.type === 'fivepiece' && ds.source !== 'buyout' && !ds.bwBuy && typeof shopMadeDoorMat === 'function' && shopMadeDoorMat(mat(ds.mat))));
 function frontStyle(c, f) {
   const dt = doorTpl(cabSet(c, 'doorT'));
@@ -472,6 +488,8 @@ function frontStyle(c, f) {
   // 0.63.22 (Ayden 2026-11-24: "we only make hdm doors in house, if the material is maple doors we have other people make it"):
   // a door style with a frame in any material but HDM/MDF is ordered from the door maker (Buyout).
   if (ds.type !== 'slab' && ds.source !== 'buyout' && typeof shopMadeDoorMat === 'function' && !shopMadeDoorMat(mat(ds.mat))) ds = { ...ds, source: 'buyout' };
+  // 0.64.45: bought framed doors are traditional (cope and stick) or mitered, by the job's or room's Door joints pick.
+  if (ds.type !== 'slab' && ds.source === 'buyout') ds = { ...ds, joint: cabSet(c, 'doorJoint') === 'miter' ? 'miter' : 'cope' };
   // 0.63.35: the style's split rules and the section's own mid stiles and rails (Face tab).
   ds = splitDs(ds, fw, fh, frontKind(c, f, ds), f.mids);
   const { nR, nS, mrs, mss } = doorMids(ds, fw, fh), sum = a => a.reduce((x, y) => x + y, 0);
