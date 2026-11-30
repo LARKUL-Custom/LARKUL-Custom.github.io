@@ -85,6 +85,7 @@ const SETTINGS = [
   { k: 'drawerWood', label: 'Drawer wood', list: r => woodOpts(woodThick(drawerMatT(r ? roomSet('drawerMatT', r) : S.job.defaults.drawerMatT)), r ? (r.settings || {}).drawerWood : S.job.defaults.drawerWood), tab: 'materials', blank: 'Same as template' },
   { k: 'doorT', label: 'Door template', list: () => opts(S.doorTemplates), tab: 'doors' },
   { k: 'doorJoint', label: 'Door joints', list: () => DOOR_JOINTS, tab: 'doors' },
+  { k: 'grainDir', label: 'Grain', list: () => GRAIN_DIRS, tab: 'materials' },
   { k: 'pull', label: 'Pulls and knobs', list: () => opts(hwOf('pull')), tab: 'hardware', blank: 'From door template' },
   { k: 'slide', label: 'Drawer slides', list: () => opts(hwOf('slide')), tab: 'hardware' },
   { k: 'hinge', label: 'Hinges', list: () => opts(hwOf('hinge')), tab: 'hardware' },
@@ -127,6 +128,7 @@ function applyMatSet(id) {
   const t = matSets().find(x => x.id === id); if (!t) return;
   let own = 0;
   mutate(() => MAT_SET_KEYS.forEach(k => {
+    if (typeof lookFollowsPick === 'function') lookFollowsPick(k, null);
     S.job.defaults[k] = t[k];
     S.rooms.forEach(r => { if (r.settings && r.settings[k]) { delete r.settings[k]; own++; } r.cabinets.forEach(c => { if (c[k]) { c[k] = ''; own++; } }); });
   }));
@@ -143,7 +145,7 @@ function matSetPick() {
 }
 /* ---------- Templates and hardware: picture tiles by category, like Mozaik ---------- */
 const TPL_CATS = [
-  ['fronts', 'Doors and fronts', ['doorT', 'doorJoint', 'dt.door', 'dt.wallDoor', 'dt.drawerTop', 'dt.drawer', 'dt.drawerBot', 'dt.falseFront', 'pull', 'hinge']],
+  ['fronts', 'Doors and fronts', ['doorT', 'doorJoint', 'grainDir', 'dt.door', 'dt.wallDoor', 'dt.drawerTop', 'dt.drawer', 'dt.drawerBot', 'dt.falseFront', 'pull', 'hinge']],
   ['drawers', 'Drawers', ['drawerMatT', 'drawerWood', 'slide']],
   ['box', 'Cabinet and panels', ['faceFrame', 'cabMatT', 'finish', 'panelDoor', 'panelStyle', 'shelfpin', 'jointU', 'jointF', 'leg', 'partT']],
   ['tops', 'Tops and molding', ['countertop', 'molding']],
@@ -199,6 +201,11 @@ function buyFramedT(id) {
 // A small drawing for each tile, in the colors of what is picked.
 function tplPic(k, id, lc) {
   const col = m => lc || (m && m.color) || '#d8d2c4', svg = b => `<svg viewBox="0 0 120 90" aria-hidden="true">${b}</svg>`;
+  if (k === 'grainDir') {
+    // Two doors with their grain lines up and down, or across.
+    const h = id === 'horiz', ln = (x0, y0, w, hh) => Array.from({ length: 6 }, (_, i) => h ? `<path d="M${x0 + 3} ${y0 + 6 + i * (hh - 12) / 5} h${w - 6}" stroke="#8a5a2b" stroke-opacity=".45"/>` : `<path d="M${x0 + 4 + i * (w - 8) / 5} ${y0 + 4} v${hh - 8}" stroke="#8a5a2b" stroke-opacity=".45"/>`).join('');
+    return svg(`<rect x="22" y="8" width="36" height="74" fill="#d8b98a" stroke="#555"/><rect x="62" y="8" width="36" height="74" fill="#d8b98a" stroke="#555"/>${ln(22, 8, 36, 74)}${ln(62, 8, 36, 74)}`);
+  }
   if (k === 'doorJoint') {
     // A door corner: square-cut stile and rail, or a 45° miter.
     const mi = id === 'miter', c = '#d8b98a';

@@ -30,7 +30,7 @@ const opts = (arr, filter) => arr.filter(filter || (() => true)).map(m => ({ v: 
 // Options for a pick that can follow the level above: cabinet follows its room, a room follows the job.
 function setOpts(k, list, level = 'room') {
   const inh = level === 'cab' ? roomSet(k) : S.job.defaults[k] || '';
-  const nm = (list.find(o => o.v === inh) || {}).l || (k === 'pull' ? 'from door template' : k === 'panelDoor' ? 'flat slab' : k === 'doorJoint' ? 'traditional' : k === 'drawerWood' ? (inh && mat(inh) ? mat(inh).wood || mat(inh).name : 'same as template') : 'none');
+  const nm = (list.find(o => o.v === inh) || {}).l || (k === 'pull' ? 'from door template' : k === 'panelDoor' ? 'flat slab' : k === 'doorJoint' ? 'traditional' : k === 'grainDir' ? 'vertical' : k === 'drawerWood' ? (inh && mat(inh) ? mat(inh).wood || mat(inh).name : 'same as template') : 'none');
   return [{ v: '', l: `${level === 'cab' ? 'Room' : 'Job'} · ${nm}` }, ...list];
 }
 // L1: name pickers list A to Z under their group headers.
@@ -190,7 +190,10 @@ document.addEventListener('change', e => {
     // pasted or set in the cabinet editor) are cleared; Undo puts them back.
     if ((ref === 'jobd' || ref.startsWith('rset:')) && SETTINGS.some(x => x.k === field)) {
       o[field] = v; const r = ref === 'jobd' ? null : roomById(ref.slice(5)), n = setFollowDown(field, r);
+      // 0.64.47: a new material pick shows its own texture; any Look over it comes off (Undo puts it back).
+      const lk = typeof lookFollowsPick === 'function' ? lookFollowsPick(field, r) : 0;
       if (n) note = `${(SETTINGS.find(x => x.k === field) || {}).label}: ${n} ${r ? 'cabinet' : 'room or cabinet'} pick${n === 1 ? '' : 's'} of ${n === 1 ? 'its' : 'their'} own now follow${n === 1 ? "s" : ""} ${r ? r.name : "the job"}. Undo puts ${n === 1 ? 'it' : 'them'} back.`;
+      if (lk) note = (note ? note + ' ' : '') + 'The old Look came off, so its own texture shows. Undo puts it back.';
       return;
     }
     // A slab turned into a framed door gets stiles and rails; a two-piece door gets the 3/8 HDF panel.

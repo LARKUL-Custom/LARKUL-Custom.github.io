@@ -206,6 +206,11 @@ function doorCat(d) {
 // doors ... default being traditional, only have these as an option when doors are marked as buyout"). Settings › Door joints,
 // per job or room; only buyout doors with a frame take it (the shop's own doors are made one way).
 const DOOR_JOINTS = [{ v: 'cope', l: 'Traditional (cope and stick)' }, { v: 'miter', l: 'Mitered' }];
+// 0.64.47 (Ayden 2026-11-30: "i also need a way of swapping grain on everything to horizontal"): Settings › Grain, per job or
+// room. Horizontal turns the grain across on every door, drawer front, false front and applied panel (slabs: the whole face;
+// framed: the panels), in the drawings and on the bought door orders (Bywater Face, order form Panel face).
+const GRAIN_DIRS = [{ v: 'vert', l: 'Vertical (up and down)' }, { v: 'horiz', l: 'Horizontal (across)' }];
+const grainH = c => cabSet(c, 'grainDir') === 'horiz';
 const DOOR_SOURCES = [{ v: 'make', l: 'Made in shop (cut list and CNC)' }, { v: 'buyout', l: 'Buyout (ordered from a door maker)' }];
 const VENDOR_HINGE = [{ v: 'none', l: 'None' }, { v: 'bored', l: 'Door maker bores the cups' }];
 // How buyout doors are exported (S.doorExport): Bywater's CSV import, or the door maker order form layout.

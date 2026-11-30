@@ -983,6 +983,7 @@ function doorFaceSVG(ds, framed, x, y, w, h, fm) {
       if (fl.pt === 'glass' && typeof layers3d === 'function' && layers3d().glass === false) { s += `<rect class="ev-inner nss" x="${fx}" y="${fy}" width="${fw}" height="${fh}" stroke-dasharray="2 2"/>`; return; }
       if (fl.pt === 'glass') { s += `<rect class="ev-glass nss" x="${fx}" y="${fy}" width="${fw}" height="${fh}"/><path class="ev-bevel nss" d="M${fx + fw * 0.15} ${fy + fh * 0.35}L${fx + fw * 0.45} ${fy + fh * 0.1}M${fx + fw * 0.2} ${fy + fh * 0.5}L${fx + fw * 0.6} ${fy + fh * 0.17}"/>`; return; }
       if (fl.pt === 'open') { s += `<rect class="ev-openfield nss" x="${fx}" y="${fy}" width="${fw}" height="${fh}"/>`; return; }
+      if (fm && texURL(fm) && panelAcross(ds, framed)) s += `<rect class="nss" x="${fx}" y="${fy}" width="${fw}" height="${fh}" style="fill:url(#txr-${fm.id})"/>`;
       s += `<rect class="ev-field nss" x="${fx}" y="${fy}" width="${fw}" height="${fh}"/>`;
       const r = Math.min(ds.raiseW, fw / 2 - 0.5, fh / 2 - 0.5);
       if (fl.pt === 'raised' && r > 0.2) {
@@ -1065,6 +1066,7 @@ function frontsSVG(c, ex, by, opts = {}) {
       return;
     }
     s += `<rect ${fillFor(fm, 'ev-front')} x="${x}" y="${y}" width="${w}" height="${h}"/>`;
+    if (!framed && panelAcross(ds, framed) && texURL(fm)) s += `<rect class="ev-front nss" x="${x}" y="${y}" width="${w}" height="${h}" style="fill:url(#txr-${fm.id})"/>`;
     s += doorFaceSVG(ds, framed, x, y, w, h, fm);
     if (typeof vGlassInside === 'function') s += vGlassInside(c, f, ds, x, y, w, h);
     if (f.type === 'door' && !opts.noSwing) {

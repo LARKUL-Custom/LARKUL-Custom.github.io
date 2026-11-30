@@ -223,7 +223,7 @@ function texAct(a, id) {
     case 'tx-clear': texSet(''); return true;
     case 'tx-fin': { const [cid, on] = id.split(':'), c = cab(cid); if (c) mutate(() => { if (on === '1') c.finished = true; else delete c.finished; }); return true; }
     case 'tx-reset': { const lv = texLevel(); if (lv.obj) mutate(() => { delete lv.obj.tex; }); return true; }
-    case 'tx-q': case 'tx-qclose': case 'tx-qset': case 'tx-qlib': return txqAct(a, id);
+    case 'tx-q': case 'tx-qclose': case 'tx-qset': case 'tx-qlib': case 'tx-qdef': return txqAct(a, id);
     case 'tx-lib': { const b = texBase(ui.texSurf === 'all' ? 'doors' : ui.texSurf, texLevel().c); openTexPick(null); ui.texPick.surf = ui.texSurf; ui.texPick.cat = ui.texSurf === 'tops' ? 'Tops' : texGuessCat(b); renderTexPick(); return true; }
   }
   return false;
@@ -281,6 +281,24 @@ function txqSet(k, rid, p) {
   mutate(() => { const t = o.tex = { ...(o.tex || {}) }; keys.forEach(x => { if (p) t[x] = p; else delete t[x]; }); if (!Object.keys(t).length) delete o.tex; texClearBelow(o === S.job ? 'job' : 'room', o, keys); });
   renderTxq();
 }
+/* 0.64.47 (Ayden 2026-11-30: "I swapped the material but it didnt swap textures ... there needs to be a way to remove textures
+   and a place and time to use default textures, like if i just swapped to it use default textures"). Picking a finish, door
+   template, material template, pulls, countertop or molding on the Settings page drops the Look picks over the surfaces that
+   pick covers, so the new material's own texture shows. A room pick takes them off that room and its cabinets, and a whole
+   job's look is kept for the other rooms (moved down onto each of them) but no longer covers this room. Undo puts it back. */
+function lookFollowsPick(k, room) {
+  const keys = (TXQ_KEYS[k] || [[]])[0]; if (!keys.length) return 0;
+  let n = 0;
+  const drop = o => { if (!o || !o.tex) return; keys.forEach(x => { if (o.tex[x]) { delete o.tex[x]; n++; } }); if (!Object.keys(o.tex).length) delete o.tex; };
+  const j = S.job.tex || {}, jobKeys = keys.filter(x => j[x]);
+  if (room && jobKeys.length) {
+    // The job's look stays on the rooms that had nothing of their own; then it leaves the job.
+    S.rooms.forEach(r => { if (r === room) return; const t = r.tex = { ...(r.tex || {}) }; jobKeys.forEach(x => { if (!t[x]) t[x] = j[x]; }); });
+  }
+  if (!room) { drop(S.job); S.rooms.forEach(r => { drop(r); (r.cabinets || []).forEach(drop); (r.shapes || []).forEach(drop); }); }
+  else { if (jobKeys.length) drop(S.job); drop(room); (room.cabinets || []).forEach(drop); (room.shapes || []).forEach(drop); }
+  return n;
+}
 // The Look button under a tile's dropdown.
 function txqBtn(k, rid) {
   if (!TXQ_KEYS[k] && k !== 'mrun' && k !== 'shape') return '';
@@ -304,7 +322,7 @@ function renderTxq() {
   const mats = azOpts(S.materials, m => !m.dynamic);
   el.setAttribute('aria-label', 'Look of ' + title);
   el.innerHTML = `<div class="txq-h"><b>${esc(title)}</b><span class="muted">${room ? esc(room.name) : 'Whole job'}</span><button class="btn sm iconbtn" data-act="tx-qclose" aria-label="Close">${icon('close')}</button></div>
-    <button class="btn sm${own ? '' : ' on'}" data-act="tx-qset" data-id="" aria-pressed="${!own}">${esc(clear)}</button>
+    <div class="txq-row"><button class="btn sm${own ? '' : ' on'}" data-act="tx-qset" data-id="" aria-pressed="${!own}">${esc(clear)}</button>${TXQ_KEYS[k] && (own || cur.p) && clear !== 'Material' ? `<button class="btn sm" data-act="tx-qdef" title="Take the look off and show the material's own texture">${icon('close')}Material's own texture</button>` : ''}</div>
     <div class="swatches">${(TXQ_KEYS[k] ? paintsFor(TXQ_KEYS[k][0][0]) : TEX_PAINTS).map(([p, n]) => chip(p, n)).join('')}<label class="accsw custom" title="Any color"><input type="color" id="tx-qcolor" value="${esc(own && own[0] === '#' ? own : '#8f9f86')}" aria-label="Any color"></label></div>
     ${used.length ? `<div class="txq-used"><span class="muted">In this job</span>${used.map(p => chip(p)).join('')}</div>` : ''}
     ${k === 'pull' ? '' : `<div class="txq-row"><button class="btn sm" data-act="tx-qlib">${icon('palette')}Wood and photos</button>
@@ -326,6 +344,7 @@ function txqAct(a, id) {
   switch (a) {
     case 'tx-q': ui.txq = ui.txq && ui.txq.id === id ? null : { id }; renderTxq(); return true;
     case 'tx-qclose': ui.txq = null; renderTxq(); return true;
+    case 'tx-qdef': { const [k, rid] = ui.txq.id.split(':'), r = rid ? roomById(rid) : null; mutate(() => lookFollowsPick(k, r)); renderTxq(); return true; }
     case 'tx-qset': { const [k, rid] = ui.txq.id.split(':'); txqSet(k, rid, id); return true; }
     case 'tx-qlib': { const [k] = ui.txq.id.split(':'), s = k === 'mrun' ? 'molding' : k === 'shape' ? 'finished' : TXQ_KEYS[k][0][0]; openTexPick(null); ui.texPick.quick = ui.txq.id; ui.texPick.surf = s; ui.texPick.cat = s === 'tops' ? 'Tops' : texGuessCat(texBase(s)); renderTexPick(); return true; }
   }

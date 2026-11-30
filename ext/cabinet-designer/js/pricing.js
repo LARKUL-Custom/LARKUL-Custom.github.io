@@ -542,6 +542,7 @@ function panelLook(c, w, h, ds, end) {
   ds = ds || panelDoor(c);
   const framed = ds.type !== 'slab' && w >= 2 * (+ds.stile || 0) + 2 && h >= 2 * (+ds.rail || 0) + 2;
   if (framed && typeof splitDs === 'function') { const k = panelSplitOf(c, end); ds = splitDs(ds, w, h, k.kind, k.man); }
+  if (c && grainH(c)) ds = { ...ds, grainH: true };
   return { ds, framed };
 }
 // 0.63.35 (Ayden 2026-11-24: "this is on the island end panel so i cant add vertical stiles or extra rails"): a panel's own

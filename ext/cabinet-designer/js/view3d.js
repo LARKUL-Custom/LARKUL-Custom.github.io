@@ -461,8 +461,9 @@ function endPanel3(add, look, sd, xIn, y0, h, z0, d, pt, M) {
 function doorMeshes(ds, framed, f, ft, fmM, panelM, D, add) {
   const fw = f.x1 - f.x0, fh = f.z1 - f.z0, lay = doorLayout(ds, fw, fh, framed), X = x => f.x0 + x, Z = z => f.z0 + z;
   const box = (x0, z0, x1, z1, d, zc, m, edges) => add(box3(x1 - x0, z1 - z0, d, m, X((x0 + x1) / 2), Z((z0 + z1) / 2), zc, edges));
+  const acr = panelAcross(ds, framed), pM = mm => acr ? grainAcross3(mm) : mm;
   if (!framed) {
-    add(box3(fw, fh, ft, fmM, f.x0 + fw / 2, f.z0 + fh / 2, D + ft / 2));
+    add(box3(fw, fh, ft, pM(fmM), f.x0 + fw / 2, f.z0 + fh / 2, D + ft / 2));
   } else {
     const routed = cncFramed(ds), one = onePieceFrame(ds), pd = routed ? Math.min(ds.pocketDepth, ft * 0.6) : ft * 0.5;
     if (one && !R3) {
@@ -481,8 +482,8 @@ function doorMeshes(ds, framed, f, ft, fmM, panelM, D, add) {
       if (fl.pt === 'open') return;
       if (routed && fl.pt === 'insert') { const pt = ds.type === 'twopiece' ? Math.min(ft - 0.1, (mat(ds.panelMat) || {}).thick || 0.375) : 0.25; return box(fl.x0, fl.z0, fl.x1, fl.z1, pt, D + pt / 2 + (ds.type === 'twopiece' ? 0 : 0.125), panelM, true); }
       const back = routed ? ft - pd : 0.25, zc = routed ? D + back / 2 : D + ft * 0.35;
-      box(fl.x0, fl.z0, fl.x1, fl.z1, back, zc, routed ? fmM : panelM, !routed);
-      if (fl.pt === 'raised' && r > 0.2) box(fl.x0 + r, fl.z0 + r, fl.x1 - r, fl.z1 - r, routed ? ft - 0.05 : ft * 0.75, routed ? D + (ft - 0.05) / 2 : D + ft * 0.4, routed ? fmM : panelM, true);
+      box(fl.x0, fl.z0, fl.x1, fl.z1, back, zc, pM(routed ? fmM : panelM), !routed);
+      if (fl.pt === 'raised' && r > 0.2) box(fl.x0 + r, fl.z0 + r, fl.x1 - r, fl.z1 - r, routed ? ft - 0.05 : ft * 0.75, routed ? D + (ft - 0.05) / 2 : D + ft * 0.4, pM(routed ? fmM : panelM), true);
     });
   }
   // Design grooves as thin dark strips on the field surface.

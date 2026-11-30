@@ -463,6 +463,15 @@ function frontBaseStyle(c, f, dt) {
 // 0.64.20 (Ayden 2026-11-26: "painted hdm doors dont have this 5 piece look because they are made from one piece with a panel put in"):
 // a shop-made HDM/MDF framed door is one solid frame, so it is drawn with no stile/rail joints, only the panel seam.
 // Bought framed doors (wood, Bywater 5 piece melamine) keep their five-piece joints.
+// 0.64.46 (Ayden 2026-11-30: "when i specify panel grain you can make the grain go the horizontal right?"): a bought door's
+// panel (a slab: the whole face) runs its grain across when its order says Horizontal Grain: the Bywater Face (for a slab
+// Bywater's default is Horizontal Grain, as the CSV sends it), or the order form's Panel face.
+function panelAcross(ds, framed) {
+  if (ds && ds.grainH) return true;
+  if (!ds || ds.source !== 'buyout') return false;
+  const face = typeof doorExportOf === 'function' && doorExportOf(S) === 'bywater' && typeof bywaterStyle === 'function' ? bywaterStyle(ds, framed).face : ds.vFace;
+  return /horizontal/i.test(String(face || ''));
+}
 // A mitered frame: the outside stiles and rails meet on 45° lines at the four corners.
 const miterFrame = ds => !!ds && ds.joint === 'miter' && ds.type === 'fivepiece' && !onePieceFrame(ds);
 // The four outside frame pieces of a front as polygons [[x, z], ...] in front-local inches, each with its kind: square-cut
@@ -490,6 +499,7 @@ function frontStyle(c, f) {
   if (ds.type !== 'slab' && ds.source !== 'buyout' && typeof shopMadeDoorMat === 'function' && !shopMadeDoorMat(mat(ds.mat))) ds = { ...ds, source: 'buyout' };
   // 0.64.45: bought framed doors are traditional (cope and stick) or mitered, by the job's or room's Door joints pick.
   if (ds.type !== 'slab' && ds.source === 'buyout') ds = { ...ds, joint: cabSet(c, 'doorJoint') === 'miter' ? 'miter' : 'cope' };
+  if (grainH(c)) ds = { ...ds, grainH: true };
   // 0.63.35: the style's split rules and the section's own mid stiles and rails (Face tab).
   ds = splitDs(ds, fw, fh, frontKind(c, f, ds), f.mids);
   const { nR, nS, mrs, mss } = doorMids(ds, fw, fh), sum = a => a.reduce((x, y) => x + y, 0);

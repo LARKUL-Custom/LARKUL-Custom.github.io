@@ -329,7 +329,8 @@ function doorRenderSVG(raw, w, h, o = {}) {
   const recess = (x, y, rw, rh, d) => poly([[x, y], [x + rw, y], [x + rw - d, y + d], [x + d, y + d], [x + d, y + rh - d], [x, y + rh]], dark(0.3)) + poly([[x + rw, y], [x + rw, y + rh], [x, y + rh], [x + d, y + rh - d], [x + rw - d, y + rh - d], [x + rw - d, y + d]], lit(0.35));
   // A raised box: light on the top and left, shadow on the bottom and right.
   const raise = (x, y, rw, rh, d, a = 1) => poly([[x, y], [x + rw, y], [x + rw - d, y + d], [x + d, y + d]], lit(0.34 * a)) + poly([[x, y], [x + d, y + d], [x + d, y + rh - d], [x, y + rh]], lit(0.18 * a)) + poly([[x, y + rh], [x + d, y + rh - d], [x + rw - d, y + rh - d], [x + rw, y + rh]], dark(0.26 * a)) + poly([[x + rw, y], [x + rw, y + rh], [x + rw - d, y + rh - d], [x + rw - d, y + d]], dark(0.16 * a));
-  let s = `<rect ${fillFor(m, 'ev-front')} x="0" y="0" width="${w}" height="${h}"/>`;
+  const acr = panelAcross(ds, framed), fillA = mm => acr && texURL(mm) ? `class="ev-front" style="fill:url(#txr-${mm.id})"` : fillFor(mm, 'ev-front');
+  let s = `<rect ${framed ? fillFor(m, 'ev-front') : fillA(m)} x="0" y="0" width="${w}" height="${h}"/>`;
   if (framed) {
     if (ds.type === 'fivepiece' && !onePieceFrame(ds)) s += frameGrainSVG(ds, lay, w, h, m, 0, 0, '', `stroke:#000;stroke-opacity:.35;stroke-width:${b * 0.25}`);
     lay.fields.forEach(fl => {
@@ -338,7 +339,7 @@ function doorRenderSVG(raw, w, h, o = {}) {
         s += rect(x, y, fw, fh, `fill="url(#${id}g)"`) + `<path d="M${x + fw * 0.12} ${y + fh * 0.4}L${x + fw * 0.5} ${y + fh * 0.08}M${x + fw * 0.2} ${y + fh * 0.55}L${x + fw * 0.68} ${y + fh * 0.15}" stroke="#fff" stroke-opacity=".7" stroke-width="${b * 0.6}" stroke-linecap="round"/>`;
       } else if (fl.pt === 'open') s += rect(x, y, fw, fh, 'fill="#1d2326" fill-opacity=".85"');
       else {
-        s += `<rect ${fillFor(fl.pt === 'insert' ? im : pm, 'ev-front')} x="${x}" y="${y}" width="${fw}" height="${fh}"/>`;
+        s += `<rect ${fillA(fl.pt === 'insert' ? im : pm)} x="${x}" y="${y}" width="${fw}" height="${fh}"/>`;
         const r = Math.min(ds.raiseW, fw / 2 - 0.5, fh / 2 - 0.5);
         if (fl.pt === 'raised' && r > 0.2) s += raise(x, y, fw, fh, r, 0.9) + rect(x + r, y + r, fw - 2 * r, fh - 2 * r, 'fill="none" stroke="#000" stroke-opacity=".18" stroke-width="' + b * 0.2 + '"');
         else s += rect(x, y, fw, fh, dark(0.05));
@@ -1540,7 +1541,7 @@ function buyoutOrderCSV(units) {
     if (fr.type === 'open') return;
     const { ds, framed } = frontStyle(c, fr); if (ds.source !== 'buyout') return;
     const w = (k, d) => framed ? r(+ds[k] || d) : '', bored = ds.vHinge === 'bored';
-    const row = [txt(ds.vName, ds.name) + (framed && ds.joint === 'miter' ? ' (mitered)' : ''), PT[fr.type] || fr.type, txt(ds.vWood, (mat(ds.mat) || {}).name), txt(ds.vFace), txt(ds.vPanel, framed ? (mat(ds.type === 'fivepiece' ? ds.panelMat : ds.mat) || mat(ds.mat) || {}).name : ''),
+    const row = [txt(ds.vName, ds.name) + (framed && ds.joint === 'miter' ? ' (mitered)' : ''), PT[fr.type] || fr.type, txt(ds.vWood, (mat(ds.mat) || {}).name), ds.grainH ? 'Horizontal grain' : txt(ds.vFace), txt(ds.vPanel, framed ? (mat(ds.type === 'fivepiece' ? ds.panelMat : ds.mat) || mat(ds.mat) || {}).name : ''),
       txt(ds.vSR), txt(ds.vEdge, (EDGE_PROFILES.find(x => x.v === ds.edgeProfile) || {}).l),
       w('topRail', ds.rail), w('botRail', ds.rail), w('leftStile', ds.stile), w('rightStile', ds.stile), w('horizRail', ds.midRailW || ds.rail), w('vertRail', ds.midStileW || ds.stile),
       bored ? 'Bored' : 'None', r(fr.x1 - fr.x0), r(fr.z1 - fr.z0), framed ? doorMids(ds, fr.x1 - fr.x0, fr.z1 - fr.z0).nS + 1 : 1, framed ? doorMids(ds, fr.x1 - fr.x0, fr.z1 - fr.z0).nR + 1 : 1, bored && fr.type === 'door' ? fr.hinge || 'N' : 'N'];
@@ -1575,7 +1576,7 @@ function bywaterWood(m) {
 function bywaterStyle(ds, framed) {
   const slab = !framed || !!ds.bought, pick = (k, d) => String(ds['bw' + k] || '').trim() || d, wd = ds.mat && typeof mat === 'function' ? bywaterWood(mat(ds.mat)) : '';
   return { product: pick('Product', slab ? 'Hardwood Slab' : BYWATER.product[0]), folder: pick('Folder', BYWATER.folder[0]), wood: pick('Wood', wd || BYWATER.wood[0]),
-    face: pick('Face', slab ? 'Horizontal Grain' : BYWATER.face[0]),
+    face: ds.grainH ? 'Horizontal Grain' : pick('Face', slab ? 'Horizontal Grain' : BYWATER.face[0]),
     // Hardwood Slab has no panel or stile and rail fields, so those columns stay empty.
     profile: slab ? '' : pick('Profile', BYWATER.profile[0]), panel: slab ? '' : pick('Panel', wd === 'Maple Soft (Paint Grade)' ? '1/4" MDF No Veneer' : BYWATER.panel[0]), sr: slab ? '' : pick('SR', BYWATER.sr[0]),
     edge: pick('Edge', BYWATER.edge[0]) };
