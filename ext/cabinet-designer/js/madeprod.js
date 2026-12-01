@@ -455,7 +455,7 @@ function madeSync(c) {
 const fm0 = m => (m && m.thick) || 0.75;
 // Own price when the price sheet has none for the product: these aren't priced like cabinets.
 // A support panel is priced like an applied slab end panel (0.59.21): its material by the square foot plus the sheet's charge
-// per panel for its height (Edit prices › Adders).
+// per panel for its height (Edit prices › Shelves, drawers and parts › End panels).
 function madePrice(c, ps) {
   const d = madeDef(c); if (!d) return null;
   if (c.made === 'apfront' && ps && typeof priceFront === 'function' && typeof panelDoor === 'function') {

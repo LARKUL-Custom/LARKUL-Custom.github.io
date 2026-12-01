@@ -86,6 +86,8 @@ function resolve(ref) {
     case 'cabff': { const c = cab(id); return c && (c.ffSize = c.ffSize || {}); }
     // Insert library prices, and this job's own prices for library items: pov:<door|mat|ins>:<id>
     case 'insp': return ((S.insertPrices = S.insertPrices || {})[id] = S.insertPrices[id] || {});
+    // 0.64.98: this job's own number for a price on its price sheet: pjs:<path in the sheet> ('_' = the sheet itself).
+    case 'pjs': { const o = (S.job.priceOver = S.job.priceOver || {}), sh = (o.sheet = o.sheet || {}); return (sh[id] = sh[id] || {}); }
     case 'pov': { const [g, iid] = id.split(':'), o = (S.job.priceOver = S.job.priceOver || {}); o[g] = o[g] || {}; return (o[g][iid] = o[g][iid] || {}); }
     case 'hw': return hw(id);
     // One length of a drawer runner: its part number, minimum inside depth and screw holes, kept in maps by length.
@@ -197,6 +199,14 @@ document.addEventListener('change', e => {
       if (field === 'finish' && setFollowDown.wood) { const f = finishList().find(x => x.id === v); note = (note ? note + ' ' : '') + `Wood boxes and wood tops moved to ${f ? f.name : 'the new finish'} too (${setFollowDown.wood}). Undo puts them back.`; }
       return;
     }
+    // 0.64.98 (Ayden 2026-11-30: backs "fit them best"): a cabinet material template's box sheet picks the back that fits it
+    // (backFit in core.js), unless its back was picked by hand (not the one that fit the old box). The Back pick can still
+    // be changed after.
+    if (ref.startsWith('mtc:') && field === 'carcass' && typeof backFit === 'function') {
+      const was = backFit(S, mat(o.carcass), o.back, true); o.carcass = v;
+      if (!o.back || o.back === was || o.back === 'm-back') { const b = backFit(S, mat(v), o.back); if (b && b !== o.back) { o.back = b; note = `Back: ${(mat(b) || {}).name}`; } }
+      return;
+    }
     // A slab turned into a framed door gets stiles and rails; a two-piece door gets the 3/8 HDF panel.
     if (ref.startsWith('door:') && field === 'type') {
       o.type = v;
@@ -211,6 +221,7 @@ document.addEventListener('change', e => {
     // A sink's mount: apron front sinks also set the apron (the cabinet under it gets its apron build).
     // A doorway that leads to another room (Walk goes through it); links a door in that room back.
     if (ref.startsWith('fixt:') && field === 'leadsTo' && typeof doorLink === 'function') { doorLink(o, v); return; }
+    if (ref.startsWith('fixt:') && field === 'leadsDoor' && typeof doorMeet === 'function') { doorMeet(o, v); return; }
     if (ref.startsWith('fixt:') && field === 'join' && typeof doorSetJoin === 'function') { doorSetJoin(o, !!v); return; }
     // 0.63.30: a doorway's Door type (roomdoors.js) also sets its casing and, unless typed, its name.
     if (ref.startsWith('fixt:') && field === 'dtype' && typeof doorSetType === 'function') { doorSetType(o, v); return; }

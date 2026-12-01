@@ -10,7 +10,7 @@ const ui = {
 // Main toolbar, in Mozaik's order, then the libraries that sit behind the Libraries menu.
 // Shop order, left to right: set up the job, draw it, dress it, then order, price and cut it.
 const MAIN_TABS = [['job', 'Job'], ['settings', 'Settings'], ['room', 'Room'], ['countertops', 'Tops'], ['moldings', 'Molding'], ['pricing', 'Pricing'], ['cutlist', 'Cutlist'], ['carve', 'Carve']];
-const LIB_TABS = [['library', 'Products'], ['materials', 'Materials'], ['doors', 'Doors'], ['hardware', 'Hardware'], ['inserts', 'Inserts'], ['panels', 'Applied panels'], ['faceframes', 'Face frames'], ['parts', 'Part templates'], ['cnctools', 'CNC tools'], ['vcshapes', 'V-carve shapes'], ['rules', 'Rules']];
+const LIB_TABS = [['library', 'Products'], ['materials', 'Materials'], ['doors', 'Doors'], ['hardware', 'Hardware'], ['inserts', 'Inserts'], ['drawers', 'Drawer boxes'], ['panels', 'Applied panels'], ['faceframes', 'Face frames'], ['parts', 'Part templates'], ['cnctools', 'CNC tools'], ['vcshapes', 'V-carve shapes'], ['rules', 'Rules'], ['prices', 'Prices']];
 // The Designer opens from Products (and from a cabinet); it has no button of its own.
 const HIDDEN_TABS = [['designer', 'Designer'], ['shop', 'Shop view'], ['export', 'Order']];
 const TABS = [...MAIN_TABS, ...LIB_TABS, ...HIDDEN_TABS];
@@ -30,7 +30,7 @@ const TAB_ICONS = {
 };
 const TAB_TONES = { job: 'indigo', settings: 'slate', room: 'teal', library: 'amber', designer: 'violet', countertops: 'stone', moldings: 'rose', cutlist: 'green', carve: 'rose', pricing: 'teal', export: 'blue', libs: 'amber', materials: 'amber', doors: 'violet', hardware: 'slate', panels: 'stone', parts: 'green' };
 const tabIcon = k => `<span class="tabic tone-${TAB_TONES[k] || 'slate'}"><svg viewBox="0 0 20 20" aria-hidden="true">${TAB_ICONS[k]}</svg></span>`;
-const RENDER = () => ({ job: renderJob, settings: renderSettings, room: renderRoom, designer: renderDesigner, library: renderLibrary, materials: renderMaterials, doors: renderDoors, hardware: renderHardware, countertops: renderCountertops, moldings: renderMoldings, panels: renderPanels, faceframes: renderFaceFrames, inserts: renderInserts, parts: renderPartTemplates, cnctools: renderCncTools, vcshapes: renderVcShapes, rules: renderRules, shop: renderShop, cutlist: renderCutlist, carve: renderCarve, pricing: renderPricing, export: renderExport });
+const RENDER = () => ({ job: renderJob, settings: renderSettings, room: renderRoom, designer: renderDesigner, library: renderLibrary, materials: renderMaterials, doors: renderDoors, hardware: renderHardware, countertops: renderCountertops, moldings: renderMoldings, panels: renderPanels, faceframes: renderFaceFrames, inserts: renderInserts, drawers: renderDrawerBoxes, parts: renderPartTemplates, cnctools: renderCncTools, vcshapes: renderVcShapes, rules: renderRules, shop: renderShop, cutlist: renderCutlist, carve: renderCarve, pricing: renderPricing, prices: renderPriceLib, export: renderExport });
 function fixSel() {
   if (ui.sel && ui.sel.type === 'cab' && !cab(ui.sel.id)) ui.sel = null;
   if (ui.sel && ui.sel.type === 'wall' && !wall(ui.sel.id)) ui.sel = null;
@@ -65,13 +65,13 @@ function renderNow() {
 }
 /* ---------- Library side list (Mozaik style): every library one click away, with how many items each holds ---------- */
 const LIB_NAV = [
-  ['Cabinets', [['library', 'stack', 'amber'], ['doors', 'door', 'violet'], ['faceframes', 'face', 'teal'], ['panels', 'ends', 'stone'], ['inserts', 'shelf', 'green']]],
+  ['Cabinets', [['library', 'stack', 'amber'], ['doors', 'door', 'violet'], ['faceframes', 'face', 'teal'], ['panels', 'ends', 'stone'], ['inserts', 'shelf', 'green'], ['drawers', 'box', 'blue']]],
   ['Materials and hardware', [['materials', 'palette', 'blue'], ['hardware', 'sliders', 'slate'], ['parts', 'list', 'teal']]],
-  ['Shop', [['cnctools', 'cube', 'indigo'], ['vcshapes', 'edit', 'rose'], ['rules', 'ruler', 'amber']]],
+  ['Shop', [['prices', 'tag', 'green'], ['cnctools', 'cube', 'indigo'], ['vcshapes', 'edit', 'rose'], ['rules', 'ruler', 'amber']]],
 ];
 function libCount(k) {
   try {
-    return { library: S.library.filter(x => x.cat !== 'Shape').length + (S.shapeLib || []).length, materials: S.materials.length, doors: S.doorStyles.length, hardware: S.hardware.length, inserts: INSERT_TYPES.length, panels: S.panels.length, faceframes: S.faceFrames.length, parts: S.partTemplates.length, cnctools: CNC_LIB.tools.length, vcshapes: VC_LIB.items.length, rules: RULES.length }[k];
+    return { library: S.library.filter(x => x.cat !== 'Shape').length + (S.shapeLib || []).length, materials: S.materials.length, doors: S.doorStyles.length, hardware: S.hardware.length, inserts: INSERT_TYPES.length, drawers: S.matTemplates.drawer.length, panels: S.panels.length, faceframes: S.faceFrames.length, parts: S.partTemplates.length, cnctools: CNC_LIB.tools.length, vcshapes: VC_LIB.items.length, rules: RULES.length, prices: PRICES.length }[k];
   } catch (_) { return undefined; }
 }
 function renderLibNav(on) {
@@ -376,7 +376,7 @@ function wallProps(w) {
   ${ptabs('wall', [['size', 'Wall settings', 'ruler']])}
   <div class="psec box">${secHead('ruler', 'Size and angle', 'teal')}${fld('Inside length', 'wall:' + w.id, 'len', insideLen(w), 'len')}${fld('Thickness', 'wall:' + w.id, 'thick', w.thick, 'len')}${fld('Ceiling height', 'wall:' + w.id, 'height', w.height, 'len')}
     ${fld('Angle (degrees)', 'wall:' + w.id, 'angle', wallAngle(w), 'num')}${angleDial(w)}
-    <div class="note">Inside length is the room side, face to face between the walls at its ends. A new length moves the far end, and a new angle turns the wall around the corner it shares with another wall. Walls joined at the end that moves follow it. 0° points right, 90° points up the plan.</div></div>
+    <div class="note">Inside length is the room side, face to face between the walls at its ends. A new length moves the far end (the start, when only the far end meets another wall), and a new angle turns the wall around the corner it shares with another wall. Walls joined at the end that moves follow it. 0° points right, 90° points up the plan.</div></div>
   ${typeof wallDetailBox === 'function' && !w.hidden && !w.island ? wallDetailBox(w) : ''}
   ${typeof wwaBox === 'function' ? wwaBox(w) : ''}
   <div class="psec box">${secHead('wall', 'End caps', 'slate')}<div class="note">A short return off this wall. Cabinets and countertops stop against it like a wall. Left and right are as you face the cabinets. Right-click the wall to put one anywhere along it.</div>${capRows(w)}</div>`;

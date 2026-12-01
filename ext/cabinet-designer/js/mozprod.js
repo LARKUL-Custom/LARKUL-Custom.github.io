@@ -571,6 +571,21 @@ function mozMeshes(c, opts = {}) {
   grp.traverse(o => { o.userData.cabId = c.id; });
   return grp;
 }
+// Each part's box in the cabinet's own inches (x from its left, y back from the front, z up), for a Mozaik product
+// with no doors or drawers. 0.64.101 (Ayden 2026-11-30, Argil island: the doors under the seating overhang opened
+// only 11°): Mozaik's Light Rail is one 3/4" board at the front of a 12" deep product, so a door may swing under it
+// until it meets that board, not the whole 12" box. Null when the product is folded or has no parts to read.
+function mozPartBoxes(c) {
+  const r = c && c.moz && typeof mozRun === 'function' && mozRun(c); if (!r || mozFolded(r)) return null;
+  const out = [];
+  r.parts.forEach((q, i) => {
+    if (!(q.qty > 0) || !q.outline || q.outline.length < 3 || q.group === 'metal') return;
+    const m0 = r.mats[i], T = m0 ? m0.thick * 25.4 : q.T, at = mozPlace(q), b = { x0: 1e9, x1: -1e9, y0: 1e9, y1: -1e9, z0: 1e9, z1: -1e9 };
+    q.outline.forEach(p => [0, T].forEach(z => { const v = at(p.x, p.y, z); b.x0 = Math.min(b.x0, v.x); b.x1 = Math.max(b.x1, v.x); b.y0 = Math.min(b.y0, v.y); b.y1 = Math.max(b.y1, v.y); b.z0 = Math.min(b.z0, v.z); b.z1 = Math.max(b.z1, v.z); }));
+    out.push(b);
+  });
+  return out.length ? out : null;
+}
 // The plan footprint when Mozaik drew the product as more than a box (the corner filler's notch). Points near an edge
 // stay that far from it as the product is resized, so a 3" notch stays 3". x across from the left, y out from the wall.
 function mozTopShape(c) {

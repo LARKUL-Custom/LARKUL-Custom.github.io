@@ -326,7 +326,13 @@ function cabPlanPoly(o) {
 // Things a front of cabinet c between heights z0 and z1 can't go into: other cabinets, other walls, end caps.
 function fixedObstacles(c, z0, z1) {
   const w = wall(c.wall), over = (a0, a1) => a0 < z1 - 0.25 && a1 > z0 + 0.25, obs = [];
-  S.cabinets.forEach(o => { if (o.id === c.id) return; const poly = cabPlanPoly(o); if (poly && over(o.elev || 0, (o.elev || 0) + o.h)) obs.push(poly); });
+  S.cabinets.forEach(o => { if (o.id === c.id) return;
+    // A Mozaik piece with no fronts (a light rail, an apron) is in the way only where its boards are (0.64.101).
+    const bx = o.moz && typeof mozPartBoxes === 'function' && !computeFronts(o).length ? mozPartBoxes(o) : null, fo = bx && frontFrame(o);
+    // Each board keeps the whole piece (whole) so a piece placed against or over the front is still let through as before.
+    if (fo) { const e = -FRONT_T - frontOff(o), whole = cabPlanPoly(o); bx.forEach(q => { if (!over((o.elev || 0) + q.z0, (o.elev || 0) + q.z1)) return;
+      const pg = [fo.P(q.x0, e - q.y0), fo.P(q.x1, e - q.y0), fo.P(q.x1, e - q.y1), fo.P(q.x0, e - q.y1)]; pg.whole = whole; obs.push(pg); }); return; }
+    const poly = cabPlanPoly(o); if (poly && over(o.elev || 0, (o.elev || 0) + o.h)) obs.push(poly); });
   // Standing appliances (dishwasher, range, fridge, laundry) are in the way too, so a door beside one stops at its face
   // instead of swinging through it (0.64.4).
   (S.fixtures || []).forEach(fx => { if (!['dw', 'range', 'fridge', 'ucfridge', 'washer', 'dryer'].includes(fx.kind) || !wall(fx.wall)) return;
@@ -391,7 +397,7 @@ function openOne(c, f, placed, cap, shutAll, turn) {
   // cabinet beside it): a bi-fold keeps the shut fronts it touches as obstacles, a little smaller (the touch is how
   // they were placed), so the pair stops against their faces instead of passing through them.
   const keepNear = fold ? fronts.filter(o => !clearShut(o)).map(o => shrinkPoly(o, SHUT_TOL)) : [];
-  const obs = fixedObstacles(c, z0, z1).filter(o => clearShut(o) && !(own && polysHit(own, o))).concat(fronts.filter(clearShut), keepNear, moving);
+  const obs = fixedObstacles(c, z0, z1).filter(o => clearShut(o) && !(o.whole && !clearShut(o.whole)) && !(own && polysHit(own, o.whole || o))).concat(fronts.filter(clearShut), keepNear, moving);
   // Boxes first: an obstacle whose box is clear of the front's box can't touch it (same answer, much less work).
   // Only what this front can reach is checked: a circle round its hinge as wide as the door (and its bi-fold leaf).
   const ob = obs.map(o => [o, planBox(o)]);

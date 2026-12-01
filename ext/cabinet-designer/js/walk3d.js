@@ -5,8 +5,24 @@
 // under the dot in the middle, Esc leaves full screen (a second Esc stops walking).
 // Walking speeds up and slows down smoothly, at the same pace whatever the frame rate.
 // Walls, cabinets, tops, appliances and shapes all block the way; doorways in walls are open.
+// C crouches (eye down to 30", to look into base cabinets) and C again stands up; on a phone, the Crouch button.
 'use strict';
-const WALK = { on: false, eye: 66, r: 9, speed: 54, fast: 120, vx: 0, vz: 0, turnV: 0 };
+const WALK = { on: false, eye: 66, crouchEye: 30, r: 9, speed: 54, fast: 120, vx: 0, vz: 0, turnV: 0 };
+// 0.64.99 (Ayden 2026-12-01: "when walking add a C to crouch button"): crouching is a toggle, so you can crouch and
+// then look round with the mouse or a finger. The eye eases down and up (WALK.eyeY) rather than jumping. Walls and
+// cabinets still block you as if standing, so you can't crouch under a wall cabinet and stand up inside it.
+// Crouched walks at 60% of the pace.
+function walkEyeWant() { return WALK.crouch ? WALK.crouchEye : WALK.eye; }
+function walkCrouch(on) {
+  if (!WALK.on) return;
+  WALK.crouch = on === undefined ? !WALK.crouch : !!on;
+  walkCrouchBtn(); walkLoop();
+}
+function walkCrouchBtn() {
+  const b = WALK.ui && WALK.ui.querySelector('[data-walk=crouch]'); if (!b) return;
+  b.innerHTML = `${icon(WALK.crouch ? 'check' : 'down')}${WALK.crouch ? 'Stand up' : 'Crouch'}`;
+  b.classList.toggle('on', !!WALK.crouch); b.setAttribute('aria-pressed', String(!!WALK.crouch));
+}
 
 /* ---------- Rooms joined into one house (0.63.53) ---------- */
 // A doorway that leads to another room joins the two rooms there (unless Joined is unticked): the other room stands
@@ -161,7 +177,9 @@ function doorLink(f, roomId) {
   const r = roomById(roomId); if (!r || roomId === here) return;
   f.leadsTo = roomId;
   const doors = (r.fixtures || []).filter(g => g.kind === 'door' || g.kind === 'opening');
-  const g = doors.find(x => x.leadsDoor === f.id) || doors.find(x => x.leadsTo === here && !x.leadsDoor) || doors.find(x => !roomById(x.leadsTo));
+  // 0.64.100: of the free ones, the doorway closest in width (and kind) to this one, not just the first.
+  const free = doors.filter(x => !roomById(x.leadsTo)).sort((a, b) => (a.kind !== f.kind) - (b.kind !== f.kind) || Math.abs(a.w - f.w) - Math.abs(b.w - f.w));
+  const g = doors.find(x => x.leadsDoor === f.id) || doors.find(x => x.leadsTo === here && !x.leadsDoor) || free[0];
   if (g) { g.leadsTo = here; g.leadsDoor = f.id; f.leadsDoor = g.id; }
 }
 // The room's middle (from its walls), to tell its inside from the other side of a doorway.
@@ -249,6 +267,7 @@ function walkStart() {
   WALK.prW = v.renderer.getPixelRatio(); WALK.resOn = 0; WALK.resLv = 0; WALK.ft = 16;
   v.renderer.shadowMap.autoUpdate = false; v.renderer.shadowMap.needsUpdate = true;
   WALK.on = true; v.walk = true; WALK.keys = {}; WALK.stick = null; WALK.solids = null; WALK.vx = WALK.vz = WALK.turnV = 0;
+  WALK.crouch = false; WALK.eyeY = WALK.eye;
   walkRooms(v);
   walkPlace(v);
   walkUI(v, true);
@@ -306,7 +325,7 @@ function walkPlace(v) {
 }
 
 function walkCam(v) {
-  v.persp.position.set(WALK.x, WALK.eye, WALK.z);
+  v.persp.position.set(WALK.x, WALK.eyeY || WALK.eye, WALK.z);
   v.persp.rotation.set(WALK.pitch, WALK.yaw, 0, 'YXZ');
   v.persp.updateMatrixWorld();
   walkMoved();
@@ -454,7 +473,7 @@ function walkLoop() {
     }
     // The speed you want, as a direction on the floor; the real speed eases toward it (quick to start, a little
     // softer to stop), so steps blend instead of jerking on and off.
-    const n = Math.hypot(f, s), want = n > 0.05, sp = k.ShiftLeft || k.ShiftRight ? WALK.fast : WALK.speed;
+    const n = Math.hypot(f, s), want = n > 0.05, sp = (k.ShiftLeft || k.ShiftRight ? WALK.fast : WALK.speed) * (WALK.crouch ? 0.6 : 1);
     let tx = 0, tz = 0;
     if (want) { const m = Math.min(1, n) * sp / n, fx = -Math.sin(WALK.yaw), fz = -Math.cos(WALK.yaw); tx = (fx * f - fz * s) * m; tz = (fz * f + fx * s) * m; }
     const ease = 1 - Math.exp(-dt * (want ? 9 : 7));
@@ -464,6 +483,10 @@ function walkLoop() {
     if (!turn && Math.abs(WALK.turnV) < 0.005) WALK.turnV = 0;
     const moving = !!(WALK.vx || WALK.vz), turning = !!WALK.turnV;
     if (turning) WALK.yaw += WALK.turnV * dt;
+    // Crouching or standing up: the eye eases there in about a third of a second.
+    const eyeTo = walkEyeWant(), eyeY = WALK.eyeY || WALK.eye;
+    const ducking = Math.abs(eyeTo - eyeY) > 0.05;
+    WALK.eyeY = ducking ? eyeY + (eyeTo - eyeY) * (1 - Math.exp(-dt * 11)) : eyeTo;
     // Walking into a shut door opens it, so you can go on through.
     if (want) walkBumpDoor(tx, tz);
     if (moving) {
@@ -489,8 +512,8 @@ function walkLoop() {
     // Doors swinging: read where they are now and then, and once more when they stop.
     if ((doors && now - WALK.at > 150) || (!doors && WALK.doorsMoving)) walkSolids(v);
     WALK.doorsMoving = doors;
-    if (moving || turning || rebuilt) { walkCam(v); v.requestRender(); }
-    if (want || turn || moving || turning || doors || (typeof openAnim !== 'undefined' && openAnim)) WALK.raf = requestAnimationFrame(step);
+    if (moving || turning || rebuilt || ducking) { walkCam(v); v.requestRender(); }
+    if (want || turn || moving || turning || ducking || doors || (typeof openAnim !== 'undefined' && openAnim)) WALK.raf = requestAnimationFrame(step);
   };
   WALK.raf = requestAnimationFrame(step);
 }
@@ -543,6 +566,7 @@ window.addEventListener('keydown', e => {
     walkStop(); return;
   }
   if (e.code === 'KeyF' && !e.repeat) { walkFull(!walkIsFull()); return; }
+  if (e.code === 'KeyC') { if (!e.repeat) walkCrouch(); return; }
   WALK.keys[e.code] = true; walkLoop();
 }, true);
 window.addEventListener('keyup', e => { if (WALK.on) { delete WALK.keys[e.code]; } }, true);
@@ -628,7 +652,7 @@ function walkUI(v, on) {
   const box = document.createElement('div'); box.className = 'walkui';
   // 0.64.26: on a phone or tablet that allows it (Android; not iPhone), Full screen hides the browser's own bars.
   const fullOk = !coarse || !!document.fullscreenEnabled;
-  box.innerHTML = `<div class="walkbar"><span class="walkhint">${coarse ? 'Stick or tap the floor to walk · drag to look · pinch to step · tap a cabinet to open it' : 'W A S D or arrows to walk · drag to look · click a cabinet to open it'}</span>`
+  box.innerHTML = `<div class="walkbar"><span class="walkhint">${coarse ? 'Stick or tap the floor to walk · drag to look · pinch to step · tap a cabinet to open it' : 'W A S D or arrows to walk · C to crouch · drag to look · click a cabinet to open it'}</span>`
     + (fullOk ? `<button class="btn sm" data-walk="full" title="${coarse ? 'Fill the screen' : 'Fill the screen and look by moving the mouse (F). Esc comes back.'}">${icon('expand')}Full screen</button>` : '')
     // 0.63.31 (Ayden 2026-11-24): the time of day and the room's lights, right in the Walk bar, to set before full screen.
     + (v.real && typeof SUN === 'object' ? `<label class="walksun" title="Time of day">${icon('sun')}<input type="range" min="5" max="22" step="0.25" value="${SUN.hour}" aria-label="Time of day"><span>${sunLabel(SUN.hour)}</span></label>` : '')
@@ -638,8 +662,9 @@ function walkUI(v, on) {
     // 0.64.1: the walls Walk puts along open sides of the room, on or off.
     + (typeof walkAutoWalls === 'function' && typeof roomScene3 === 'function' ? `<button class="btn sm" data-walk="walls" aria-pressed="false" title="Close in the open sides of the room with plain walls while walking, so you never look out into empty space. Only for the walk: nothing is added to the drawing."></button>` : '')
     + (v.real && typeof resetLighting === 'function' ? `<button class="btn sm" data-walk="reset" title="Reset lighting: 3 PM daylight, room lights on, automatic ceiling cans, Only through windows off">${icon('regen')}Reset lighting</button>` : '')
+    + (coarse ? '' : `<button class="btn sm" data-walk="crouch" aria-pressed="false" title="Crouch down to look into the base cabinets (C). C again stands up."></button>`)
     + `<button class="btn sm" data-walk="stop" title="Stop walking">${icon('close')}Stop walking</button></div><div class="walkdot"></div>`
-    + (coarse ? '<div class="walkstick"><i></i></div>' : '');
+    + (coarse ? '<div class="walkstick"><i></i></div><button class="btn walkcrouch" data-walk="crouch" aria-pressed="false" title="Crouch down to look into the base cabinets; tap again to stand up"></button>' : '');
   v.host.parentElement.appendChild(box); WALK.ui = box;
   WALK.hintT = setTimeout(() => { const h = box.querySelector('.walkhint'); if (h) h.classList.add('gone'); }, 6000);
   box.querySelector('[data-walk=stop]').addEventListener('click', e => { e.stopPropagation(); walkStop(); });
@@ -658,6 +683,8 @@ function walkUI(v, on) {
   const ab = box.querySelector('[data-walk=walls]');
   if (ab) ab.addEventListener('click', e => { e.stopPropagation(); ab.blur(); WALK.autoWalls = !WALK.autoWalls; walkRebuild(v); walkNote(WALK.autoWalls ? (WALK.autoN ? 'Open sides closed in' : 'This room has no open sides') : 'Open sides left open'); });
   walkBarBtns();
+  const cb = box.querySelector('[data-walk=crouch]');
+  if (cb) { walkCrouchBtn(); cb.addEventListener('pointerdown', e => e.stopPropagation()); cb.addEventListener('click', e => { e.stopPropagation(); cb.blur(); walkCrouch(); }); }
   const lb = box.querySelector('[data-walk=lights]');
   if (lb) { walkLightsBtn(); lb.addEventListener('click', e => { e.stopPropagation(); lb.blur(); WALK.dark = !WALK.dark; walkLights(v); walkLightsBtn(); v.requestRender(); }); }
 

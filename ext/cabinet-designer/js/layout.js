@@ -749,6 +749,9 @@ function setWallThick(w, t) {
 function setWallLen(w, L) {
   if (!(L > 1)) return;
   const g = wg(w);
+  // 0.64.98 (Ayden: "when i extended it the wall went the wrong way"): when the far end stops at another wall and the
+  // start is free, the start moves instead, so the wall grows out into the room, not through the wall it meets.
+  if (!w.hidden && wallEndStops(w, 'E') && !wallEndStops(w, 'S')) return moveWallEnd(w, 1, { x: -g.u.x * (L - g.L), y: -g.u.y * (L - g.L) });
   moveWallEnd(w, 2, { x: g.u.x * (L - g.L), y: g.u.y * (L - g.L) });
 }
 function tidyWalls() { S.walls.forEach(k => ['x1', 'y1', 'x2', 'y2'].forEach(f => { k[f] = Math.round(k[f] * 1000) / 1000; })); }

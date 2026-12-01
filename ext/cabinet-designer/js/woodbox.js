@@ -113,3 +113,36 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { e.stopImmediatePropagation(); closeWoodOther(); }
   else if (e.key === 'Enter' && e.target.closest && e.target.closest('#wooddlg') && e.target.tagName === 'INPUT') { e.preventDefault(); e.stopImmediatePropagation(); saveWoodOther(); }
 }, true);
+
+/* ---------- Drawer boxes library page (0.64.98, Ayden 2026-11-30: "drawers need their own category") ----------
+   The drawer box templates moved here from Materials › Material templates: what each box is cut from, how it is built and
+   what it costs. A solid wood template with no Price per box of its own is priced from its board footage (dbxWood in
+   pricing.js); its board prices, labor and waste are set here, with a table of what common boxes come to on each price sheet. */
+const DBX_SAMPLES = [[15, 21, 4], [15, 21, 6], [15, 21, 8], [15, 21, 10], [30, 21, 8], [12, 18, 4]];
+function dbxSampleTable(t) {
+  const ps = priceSheet(), sheets = PRICES.length ? PRICES : [ps];
+  const rows = DBX_SAMPLES.map(([w, d, h]) => {
+    const x = dbxWoodBox(t, ps, w, d, h), boards = dbxBoards(h, dbxWoodSet(t).lf).map(b => b + '"').join(' + ');
+    return `<tr><td style="white-space:nowrap">${w}" × ${d}" × ${h}" tall</td><td>${boards}</td><td class="n">${r3(x.ft)} ft</td><td class="n">${money(x.wood)}</td><td class="n">${money(x.bottom)}</td><td class="n">${money(x.labor)}</td><td class="n">${money(x.total)}</td>${sheets.map(p => `<td class="n"><b>${money(dbxSell(x.total, p))}</b></td>`).join('')}</tr>`;
+  }).join('');
+  const sp = dbxSpecies(mat(t.sides)), wn = (mat(t.sides) || {}).wood || (mat(t.sides) || {}).name || 'oak';
+  return `<div class="note help">How a box is priced: sides (2 × depth) plus front and back (2 × width) in linear feet, at the board as wide as the box is tall, plus ${dbxWoodSet(t).waste}% waste${Math.abs(sp - 1) > 0.001 ? `, × ${r3(sp)} for ${esc(wn)} against oak` : ''}; then the bottom by the sq ft and labor each. The labor is set so this matches the Bywater/Lewis average. Each price sheet then sells a box at its % markup, at least $15 over the average, with no cap (Pricing › Edit prices › Shelves, drawers and parts), unless the job turns the markup off. Cabinets on the job use their real box sizes.</div>
+    <div style="overflow-x:auto"><table class="t"><thead><tr><th>Box (wide × deep)</th><th>Boards</th><th class="n">Feet</th><th class="n">Wood</th><th class="n">Bottom</th><th class="n">Labor</th><th class="n">Supplier average</th>${sheets.map(p => `<th class="n">${esc(p.name || 'Price')}${S.job.dbxNoUp ? ' (markup off)' : +((p.adders || {}).dbxUp) ? ` (+${+p.adders.dbxUp}%)` : ''}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function renderDrawerBoxes() {
+  ensureLibPrices();
+  const md = S.matTemplates.drawer, usedBy = fn => allCabs().filter(fn).length, nCab = n => n ? `${n} cabinet${n === 1 ? '' : 's'}` : 'not used';
+  const card = t => {
+    const R = 'mtd:' + t.id, wood = woodTpl(t), set = dbxWoodSet(t), own = t.price !== '' && t.price != null;
+    return `<div class="card"${wood ? ' style="grid-column:1/-1"' : ''}>${cardHead(esc(t.name), `<span class="note">${nCab(usedBy(c => cabSet(c, 'drawerMatT') === t.id))}</span>${delBtn('mtd-del', t.id, md.length < 2, '×')}`)}<div class="cardbody tplrow" data-drag="drawerMatT:${t.id}">
+      <div class="tplhead">${swatch(mat(t.sides), 22)}${ctl(R, 'name', t.name, 'text', { label: 'Template name' })}</div>
+      <div class="autogrid">${fld(wood ? 'Wood when no Drawer wood is picked' : 'Sides, front, back', R, 'sides', t.sides, 'select', { options: wood ? azOpts(S.materials, m => (m.kind || 'sheet') !== 'top') : matOpts('sheet') })}${fld('Bottom matches the box', R, 'botFit', t.botFit ? '1' : '', 'select', { options: [{ v: '1', l: 'Yes, 1/4 of the same' }, { v: '', l: 'No, use Bottom' }] })}${fld(t.botFit ? 'Bottom when nothing matches' : 'Bottom', R, 'bottom', t.bottom, 'select', { options: matOpts('sheet') })}${fld('Box build', R, 'box', t.box || '', 'select', { options: DRAWER_BOX_TYPES })}${fld('Price per box ($)', R, 'price', t.price ?? '', 'num', { blank: true, ph: wood ? 'by board' : String(dbxDefault(t)) })}${t.box === 'slide12' ? `${fld('Side trim below the bottom', R, 'trim', t.trim ?? 0.125, 'len')}${fld('Back notch width', R, 'notchW', t.notchW ?? 35 / 25.4, 'len')}` : ''}</div>
+      ${t.box === 'slide12' ? '<div class="note help">The back gets a notch at each bottom corner as tall as the runner\'s bottom recess. The inside of the sides (not the box front, where the locking devices go) is cut back by the trim below the bottom, and the bottom groove goes that much deeper.</div>' : ''}
+      ${wood ? `<div class="note help">Solid wood: the sides, front and back are the Drawer wood picked in Settings › Drawers (or on a room or cabinet).${own ? ' This template has its own Price per box, so the board prices below are not used. Clear it to price from the boards.' : ''}</div>
+      <div class="autogrid">${DBX_WIDTHS.map(w => fld(`${w}" board, $ per ft`, R, 'lf' + w, t['lf' + w] ?? '', 'num', { blank: true, ph: String(DBX_WOOD.lf[w]) })).join('')}${fld('Labor each box ($)', R, 'labor', t.labor ?? '', 'num', { blank: true, ph: String(DBX_WOOD.labor) })}${fld('Waste (%)', R, 'waste', t.waste ?? '', 'num', { blank: true, ph: String(DBX_WOOD.waste) })}</div>
+      ${own ? '' : dbxSampleTable(t)}` : ''}
+    </div></div>`;
+  };
+  $('#tab-drawers').innerHTML = `<div class="pagehead"><div><h2>Drawer boxes</h2><p>Each drawer box template says what the box is cut from, how it is built and what it costs. Pick one for the job in Settings › Drawers (or on a material template, room or cabinet).</p></div><div class="row-actions"><button class="btn primary" data-act="mtd-add">${icon('plus')}New drawer box</button></div></div>
+  <div class="cards">${md.map(card).join('')}</div>`;
+}

@@ -6,7 +6,7 @@ const NF0 = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const NF2 = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }), NF1 = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const money = v => '$' + NF2.format(Math.round(v * 100) / 100);
 // Inserts, doors and fronts, and materials are priced in their own libraries; the sheet keeps labor adders only.
-const PRICE_ADDERS = [['scribeWall', 'Each wall marked Scribe (fillers and panels scribed to it)'], ['perDrawer', 'Each drawer, extra (box and labor are in the box price below; slides are hardware)'], ['perShelf', 'Each adjustable shelf'], ['perLamBottom', 'Each laminated wall cabinet bottom, labor'], ['lamSq', 'Laminate for laminated bottoms, $ per sq ft (waste added)'], ['perFiller', 'Each filler, on top of its material (cutting to fit)'], ['perPull', 'Each pull or knob (drilling and putting on)'], ['perBracket', 'Each concealed floating shelf bracket'], ['perBlocking', 'In-wall blocking, each floating shelf']];
+const PRICE_ADDERS = [['scribeWall', 'Each wall marked Scribe (fillers and panels scribed to it)'], ['perDrawer', 'Each drawer, extra (box and labor are in the box price below; slides are hardware)'], ['dbxUp', 'Solid wood drawer boxes, % markup on the supplier average'], ['dbxMin', 'Solid wood drawer boxes, at least $ over the supplier average'], ['perShelf', 'Each adjustable shelf'], ['perLamBottom', 'Each laminated wall cabinet bottom, labor'], ['lamSq', 'Laminate for laminated bottoms, $ per sq ft (waste added)'], ['perFiller', 'Each filler, on top of its material (cutting to fit)'], ['perPull', 'Each pull or knob (drilling and putting on)'], ['perBracket', 'Each concealed floating shelf bracket'], ['perBlocking', 'In-wall blocking, each floating shelf']];
 // Each panel, by height: applied end panels on top of their door style's price, loose panels on top of their material.
 const PANEL_CATS = [['Base', 'Base height panel'], ['Wall', 'Wall height panel'], ['Tall', 'Tall panel']];
 // Paint: square feet of painted surface, counting only the surfaces the sheet turns on.
@@ -358,6 +358,7 @@ function savePrices() {
 const priceTyped = v => v !== '' && v != null;
 const ownRule = (c, ps) => { const o = (ps.products || {})[c.libId]; return o && o.own ? o : (!o || !(priceTyped(o.base) || priceTyped(o.perFt))) && c.made && typeof madePrice === 'function' ? madePrice(c, ps) : null; };
 function priceCab(c, ps) {
+  ps = jobSheet(ps);
   const own = ownRule(c, ps);
   if (own) {
     const each = (+own.base || 0) + (+own.perFt || 0) * c.w / 12 + (+own.perSq || 0) * c.w * c.h / 144 + (typeof shelfExtrasPrice === 'function' ? shelfExtrasPrice(c, ps) : 0), custom = (+c.pxFt || 0) * c.w / 12 + (+c.pxSq || 0) * c.w * c.h / 144, upcharge = (each + custom) * (+c.pxUp || 0) / 100;
@@ -406,8 +407,10 @@ function priceCab(c, ps) {
   // Pulls and knobs: what the hardware list counts of the job's pull hardware, at the sheet's drilling charge each.
   const pullNames = new Set(S.hardware.filter(h => h.kind === 'pull').map(h => h.name)), nPull = Object.entries(b.bom).reduce((a, [k, q]) => a + (pullNames.has(k) ? q : 0), 0);
   // 0.59.11: each drawer box has its own price by drawer material (Edit prices › Adders), on top of Each drawer.
-  const boxEach = nDr ? dbxPrice(ps, cabDrawerMatT(c)) : 0;
-  const extras = nPull * (+ad.perPull || 0) + nDr * ((+ad.perDrawer || 0) + boxEach) + ins.reduce((a, it) => a + insertPrice(it), 0) + shelvesOf(c, b, p) * (+ad.perShelf || 0) + (typeof shelfExtrasPrice === 'function' ? shelfExtrasPrice(c, ps) : 0);
+  // 0.64.98: a solid wood box with no Price per box of its own is priced from its board footage (dbxWood), each box as built.
+  const dmt = nDr ? cabDrawerMatT(c) : null, wb = dbxWoodOn(dmt) ? dbxWood(c, b, ps, dmt) : null;
+  const boxEach = dmt ? dbxPrice(ps, dmt) : 0, boxAll = wb ? wb.total : nDr * boxEach;
+  const extras = nPull * (+ad.perPull || 0) + nDr * (+ad.perDrawer || 0) + boxAll + ins.reduce((a, it) => a + insertPrice(it), 0) + shelvesOf(c, b, p) * (+ad.perShelf || 0) + (typeof shelfExtrasPrice === 'function' ? shelfExtrasPrice(c, ps) : 0);
   // Applied end panels are priced as a front in their door style, plus the sheet's charge for a panel that tall.
   const pds = panelDoor(c), panelParts = panelPartsOf(b, c);
   // 0.59.21 (Ayden 2026-11-19): a flat slab end panel is its material by the sq ft plus the sheet's charge per panel ($25), like a
@@ -432,7 +435,7 @@ function priceCab(c, ps) {
     // Door parts are paid for by the door's own material cost.
     const m = mat(pt.mat); if (!m || (ps.doors.on && (FRONT_KINDS.includes(pt.kind) || pt.kind === 'applied'))) return;
     // 0.64.11: a drawer box with its own price (Adders › drawer boxes) already pays for its sides and bottom.
-    if (boxEach && (pt.kind === 'drawerBox' || pt.kind === 'drawerBottom')) return;
+    if (boxAll && (pt.kind === 'drawerBox' || pt.kind === 'drawerBottom')) return;
     // Edge banding, priced by the roll in Libraries › Edgebanding, rides with the materials.
     materials += pt.L * pt.W * pt.qty * matSqIn(m, ps) + bandCost(pt) * pt.qty;
   });
@@ -458,6 +461,80 @@ const dbxDefault = t => { const n = (t && t.name) || '', hit = DBX_PRICES.find((
 // Blank uses the shop price for that kind of box. The sheet's old per-material boxes (Adders) were moved onto the templates
 // once (dbxToTpl) and are no longer read, so there is one place to set it, the same on every price level.
 const dbxPrice = (ps, t) => { if (!t) return 0; const v = t.price; return v !== '' && v != null && isFinite(+v) ? +v : dbxDefault(t); };
+// 0.64.98 (Ayden 2026-11-30: "the solid wood drawer cost is not right ... our cost for an 8" wide ft cost for rustic oak is
+// $8.81 ft, 6" is $6.32, 4" is $4.44, and most shops would charge around 120 each box"; "we can be more around the $100 when
+// its for us, if we are bidding it out we can be different"): a solid wood box is priced from what it is cut from. Its sides,
+// front and back are board stock by the linear foot, at the cheapest board (or boards glued up) as wide as the box is tall
+// (a 10" box is 6" + 4"), plus waste, times the wood's cost against oak (Drawer wood pick, by its $/bd ft), plus the
+// bottom by the sq ft, plus labor each. 21" deep x 15" wide x 6" tall white oak: 6 ft x $6.32 x 1.15 = $43.61 + oak bottom ~$4.80
+// + $25 = ~$74, the Bywater/Lewis average. Each box then sells for that plus the sheet's markup (dbxSell): ~$92 on Insurance.
+// Labor $25 (Ayden 2026-11-30: "match the average price between bywater and lewis"): 15x21 maple boxes, Bywater (unfinished) and
+// Lewis (pre-finished, the cheapest they make) average $54.51 / $61.53 / $73.44 at 4 / 6 / 8" tall; $25 labor gives $52.60 /
+// $62.50 / $76.10. White oak (Bywater only, Lewis has no oak) $67.47 / $71.67 / $86.72; this gives $60 / $73 / $90.
+const DBX_WOOD = { lf: { 4: 4.44, 6: 6.32, 8: 8.81 }, labor: 25, waste: 15 };
+const DBX_WIDTHS = [4, 6, 8];
+const dbxNum = (v, d) => v !== '' && v != null && isFinite(+v) ? +v : d;
+const dbxWoodSet = t => ({ lf: Object.fromEntries(DBX_WIDTHS.map(w => [w, dbxNum(t && t['lf' + w], DBX_WOOD.lf[w])])), labor: dbxNum(t && t.labor, DBX_WOOD.labor), waste: dbxNum(t && t.waste, DBX_WOOD.waste) });
+// Solid wood, and no Price per box typed in: priced from the board footage.
+const dbxWoodOn = t => !!(t && typeof woodTpl === 'function' && woodTpl(t) && !(t.price !== '' && t.price != null && isFinite(+t.price)));
+// The boards a box this tall is cut from: the cheapest set (up to 3 glued edge to edge) as wide as the box is tall. Up to 8"
+// that is one board (4", 6" or 8"); an 11" box is 6" + 6", which costs less than 8" + 4".
+function dbxBoardSet(h, lf) {
+  const ws = DBX_WIDTHS, need = (+h || 0) - 0.01; let best = null;
+  const tryS = set => { const w = set.reduce((a, x) => a + x, 0); if (w < need) return; const c = set.reduce((a, x) => a + lf[x], 0); if (!best || c < best.c - 1e-9 || (Math.abs(c - best.c) < 1e-9 && set.length < best.set.length)) best = { set, c }; };
+  ws.forEach(a => { tryS([a]); ws.forEach(b => { if (b > a) return; tryS([a, b]); ws.forEach(d => { if (d <= b) tryS([a, b, d]); }); }); });
+  return best || { set: [8, 8, 8], c: 3 * lf[8] };
+}
+const dbxFtRate = (h, lf) => dbxBoardSet(h, lf).c;
+const dbxBoards = (h, lf) => dbxBoardSet(h, lf || DBX_WOOD.lf).set;
+// The wood's cost against the oak the board prices are for. From Bywater's own dovetail box prices (2026-11-30, the wood part of a
+// 15x21x6 box after the bottom and labor): walnut 1.3, alder 0.8, beech 0.7, rift white oak 1.55; maple 0.75, between Bywater and Lewis. Any other wood on
+// the species list goes by its $/bd ft against white oak's $9; a wood not on it (Rustic oak...) is taken at the oak price.
+const DBX_SPECIES = { 'white oak': 1, 'rift white oak': 1.55, walnut: 1.3, 'black walnut': 1.3, alder: 0.8, 'hard maple': 0.75, maple: 0.75, beech: 0.7 };
+function dbxSpecies(m) {
+  const k = String((m && (m.wood || m.name)) || '').toLowerCase(), own = Object.keys(DBX_SPECIES).sort((a, b) => b.length - a.length).find(x => k.includes(x));
+  if (own) return DBX_SPECIES[own];
+  const sp = typeof WOOD_SPECIES !== 'undefined' && WOOD_SPECIES.find(x => k.includes(x.n.toLowerCase()));
+  return sp ? sp.bf / 9 : 1;
+}
+// One cabinet's solid wood boxes from its built parts: { total, n, ft, wood, bottom, labor, sp }.
+function dbxWood(c, b, ps, t) {
+  const set = dbxWoodSet(t), sp = dbxSpecies(mat(t.sides)), k = sp * (1 + set.waste / 100), mine = pt => pt.cabId == null || pt.cabId === c.id;
+  let ft = 0, wood = 0, bottom = 0, n = 0, sell = 0, boxW = 0;
+  // A box's parts come in order (sides, front, back, then its bottom), so each bottom closes one box and it is sold on its own.
+  b.parts.forEach(pt => {
+    if (!mine(pt)) return; const q = pt.qty || 1;
+    if (pt.kind === 'drawerBox' && /^Drawer (side|box front|box back)/.test(pt.name || '')) { const w = q * pt.L / 12 * dbxFtRate(pt.W, set.lf) * k; ft += q * pt.L / 12; wood += w; boxW += w; }
+    else if (pt.kind === 'drawerBottom' && /^Drawer bottom/.test(pt.name || '')) {
+      const m = mat(pt.mat), bot = m ? pt.L * pt.W * matSqIn(m, ps) : 0; n += q; bottom += q * bot;
+      sell += q * dbxSell(boxW / q + bot + set.labor, ps); boxW = 0;
+    }
+  });
+  const avg = wood + bottom + n * set.labor;
+  return { avg, total: n ? sell : avg, n, ft, wood, bottom, labor: n * set.labor, sp };
+}
+// The same sum for one box of a given size (Drawer boxes page): sides at the depth, front and back at the width.
+function dbxWoodBox(t, ps, w, d, h) {
+  const set = dbxWoodSet(t), sp = dbxSpecies(mat(t.sides)), ft = (2 * d + 2 * w) / 12, wood = ft * dbxFtRate(h, set.lf) * sp * (1 + set.waste / 100);
+  const bm = mat(t.botFit && typeof dbxBotFit === 'function' ? dbxBotFit(S, mat(t.sides), t.bottom, true) : t.bottom), bottom = bm ? w * d * matSqIn(bm, ps) : 0;
+  return { ft, wood, bottom, labor: set.labor, sp, total: wood + bottom + set.labor };
+}
+// % a price sheet puts on drawer boxes (bid work).
+// 0.64.98 (Ayden 2026-11-30: "I want even more of a markup for customers, and just incase i do sell dovetail boxes to other
+// people give me a way to turn it off and i will use the average of the two companies"): the % goes on solid wood boxes only
+// (melamine and ply boxes keep their Price per box), and a job set to No markup (Pricing › Adders, S.job.dbxNoUp) sells them
+// at the Bywater/Lewis average.
+const dbxUp = ps => S && S.job && S.job.dbxNoUp ? 1 : 1 + (+((ps && ps.adders) || {}).dbxUp || 0) / 100;
+// 0.64.98 (Ayden 2026-11-30: "i charged customers 120 for solid boxes on average, so less than that but not by much and still
+// have it go off sqft cost so it never becomes outrageous cause that 120 was absolute max, we need to be more expensive than
+// bywater and lewis though by probably 15$ at least unless i turn off that markup"): what one solid wood box sells for, from
+// its supplier-average price: the sheet's % markup, but at least $15 over the average (Adders › at least $ over). A job
+// with the markup off sells at the average. Ayden 2026-12-01: "dont cap drawer cost": there is no most per box.
+function dbxSell(avg, ps) {
+  if (S && S.job && S.job.dbxNoUp) return avg;
+  const a = (ps && ps.adders) || {}, lo = avg + dbxNum(a.dbxMin, 15);
+  return Math.max(lo, avg * dbxUp(ps));
+}
 function dbxToTpl(ps) {
   if (!S || !S.matTemplates || !Array.isArray(S.matTemplates.drawer) || S.dbxTpl) return false;
   const src = ps && ps.drawerBox || {};
@@ -520,6 +597,33 @@ const pick = (o, k, v) => o[k] !== '' && o[k] != null && isFinite(+o[k]) ? +o[k]
 const doorRate = ds => pick(jobOver('door', ds.id), 'rate', ds.rate);
 const doorMin = ds => +ds.min || 0;
 const matCost = m => pick(jobOver('mat', m.id), 'cost', m.cost);
+// 0.64.98 (Ayden 2026-11-30: "i need a library option where i can edit that and have it change all jobs, i should also be
+// able to change it per job as well"): the price sheets (Insurance, Retail, High-end) are the shop's price library
+// (Libraries › Prices, or Pricing › Edit prices › Shop prices). A job can put its own number on any price of its sheet
+// (Pricing › Edit prices › This job only), kept on the job as S.job.priceOver.sheet = { '<path in the sheet>': { <field>: n } }
+// ('_' is the sheet itself: markup, tax). Blank = the shop price. jobSheet(ps) is the sheet with this job's numbers on it;
+// a job with none is priced from the sheet itself, exactly as before.
+const ovTyped = v => v !== '' && v != null && isFinite(+v);
+const jobSheetOv = () => (S && S.job && (S.job.priceOver || {}).sheet) || {};
+const jobOvVal = (gp, k) => (jobSheetOv()[gp] || {})[k];
+function jobSheet(ps) {
+  if (!ps || ps._job) return ps;
+  const ent = Object.entries(jobSheetOv()).filter(([, o]) => o && Object.values(o).some(ovTyped));
+  if (!ent.length) return ps;
+  const e = JSON.parse(JSON.stringify(ps));
+  ent.forEach(([gp, o]) => {
+    const t = gp === '_' ? e : gp.split('.').reduce((a, k) => (a[k] = a[k] && typeof a[k] === 'object' ? a[k] : {}), e);
+    Object.entries(o).forEach(([k, v]) => { if (ovTyped(v)) t[k] = +v; });
+  });
+  Object.defineProperty(e, '_job', { value: ps });
+  return e;
+}
+// How many prices this job has of its own: sheet prices, door styles, materials, inserts and its countertop $/sq ft.
+function jobOvCount() {
+  const po = S.job.priceOver || {}, n = o => Object.values(o || {}).filter(x => x && Object.values(x).some(ovTyped)).length;
+  const sheet = Object.values(po.sheet || {}).reduce((a, o) => a + Object.values(o || {}).filter(ovTyped).length, 0);
+  return sheet + n(po.door) + n(po.mat) + n(po.ins) + (ovTyped(S.job.topSq) ? 1 : 0);
+}
 // Dollars per square inch of a material, with the sheet's waste.
 const matSqIn = (m, ps) => matCost(m) / (((m.sheetW || 49) * (m.sheetL || 97)) || 1) * (1 + (+((ps || {}).materials || {}).waste || 0) / 100);
 const insLib = type => (S.insertPrices || {})[type] || {};
@@ -630,6 +734,12 @@ function ensureLibPrices(ps) {
   // 0.57.0: concealed floating shelf brackets and in-wall blocking start at rough shop prices.
   // 0.59.15 (Ayden 2026-11-19): the drawer box price already has the box and its labor, and slides are hardware, so the old
   // $35 Each drawer charge would count the labor twice. Sheets still on $35 go to $0 once; a different number is kept.
+  // 0.64.98: solid wood drawer boxes: Insurance 25% (Ayden: "instead of 15% lets do 25%"; a ~$74 6" oak box sells for ~$92),
+  // Retail and High-end 30% (~$96),
+  // at least $15 over the supplier average, no cap (dbxSell).
+  // A solid wood template still on the old flat $110 goes back to blank once, so it is priced from its board footage.
+  if (PRICES.some(x => x.adders && !x.dbx1130)) { PRICES.forEach(x => { if (!x.adders || x.dbx1130) return; if (x.adders.dbxUp === undefined) x.adders.dbxUp = /^(retail|high-end)$/i.test((x.name || '').trim()) ? 30 : 25; if (x.adders.dbxMin === undefined) x.adders.dbxMin = 15;  x.dbx1130 = 1; }); savePrices(); }
+  if (S && !S.dbxWood1130 && S.matTemplates && Array.isArray(S.matTemplates.drawer)) { S.matTemplates.drawer.forEach(t => { if (woodTpl(t) && +t.price === 110) t.price = ''; }); S.dbxWood1130 = 1; }
   if (ps && ps.adders && !ps.dbxLabor) { if (+ps.adders.perDrawer === 35) ps.adders.perDrawer = 0; ps.dbxLabor = 1; savePrices(); }
   // 0.59.34: laminated wall cabinet bottoms start at $25 labor each and the Wilsonart average, $5.33 a sq ft.
   if (ps && ps.adders && ps.adders.perLamBottom === undefined) { ps.adders.perLamBottom = 25; if (ps.adders.lamSq === undefined) ps.adders.lamSq = 5.33; savePrices(); }
@@ -648,6 +758,7 @@ function ensureLibPrices(ps) {
   if (moved) save();
 }
 function priceJob(ps) {
+  ps = jobSheet(ps);
   const rooms = S.rooms.map(r => withRoom(r, () => {
     // 0.61.3: automatic end panel pieces are priced with their cabinet, so they make no line or install footage of their own.
     const all = S.cabinets.filter(c => !c.autoOf).map(c => ({ c, label: LBL[c.id], ...priceCab(c, ps) })), cabs = all.filter(k => !k.own);
@@ -706,6 +817,7 @@ function priceJob(ps) {
   return { rooms, jobLines, sub, markup, tax, total, payments, sq: addSq(rooms.map(R => R.sq)), perFt };
 }
 function quoteCSV(ps) {
+  ps = jobSheet(ps);
   const q = priceJob(ps), rows = [['Room', 'Cabinet', 'Name', 'Size', 'Cabinet', 'Doors and fronts', 'Drawers, shelves, inserts', 'Panels and fillers', 'Hardware', 'Materials', 'Paint', 'Paint sq ft', 'Edgebanding', 'Edgebanding sq ft', 'Total']], m = v => (Math.round(v * 100) / 100).toFixed(2);
   q.rooms.forEach(R => {
     R.cabs.forEach(k => rows.push([R.r.name, k.label, k.c.name, `${fmtLen(k.c.w)} x ${fmtLen(k.c.h)} x ${fmtLen(k.c.d)}`, m(k.box), m(k.doors), m(k.extras), m(k.ends), m(k.hardware), m(k.materials), m(k.paint), k.sq.total.toFixed(1), m(k.banding || 0), (k.sq.eb || 0).toFixed(1), m(k.total)]));
@@ -726,10 +838,12 @@ function quoteCSV(ps) {
 // Laid out like the cabinet editor and Settings: the job's numbers down the left, the work in the middle
 // under one row of tabs, and every button down the right.
 function renderPricing() {
-  const ps = priceSheet(), view = ui.priceView || 'quote', q = priceJob(ps);
+  if (ui.tab === 'prices') return renderPriceLib();
+  if ($('#tab-prices')) $('#tab-prices').innerHTML = '';
+  const ps = priceSheet(), eps = jobSheet(ps), view = ui.priceView || 'quote', q = priceJob(ps);
   const sheetPick = `<label class="prx-sheet"><span>Price sheet</span><select data-act-change="ps-pick" aria-label="Price sheet">${(() => { const fq = (ui.psFind || '').toLowerCase(), l = [...PRICES].sort((x, y) => String(x.name).localeCompare(String(y.name), undefined, { numeric: true })).filter(p => !fq || p === ps || String(p.name).toLowerCase().includes(fq)); return l.map(p => `<option value="${p.id}"${p.id === ps.id ? ' selected' : ''}>${esc(p.name)}</option>`).join(''); })()}</select></label>${PRICES.length > 5 ? `<input type="search" class="ps-find" value="${esc(ui.psFind || '')}" placeholder="Find a sheet" aria-label="Find a price sheet">` : ''}`;
   const tabs = `<div class="setx-tabs prx-tabs" role="tablist">${[['quote', 'Quote', 'list'], ['edit', 'Edit prices', 'sliders'], ['order', 'Order', 'download'], ...(typeof profitCard === 'function' ? [['profit', 'Profit', 'tag']] : [])].map(([k, l, ic]) => `<button role="tab" data-act="price-view" data-id="${k}" aria-selected="${view === k}">${icon(ic)}${l}</button>`).join('')}</div>`;
-  const body = view === 'profit' && typeof profitCard === 'function' ? profitCard(ps, q) : view === 'edit' ? priceEditor(ps) : view === 'order' ? `<div class="prx-order">${buyList()}</div>${exportHTML(false)}` : priceQuote(ps, q);
+  const body = view === 'profit' && typeof profitCard === 'function' ? profitCard(eps, q) : view === 'edit' ? priceEditor(ps) : view === 'order' ? `<div class="prx-order">${buyList()}</div>${exportHTML(false)}` : priceQuote(eps, q);
   const b = (act, ic, l, x = '') => `<button class="btn${x}" data-act="${act}">${icon(ic)}${l}</button>`;
   const acts = `<div class="prx-acts">
     ${b('quote-print', 'print', 'Print or save quote', ' primary')}
@@ -763,7 +877,7 @@ function priceSide(ps, q, view) {
   const tone = { Base: 'amber', Wall: 'blue', Tall: 'violet' };
   const tiles = q.perFt.map(t => `<div class="prx-ft ${tone[t.cat] || 'teal'}"><span>${esc(t.name)}</span><b>${t.n ? money(t.rate) + '<em>/ft</em>' : '–'}</b><small>${t.n ? `${ftLen(t.ft)} ft · ${money(t.total)}` : 'None in this job'}</small></div>`).join('');
   // The percents are edited right here (Ayden 2026-11-18); they save to the price sheet like Edit prices does.
-  const pin = (ref, f, v, label) => `<span class="prx-pct">${ctl(ref, f, v ?? 0, 'num', { label })}%</span>`, R = 'psh:' + ps.id, X = i => `pshp:${ps.id}:extras.${i}`;
+  const pin = (ref, f, v, label) => ref === 'psh:' + ps.id && ovTyped(jobOvVal('_', f)) ? `<span class="prx-pct pq-jobpct" title="This job's own (Edit prices › This job only)">${NF0.format(+jobOvVal('_', f))}% <span class="chip ok">this job</span></span>` : `<span class="prx-pct">${ctl(ref, f, v ?? 0, 'num', { label })}%</span>`, R = 'psh:' + ps.id, X = i => `pshp:${ps.id}:extras.${i}`;
   const pcts = ps.extras.map((x, i) => ({ x, i })).filter(({ x }) => x.per === 'pct').map(({ x, i }) => { const l = q.jobLines.find(k => k.xi === i);
     return `<tr><td>${esc(x.name)} ${pin(X(i), 'amount', x.amount, x.name + ' percent')}</td><td class="n">${money(l ? l.amount : 0)}</td></tr>`; }).join('');
   const topAmt = q.rooms.reduce((a, Rm) => a + Rm.lines.filter(l => l.top).reduce((b, l) => b + l.amount, 0), 0);
@@ -773,7 +887,7 @@ function priceSide(ps, q, view) {
     <tr><td>Subtotal</td><td class="n">${money(q.sub)}</td></tr><tr><td>Markup ${pin(R, 'markup', ps.markup, 'Markup percent')}</td><td class="n">${money(q.markup)}</td></tr><tr><td>Tax ${pin(R, 'tax', ps.tax, 'Tax percent')}</td><td class="n">${money(q.tax)}</td></tr>
     <tr class="grand"><td>Total</td><td class="n">${money(q.total)}</td></tr>${(ps.payments || []).map((x, i) => { const p = q.payments.find(y => y.pi === i);
       return `<tr class="pay"><td>${esc(x.name)} ${pin(`pshp:${ps.id}:payments.${i}`, 'pct', x.pct, x.name + ' percent')}</td><td class="n">${money(p ? p.amount : 0)}</td></tr>`; }).join('')}</tbody></table>`;
-  const jump = view === 'edit' ? `<nav class="prx-nav"><div class="prx-navh">Jump to</div>${PRICE_SECS.map(([k, l, ic]) => `<a href="#ps-${k}" data-act="prx-jump" data-id="${k}">${icon(ic)}${l}</a>`).join('')}</nav>`
+  const jump = view === 'edit' ? `<nav class="prx-nav"><div class="prx-navh">Jump to</div>${PRICE_SECS.filter(([k]) => k !== 'lib' || ui.psMode === 'job').map(([k, l, ic]) => `<a href="#ps-${k}" data-act="prx-jump" data-id="${k}">${icon(ic)}${l}</a>`).join('')}</nav>`
     : view === 'quote' ? `<nav class="prx-nav"><div class="prx-navh">Rooms</div>${q.rooms.map((R, i) => `<a href="#prx-room-${i}" data-act="prx-jump" data-id="room-${i}">${icon('home')}<span>${esc(R.r.name)}</span><b>${money(R.total)}</b></a>`).join('')}<a href="#prx-room-hw" data-act="prx-jump" data-id="room-hw">${icon('tag')}<span>Hardware</span><b>${NF0.format(q.rooms.reduce((a, R) => a + Object.values(R.hw || {}).reduce((b, x) => b + x, 0), 0))} pcs</b></a><a href="#prx-room-paint" data-act="prx-jump" data-id="room-paint">${icon('palette')}<span>Paint</span><b>${sqft(q.sq.total)} sq ft</b></a></nav>` : '';
   return `<div class="prx-grand"><span>Total for ${esc(S.job.name)}</span><b>${money(q.total)}</b><small>${nCab} cabinets · ${sqft(q.sq.total)} sq ft paint</small></div>
     <div class="prx-fts">${tiles}</div>${tot}${jump}`;
@@ -785,7 +899,6 @@ const topSqJob = ps => numOr(S.job.topSq, topSqRate(ps));
 const topSqFor = (ps, r) => numOr(r && r.topSq, topSqJob(ps));
 // One top's own $/sq ft (Tops tab, a custom butcher block), else its room's.
 const topRateOf = (ps, room, t) => numOr(t && t.rate, topSqFor(ps, room));
-const PRICE_SECS = [['lib', 'Library prices', 'tag'], ['sheet', 'Markup and tax', 'tag'], ['install', 'Installers', 'home'], ['cab', 'Cabinets by type', 'box'], ['prod', 'Products', 'stack'], ['add', 'Adders', 'shelf'], ['panel', 'Panels', 'box'], ['doors', 'Doors and fronts', 'door'], ['mats', 'Materials', 'palette'], ['hw', 'Hardware', 'sliders'], ['paint', 'Paint', 'palette'], ['tops', 'Tops and molding', 'ruler'], ['extra', 'Extra charges', 'plus'], ['pay', 'Payment schedule', 'list']];
 // Quote's installer pick, down the right with the quote buttons.
 function installerPick(ps) {
   const cur = jobInstaller(ps), opt = (v, l) => `<option value="${esc(v)}"${(cur ? cur.id : 'none') === v ? ' selected' : ''}>${esc(l)}</option>`;
@@ -863,44 +976,109 @@ function paintCard(ps, q) {
     ${q.sq.eb ? `<tr><td>Prefinished, edgebanding only</td>${q.rooms.length > 1 ? q.rooms.map(R => `<td class="n">${sqft(R.sq.eb)}</td>`).join('') : ''}<td class="n">${sqft(q.sq.eb)}</td></tr>${+po.ebRate ? `<tr><td>Edgebanding price, in the room totals</td>${q.rooms.length > 1 ? q.rooms.map(R => `<td class="n">${money(R.cabs.reduce((a, k) => a + (k.banding || 0), 0))}</td>`).join('') : ''}<td class="n">${money(q.rooms.reduce((a, R) => a + R.cabs.reduce((b, k) => b + (k.banding || 0), 0), 0))}</td></tr>` : ''}` : ''}</tbody></table></div>
     <div class="note">Doors and fronts count their full size${po.bothSides ? ' on both faces' : ', one face'}. Panels, fillers and toe skins count their outside face. Finished interiors count the inside of the box and both faces of shelves. Surfaces cut from a prefinished material (set in Libraries › Materials) are not painted; they count as edgebanding at ${money(+po.ebRate || 0)} per sq ft.${+po.rate ? ` Priced at ${money(+po.rate)} per sq ft, already inside each cabinet's and each room's price.` : ' Set a price per sq ft on the price sheet to put paint into each room\'s price.'}</div></div></div>`;
 }
-function priceEditor(ps) {
-  const R = 'psh:' + ps.id, P = path => 'pshp:' + ps.id + ':' + path, num = (ref, k, v, x = {}) => ctl(ref, k, v ?? '', 'num', { label: k, ...x });
+// 0.64.98 (Ayden 2026-11-30: "where do i change price of certain things like shelves", "the edit prices page needs to be
+// clearer and more organized"): Edit prices is laid out by what a price is for, in plain words, one price per row:
+// cabinet charges, shelves and drawers and other parts, doors, materials, hardware, paint, tops and molding, labor and
+// installers, markup and tax, payments. The same page is the shop's price library (Libraries › Prices, or Shop prices
+// here: every job on that price level) and, with This job only, the job's own prices on top of it, each marked with a
+// button back to the shop price.
+const PRICE_SECS = [['cab', 'Cabinet charges', 'box'], ['parts', 'Shelves, drawers and parts', 'shelf'], ['doors', 'Doors and fronts', 'door'], ['mats', 'Materials', 'palette'], ['hw', 'Hardware', 'sliders'], ['paint', 'Paint and edgebanding', 'palette'], ['tops', 'Countertops and molding', 'ruler'], ['labor', 'Labor and installers', 'home'], ['markup', 'Markup, tax and charges', 'tag'], ['pay', 'Payment schedule', 'list'], ['lib', 'Door styles, materials, inserts', 'tag']];
+// Plain names for the sheet's adders (a label PRICE_ADDERS has that isn't here is used as it is).
+const PQ_ADD = { perShelf: ['Adjustable shelf', '$ each'], perDrawer: ['Drawer, extra charge', '$ each', 'On top of the drawer box price. Slides are hardware.'], dbxUp: ['Solid wood drawer boxes, % markup', '%', 'On the supplier average for that box.'], dbxMin: ['Solid wood drawer boxes, at least over the average', '$ each'],
+  perPull: ['Pull or knob, drilling and putting on', '$ each'], perFiller: ['Filler, cutting to fit', '$ each', 'On top of its material.'], perLamBottom: ['Laminated wall cabinet bottom, labor', '$ each'],
+  lamSq: ['Laminate for those bottoms', '$/sq ft', 'Waste is added.'], perBracket: ['Concealed floating shelf bracket', '$ each'], perBlocking: ['In-wall blocking for a floating shelf', '$ each'], scribeWall: ['Scribe to a wall', '$ per wall', 'Each wall marked Scribe: fillers and panels are scribed to it.'] };
+const pqHasAdder = k => PRICE_ADDERS.some(a => a[0] === k);
+const pqFmt = (v, unit) => /^%/.test(unit || '') ? `${NF0.format(+v || 0)}%` : money(+v || 0);
+// One price row. In the shop it edits the sheet; for this job it edits the job's own number, blank = the shop price.
+function pqRow(cx, gp, k, label, shopVal, unit = '$', hint = '', x = {}) {
+  const jv = jobOvVal(gp, k), on = ovTyped(jv);
+  let input, mark = '';
+  if (cx.job) {
+    input = ctl('pjs:' + gp, k, on ? jv : '', 'num', { label: `${label}, this job`, blank: true, ph: String(+shopVal || 0) });
+    mark = on ? `<button class="pq-back" data-act="pjo-reset" data-id="${esc(gp + '|' + k)}" title="Use the shop price again">${icon('undo')}Shop ${pqFmt(shopVal, unit)}</button>` : '<span class="pq-shop">Shop price</span>';
+  } else {
+    const ref = gp === '_' ? 'psh:' + cx.ps.id : `pshp:${cx.ps.id}:${gp}`;
+    input = ctl(ref, k, shopVal ?? (x.blank ? '' : 0), 'num', { label, blank: !!x.blank, ph: x.ph || '' });
+    if (on && !cx.lib) mark = `<span class="pq-jobnote" title="${esc(S.job.name)} has its own price for this (This job only)">This job ${pqFmt(jv, unit)}</span>`;
+  }
+  return `<div class="pq-row${on && cx.job ? ' jov' : ''}"><span class="pq-l">${label}${hint ? `<small>${hint}</small>` : ''}</span><span class="pq-in">${input}<em>${unit}</em></span><span class="pq-m">${mark}</span></div>`;
+}
+const pqAdd = (cx, k) => { if (!pqHasAdder(k)) return ''; const [l, u, h] = PQ_ADD[k] || [(PRICE_ADDERS.find(a => a[0] === k) || [])[1] || k, '$']; return pqRow(cx, 'adders', k, l, cx.ps.adders[k], u, h || ''); };
+const pqSub = t => `<div class="pq-sub">${t}</div>`;
+const pqGo = (tab, label) => `<button class="linkbtn pq-go" data-act="ps-go" data-id="${tab}">${label} ${icon('chevr')}</button>`;
+const pqSec = (id, ic, title, tone, body, head = '', wide = false) => `<div class="psec box prx-sec pq-sec${wide ? ' wide' : ''}" id="ps-${id}">${secHead(ic, title, tone)}${head ? `<div class="prx-h">${head}</div>` : ''}<div class="cardbody">${body}</div></div>`;
+// A switch that belongs to the price level (Added to cabinets): shown, not changed, on This job only.
+const pqSwitch = (cx, act, on) => cx.job ? `<span class="pq-shop">${on ? 'Added to cabinets' : 'Not added'} (shop setting)</span>` : toggleBtn(act, on, on ? 'Added to cabinets' : 'Not added');
+// Hardware lines by kind, like the hardware library.
+function hwKindOf(n) { const h = S.hardware.find(x => n === x.name || n.startsWith(x.name + ' ') || n === x.bomExtra); return h ? h.kind : ''; }
+function priceEditor(ps, lib = false) {
+  const job = !lib && ui.psMode === 'job', cx = { ps, job, lib }, P = path => 'pshp:' + ps.id + ':' + path;
   const used = {}; allCabs().forEach(c => inRoomOf(c, () => Object.keys(buildParts(c).bom).forEach(k => { used[k] = 1; })));
   const priced = o => o && (o.own || o.base !== undefined || o.perFt !== undefined), showProd = !!ui.psProd;
-  // Folded, the card still lists every product that has a price of its own; Show all opens the whole library.
-  const prods = S.library.filter(l => l.cat !== 'Shape' && (showProd || priced(ps.products[l.id]))).sort((a, b) => !!(ps.products[b.id] || {}).own - !!(ps.products[a.id] || {}).own);
-  const hwNames = [...new Set([...Object.keys(used), ...Object.keys(ps.hardware.items)])].sort();
-  return `${jobPriceCard(ps)}<div class="pricegrid">
-  <div class="psec box prx-sec" id="ps-sheet">${secHead('tag', 'Markup and tax', 'teal')}<div class="prx-h"></div><div class="cardbody">
-    ${fld('Name', R, 'name', ps.name, 'text', { wide: true })}${fld('Markup %', R, 'markup', ps.markup, 'num')}${fld('Tax %', R, 'tax', ps.tax, 'num')}
-    <div class="note">Markup on top of each group's cost, inside the cabinet prices:</div>${GROUP_MARKUPS.map(([k, l]) => fld(l + ' markup %', P('groupMarkup'), k, (ps.groupMarkup || {})[k] ?? 0, 'num')).join('')}</div></div>
-  ${installersCard(ps)}
-  <div class="psec box prx-sec" id="ps-cab">${secHead('box', 'Cabinets by type', 'amber')}<div class="prx-h"><span class="note">Base price plus a price per foot of width</span></div><div class="tscroll"><table class="t"><thead><tr><th>Type</th><th class="r">Base price</th><th class="r">Per foot</th></tr></thead><tbody>
-    ${['Base', 'Wall', 'Tall'].map(cat => `<tr><td><span class="catpill cat-${cat}">${cat}</span></td><td style="width:110px">${num(P('cab.' + cat), 'base', ps.cab[cat].base)}</td><td style="width:110px">${num(P('cab.' + cat), 'perFt', ps.cab[cat].perFt)}</td></tr>`).join('')}</tbody></table></div></div>
-  <div class="psec box prx-sec wide" id="ps-prod">${secHead('stack', 'Products', 'violet')}<div class="prx-h"><span class="note">Give any library product its own price. Blank uses its type. Tick Own price for items like floating shelves.</span><button class="btn sm" data-act="ps-prod">${showProd ? 'Show priced only' : `Show all ${S.library.filter(l => l.cat !== 'Shape').length}`}</button></div>${prods.length ? `<div class="tscroll"><table class="t"><thead><tr><th>Product</th><th>Type</th><th title="Priced only by this row: not a cabinet, not in the cabinet count, no installation, doors, materials or hardware">Own price</th><th class="r">Base price</th><th class="r">Per foot</th></tr></thead><tbody>
-    ${prods.map(l => { const o = ps.products[l.id] || {}, ph = k => String(o.own ? 0 : ps.cab[l.cat][k]); return `<tr${o.own ? ' class="own"' : ''}><td>${esc(l.name)}</td><td><span class="catpill cat-${l.cat}">${l.cat}</span></td><td style="width:90px">${ctl(P('products.' + l.id), 'own', !!o.own, 'bool', { label: l.name + ' has its own price' })}</td><td style="width:110px">${num(P('products.' + l.id), 'base', o.base, { blank: true, ph: ph('base') })}</td><td style="width:110px">${num(P('products.' + l.id), 'perFt', o.perFt, { blank: true, ph: ph('perFt') })}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="cardbody"><div class="note">No product has its own price yet. Show all to set one.</div></div>'}</div>
-  <div class="psec box prx-sec" id="ps-add">${secHead('shelf', 'Adders', 'blue')}<div class="prx-h"></div><div class="cardbody">${PRICE_ADDERS.map(([k, l]) => fld(l, P('adders'), k, ps.adders[k], 'num')).join('')}
-    <div class="note">Each drawer box has its own price on its drawer material template in Libraries › Materials › Material templates (Price per box).</div>
-    <div class="note">Each insert has its own price in Libraries › Inserts.</div></div></div>
-  <div class="psec box prx-sec" id="ps-panel">${secHead('box', 'Panels', 'teal')}<div class="prx-h"><span class="note">Each panel, by height</span></div><div class="cardbody">${PANEL_CATS.map(([k, l]) => fld(l, P('panelAdd'), k, (ps.panelAdd || {})[k] ?? 0, 'num')).join('')}
-    <div class="note">Each flat slab end panel and loose panel is its material by the sq ft plus this. An end panel in a framed door style (Settings › Cabinet and panels) is priced as that door instead.</div></div></div>
-  <div class="psec box prx-sec" id="ps-doors">${secHead('door', 'Doors and fronts', 'amber')}<div class="prx-h">${toggleBtn('ps-doors', ps.doors.on, ps.doors.on ? 'Added to cabinets' : 'Not added')}</div><div class="cardbody">
-    <div class="note">Each door style's price per sq ft and minimum are set in the door designer (Libraries › Doors). Change them for this job only under Library prices on this job.</div></div></div>
-  <div class="psec box prx-sec" id="ps-mats">${secHead('palette', 'Materials', 'violet')}<div class="prx-h">${toggleBtn('ps-mats', ps.materials.on, ps.materials.on ? 'Added to cabinets' : 'Not added')}</div><div class="cardbody">
-    <div class="note">Each material's price per sheet is set in Libraries › Materials. Each cabinet pays for the part of a sheet its parts use, plus waste.</div>
-    ${fld('Waste %', P('materials'), 'waste', ps.materials.waste, 'num')}<div class="note">Edge banding is priced by the roll in Libraries › Edgebanding.</div></div></div>
-  <div class="psec box prx-sec" id="ps-hw">${secHead('sliders', 'Hardware', 'amber')}<div class="prx-h">${toggleBtn('ps-hw', ps.hardware.on, ps.hardware.on ? 'Added to cabinets' : 'Not added')}</div><div class="cardbody">
-    <div class="note">Price each, for every hardware line on the cabinets' lists.</div>${hwNames.map(n => fld(esc(n), P('hardware.items'), n, ps.hardware.items[n] ?? 0, 'num')).join('')}</div></div>
-  <div class="psec box prx-sec" id="ps-paint">${secHead('palette', 'Paint', 'blue')}<div class="prx-h"></div><div class="cardbody">
-    <div class="note">Price per square foot of painted surface. Leave it at 0 to only show the square footage. Pick which surfaces count on the quote.</div>${fld('Paint ($/sq ft)', P('paint'), 'rate', paintOf(ps).rate, 'num')}
-    <div class="note">Parts cut from a prefinished material (melamine, prefinished plywood) are not painted. They are charged this lower rate instead. Each material says which it is in Libraries › Materials.</div>${fld('Edgebanding, prefinished ($/sq ft)', P('paint'), 'ebRate', paintOf(ps).ebRate, 'num')}</div></div>
-  <div class="psec box prx-sec" id="ps-tops">${secHead('ruler', 'Tops and molding', 'violet')}<div class="prx-h"></div><div class="cardbody">
-    ${fld('Countertops ($/sq ft)', P('topSq'), 'rate', topSqRate(ps), 'num')}<div class="note">One price for every countertop style, by the square foot of top.</div>${S.moldings.map(m => fld(esc(m.name) + ' ($/ft)', P('molds'), m.id, ps.molds[m.id] ?? 0, 'num')).join('')}</div></div>
-  <div class="psec box prx-sec wide" id="ps-extra">${secHead('plus', 'Extra charges', 'teal')}<div class="prx-h"><button class="btn sm" data-act="ps-x-add">${icon('plus')}Add charge</button></div><div class="cardbody">
-    ${ps.extras.map((x, i) => `<div class="xrow">${ctl(P('extras.' + i), 'name', x.name, 'text', { label: 'Charge name' })}${ctl(P('extras.' + i), 'amount', x.amount, 'num', { label: 'Amount' })}${ctl(P('extras.' + i), 'per', x.per, 'select', { label: 'Per', options: [{ v: 'job', l: 'Per job' }, { v: 'room', l: 'Per room' }, { v: 'cabinet', l: 'Per cabinet' }, { v: 'pct', l: '% of the job' }] })}<button class="btn sm danger" data-act="ps-x-del" data-id="${i}" aria-label="Remove charge">${icon('trash')}</button></div>`).join('') || '<div class="note">None</div>'}</div></div>
-  <div class="psec box prx-sec wide" id="ps-pay">${secHead('list', 'Payment schedule', 'rose')}<div class="prx-h">${(() => { const t = (ps.payments || []).reduce((a, x) => a + (+x.pct || 0), 0); return `<span class="note"${t !== 100 ? ' style="color:var(--danger,#c62828)"' : ''}>Adds up to ${t}%</span>`; })()}<button class="btn sm" data-act="ps-pay-add">${icon('plus')}Add payment</button></div><div class="cardbody">
-    ${(ps.payments || []).map((x, i) => `<div class="xrow pay">${ctl(P('payments.' + i), 'name', x.name, 'text', { label: 'Payment' })}${ctl(P('payments.' + i), 'pct', x.pct, 'num', { label: 'Percent of total' })}<button class="btn sm danger" data-act="ps-pay-del" data-id="${i}" aria-label="Remove payment">${icon('trash')}</button></div>`).join('') || '<div class="note">None</div>'}</div></div>
-  </div>`;
+  const prodOv = id => { const o = jobSheetOv()['products.' + id]; return !!o && Object.values(o).some(ovTyped); };
+  const prods = S.library.filter(l => l.cat !== 'Shape' && (showProd || priced(ps.products[l.id]) || (job && prodOv(l.id)))).sort((a, b) => !!(ps.products[b.id] || {}).own - !!(ps.products[a.id] || {}).own);
+  const hwNames = [...new Set([...Object.keys(used), ...Object.keys(ps.hardware.items)])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const nOv = jobOvCount(), cnt = typeof COUNT_KINDS !== 'undefined' ? COUNT_KINDS : [];
+  const drawLib = typeof LIB_TABS !== 'undefined' && LIB_TABS.some(([k]) => k === 'drawers') ? ['drawers', 'Libraries › Drawer boxes'] : ['materials', 'Libraries › Materials › Material templates'];
+  // Which prices are being edited, said in words, with the switch between the shop's and this job's.
+  const head = lib ? '' : `<div class="pq-mode${job ? ' job' : ''}"><div class="seg" role="group" aria-label="Which prices to edit">
+      <button data-act="ps-mode" data-id="shop" aria-pressed="${!job}">${icon('tag')}Shop prices</button><button data-act="ps-mode" data-id="job" aria-pressed="${job}">${icon('edit')}This job only${nOv ? ` <span class="pq-n">${nOv}</span>` : ''}</button></div>
+    <div class="pq-say">${job ? `Prices typed here count for <b>${esc(S.job.name)}</b> only and show in green. Blank uses the shop price (in grey).${nOv ? ` ${nOv} ${nOv === 1 ? 'price is' : 'prices are'} this job's own.` : ''}`
+      : `You are editing the <b>${esc(ps.name)}</b> price level in the shop's price library. A change here reaches every job priced on ${esc(ps.name)}${PRICES.length > 1 ? '' : ''}. Also in Libraries › Prices.`}</div>
+    ${job && nOv ? `<button class="btn" data-act="pov-clear">${icon('undo')}Reset this job to shop prices</button>` : ''}</div>`;
+
+  // Cabinet charges: the flat charge plus per foot by type, then products with a price of their own.
+  const cabRows = ['Base', 'Wall', 'Tall'].map(cat => `<tr><td><span class="catpill cat-${cat}">${cat}</span></td><td>${pqRow(cx, 'cab.' + cat, 'base', 'Each cabinet', ps.cab[cat].base, '$')}</td><td>${pqRow(cx, 'cab.' + cat, 'perFt', 'Per foot of width', ps.cab[cat].perFt, '$/ft')}</td></tr>`).join('');
+  const prodRows = prods.map(l => { const o = ps.products[l.id] || {}, phv = k => o[k] !== undefined && o[k] !== '' ? o[k] : o.own ? 0 : ps.cab[l.cat][k];
+    const cell = k => job ? pqRow(cx, 'products.' + l.id, k, k === 'base' ? 'Each' : 'Per foot', phv(k), k === 'base' ? '$' : '$/ft') : `<span class="pq-in">${ctl(P('products.' + l.id), k, o[k] ?? '', 'num', { label: `${l.name} ${k === 'base' ? 'each' : 'per foot'}`, blank: true, ph: String(o.own ? 0 : ps.cab[l.cat][k]) })}<em>${k === 'base' ? '$' : '$/ft'}</em></span>`;
+    return `<tr${o.own ? ' class="own"' : ''}><td>${esc(l.name)}</td><td><span class="catpill cat-${l.cat}">${l.cat}</span></td><td style="width:90px">${job ? (o.own ? 'Yes' : '<span class="muted">No</span>') : ctl(P('products.' + l.id), 'own', !!o.own, 'bool', { label: l.name + ' has its own price' })}</td><td>${cell('base')}</td><td>${cell('perFt')}</td></tr>`; }).join('');
+  const cabSec = pqSec('cab', 'box', 'Cabinet charges', 'amber', `<div class="note">Every cabinet is a charge each plus a charge per foot of its width, by type. Doors, drawers, materials and hardware are added on top.</div>
+    <table class="t pq-cab"><tbody>${cabRows}</tbody></table>
+    ${pqSub(`Products with their own price <button class="btn sm" data-act="ps-prod">${showProd ? 'Show priced only' : `Show all ${S.library.filter(l => l.cat !== 'Shape').length}`}</button>`)}
+    <div class="note">Give one library product its own charges instead of its type's. Tick Own price for things that are not cabinets (floating shelves, mantels): the row is their whole price.</div>
+    ${prods.length ? `<div class="tscroll"><table class="t"><thead><tr><th>Product</th><th>Type</th><th title="Priced only by this row: not a cabinet, not in the cabinet count, no installation, doors, materials or hardware">Own price</th><th>Each</th><th>Per foot</th></tr></thead><tbody>${prodRows}</tbody></table></div>` : '<div class="note">No product has its own price yet. Show all to set one.</div>'}`, '', true);
+
+  // Shelves, drawers and the other parts of a cabinet that are charged each.
+  const partsSec = pqSec('parts', 'shelf', 'Shelves, drawers and parts', 'blue', `${pqSub('Shelves')}${pqAdd(cx, 'perShelf')}
+    ${pqSub('Drawers')}${pqAdd(cx, 'perDrawer')}${pqAdd(cx, 'dbxUp')}${pqAdd(cx, 'dbxMin')}${lib || !pqHasAdder('dbxUp') ? '' : `<label class="f wide pq-name"><span>Solid wood box markup on this job</span>${ctl('job', 'dbxNoUp', S.job.dbxNoUp ? '1' : '', 'select', { label: 'Solid wood drawer box markup on this job', options: [{ v: '', l: 'On (the % above)' }, { v: '1', l: 'Off, sell at the Bywater/Lewis average' }] })}</label>`}<div class="pq-link">The price of each drawer box is on its drawer box template. ${pqGo(drawLib[0], drawLib[1])}</div>
+    ${pqSub('Inserts')}<div class="pq-link">Roll-outs, trays, lazy susans: each kind has its own price. ${pqGo('inserts', 'Libraries › Inserts › Insert prices')}</div>
+    ${pqSub('Pulls and knobs')}${pqAdd(cx, 'perPull')}<div class="note">The pull itself is priced under Hardware.</div>
+    ${pqSub('End panels and fillers')}${PANEL_CATS.map(([k, l]) => pqRow(cx, 'panelAdd', k, l.replace(/^(\w+) height panel$/, '$1 height end panel').replace('Tall panel', 'Tall end panel'), (ps.panelAdd || {})[k] ?? 0, '$ each')).join('')}
+    <div class="note">A flat slab end panel or loose panel is its material plus this. A panel in a framed door style is priced as that door instead.</div>${pqAdd(cx, 'perFiller')}
+    ${pqSub('Laminated bottoms (wall cabinets)')}${pqAdd(cx, 'perLamBottom')}${pqAdd(cx, 'lamSq')}
+    ${pqSub('Floating shelves')}${pqAdd(cx, 'perBracket')}${pqAdd(cx, 'perBlocking')}
+    ${cnt.length ? `${pqSub('Charges by count')}<div class="note">Added to each room for every one counted.</div>${cnt.map(([k, l]) => pqRow(cx, 'counts', k, l, (ps.counts || {})[k] ?? '', '$ each', '', { blank: true, ph: '0' })).join('')}` : ''}`);
+
+  const gm = (k, l) => pqRow(cx, 'groupMarkup', k, l, (ps.groupMarkup || {})[k] ?? 0, '%', 'Inside the cabinet prices.');
+  const doorsSec = pqSec('doors', 'door', 'Doors and fronts', 'amber', `${gm('doors', 'Doors and fronts markup')}
+    <div class="pq-link">Each door style's price per sq ft, per front and minimum are on the style. ${pqGo('doors', 'Libraries › Doors')}${job ? ' This job\'s own door prices are under Door styles, materials, inserts below.' : ''}</div>`, pqSwitch(cx, 'ps-doors', ps.doors.on));
+  const matsSec = pqSec('mats', 'palette', 'Materials', 'violet', `${pqRow(cx, 'materials', 'waste', 'Waste', ps.materials.waste, '%', 'Each cabinet pays for the part of a sheet it uses, plus this.')}${gm('materials', 'Materials markup')}
+    <div class="pq-link">Each material's price per sheet is on the material. ${pqGo('materials', 'Libraries › Materials')} Edge banding is priced by the roll in the same place.</div>`, pqSwitch(cx, 'ps-mats', ps.materials.on));
+  const HWG = [['hinge', 'Hinges and plates'], ['slide', 'Drawer guides and locks'], ['pull', 'Pulls and knobs'], ['', 'Other hardware']], grpOf = n => { const k = hwKindOf(n); return HWG.some(([g]) => g === k) ? k : ''; };
+  const hwSec = pqSec('hw', 'sliders', 'Hardware', 'amber', `${gm('hardware', 'Hardware markup')}
+    ${HWG.map(([g, l]) => { const ns = hwNames.filter(n => grpOf(n) === g); return ns.length ? pqSub(l) + ns.map(n => pqRow(cx, 'hardware.items', n, esc(n), ps.hardware.items[n] ?? 0, '$ each')).join('') : ''; }).join('') || '<div class="note">No hardware on the cabinets yet.</div>'}`, pqSwitch(cx, 'ps-hw', ps.hardware.on));
+  const paintSec = pqSec('paint', 'palette', 'Paint and edgebanding', 'blue', `${pqRow(cx, 'paint', 'rate', 'Paint', paintOf(ps).rate, '$/sq ft', 'Painted surface. 0 shows the square feet only.')}
+    ${pqRow(cx, 'paint', 'ebRate', 'Edgebanding on prefinished parts', paintOf(ps).ebRate, '$/sq ft', 'Melamine and prefinished parts are not painted; they pay this instead.')}
+    <div class="note">Which surfaces count is picked on the Quote's Paint card.</div>`);
+  // Countertops: the job's own $/sq ft was already on the Quote (S.job.topSq); This job only edits that same number.
+  const topJob = ovTyped(S.job.topSq);
+  const topRow = job ? `<div class="pq-row${topJob ? ' jov' : ''}"><span class="pq-l">Countertops<small>Every top style, by the square foot of top.</small></span><span class="pq-in">${ctl('job', 'topSq', topJob ? S.job.topSq : '', 'num', { label: 'Countertops, this job', blank: true, ph: String(topSqRate(ps)) })}<em>$/sq ft</em></span><span class="pq-m">${topJob ? `<button class="pq-back" data-act="pjo-reset" data-id="@topSq" title="Use the shop price again">${icon('undo')}Shop ${money(topSqRate(ps))}</button>` : '<span class="pq-shop">Shop price</span>'}</span></div>`
+    : pqRow({ ...cx, lib: true }, 'topSq', 'rate', 'Countertops', topSqRate(ps), '$/sq ft', 'Every top style, by the square foot of top.') + (topJob && !lib ? `<div class="note pq-jobnote">This job uses ${money(+S.job.topSq)}/sq ft.</div>` : '');
+  const topsSec = pqSec('tops', 'ruler', 'Countertops and molding', 'violet', `${topRow}${pqSub('Molding')}${S.moldings.map(m => pqRow(cx, 'molds', m.id, esc(m.name), ps.molds[m.id] ?? 0, '$/ft')).join('')}`);
+  const cur = jobInstaller(ps);
+  const laborSec = `${pqSec('labor', 'home', 'Labor and installers', 'teal', `${pqAdd(cx, 'scribeWall')}<div class="note">Shelves, drawers, pulls, fillers and panels above are each charged with their labor in.</div>
+    ${job ? `<div class="note">${esc(S.job.name)} is installed by <b>${cur ? esc(cur.name) : 'no installer'}</b> (pick it at the top of Pricing). Installer prices are the same for every job: change them under Shop prices.</div>` : ''}`)}${job ? '' : installersCard(ps)}`;
+  const ex = ps.extras.map((x, i) => job ? `<div class="pq-row"><span class="pq-l">${esc(x.name)}</span><span class="pq-in">${pqFmt(x.amount, x.per === 'pct' ? '%' : '$')}</span><span class="pq-m pq-shop">${{ job: 'Per job', room: 'Per room', cabinet: 'Per cabinet', pct: 'Of the job' }[x.per] || ''}</span></div>`
+    : `<div class="xrow">${ctl(P('extras.' + i), 'name', x.name, 'text', { label: 'Charge name' })}${ctl(P('extras.' + i), 'amount', x.amount, 'num', { label: 'Amount' })}${ctl(P('extras.' + i), 'per', x.per, 'select', { label: 'Per', options: [{ v: 'job', l: 'Per job' }, { v: 'room', l: 'Per room' }, { v: 'cabinet', l: 'Per cabinet' }, { v: 'pct', l: '% of the job' }] })}<button class="btn sm danger" data-act="ps-x-del" data-id="${i}" aria-label="Remove charge">${icon('trash')}</button></div>`).join('') || '<div class="note">None</div>';
+  const markSec = pqSec('markup', 'tag', 'Markup, tax and charges', 'teal', `${job ? '' : `<label class="f wide pq-name"><span>Price level name</span>${ctl('psh:' + ps.id, 'name', ps.name, 'text', { label: 'Price level name' })}</label>`}
+    ${pqRow(cx, '_', 'markup', 'Markup', ps.markup, '%', 'On the whole job, after the charges below.')}${pqRow(cx, '_', 'tax', 'Tax', ps.tax, '%')}
+    ${pqSub(`Extra charges${job ? '' : ` <button class="btn sm" data-act="ps-x-add">${icon('plus')}Add charge</button>`}`)}${ex}${job ? '<div class="note">Extra charges belong to the price level: change them under Shop prices. The percents can also be changed on the left of the Quote.</div>' : ''}
+    ${!job && cnt.length ? `<label class="checkrow">${ctl('psh:' + ps.id, 'hideZero', !!ps.hideZero, 'bool', { label: 'Hide lines that come to $0' })} Hide lines that come to $0 on the quote</label>` : ''}`, '', true);
+  const payT = (ps.payments || []).reduce((a, x) => a + (+x.pct || 0), 0);
+  const paySec = pqSec('pay', 'list', 'Payment schedule', 'rose', (ps.payments || []).map((x, i) => job ? `<div class="pq-row"><span class="pq-l">${esc(x.name)}</span><span class="pq-in">${NF0.format(+x.pct || 0)}%</span><span class="pq-m"></span></div>`
+    : `<div class="xrow pay">${ctl(P('payments.' + i), 'name', x.name, 'text', { label: 'Payment' })}${ctl(P('payments.' + i), 'pct', x.pct, 'num', { label: 'Percent of total' })}<button class="btn sm danger" data-act="ps-pay-del" data-id="${i}" aria-label="Remove payment">${icon('trash')}</button></div>`).join('') || '<div class="note">None</div>',
+    `<span class="note"${payT !== 100 ? ' style="color:var(--danger,#c62828)"' : ''}>Adds up to ${payT}%</span>${job ? '' : `<button class="btn sm" data-act="ps-pay-add">${icon('plus')}Add payment</button>`}`, true);
+  return `${head}<div class="pricegrid pq-grid">${cabSec}${partsSec}${doorsSec}${matsSec}${hwSec}${paintSec}${topsSec}${laborSec}${markSec}${paySec}${job ? jobPriceCard(ps) : ''}</div>`;
 }
 // What this job uses from the door, insert and material libraries, at the library's price, with a box to change it for this job.
 function libUsage(ps) {
@@ -935,7 +1113,7 @@ function jobPriceCard(ps) {
   const mIds = Object.keys(u.mats).filter(id => mat(id));
   if (mIds.length) rows.push(`<tr><td colspan="5" class="grouprow"><b>Materials, $/sheet</b> ${lib('materials')}</td></tr>`, ...mIds.map(id => { const m = mat(id), x = u.mats[id]; return `<tr><td>${swatch(m, 16)} ${esc(m.name)}</td><td class="n">${x.n} parts · ${sqft(x.sq)} sq ft</td><td class="n">${money(+m.cost || 0)}</td><td style="width:120px">${ov(O('mat')(id), 'cost', jobOver('mat', id).cost, +m.cost || 0, m.name + ' price for this job')}</td><td class="n">${ps.materials.on ? money(x.sq * 144 * matSqIn(m, ps)) : '<span class="muted">Not added</span>'}</td></tr>`; }));
   const n = ['door', 'mat', 'ins'].reduce((a, g) => a + Object.values((S.job.priceOver || {})[g] || {}).filter(o => Object.values(o).some(v => v !== '' && v != null)).length, 0);
-  return `<div class="psec box prx-sec wide" id="ps-lib">${secHead('tag', 'Library prices on this job', 'green')}<div class="prx-h"><span class="note">${n ? `${n} changed for ${esc(S.job.name)} only` : 'Blank uses the library price'}</span>${n ? '<button class="btn sm" data-act="pov-clear">Use library prices</button>' : ''}</div>
+  return `<div class="psec box prx-sec wide" id="ps-lib">${secHead('tag', 'Door styles, materials and inserts on this job', 'green')}<div class="prx-h"><span class="note">${n ? `${n} changed for ${esc(S.job.name)} only` : 'Blank uses the library price'}</span></div>
     <div class="tscroll"><table class="t"><thead><tr><th>Item</th><th class="r">Used</th><th class="r">Library</th><th>This job</th><th class="r">Comes to</th></tr></thead><tbody>${rows.join('') || '<tr><td colspan="5" class="muted">Nothing from the libraries in this job yet</td></tr>'}</tbody></table></div></div>`;
 }
 // Resolves a price sheet ref: psh:<id> is the sheet, pshp:<id>:<a.b.c> an object inside it (made if missing).
@@ -948,15 +1126,27 @@ function priceRef(ref) {
   return path.split('.').reduce((o, key) => o && (o[key] = o[key] || {}), ps);
 }
 function priceAction(a, id) {
-  const ps = priceSheet();
+  const onLib = ui.tab === 'prices', ps = onLib ? libSheet() : priceSheet();
+  // On Libraries › Prices a new or copied level is the one shown there; the job keeps its own pick.
+  const showSheet = n => { if (onLib) ui.libPs = n.id; else { S.job.priceSheet = n.id; save(); } };
   switch (a) {
+    case 'ps-mode': ui.psMode = id === 'job' ? 'job' : 'shop'; renderPricing(); return;
+    case 'ps-lib': ui.libPs = id; ui.psConfirm = false; renderPricing(); return;
+    case 'ps-go': if (id === 'inserts') ui.insView = 'prices'; goTab(id); return;
+    case 'pjo-reset': {
+      if (id === '@topSq') { mutate(() => { delete S.job.topSq; }); return; }
+      const j = id.lastIndexOf('|'), gp = id.slice(0, j), k = id.slice(j + 1);
+      mutate(() => { const sh = (S.job.priceOver || {}).sheet || {}; if (sh[gp]) { delete sh[gp][k]; if (!Object.keys(sh[gp]).length) delete sh[gp]; } });
+      return;
+    }
     case 'price-view': ui.priceView = id; break;
     case 'prx-fold': { const r = S.rooms.find(x => x.id === id); if (r) setRoomShut(r, !roomShut(r)); renderPricing(); return; }
     case 'prx-fold-all': S.rooms.forEach(r => setRoomShut(r, id === 'shut')); renderPricing(); return;
-    case 'prx-jump': { if (id.startsWith('room-') && id !== 'room-paint' && id !== 'room-hw') { const R = S.rooms[+id.slice(5)]; if (R && roomShut(R)) { setRoomShut(R, false); renderPricing(); } } const el = document.getElementById((id.startsWith('room-') ? 'prx-' : 'ps-') + id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
-    case 'ps-new': { const n = defaultPriceSheet('New price sheet'); PRICES.push(n); S.job.priceSheet = n.id; save(); ui.priceView = 'edit'; break; }
-    case 'ps-dup': { const n = { ...clone(ps), id: uid('ps'), name: ps.name + ' copy' }; PRICES.push(n); S.job.priceSheet = n.id; save(); break; }
-    case 'ps-del': if (!ui.psConfirm) { ui.psConfirm = true; renderPricing(); return; } ui.psConfirm = false; PRICES = PRICES.filter(p => p !== ps); S.job.priceSheet = PRICES[0].id; save(); break;
+    case 'prx-jump': { if (id.startsWith('room-') && id !== 'room-paint' && id !== 'room-hw') { const R = S.rooms[+id.slice(5)]; if (R && roomShut(R)) { setRoomShut(R, false); renderPricing(); } } const el = document.querySelector(`#tab-${ui.tab === 'prices' ? 'prices' : 'pricing'} #${(id.startsWith('room-') ? 'prx-' : 'ps-') + id}`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    case 'ps-new': { const n = defaultPriceSheet('New price sheet'); PRICES.push(n); showSheet(n); ui.priceView = 'edit'; break; }
+    case 'ps-dup': { const n = { ...clone(ps), id: uid('ps'), name: ps.name + ' copy' }; PRICES.push(n); showSheet(n); break; }
+    case 'ps-del': if (!ui.psConfirm) { ui.psConfirm = true; renderPricing(); return; } ui.psConfirm = false; PRICES = PRICES.filter(p => p !== ps);
+      if (!onLib || S.job.priceSheet === ps.id || !PRICES.some(p => p.id === S.job.priceSheet)) { S.job.priceSheet = PRICES[0].id; save(); } if (onLib) ui.libPs = PRICES[0].id; break;
     case 'ps-doors': ps.doors.on = !ps.doors.on; break;
     case 'ps-mats': ps.materials.on = !ps.materials.on; break;
     case 'ps-hw': ps.hardware.on = !ps.hardware.on; break;
@@ -984,7 +1174,7 @@ function priceAction(a, id) {
     case 'qs-close': closeQuoteSheet(); return;
     case 'qs-detail': ui.qsDetail = !ui.qsDetail; showQuoteSheet(); return;
     case 'qs-paint': ui.qsPaint = ui.qsPaint === false; showQuoteSheet(); return;
-    case 'pov-clear': mutate(() => { delete S.job.priceOver; }); flash('This job uses the library prices again'); return;
+    case 'pov-clear': mutate(() => { delete S.job.priceOver; delete S.job.topSq; }); flash('This job uses the shop prices again'); return;
     case 'ps-x-add': ps.extras.push({ name: 'New charge', amount: 0, per: 'job' }); break;
     case 'ps-x-del': ps.extras.splice(+id, 1); break;
     case 'ps-pay-add': (ps.payments = ps.payments || []).push({ name: 'Payment', pct: 0 }); break;
@@ -1055,6 +1245,7 @@ const QUOTE_CSS = `
 // The customer copy drops a line's working, like "(16.25 ft × $40.00)", and keeps what it is.
 const lineName = n => String(n).replace(/\s*\([^()]*×[^()]*\)/g, '');
 function quoteDoc(ps, detail, showPaint) {
+  ps = jobSheet(ps);
   const q = priceJob(ps), po = paintOf(ps), date = new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
   const jl = q.jobLines.reduce((a, l) => a + (+l.amount || 0), 0), base = q.sub - jl;
   const f = detail ? 1 : base > 0 ? (q.sub + q.markup) / base : 1, mm = v => money(v * f);
@@ -1112,7 +1303,7 @@ document.addEventListener('click', e => {
   document.querySelectorAll('.psmenu[open]').forEach(d => { if (!d.contains(e.target) || (e.target.closest('.menu button') && !e.target.closest('[data-act="ps-del"]'))) d.open = false; });
   const el = e.target.closest('[data-act]'); if (!el) return;
   const a = el.dataset.act;
-  if (a === 'price-view' || a === 'prx-jump' || a === 'prx-fold' || a === 'prx-fold-all' || a === 'pov-clear' || a.startsWith('ps-') || a.startsWith('quote-') || a.startsWith('qs-')) { e.stopPropagation(); if (a === 'prx-jump') e.preventDefault(); priceAction(a, el.dataset.id); }
+  if (a === 'price-view' || a === 'prx-jump' || a === 'prx-fold' || a === 'prx-fold-all' || a === 'pov-clear' || a === 'pjo-reset' || a.startsWith('ps-') || a.startsWith('quote-') || a.startsWith('qs-')) { e.stopPropagation(); if (a === 'prx-jump') e.preventDefault(); priceAction(a, el.dataset.id); }
 }, true);
 document.addEventListener('change', e => {
   const el = e.target.closest('[data-act-change="ps-pick"]'); if (!el) return;
@@ -1123,7 +1314,7 @@ document.addEventListener('change', e => {
   const el = e.target.closest('[data-act-change="quote-inst"]'); if (!el) return;
   const v = el.value;
   // The two last options make an installer: a blank one to fill in, or one Claude reads from a pricing guide.
-  if (v === '__add') { const n = blankInstaller('New installer'); INSTALLERS.push(n); savePrices(); mutate(() => { delete S.job.noInstall; S.job.installer = n.id; }); ui.priceView = 'edit'; renderPricing(); instFocus(n.id); return; }
+  if (v === '__add') { const n = blankInstaller('New installer'); INSTALLERS.push(n); savePrices(); mutate(() => { delete S.job.noInstall; S.job.installer = n.id; }); ui.priceView = 'edit'; ui.psMode = 'shop'; renderPricing(); instFocus(n.id); return; }
   if (v === '__import') { renderPricing(); if (typeof openAsk === 'function') openAsk('inst'); return; }
   mutate(() => { delete S.job.noInstall; S.job.installer = v; });
   const w = INSTALLERS.find(i => i.id === v); flash(w ? `${w.name} installs this job` : 'No installer on this job');
@@ -1147,4 +1338,21 @@ function renderInserts() {
   const tabRow = `<div class="mlx-tabs" role="tablist">${[['products', 'Your products', (S.interiorLib || []).length, 'shelf'], ['mozaik', 'Mozaik libraries', typeof MOZ_INS === 'undefined' ? 0 : MOZ_INS.length, 'download'], ['prices', 'Insert prices', INSERT_TYPES.length, 'tag']].map(([k, l, c, ic]) => `<button role="tab" data-act="ins-view" data-id="${k}" aria-selected="${view === k}">${icon(ic)}<span>${l}</span><span class="ct">${c}</span></button>`).join('')}</div>`;
   $('#tab-inserts').innerHTML = `<div class="pagehead"><div><h2>Inserts</h2><p>Your products are what the cabinet editor's Interior tab offers. Mozaik libraries holds every insert from your Mozaik insert libraries, ready to add. Insert prices are what each kind adds when a product has no price of its own.</p></div><div class="row-actions">${view === 'products' ? `<button class="btn primary" data-act="ilib-add">${icon('plus')}Add a product</button>` : ''}</div></div>
   ${tabRow}${view === 'products' ? intProductsView() : view === 'mozaik' ? mozCatalogView() : `<div class="card">${cardHead('Insert prices', '<span class="note">Used counts every cabinet in this job</span>')}<div class="tscroll"><table class="t"><thead><tr><th>Insert</th><th class="r">Used</th><th>Price each</th><th>Plus per piece</th></tr></thead><tbody>${rows}</tbody></table></div></div>`}`;
+}
+
+/* ---------- Libraries › Prices: the shop's price library ---------- */
+// 0.64.98 (Ayden 2026-11-30): "i need a library option where i can edit that and have it change all jobs". Every price
+// level (Insurance, Retail, High-end...) with the same sections as Pricing › Edit prices. A change here reaches every job
+// on that level; a job's own prices (Pricing › Edit prices › This job only) stay on top of it.
+const libSheet = () => PRICES.find(p => p.id === ui.libPs) || priceSheet();
+function renderPriceLib() {
+  if ($('#tab-pricing')) $('#tab-pricing').innerHTML = '';
+  ensureLibPrices();
+  const ps = libSheet(), mine = priceSheet();
+  const levels = `<div class="mlx-tabs" role="tablist" aria-label="Price levels">${PRICES.map(p => `<button role="tab" data-act="ps-lib" data-id="${esc(p.id)}" aria-selected="${p === ps}">${icon('tag')}<span>${esc(p.name)}</span>${p === mine ? '<span class="ct">this job</span>' : ''}</button>`).join('')}</div>`;
+  const jump = `<nav class="pq-jumpbar" aria-label="Jump to">${PRICE_SECS.filter(([k]) => k !== 'lib').map(([k, l, ic]) => `<a href="#ps-${k}" data-act="prx-jump" data-id="${k}">${icon(ic)}${l}</a>`).join('')}</nav>`;
+  const b = (act, ic, l, x = '') => `<button class="btn${x}" data-act="${act}">${icon(ic)}${l}</button>`;
+  $('#tab-prices').innerHTML = `<div class="pagehead"><div><h2>Prices</h2><p>The shop's price library. Each price level is a full set of prices; every job is priced on one of them (picked at the top of its Pricing page). A change here reaches every job on that level. To change a price for one job only, open the job's Pricing › Edit prices › This job only.</p></div>
+    <div class="row-actions">${b('ps-new', 'plus', 'New level')}${b('ps-dup', 'copy', 'Copy this level')}${b('ps-export', 'download', 'Save as file')}${PRICES.length > 1 ? `<button class="btn danger" data-act="ps-del">${icon('trash')}${ui.psConfirm ? 'Click again to delete' : 'Delete this level'}</button>` : ''}</div></div>
+    ${levels}${jump}<div class="prx prx-lib"><div class="prx-body edit">${priceEditor(ps, true)}</div></div>`;
 }

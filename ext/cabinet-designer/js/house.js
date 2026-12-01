@@ -149,3 +149,38 @@ function doorSetJoin(f, on) {
   const p = doorPartner(f) || (() => { const r = roomById(f.leadsTo), g = r && (r.fixtures || []).find(x => x.id === f.leadsDoor); return g ? { r, g } : null; })();
   if (on) { delete f.join; if (p) delete p.g.join; } else { f.join = false; if (p) p.g.join = false; }
 }
+// 0.64.100 (Ayden 2026-12-01: "some doorways dont have the option to join rooms"): Leads to links the other room's first
+// free doorway, so a doorway whose room had none free (or picked the wrong one of two) never joined: no Joined box, and
+// through it Walk showed only floor and sky. Meets picks which doorway of the other room this one is, any of them
+// (one already linked elsewhere is moved here), or a new doorway the same as this one on a wall of that room.
+function doorMeetOpts(f) {
+  const r = roomById(f.leadsTo); if (!r) return [];
+  const ws = (r.walls || []).filter(w => !w.hidden), wn = w => 'Wall ' + ((r.walls || []).indexOf(w) + 1);
+  const opts = (r.fixtures || []).filter(g => g.kind === 'door' || g.kind === 'opening').map(g => {
+    const w = (r.walls || []).find(x => x.id === g.wall), to = g.id !== f.leadsDoor && g.leadsDoor && roomById(g.leadsTo);
+    return { v: g.id, l: `${fixtName(g)}${w ? ' on ' + wn(w) : ''}${to ? ` (now meets a doorway in ${to.name})` : ''}` };
+  });
+  ws.forEach(w => { if (wg(w).L >= f.w + 2) opts.push({ v: 'new:' + w.id, l: `New ${fixtName(f).toLowerCase()} on ${wn(w)}` }); });
+  return f.leadsDoor && opts.some(o => o.v === f.leadsDoor) ? opts : [{ v: '', l: 'Pick its doorway in ' + r.name }, ...opts];
+}
+function doorMeet(f, v) {
+  const here = S.roomId, r = roomById(f.leadsTo); if (!r || r.id === here) return;
+  // Whatever this door was linked with lets go of it.
+  const old = (r.fixtures || []).find(x => x.id === f.leadsDoor);
+  if (old && old.leadsDoor === f.id) { delete old.leadsTo; delete old.leadsDoor; delete old.join; }
+  delete f.leadsDoor; delete f.join;
+  if (!v) return;
+  let g;
+  if (v.startsWith('new:')) {
+    const w = (r.walls || []).find(x => x.id === v.slice(4)); if (!w) return;
+    const L = wg(w).L;
+    g = { ...clone(f), id: uid('fx'), wall: w.id, off: r3(Math.max(0, (L - f.w) / 2)), side: 1 };
+    delete g.leadsTo; delete g.leadsDoor; delete g.join;
+    (r.fixtures = r.fixtures || []).push(g);
+  } else g = (r.fixtures || []).find(x => x.id === v);
+  if (!g) return;
+  // The doorway it was linked with before (in some other room) lets go of it.
+  const was = roomById(g.leadsTo), wd = was && (was.fixtures || []).find(x => x.id === g.leadsDoor);
+  if (wd && wd.leadsDoor === g.id && wd !== f) { delete wd.leadsDoor; delete wd.join; }
+  g.leadsTo = here; g.leadsDoor = f.id; delete g.join; f.leadsDoor = g.id;
+}

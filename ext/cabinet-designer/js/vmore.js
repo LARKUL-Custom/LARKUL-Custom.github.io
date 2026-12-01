@@ -204,10 +204,11 @@ function vCountCard(ps) {
     <div class="autogrid">${COUNT_KINDS.map(([k, l]) => fld(l, R, k, c[k] ?? '', 'num', { blank: true, ph: '0' })).join('')}</div>
     <label class="checkrow">${ctl('psh:' + ps.id, 'hideZero', !!ps.hideZero, 'bool', { label: 'Hide lines that come to $0' })} Hide lines that come to $0 on the quote</label></div></div>`;
 }
-if (typeof priceEditor === 'function') { const peBase = priceEditor; priceEditor = function (ps) { return peBase(ps) + vCountCard(ps); }; }
+// 0.64.98: the count charges are rows of Edit prices › Shelves, drawers and parts now (priceEditor), not a card after it.
 if (typeof priceJob === 'function') {
   const pjBase = priceJob;
   priceJob = function (ps) {
+    ps = typeof jobSheet === 'function' ? jobSheet(ps) : ps;
     const q = pjBase(ps);
     // Count charges go into each room, then the totals are worked out again.
     let added = 0;

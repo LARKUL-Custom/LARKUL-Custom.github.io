@@ -248,7 +248,14 @@ function planOpenSVG(c) {
 function wallPreviewEnd() {
   if (!ui.drawing) return null;
   const st = ui.drawing, ly = lay(), m = ui.mouse || st, g = ly.grid > 0 ? ly.grid : 1;
-  if (!ui.typed) { const sp = wallSnap(m); if (sp.at) return { x: sp.x, y: sp.y, at: true, guides: [] }; }
+  if (!ui.typed) {
+    const sp = wallSnap(m), cabSnap = sp.att && /^cab/.test(sp.att.kind);
+    // 0.64.98 (Ayden: "if i use the auto joint in the center it makes it slanted"): a cabinet corner or side only takes
+    // the end when the wall stays on an angle step from where it started; otherwise the angle wins and the end stops
+    // level with the corner, so the wall stays square.
+    const onStep = () => { if (ui.shift) return true; const k = (ly.angleSnap || 90) * Math.PI / 180, a = Math.atan2(sp.y - st.y, sp.x - st.x), r = a / k; return Math.abs(r - Math.round(r)) * k < 0.003; };
+    if (sp.at && (!cabSnap || onStep())) return { x: sp.x, y: sp.y, at: true, att: sp.att, guides: [] };
+  }
   let ang = Math.atan2(m.y - st.y, m.x - st.x), L = Math.hypot(m.x - st.x, m.y - st.y);
   if (!ui.shift) { const k = (ly.angleSnap || 90) * Math.PI / 180; ang = Math.round(ang / k) * k; }
   const ux = Math.cos(ang), uy = Math.sin(ang), guides = [];
@@ -284,7 +291,7 @@ function commitWallSegment() {
     if (ch.capStart && !ch.ids.length) capToWall(ch.capStart);
     if (e.at && !wallEndAt({ x: ex, y: ey }, ch.ids)) capToWall({ x: ex, y: ey });
     S.walls.push({ id, x1: r3(st.x), y1: r3(st.y), x2: ex, y2: ey, thick: ch.thick ?? rm.wallThick ?? S.job.wallThick, height: rm.wallHeight ?? S.job.wallHeight });
-    ch.pts.push({ x: ex, y: ey }); ch.ids.push(id); ch.pins.push(e.at ? wallEndAt({ x: ex, y: ey }, ch.ids) : null);
+    ch.pts.push({ x: ex, y: ey }); ch.ids.push(id); ch.pins.push((e.at ? wallEndAt({ x: ex, y: ey }, ch.ids) : null) || (!ch.center ? cabWallPin({ x: ex, y: ey }, ch.ids) : null));
     applyWallChain(ch);
   });
   ui.elevWall = id;
@@ -314,6 +321,8 @@ function startWallChain(sp) {
   else if (rec && at.kind === 'corner') Object.assign(ch, { sgFix: rec.sig, capStart: rec.cap ? { x: rec.c.x, y: rec.c.y } : null }, { pins: [{ corner: true, ox: rec.c.x, oy: rec.c.y, ux: rec.u.x, uy: rec.u.y, wid: rec.wid, end: rec.end }] });
   else if (at && at.kind === 'side') { const w = wall(at.wid); if (w && !at.b) Object.assign(ch, { center: true, thick: w.thick }); }
   else if (sp.at) { const pin = wallEndAt(p, []), pw = pin && wall(pin.wid); if (pw) Object.assign(ch, { center: true, thick: pw.thick }); }
+  // 0.64.98: started on a cabinet corner that sits on a wall's face near that wall's open end: the walls join as a corner.
+  if (!ch.center && !ch.pins[0]) { const cp = cabWallPin(p, []); if (cp) { ch.pins[0] = cp; ch.sgFix = cp.sig; } }
   ui.drawing = { x: p.x, y: p.y, first: { ...p }, chain: ch };
   ui.typed = '';
 }
@@ -374,6 +383,26 @@ function cabAttachSide(p, reach) {
     const t = Math.min(L, Math.max(0, Math.round(t0 / gr) * gr)), d = Math.hypot(p.x - a.x - ux * Math.min(L, Math.max(0, t0)), p.y - a.y - uy * Math.min(L, Math.max(0, t0)));
     if (d < bd) { bd = d; best = { x: r3(a.x + ux * t), y: r3(a.y + uy * t), at: true, att: { kind: 'cabside', id: c.id } }; }
   }));
+  return best;
+}
+// 0.64.98 (Ayden: "i connected it at the filler and when i extended it the wall went the wrong way"): a wall started
+// or ended on a cabinet corner that sits on another wall's face, within 24" of that wall's open end, joins that wall as a
+// corner: the other wall's end stretches or shortens to meet the new one (the same corner pin as a wall corner ring), so
+// the two are one joined corner instead of a wall stopped against a face with the old wall running on past it.
+const CAB_JOIN_REACH = 24;
+function cabWallPin(p, skip) {
+  if (!cabAttachPts().some(q => samePt(q.x, q.y, p))) return null;
+  let best = null, bd = Infinity;
+  attachEnds(skip).forEach(rec => {
+    if (rec.cap || rec.joined || !rec.wid) return;
+    const w = wall(rec.wid); if (!w || w.hidden) return;
+    const g = wg(w), b = (p.x - w.x1) * g.n.x + (p.y - w.y1) * g.n.y;
+    if (Math.abs(Math.abs(b) - w.thick / 2) > 0.05) return;
+    // How far back from this end the point sits, along the wall (negative = past the end).
+    const back = -((p.x - rec.c.x) * rec.u.x + (p.y - rec.c.y) * rec.u.y);
+    if (back < -CAB_JOIN_REACH || back > CAB_JOIN_REACH || Math.abs(back) >= bd) return;
+    bd = Math.abs(back); best = { corner: true, ox: rec.c.x, oy: rec.c.y, ux: rec.u.x, uy: rec.u.y, wid: rec.wid, end: rec.end, sig: rec.sig };
+  });
   return best;
 }
 // +1 / -1 when a segment of the drawn chain runs along a side of a cabinet (on its line, overlapping it): the room is
@@ -503,7 +532,7 @@ function setWallEndAt(w, end, p) {
 function wallPreviewBand(e) {
   const st = ui.drawing, ch = st.chain; if (!ch) return null;
   const t = ch.thick ?? curRoom().wallThick ?? S.job.wallThick, ts = ch.ids.map(id => (wall(id) || { thick: t }).thick).concat([t]);
-  const G = wallChainGeom(ch.pts.concat([{ x: e.x, y: e.y }]), ts, ch.pins.concat([null]), ch.ids, ch.center, ch.sgFix);
+  const G = wallChainGeom(ch.pts.concat([{ x: e.x, y: e.y }]), ts, ch.pins.concat([ch.center ? null : cabWallPin({ x: r3(e.x), y: r3(e.y) }, ch.ids)]), ch.ids, ch.center, ch.sgFix);
   return G ? { ...G.segs[G.segs.length - 1], t } : null;
 }
 function startWalls() { ui.placeLight = false; ui.drawMold = false; ui.moldFrom = null; ui.drawWalls = true; ui.placing = null; ui.ghost = null; ui.drawing = null; ui.typed = ''; if (ui.viewMode !== 'plan') setView('plan'); else renderRoom(); }

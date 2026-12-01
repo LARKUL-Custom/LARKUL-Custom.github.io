@@ -356,7 +356,7 @@ function seed() {
     },
     materials: [
       { id: 'm-ply', name: 'Ply 3/4 (prefinished)', kind: 'sheet', thick: 0.71875, sheetW: 49, sheetL: 97, grain: true, cost: 118, color: '#e6d3b3', texture: null, procedural: 'maple', texScale: 24 },
-      { id: 'm-back', name: 'Maple Veneer 1/4 (backs)', kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: true, cost: 52, color: '#e9d8bb', texture: null, procedural: 'maple', texScale: 24 },
+      { id: 'm-back', name: 'Ply 1/4 (prefinished)', kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: true, cost: 52, color: '#e9d8bb', texture: null, procedural: 'maple', texScale: 24 },
       { id: 'm-bb', name: '5/8 Baltic Birch', kind: 'sheet', thick: 0.625, sheetW: 49, sheetL: 96, grain: false, cost: 74, color: '#eadcc0', texture: null, procedural: 'birch', texScale: 18 },
       { id: 'm-bb12', name: '1/2 Baltic Birch', kind: 'sheet', thick: 0.5, sheetW: 49, sheetL: 96, grain: false, cost: 62, color: '#eadcc0', texture: null, procedural: 'birch', texScale: 18 },
       { id: 'm-bot', name: '1/4 Baltic Birch', kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 96, grain: false, cost: 36, color: '#eadcc0', texture: null, procedural: 'birch', texScale: 18 },
@@ -605,7 +605,7 @@ function ensureMelBoxes(s) {
 const MEL_CAB_MAT = { id: 'm-mel34', name: '3/4 Melamine', kind: 'sheet', thick: 0.75, sheetW: 49, sheetL: 97, grain: false, cost: 40, color: '#f4f4f2', texture: null, procedural: null, texScale: 24, fin: 'pre' };
 // 0.64.87 (Ayden 2026-11-30: "all the backs in tracy argiles kitchen are maple 1/4 instead of white melamine 1/4", "white
 // melamine 1/4 is the default"): melamine cabinets get 1/4 White Melamine backs. The template had pointed at the shop's
-// Maple Veneer 1/4 backs sheet since 0.58.10. The prefinished ply and white oak templates keep their maple backs.
+// Maple Veneer 1/4 backs sheet since 0.58.10. 0.64.98: every template's back fits its box (backFit below).
 const MEL_BACK_MAT = { id: 'm-mel14', name: '1/4 White Melamine (backs)', kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: false, cost: 30, color: '#f4f4f2', texture: null, procedural: null, texScale: 24, fin: 'pre' };
 const MEL_CAB_TPL = { id: 'mt-mel', name: 'Melamine cabinet', carcass: 'm-mel34', back: 'm-mel14', shelf: 'm-mel34', toeKick: 'm-mel34' };
 function ensureMelCab(s) {
@@ -624,6 +624,55 @@ function ensureMelCab(s) {
     s.melBack = 1;
   }
   return s;
+}
+// 0.64.98 (Ayden 2026-11-30: "they all get what backs fit them best, so if its a finished white oak cabinet it gets a white oak
+// back 1/4, same thing for all other wood types, plywood gets a prefinished 1/4 back as well"). The back of a cabinet
+// material template is the 1/4 sheet of what its box is cut from:
+//   - Melamine box: 1/4 White Melamine (backs).
+//   - Ply 3/4 (prefinished) or any other plain ply box: Ply 1/4 (prefinished), the shop's old backs sheet m-back (it was
+//     "1/4 Maple Ply (backs)" before the 0.64.51 veneer names called it Maple Veneer 1/4).
+//   - "<Wood> Veneer 3/4": that wood's 1/4 sheet (a 1/4 sheet whose name starts "<Wood> Veneer 1/4", like Alder Veneer 1/4
+//     (door panels)); none in the job -> "<Wood> Veneer 1/4" is added, priced at 47% of the 3/4 sheet (what the shop's
+//     maple, alder and red oak 1/4 sheets cost next to their 3/4), so the price can be checked in Materials.
+//   - Anything else (MDF, HDM, laminate, a sheet already 1/4 or thinner): the back the template has.
+// Returns a material id, adding the sheet to s.materials when it has to (dry: adds nothing, '' when it would).
+const PLY_BACK_NAME = 'Ply 1/4 (prefinished)';
+function backFit(s, cm, cur, dry) {
+  if (!s || !cm || (cm.kind || 'sheet') !== 'sheet' || cm.doorBuy || !(+cm.thick > 0.4)) return cur;
+  const n = String(cm.name || ''), sheets = s.materials.filter(x => (x.kind || 'sheet') === 'sheet' && !x.doorBuy && Math.abs(+x.thick - 0.25) < 0.04);
+  const add = m => { if (dry) return ''; s.materials.push(s.matGrouped ? { ...m, group: matGroupGuess(m) } : m); return m.id; };
+  if (/melamine|\btfl\b/i.test(n) && !/\bhpl\b|plam|laminate/i.test(n)) {
+    const own = sheets.filter(x => /melamine/i.test(x.name || '')), hit = own.find(x => x.id === MEL_BACK_MAT.id) || own.find(x => /white/i.test(x.name) && /back/i.test(x.name)) || own.find(x => /white/i.test(x.name) && !/drawer/i.test(x.name));
+    return hit ? hit.id : add(clone(MEL_BACK_MAT));
+  }
+  // "Rift White Oak Veneer 3/4", or an older "3/4 Maple Ply (paint grade)" (a plain "Ply 3/4" names no wood).
+  const vm = /^\s*(.+?)\s+Veneer\s+(3\/4|0?\.75)\b/i.exec(n) || ((x) => x && [x[0], x[2]])(/^\s*(3\/4|0?\.75)\s+(.+?)\s+(ply|plywood)\b/i.exec(n));
+  if (vm) {
+    const wood = vm[1].trim(), lw = wood.toLowerCase(), own = sheets.filter(x => String(x.name || '').toLowerCase().startsWith(lw + ' veneer 1/4'));
+    // A paint grade sheet only backs a paint grade box.
+    const hit = own.find(x => !/paint/i.test(x.name) === !/paint/i.test(n)) || (!/paint/i.test(n) ? null : own[0]);
+    if (hit) return hit.id;
+    return add({ ...clone(cm), id: uid('m'), name: `${wood} Veneer 1/4`, thick: 0.25, cost: Math.round((+cm.cost || 0) * 0.47), fin: cm.fin });
+  }
+  if (/^\s*(ply|plywood)\b|prefinished/i.test(n) || cm.id === 'm-ply') {
+    const hit = sheets.find(x => x.id === 'm-back') || sheets.find(x => /^\s*ply\s+1\/4\b/i.test(x.name || ''));
+    if (hit) return hit.id;
+    return add({ id: 'm-back', name: PLY_BACK_NAME, kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: true, cost: 52, color: '#e9d8bb', texture: null, procedural: 'maple', texScale: 24 });
+  }
+  return cur;
+}
+// Once per job (flag backFit): the backs sheet takes its shop name and each cabinet material template gets the back that
+// fits its box. Only templates still on the generic backs sheet (or none) move; a back picked by hand stays.
+function ensureBackFit(s) {
+  if (!s || s.backFit || !Array.isArray(s.materials) || !s.matTemplates || !Array.isArray(s.matTemplates.cabinet)) return s;
+  const mb = s.materials.find(x => x.id === 'm-back');
+  if (mb && /^(maple veneer 1\/4|1\/4 maple ply) \(backs\)$/i.test(String(mb.name || '').trim())) mb.name = PLY_BACK_NAME;
+  s.matTemplates.cabinet.forEach(t => {
+    if (!t || (t.back && t.back !== 'm-back' && t.back !== MEL_BACK_MAT.id && s.materials.some(x => x.id === t.back))) return;
+    const cm = s.materials.find(x => x.id === t.carcass); if (!cm) return;
+    const id = backFit(s, cm, t.back); if (id) t.back = id;
+  });
+  s.backFit = 1; return s;
 }
 // 0.59.4 (Ayden 2026-11-19: "2 sets of the same thing with a slightly different name"). Jobs saved before the Mozaik hardware
 // (0.43) still call the shop hinge and drawer guide by their old names, so the price sheet got each line twice. Same items
@@ -728,6 +777,7 @@ function migrate(s) {
   if (s.dollKit && typeof ensureDollKit === 'function') ensureDollKit(s);
   ensureMelBoxes(s);
   ensureWoodBox(s);
+  ensureDbxBotFit(s);
   ensureMelCab(s);
   ensureHwNames(s);
   // 0.58.25 (Ayden 2026-11-19): island back panels from a Mozaik import were cut from the first sheet material (plywood);
@@ -738,7 +788,7 @@ function migrate(s) {
   // 0.55.7: the 0.55.4 Mini Display Cabinet left My library for the Dollhouse set; jobs that got it lose it unless one is drawn.
   if (!s.miniGone) { const used = s.rooms.some(r => (r.cabinets || []).some(c => c.libId === 'mini-ad')), L = !s.libSet || s.libSet === 'main' ? s.library : (s.libSets || {}).main;
     if (!used && Array.isArray(L)) { const i = L.findIndex(l => l.id === 'mini-ad'); if (i >= 0) L.splice(i, 1); } s.miniGone = 1; }
-  const out = attachRoom(ensureShapeNames(ensureFinBox(ensureMatSets(ensureRusticOakFinish(ensureRusticWhiteOak(ensureMatGroups(ensureVeneerNames(ensureShakerBevel(ensureLewisDoors(ensureGoldenOak(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s)))))))))))))))))));
+  const out = attachRoom(ensureBackFit(ensureShapeNames(ensureFinBox(ensureMatSets(ensureRusticOakFinish(ensureRusticWhiteOak(ensureMatGroups(ensureVeneerNames(ensureShakerBevel(ensureLewisDoors(ensureGoldenOak(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s))))))))))))))))))));
   // 0.64.56: seen panels left on the box sheet follow the finish; material words come off finish panels' names.
   if (!out.finShapes && typeof ensureFinishShapes === 'function') ensureFinishShapes(out);
   // 0.57.3: bid shelves and products were placed from the wall's centerline end, half the corner wall's thickness inside it.
@@ -884,7 +934,10 @@ function woodMatFor(s, name, thick, own) {
   const m = { id: uid('m'), name: `${fmtThick(thick)} ${nm} (drawer boxes)`, kind: 'solid', wood: nm, thick, sheetW: WOOD_BLANK.w, sheetL: WOOD_BLANK.l, grain: true,
     cost: Math.round(bf * WOOD_BLANK.w * WOOD_BLANK.l / 144 * 100) / 100, color: o.col || sp.col || '#c9a77a', texture: tex, procedural: tex ? null : 'oak', texScale: 24 };
   if (s.matGrouped) m.group = 'Solid wood';
-  s.materials.push(m); return m.id;
+  s.materials.push(m);
+  // 0.64.98: and its 1/4 bottom sheet, for drawer boxes whose bottom matches the box.
+  if (typeof dbxBotFit === 'function') dbxBotFit(s, m, '', false);
+  return m.id;
 }
 // Every job gets the Solid wood boxes template once, in 5/8 white oak, with a 1/4 bottom the job already has.
 function ensureWoodBox(s) {
@@ -902,9 +955,49 @@ function ensureWoodBox(s) {
 const drawerWoodOf = (c, r) => { const id = c ? cabSet(c, 'drawerWood') : roomSet('drawerWood', r), m = id && mat(id); return m && (m.kind || 'sheet') !== 'top' ? m : null; };
 // The drawer material template a cabinet builds with: its pick, with the sides swapped for the Drawer wood when solid wood.
 function cabDrawerMatT(c, r) {
-  const t = drawerMatT(c ? cabSet(c, 'drawerMatT') : roomSet('drawerMatT', r)); if (!woodTpl(t)) return t;
-  const m = drawerWoodOf(c, r); if (!m || m.id === t.sides) return t;
-  return { ...t, sides: m.id, name: `${t.name}, ${m.wood || m.name}` };
+  let t = drawerMatT(c ? cabSet(c, 'drawerMatT') : roomSet('drawerMatT', r));
+  if (woodTpl(t)) { const m = drawerWoodOf(c, r); if (m && m.id !== t.sides) t = { ...t, sides: m.id, name: `${t.name}, ${m.wood || m.name}` }; }
+  // 0.64.98: a template set to Bottom matches the box cuts its bottom from the 1/4 sheet of what its sides are.
+  if (t && t.botFit) { const b = dbxBotFit(S, mat(t.sides), t.bottom, true); if (b && b !== t.bottom) t = { ...t, bottom: b }; }
+  return t;
+}
+// 0.64.98 (Ayden 2026-11-30: "have all drawer boxes match their bottoms same way we did the backs"): a drawer box's 1/4
+// bottom is the sheet of what its sides are cut from.
+//   - Melamine sides: 1/4 White Melamine (drawer bottoms).
+//   - Solid wood sides (Drawer wood pick, or White oak by default): "<Wood> Veneer 1/4 (drawer bottoms)", added to the job
+//     when a wood is first used, priced from the species against oak ($65 a sheet for white oak).
+//   - Any other sides (5/8 Baltic Birch...): the 1/4 sheet of the same name (1/4 Baltic Birch).
+//   - Nothing fits: the template's own Bottom.
+// Each drawer box template has "Bottom matches the box" (Libraries › Drawer boxes, on to start); off uses its own Bottom.
+// dry: adds nothing (build time), returns cur when the sheet isn't in the job yet.
+const DBX_BOT_OAK = 65;
+function dbxBotFit(s, sm, cur, dry) {
+  if (!s || !sm || !Array.isArray(s.materials)) return cur;
+  const sheets = s.materials.filter(x => (x.kind || 'sheet') === 'sheet' && !x.doorBuy && Math.abs(+x.thick - 0.25) < 0.04), n = String(sm.name || '');
+  const bare = x => String(x || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/(^|\s)(\d+\s*\/\s*\d+|\d*\.\d+|\d+)("|in|mm)?(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
+  if (/melamine|\btfl\b/i.test(n)) {
+    const hit = sheets.find(x => x.id === 'm-dbx-mel14') || sheets.find(x => /white/i.test(x.name || '') && /melamine/i.test(x.name || '') && /drawer/i.test(x.name || '')) || sheets.find(x => /white/i.test(x.name || '') && /melamine/i.test(x.name || ''));
+    return hit ? hit.id : cur;
+  }
+  const wood = sm.wood || ((sm.kind || 'sheet') === 'solid' ? bare(n) : '');
+  if (wood) {
+    const lw = String(wood).toLowerCase(), hit = sheets.find(x => String(x.name || '').toLowerCase().startsWith(lw + ' veneer 1/4'));
+    if (hit) return hit.id;
+    if (dry) return cur;
+    const sp = (typeof WOOD_SPECIES !== 'undefined' && WOOD_SPECIES.find(x => x.n.toLowerCase() === lw)) || {}, nm = String(wood).trim().replace(/^./, ch => ch.toUpperCase());
+    const m = { id: uid('m'), name: `${nm} Veneer 1/4 (drawer bottoms)`, kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: true, cost: Math.round(DBX_BOT_OAK * (sp.bf || 9) / 9), color: sm.color || sp.col || '#c9a77a', texture: sm.texture || null, procedural: sm.texture ? null : (sm.procedural || 'oak'), texScale: 24 };
+    s.materials.push(s.matGrouped && typeof matGroupGuess === 'function' ? { ...m, group: matGroupGuess(m) } : m); return m.id;
+  }
+  const b = bare(n); if (!b) return cur;
+  const hit = sheets.find(x => bare(x.name) === b); return hit ? hit.id : cur;
+}
+// Once per job (flag dbxBotFit): every drawer box template starts with Bottom matches the box on, and each solid wood the job
+// already uses for drawer sides gets its 1/4 bottom sheet. Later woods add theirs when picked (woodMatFor).
+function ensureDbxBotFit(s) {
+  if (!s || !Array.isArray(s.materials) || !s.matTemplates || !Array.isArray(s.matTemplates.drawer)) return s;
+  if (!s.dbxBotFit) { s.matTemplates.drawer.forEach(t => { if (t && t.botFit === undefined) t.botFit = 1; }); s.dbxBotFit = 1; }
+  s.materials.filter(m => m.kind === 'solid' && m.wood).forEach(m => dbxBotFit(s, m, '', false));
+  return s;
 }
 // Material templates (0.48.2): one pick for the job that sets its door template, cabinet materials and drawer materials together, like Mozaik's.
 const MAT_SET_KEYS = ['doorT', 'finish', 'cabMatT', 'drawerMatT'];
