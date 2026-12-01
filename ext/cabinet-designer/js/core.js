@@ -987,7 +987,9 @@ function dbxBotFit(s, sm, cur, dry) {
   const wood = sm.wood || ((sm.kind || 'sheet') === 'solid' ? [...k].join(' ') : '');
   if (!wood || dry) return cur;
   const lw = String(wood).toLowerCase(), sp = (typeof WOOD_SPECIES !== 'undefined' && WOOD_SPECIES.find(x => x.n.toLowerCase() === lw)) || {}, nm = String(wood).trim().replace(/\b\w/g, ch => ch.toUpperCase());
-  const m = { id: uid('m'), name: `${nm} Veneer 1/4`, kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: true, cost: Math.round(DBX_BOT_OAK * (sp.bf || 9) / 9), color: sm.color || sp.col || '#c9a77a', texture: sm.texture || null, procedural: sm.texture ? null : (sm.procedural || 'oak'), texScale: 24 };
+  // No 1/4 of this wood in the materials yet: the new sheet takes its sheet size from the same wood's other sheets (3/4 veneer).
+  const big = s.materials.find(x => (x.kind || 'sheet') === 'sheet' && !x.doorBuy && sheetTwin([x], k) && +x.sheetW && +x.sheetL) || {};
+  const m = { id: uid('m'), name: `${nm} Veneer 1/4`, kind: 'sheet', thick: 0.25, sheetW: +big.sheetW || 49, sheetL: +big.sheetL || 97, grain: true, cost: Math.round(DBX_BOT_OAK * (sp.bf || 9) / 9), color: sm.color || sp.col || '#c9a77a', texture: sm.texture || null, procedural: sm.texture ? null : (sm.procedural || 'oak'), texScale: 24 };
   s.materials.push(s.matGrouped && typeof matGroupGuess === 'function' ? { ...m, group: matGroupGuess(m) } : m); return m.id;
 }
 // 0.64.112 (Ayden 2026-11-30: "the drawer bottoms out of rustic oak and rustic oak 1/4 are the same, that applies to
@@ -1020,9 +1022,15 @@ function ensureOneSheet(s) {
   if (!s || !Array.isArray(s.materials)) return s;
   const quarter = () => s.materials.filter(x => (x.kind || 'sheet') === 'sheet' && !x.doorBuy && Math.abs(+x.thick - 0.25) < 0.04);
   const map = {};
-  // Two sheets (or two solid woods) with the same name and thickness (White Oak Veneer 1/4 added twice) are one: the first stays.
-  const seen = new Map();
-  s.materials.forEach(x => { if (!['sheet', 'solid'].includes(x.kind || 'sheet') || x.doorBuy) return; const k = (x.kind || 'sheet') + '|' + ((x.kind || 'sheet') === 'sheet' ? sheetClean(x.name) : String(x.name || '')).toLowerCase() + '|' + (Math.round((+x.thick || 0) * 64)); if (seen.has(k)) map[x.id] = seen.get(k); else seen.set(k, x.id); });
+  // Two sheets (or two solid woods) with the same name and thickness (White Oak Veneer 1/4 added twice) are one. 0.64.113 (Ayden
+  // 2026-12-01: "it needs to use the cost and sheet size from the material template"): the library material stays, the one named by
+  // what it is, never a "(drawer bottoms)"/"(backs)" copy, so its cost and sheet size are what the cut list, optimizer and price use.
+  const seen = new Map(), byId = id => s.materials.find(y => y.id === id);
+  s.materials.forEach(x => { if (!['sheet', 'solid'].includes(x.kind || 'sheet') || x.doorBuy) return; const k = (x.kind || 'sheet') + '|' + ((x.kind || 'sheet') === 'sheet' ? sheetClean(x.name) : String(x.name || '')).toLowerCase() + '|' + (Math.round((+x.thick || 0) * 64));
+    if (!seen.has(k)) { seen.set(k, x.id); return; }
+    const was = byId(seen.get(k));
+    if ((x.kind || 'sheet') === 'sheet' && sheetUse(was.name) && !sheetUse(x.name)) { map[was.id] = x.id; Object.keys(map).forEach(a => { if (map[a] === was.id) map[a] = x.id; }); seen.set(k, x.id); }
+    else map[x.id] = was.id; });
   // The melamine backs sheet and the melamine drawer bottoms sheet are one.
   if (s.materials.some(x => x.id === 'm-mel14') && s.materials.some(x => x.id === 'm-dbx-mel14')) { map['m-dbx-mel14'] = 'm-mel14'; delete map['m-mel14']; }
   quarter().forEach(x => {
