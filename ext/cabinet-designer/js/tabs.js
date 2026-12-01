@@ -1596,7 +1596,7 @@ function buyoutOrderCSV(units) {
   }))));
   buyPanelList().forEach(({ rm, c, ds, w: pw, h: ph }) => {
     const w = (k, d) => r(+ds[k] || d), m = doorMids(ds, pw, ph);
-    const row = [txt(ds.vName, ds.name), 'End Panel', txt(ds.vWood, (mat(ds.mat) || {}).name), txt(ds.vFace), txt(ds.vPanel, (mat(ds.type === 'fivepiece' ? ds.panelMat : ds.mat) || mat(ds.mat) || {}).name),
+    const row = [txt(ds.vName, ds.name) + (ds.joint === 'miter' ? ' (mitered)' : ''), 'End Panel', txt(ds.vWood, (mat(ds.mat) || {}).name), txt(ds.vFace), txt(ds.vPanel, (mat(ds.type === 'fivepiece' ? ds.panelMat : ds.mat) || mat(ds.mat) || {}).name),
       txt(ds.vSR, ds.insideProfile === 'bevel' ? 'Bevel' : ''), txt(ds.vEdge, (EDGE_PROFILES.find(x => x.v === ds.edgeProfile) || {}).l),
       w('topRail', ds.rail), w('botRail', ds.rail), w('leftStile', ds.stile), w('rightStile', ds.stile), w('horizRail', ds.midRailW || ds.rail), w('vertRail', ds.midStileW || ds.stile),
       'None', r(pw), r(ph), m.nS + 1, m.nR + 1, 'N'];

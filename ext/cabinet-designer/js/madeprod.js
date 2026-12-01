@@ -113,7 +113,7 @@ const MADE = {
       // 0.63.22: in a door style the shop doesn't make (not HDM, or a buyout style) the panel is ordered, not cut.
       const pds = typeof panelDoor === 'function' && panelDoor(c);
       if (pds && typeof panelBuys === 'function' && panelBuys(pds, x.fm.id)) {
-        const ds = buyStyle(look ? look.ds : pds); x.buy({ cab: LBL[c.id] || c.name, cabId: c.id, name: 'Support panel', kind: 'applied', mat: x.fm.id, L: r3(c.h), W: r3(c.d), qty: 1, ds, buy: true });
+        const ds = buyStyle(look ? look.ds : pds, c); x.buy({ cab: LBL[c.id] || c.name, cabId: c.id, name: 'Support panel', kind: 'applied', mat: x.fm.id, L: r3(c.h), W: r3(c.d), qty: 1, ds, buy: true });
         x.bom[`Support panel, ${ds.name} ${fmtLen(c.d, 1)} × ${fmtLen(c.h, 1)} (buyout)`] = 1; x.note('Bought from the door maker in its door style');
         x.show({ name: 'Support panel', mat: x.fm.id, fin: true, pos: { x: 0, y: 0, z: 0, dx: c.w, dy: c.h, dz: c.d }, look3: look }); return;
       }
@@ -461,19 +461,22 @@ function madePrice(c, ps) {
   if (c.made === 'apfront' && ps && typeof priceFront === 'function' && typeof panelDoor === 'function') {
     // 0.61.5: each front at its own width, plus its appliance pull at the price sheet's hardware price (if it has one).
     const fr = apFronts(c), fx = apFixt(c), hw = q => { const p = apPull(c, fx, q, fr); return p && ps.hardware && ps.hardware.on ? +(ps.hardware.items || {})[p.name] || 0 : 0; };
-    return { own: true, base: r3(fr.reduce((t, q) => t + priceFront(apStyle(c, { type: 'door', x0: q.x, x1: q.x + q.w, z0: q.z, z1: q.z + q.h }).ds, q.w * q.h / 144, ps, q.w, q.h).total + hw(q), 0)), perFt: 0 };
+    // 0.64.114 (audit 2026-12-01): with the sheet's door markup and only when doors are priced, like every other door and panel.
+    const dm = ps.doors && ps.doors.on ? gMark(ps, 'doors') : 0;
+    return { own: true, base: r3(fr.reduce((t, q) => t + priceFront(apStyle(c, { type: 'door', x0: q.x, x1: q.x + q.w, z0: q.z, z1: q.z + q.h }).ds, q.w * q.h / 144, ps, q.w, q.h).total * dm + hw(q), 0)), perFt: 0 };
   }
   if (c.made === 'pocketdoors' && ps && typeof priceFront === 'function') {
     // 0.61.7: each door like a door of its style, plus the pocket systems and pulls at the sheet's hardware prices.
     const b = madeBuildParts(c), hwP = n => ps.hardware && ps.hardware.on ? +(ps.hardware.items || {})[n] || 0 : 0;
-    const doors = b.panelFronts.reduce((t, o) => { const w = o.f.x1 - o.f.x0, h = o.f.z1 - o.f.z0; return t + priceFront(o.ds, w * h / 144, ps, w, h).total; }, 0);
+    const dm = ps.doors && ps.doors.on ? gMark(ps, 'doors') : 0;
+    const doors = b.panelFronts.reduce((t, o) => { const w = o.f.x1 - o.f.x0, h = o.f.z1 - o.f.z0; return t + priceFront(o.ds, w * h / 144, ps, w, h).total * dm; }, 0);
     return { own: true, base: r3(doors + Object.entries(b.bom).reduce((t, [n, q]) => t + q * hwP(n), 0)), perFt: 0 };
   }
   if (c.made === 'panel' && c.autoOf) return { own: true, base: 0, perFt: 0 };
   if (c.made !== 'panel' || !ps || typeof matSqIn !== 'function') return { own: true, ...d.price };
   // 0.63.22: in a framed end panel door style it is priced as a front of that style, like a cabinet's applied panel.
   const pds = typeof panelDoor === 'function' && panelDoor(c);
-  if (pds && pds.type !== 'slab' && typeof priceFront === 'function') { const sp = typeof panelLook === 'function' ? panelLook(c, c.d, c.h, pds).ds : pds, ds = panelBuys(pds, (mat(finishMat(c)) || {}).id) ? buyStyle(sp) : sp; return { own: true, base: r3(ps.doors && ps.doors.on ? priceFront(ds, c.h * c.d / 144, ps, c.d, c.h).total * gMark(ps, 'doors') : 0), perFt: 0 }; }
+  if (pds && pds.type !== 'slab' && typeof priceFront === 'function') { const sp = typeof panelLook === 'function' ? panelLook(c, c.d, c.h, pds).ds : pds, ds = panelBuys(pds, (mat(finishMat(c)) || {}).id) ? buyStyle(sp, c) : sp; return { own: true, base: r3(ps.doors && ps.doors.on ? priceFront(ds, c.h * c.d / 144, ps, c.d, c.h).total * gMark(ps, 'doors') : 0), perFt: 0 }; }
   const m = mat(finishMat(c)) || mat(cabMatT(cabSet(c, 'cabMatT')).carcass);
   return { own: true, base: r3((m ? c.h * c.d * matSqIn(m, ps) : 0) + (typeof panelAdd === 'function' ? panelAdd(ps, c.h >= 60 ? 'Tall' : c.elev >= 30 ? 'Wall' : 'Base') : 0)), perFt: 0 };
 }

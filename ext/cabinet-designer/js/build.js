@@ -1784,7 +1784,7 @@ function buildParts(c) {
       // 0.63.22: a door-style panel the shop doesn't make is ordered (door order, priced as a front of its style), not cut.
       // 0.63.35: the panel's style with its split rules and own mid stiles and rails for this end.
       const sds = typeof panelLook === 'function' && ps.door && ps.door.type !== 'slab' ? panelLook(c, Wd, L, ps.door, sd).ds : ps.door;
-      if (buyP) { const nm = `Applied end panel${i ? ' ' + (i + 1) : ''} (${sd})`, ds = buyStyle(sds); buyPanels.push({ cab: lbl, cabId: c.id, name: nm, kind: 'applied', mat: pm.id, L: r3(g.L), W: r3(Wd), qty: 1, ds, buy: true }); addB(`${nm}, ${ds.name} ${fmtLen(Wd, 1)} × ${fmtLen(g.L, 1)} (buyout)`, 1); return; }
+      if (buyP) { const nm = `Applied end panel${i ? ' ' + (i + 1) : ''} (${sd})`, ds = buyStyle(sds, c); buyPanels.push({ cab: lbl, cabId: c.id, name: nm, kind: 'applied', mat: pm.id, L: r3(g.L), W: r3(Wd), qty: 1, ds, buy: true }); addB(`${nm}, ${ds.name} ${fmtLen(Wd, 1)} × ${fmtLen(g.L, 1)} (buyout)`, 1); return; }
       const pOk = ps.type === 'routed' && ps.frame > 0 && (g.full || (!g.outline && Wd - 2 * ps.frame - g.sc > 1 && L - 2 * ps.frame > 1));
       const multi = pOk && panelFieldPockets(sds, L, Wd - g.sc, g.sc, ps.pocketDepth, 'show');
       const ops = multi || (pOk ? [{ type: 'pocket', x: ps.frame, y: ps.frame + g.sc, w: L - 2 * ps.frame, h: Wd - 2 * ps.frame - g.sc, depth: ps.pocketDepth, face: 'show', why: 'panel recess' }] : []);

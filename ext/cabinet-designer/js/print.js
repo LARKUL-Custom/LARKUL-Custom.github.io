@@ -239,8 +239,9 @@ function printInstallPage(room, head, pr = {}) {
     const fx = fixtList().filter(f => wall(f.wall) && !fixtHole(f) && f.kind !== 'stairhole').sort((a, b) => wi(a.wall) - wi(b.wall)).map(f => `<tr>${box}<td>${esc(fixtName(f))}</td><td>${esc(wn(f.wall))}</td><td>${fmtLen(f.w)} W × ${fmtLen(f.h)} H${f.d ? ' × ' + fmtLen(f.d) + ' D' : ''}</td></tr>`);
     // Countertops only when the shop makes them (Ayden 2026-11-24): the Print pick 'insttops', and never when the room's
     // tops are priced at $0 (by others).
-    const topsOurs = (pr.items || []).includes('insttops') && !(ps && typeof topSqFor === 'function' && !(topSqFor(ps, room) > 0));
-    const tp = !topsOurs ? [] : countertopRuns().filter(t => t.on && t.priced).sort((a, b) => wi(a.wall) - wi(b.wall)).map(t => `<tr>${box}<td>Countertop${t.tpl && mat(t.tpl.mat) ? ' · ' + esc(mat(t.tpl.mat).name) : ''}</td><td>${esc(wn(t.wall))}</td><td>${fmtLen(t.len)} long${t.bs > 0 ? `, ${fmtLen(t.bs)} backsplash` : ''}</td></tr>`);
+    // 0.64.114: wood tops are always the shop's own (their own $/sq ft, not the room's stone price).
+    const topsOurs = (pr.items || []).includes('insttops'), stoneOurs = !(ps && typeof topSqFor === 'function' && !(topSqFor(ps, room) > 0));
+    const tp = !topsOurs ? [] : countertopRuns().filter(t => t.on && t.priced && (stoneOurs || (typeof woodTop === 'function' && woodTop(t.tpl)))).sort((a, b) => wi(a.wall) - wi(b.wall)).map(t => `<tr>${box}<td>Countertop${t.tpl && mat(t.tpl.mat) ? ' · ' + esc(mat(t.tpl.mat).name) : ''}</td><td>${esc(wn(t.wall))}</td><td>${fmtLen(t.len)} long${t.bs > 0 ? `, ${fmtLen(t.bs)} backsplash` : ''}</td></tr>`);
     const H4 = ['✓', 'What', 'Wall', 'Size'];
     // Trim products (C mold, ceiling trim) go with the molding.
     all.filter(isTrim).forEach(c => md.unshift(`<tr>${box}<td><b>${esc(LBL[c.id] || '')}</b> ${esc(c.name)}</td><td>${esc(wn(c.wall))}</td><td><b>${ft(c.w)}</b> <span class="muted">(${fmtLen(c.w)}, ${fmtLen(c.elev || 0)} off the floor)</span></td></tr>`));

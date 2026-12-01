@@ -524,7 +524,10 @@ function dbxWoodBox(t, ps, w, d, h) {
 // people give me a way to turn it off and i will use the average of the two companies"): the % goes on solid wood boxes only
 // (melamine and ply boxes keep their Price per box), and a job set to No markup (Pricing › Adders, S.job.dbxNoUp) sells them
 // at the Bywater/Lewis average.
-const dbxUp = ps => S && S.job && S.job.dbxNoUp ? 1 : 1 + (+((ps && ps.adders) || {}).dbxUp || 0) / 100;
+// 0.64.114 (audit 2026-12-01): a sheet that hasn't been through ensureLibPrices yet (a job's own copy, This job only) takes the
+// level's starting % (Insurance 25, Retail and High-end 30), not 0.
+const dbxUpDef = ps => /^(retail|high-end)$/i.test(String((ps && ps.name) || '').trim()) ? 30 : 25;
+const dbxUp = ps => S && S.job && S.job.dbxNoUp ? 1 : 1 + dbxNum(((ps && ps.adders) || {}).dbxUp, dbxUpDef(ps)) / 100;
 // 0.64.98 (Ayden 2026-11-30: "i charged customers 120 for solid boxes on average, so less than that but not by much and still
 // have it go off sqft cost so it never becomes outrageous cause that 120 was absolute max, we need to be more expensive than
 // bywater and lewis though by probably 15$ at least unless i turn off that markup"): what one solid wood box sells for, from
@@ -757,7 +760,9 @@ function panelSplitOf(c, end) {
 const shopMadeDoorMat = m => /\b(hdm|mdf)\b/i.test((m && m.name) || '');
 function panelBuys(ds, matId) { return !!ds && ds.type !== 'slab' && (ds.source === 'buyout' || !shopMadeDoorMat(mat(matId))); }
 // The style a bought panel is ordered and priced in.
-const buyStyle = ds => ds.source === 'buyout' ? ds : { ...ds, source: 'buyout' };
+// 0.64.114 (audit 2026-12-01): with the job's or room's Door joints pick (Traditional/Mitered), like every bought door (frontStyle),
+// so bought end panels and leg faces are ordered and drawn the same way as the doors.
+const buyStyle = (ds, c) => { const b = ds.source === 'buyout' ? ds : { ...ds, source: 'buyout' }; return b.type === 'slab' ? b : { ...b, joint: cabSet(c, 'doorJoint') === 'miter' ? 'miter' : 'cope' }; };
 // A cabinet's applied panels, cut and bought: the parts (kind 'applied') plus the ones ordered (b.buyPanels).
 const panelPartsOf = (b, c) => [...b.parts.filter(pt => pt.cabId === c.id && pt.kind === 'applied'), ...(b.buyPanels || [])];
 // The panel library keeps the fit (overhang, scribe, to the floor); the look comes from the door style.
