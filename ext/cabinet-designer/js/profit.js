@@ -79,12 +79,15 @@ function profitOf(ps, q) {
   // Job lines: installation and percent charges are paid out; other job lines (window sills, per-job extras) are price.
   const jobInst = sum(q.jobLines.filter(l => l.inst)), pct = sum(q.jobLines.filter(l => l.xi != null)), jobOther = jl - jobInst - pct;
   const price = q.sub + q.markup + (q.topsTotal || 0), tot = k => rooms.reduce((a, r) => a + (typeof k === 'function' ? k(r) : r[k]), 0);
-  const cost = tot('cost') + jobInst + pct;
-  const hours = tot('hours');
-  return { rooms, topsPct, moldPct, overPct, rate, hours, raw: tot('raw'), save: tot('save'), scale: labScale(P), rep: numOr(P.rep, LAB_REP), P, jobInst, pct, jobOther, jobPrice: jl * f, price, cost, profit: price - cost,
+  // 0.64.148 (Ayden 2026-12-01: "lets add on some extra time like an extra 50 hours"): the job's own extra shop hours, on top
+  // of the estimate, at the shop rate (Profit tab, kept on the job).
+  const extraH = Math.max(0, +S.job.extraHours || 0), extraC = extraH * rate;
+  const cost = tot('cost') + jobInst + pct + extraC;
+  const hours = tot('hours') + extraH;
+  return { rooms, topsPct, moldPct, overPct, rate, hours, raw: tot('raw'), save: tot('save'), extraH, scale: labScale(P), rep: numOr(P.rep, LAB_REP), P, jobInst, pct, jobOther, jobPrice: jl * f, price, cost, profit: price - cost,
     lines: [['Sheet goods and edge banding', tot(r => r.c.mat)], ['Doors and fronts (material, or the door maker\'s price)', tot(r => r.c.doors)], ['Hardware', tot(r => r.c.hw)], ['Inserts', tot(r => r.c.ins)],
       ['Laminate (laminated bottoms)', tot('lam')], ['Installation (paid to the installer)', tot('inst') + jobInst], [`Countertops (${topsPct}% of what we charge)`, tot('topsC')], [`Molding (${moldPct}% of what we charge)`, tot('moldC')],
-      [`Shop labor (${Math.round(hours * 10) / 10} hours × ${money(rate)}/hour)`, tot('labor')], ['Percent charges (fuel and delivery, marketing, commission)', pct], [`Overhead (${overPct}% of the price, not countertops)`, tot('over')]] };
+      [`Shop labor (${Math.round(hours * 10) / 10} hours × ${money(rate)}/hour${extraH ? `, ${NF0.format(extraH)} of them extra` : ''})`, tot('labor') + extraC], ['Percent charges (fuel and delivery, marketing, commission)', pct], [`Overhead (${overPct}% of the price, not countertops)`, tot('over')]] };
 }
 const pctOf = (a, b) => b ? `${Math.round(a / b * 1000) / 10}%` : '–';
 function profitCard(ps, q) {
@@ -110,6 +113,7 @@ function profitCard(ps, q) {
         ${LAB_ITEMS.map(([k, l]) => { const cnt = P.rooms.reduce((a, r) => a + r.n[k], 0); return `<tr><td>${esc(l)}</td><td class="n">${k === 'cnc' ? Math.round(cnt * 10) / 10 : k === 'paint' ? sqft(cnt) : k === 'eb' ? NF0.format(Math.round(cnt)) + ' ft' : Math.round(cnt * 10) / 10}</td><td class="n" style="width:90px">${ctl(ref + '.h2', k, labH(P.P, k), 'num', { label: l + ' hours' })}</td><td class="n">${Math.round(cnt * labH(P.P, k) * 10) / 10}</td></tr>`; }).join('')}
         <tr class="sub"><td colspan="3">As drawn</td><td class="n">${Math.round(P.raw * 10) / 10}</td></tr>
         <tr><td colspan="2">Repeats go faster: the same box again takes</td><td class="n" style="width:90px">${ctl(ref, 'rep', P.rep, 'num', { label: 'Repeats percent' })}</td><td class="n">−${Math.round(P.save * 10) / 10}</td></tr>
+        <tr><td colspan="2">Extra hours for this job (a cushion on top of the estimate)</td><td class="n" style="width:90px">${ctl('job', 'extraHours', S.job.extraHours ?? '', 'num', { label: 'Extra shop hours for this job', blank: true, ph: '0' })}</td><td class="n">${P.extraH ? '+' + NF0.format(P.extraH) : '–'}</td></tr>
         ${Math.abs(P.scale - 1) > 0.005 ? `<tr><td colspan="3">Tuned from your finished jobs (× ${Math.round(P.scale * 100) / 100})</td><td class="n">${P.scale > 1 ? '+' : '−'}${Math.round(Math.abs(P.hours - (P.raw - P.save)) * 10) / 10}</td></tr>` : ''}</tbody>
         <tfoot><tr><td colspan="3">Shop labor</td><td class="n">${Math.round(P.hours * 10) / 10} h</td></tr></tfoot></table>
       <div class="note">Starting guesses: change the hours each to match your shop. Sheets are the cut sheet area (with waste) over the sheet size. Edge banding counts every banded edge. Doors and fronts you buy are only hung; ones the shop makes also get Make a front. Repeats: each time the count of one box (same name and size) doubles, each one takes this % of the time, down to half; rooms drawn once for several count every copy.</div>
