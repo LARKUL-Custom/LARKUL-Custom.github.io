@@ -94,6 +94,13 @@ const CAB_RATES1126 = { Base: { base: 0, perFt: 70 }, Wall: { base: 0, perFt: 60
 // 0.64.14 (Ayden 2026-11-26: "lets change the cabinet cost to $65 plus $25 per ft, uppers will have $45 and $30 per ft, talls
 // will have $115 $25 per ft").
 const CAB_RATES = { Base: { base: 65, perFt: 25 }, Wall: { base: 45, perFt: 30 }, Tall: { base: 115, perFt: 25 } };
+// 0.64.131 (Ayden 2026-12-01, "add all my hoods from mozaik ... make sure they work"): a wood range hood was priced as
+// a Wall cabinet of its size plus its sheet goods (a 36" hood about $250). It has its own row now, from the shop's own
+// hood prices on larkul.com (raw: 30" $983, 36" $1,083, 48" $1,283, which is $483 + $200 a foot). That row is the whole
+// hood (labor and sheet goods); paint and a cabinet's own Price tab extras still go on top. Edit it on Edit prices › Cabinets.
+const HOOD_RATE = { base: 483, perFt: 200 };
+const hoodRate = ps => { if (!ps.cab.Hood) ps.cab.Hood = { ...HOOD_RATE }; return ps.cab.Hood; };
+const isHoodCab = c => { const l = c && c.libId && typeof libItem === 'function' && libItem(c.libId), md = c && c.moz && typeof mozDef === 'function' && mozDef(c.moz); return !!(c && (c.hood || (md && md.group === 'hood') || (l && typeof libGroup === 'function' && libGroup(l) === 'hood' && !c.appl))); };
 const CAB_RATES_0412 = { Base: { base: 50, perFt: 20 }, Wall: { base: 50, perFt: 20 }, Tall: { base: 100, perFt: 30 } };
 const CAB_RATES_OLD = { Base: { base: 150, perFt: 120 }, Wall: { base: 100, perFt: 90 }, Tall: { base: 250, perFt: 220 } };
 // A sheet on the old starting rates or on 0.64.11's moves to these once; one whose rates were changed by hand stays.
@@ -143,7 +150,7 @@ function defaultPriceSheet(name = 'Standard pricing') {
     id: uid('ps'), name, markup: 0, tax: 0, mzk: 1, rates1126: 1, rates1126b: 1, rates1126c: 1,
     // Set values from Ayden's Mozaik "Detailed Pricing" sheet.
     groupMarkup: { ...MZK.groupMarkup, doors: 10 }, payments: MZK.payments.map(x => ({ ...x })),
-    cab: JSON.parse(JSON.stringify(CAB_RATES)),
+    cab: { ...JSON.parse(JSON.stringify(CAB_RATES)), Hood: { ...HOOD_RATE } },
     products: {},
     adders: { scribeWall: 50, perDrawer: 0, perShelf: 12, perFiller: 35, perPull: 3 },
     panelAdd: { Base: 25, Wall: 25, Tall: 25 },
@@ -390,7 +397,8 @@ function priceCab(c, ps) {
     return { box: 0, doors: 0, extras: 0, ends, hardware: 0, materials, sq, paint, banding, custom, upcharge, total: base + upcharge, bom: b.bom, cost: { mat: cMat, doors: 0, hw: 0, ins: 0, lab } };
   }
   ensureLibPrices(ps);
-  const b = buildParts(c), fr = computeFronts(c), rule = { ...ps.cab[c.cat], ...(ps.products[c.libId] || {}) };
+  const hood = isHoodCab(c);
+  const b = buildParts(c), fr = computeFronts(c), rule = { ...(hood ? hoodRate(ps) : ps.cab[c.cat]), ...(ps.products[c.libId] || {}) };
   const box = (+rule.base || 0) + (+rule.perFt || 0) * c.w / 12;
   let doors = 0, cDoors = 0;
   if (ps.doors.on) fr.forEach(f => {
@@ -433,7 +441,7 @@ function priceCab(c, ps) {
     const m = mat(pt.mat); if (m && (m.kind || 'sheet') === 'sheet' && !(FRONT_KINDS.includes(pt.kind) && bought)) lab.area[m.id] = (lab.area[m.id] || 0) + pt.L * pt.W * q; });
   fr.forEach(f => { if (f.type === 'door') lab.doors++; else if (f.type === 'drawer') lab.drawers++; });
   let materials = 0;
-  if (ps.materials.on) b.parts.forEach(pt => {
+  if (ps.materials.on && !hood) b.parts.forEach(pt => {
     // Door parts are paid for by the door's own material cost.
     const m = mat(pt.mat); if (!m || (ps.doors.on && (FRONT_KINDS.includes(pt.kind) || pt.kind === 'applied'))) return;
     // 0.64.11: a drawer box with its own price (Adders › drawer boxes) already pays for its sides and bottom.
@@ -961,6 +969,10 @@ function roomsAllIn(q) {
   const all = spreadCents(q.rooms.map(R => R.total), q.sub + q.markup);
   return q.rooms.map((R, i) => ({ R, price: all[i], share: all[i] - R.total }));
 }
+// 0.64.130 (check 2026-12-01): the customer's rows in a room (each cabinet and line with its share of the charges) are rounded
+// together, so they add up to the room's printed price to the cent (they could be a few cents off, 8 on Refuge's vanities).
+// parts: each row's amount with the charges in; returns each row in whole cents, adding up to price.
+function roomRowsCents(parts, price) { return Math.abs(parts.reduce((a, x) => a + x, 0)) > 1e-9 ? spreadCents(parts, price) : parts.map(x => Math.round(x * 100) / 100); }
 // The tax as shown beside all-in rooms: what is left of the total, so subtotal + tax is the total to the cent.
 const taxShown = q => Math.round(q.total * 100) / 100 - Math.round((q.sub + q.markup) * 100) / 100;
 // Pricing › Quote shows the charges in the rooms unless Ayden asks to see them apart (kept on this computer).
@@ -1196,13 +1208,14 @@ function priceEditor(ps, lib = false) {
     ${job && nOv ? `<button class="btn" data-act="pov-clear">${icon('undo')}Reset this job to shop prices</button>` : ''}</div>`;
 
   // Cabinets: by type, a charge each and per foot of width, in one small table.
-  const cabRows = ['Base', 'Wall', 'Tall'].map(cat => `<tr><td><span class="catpill cat-${cat}">${cat}</span></td><td>${pqRow(cx, 'cab.' + cat, 'base', 'Each', ps.cab[cat].base, '$ each')}</td><td>${pqRow(cx, 'cab.' + cat, 'perFt', 'Per foot', ps.cab[cat].perFt, '$ per ft')}</td></tr>`).join('');
+  hoodRate(ps);
+  const cabRows = ['Base', 'Wall', 'Tall', 'Hood'].map(cat => `<tr><td><span class="catpill cat-${cat === 'Hood' ? 'Wall' : cat}">${cat === 'Hood' ? 'Wood hood' : cat}</span></td><td>${pqRow(cx, 'cab.' + cat, 'base', 'Each', ps.cab[cat].base, '$ each')}</td><td>${pqRow(cx, 'cab.' + cat, 'perFt', 'Per foot', ps.cab[cat].perFt, '$ per ft')}</td></tr>`).join('');
   const prodRows = prods.map(l => { const o = ps.products[l.id] || {}, phv = k => o[k] !== undefined && o[k] !== '' ? o[k] : o.own ? 0 : ps.cab[l.cat][k];
     const cell = k => job ? pqRow(cx, 'products.' + l.id, k, '', phv(k), k === 'base' ? '$ each' : '$ per ft') : `<span class="pq-in">${ctl(P('products.' + l.id), k, o[k] ?? '', 'num', { label: `${l.name} ${k === 'base' ? 'each' : 'per foot'}`, blank: true, ph: String(o.own ? 0 : ps.cab[l.cat][k]) })}<em>${k === 'base' ? '$ each' : '$ per ft'}</em></span>`;
     return `<tr class="pq-srow${o.own ? ' own' : ''}"><td>${esc(l.name)}</td><td><span class="catpill cat-${l.cat}">${l.cat}</span></td><td>${job ? (o.own ? 'Yes' : '<span class="muted">No</span>') : ctl(P('products.' + l.id), 'own', !!o.own, 'bool', { label: l.name + ' has its own price' })}</td><td>${cell('base')}</td><td>${cell('perFt')}</td></tr>`; }).join('');
   const secs = [];
   secs.push(pqSec('cab', 'box', 'Cabinets', 'amber', `<table class="t pq-cab"><thead><tr><th>Type</th><th>Each cabinet</th><th>Per foot of width</th></tr></thead><tbody>${cabRows}</tbody></table>
-    <div class="pq-note">Doors, drawers, materials and hardware are added on top of these.</div>`));
+    <div class="pq-note">Doors, drawers, materials and hardware are added on top of these. A wood hood's row is the whole hood with its sheet goods; paint goes on top.</div>`));
   secs.push(pqSec('prod', 'stack', 'Products with own price', 'violet', `${prods.length ? `<table class="t pq-prod"><thead><tr><th>Product</th><th>Type</th><th title="Priced only by this row: not a cabinet, not in the cabinet count, no installation, doors, materials or hardware">Own price</th><th>Each</th><th>Per foot</th></tr></thead><tbody>${prodRows}</tbody></table>` : '<div class="pq-note">No product has its own price yet. Show all to set one.</div>'}
     <div class="pq-note">Blank uses its type's price. Tick Own price for things that are not cabinets (floating shelves, mantels): the row is their whole price.</div>`,
     `<button class="btn sm" data-act="ps-prod">${showProd ? 'Show priced only' : `Show all ${S.library.filter(l => l.cat !== 'Shape').length}`}</button>`));
@@ -1439,10 +1452,13 @@ function quoteDoc(ps, detail, showPaint) {
   // 0.64.117: room totals are their all-in share in whole cents, so they add up to the subtotal exactly.
   const ai = new Map(roomsAllIn(q).map(x => [x.R, x.price]));
   const room = R => { const rp = R.cabs.reduce((a, k) => a + paintOf_(k), 0);
+    // Customer copy: the rows are rounded together so they add up to the room's price (roomRowsCents).
+    const rc = detail ? null : roomRowsCents([...R.cabs.map(k => (k.total - paintOf_(k)) * f), ...(rp ? [rp * f] : []), ...R.lines.map(l => l.amount * f)], ai.get(R));
+    const rv = (i, v) => rc ? money(rc[i]) : mm(v), nC = R.cabs.length, nP = rp ? 1 : 0;
     return `<section><h2>${esc(R.r.name)}</h2><table><thead><tr><th>#</th><th>Cabinet</th><th>Size (W × H × D)</th>${cols.map(([, l]) => `<th class="r">${l}</th>`).join('')}${sqCol ? '<th class="r">Paint sq ft</th>' : ''}<th class="r">Price</th></tr></thead><tbody>
-    ${R.cabs.map(k => `<tr><td class="tag">${esc(k.label)}</td><td>${esc(k.c.name)}</td><td>${fmtLen(k.c.w)} × ${fmtLen(k.c.h)} × ${fmtLen(k.c.d)}</td>${cols.map(([c]) => `<td class="r">${money(k[c])}</td>`).join('')}${sqCol ? `<td class="r">${sqft(k.sq.total)}</td>` : ''}<td class="r">${mm(k.total - paintOf_(k))}</td></tr>`).join('') || `<tr><td colspan="${span + 1}">No cabinets</td></tr>`}
-    ${rp ? `<tr class="line"><td></td><td colspan="${span - 1}">Painting</td><td class="r">${mm(rp)}</td></tr>` : ''}
-    ${R.lines.map(l => `<tr class="line"><td></td><td colspan="${span - 1}">${esc(detail ? l.name : lineName(l.name))}</td><td class="r">${mm(l.amount)}</td></tr>`).join('')}</tbody>
+    ${R.cabs.map((k, ki) => `<tr><td class="tag">${esc(k.label)}</td><td>${esc(k.c.name)}</td><td>${fmtLen(k.c.w)} × ${fmtLen(k.c.h)} × ${fmtLen(k.c.d)}</td>${cols.map(([c]) => `<td class="r">${money(k[c])}</td>`).join('')}${sqCol ? `<td class="r">${sqft(k.sq.total)}</td>` : ''}<td class="r">${rv(ki, k.total - paintOf_(k))}</td></tr>`).join('') || `<tr><td colspan="${span + 1}">No cabinets</td></tr>`}
+    ${rp ? `<tr class="line"><td></td><td colspan="${span - 1}">Painting</td><td class="r">${rv(nC, rp)}</td></tr>` : ''}
+    ${R.lines.map((l, li) => `<tr class="line"><td></td><td colspan="${span - 1}">${esc(detail ? l.name : lineName(l.name))}</td><td class="r">${rv(nC + nP + li, l.amount)}</td></tr>`).join('')}</tbody>
     <tfoot><tr><td colspan="${span}">${esc(R.r.name)} total${sqCol && R.sq.total ? ` (includes ${sqft(R.sq.total)} sq ft paint)` : ''}</td><td class="r">${detail ? money(R.total) : money(ai.get(R))}</td></tr></tfoot></table></section>`; };
   const paint = sqCol ? `<section class="qp-side"><h2>Paint</h2><table><tbody>${PAINT_PARTS.filter(([k]) => po[k]).map(([k, l]) => `<tr><td>${l}${k === 'fronts' && po.bothSides ? ' (both faces)' : ''}</td><td class="r">${sqft(q.sq[k])} sq ft</td></tr>`).join('')}</tbody>
     <tfoot><tr><td>Total painted surface</td><td class="r">${sqft(q.sq.total)} sq ft</td></tr></tfoot></table></section>` : '';

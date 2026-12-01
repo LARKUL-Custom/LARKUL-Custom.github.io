@@ -21,7 +21,9 @@ function printWallSides(room) {
   return withRoom(room, () => S.walls.flatMap(w => {
     const on = sd => S.cabinets.some(c => c.wall === w.id && c.side === sd) || (S.shapes || []).some(s => s.wall === w.id && s.side === sd) || fixtList().some(f => f.wall === w.id && f.side === sd && !fixtHole(f));
     const main = elevSide(w), sides = [main, -main].filter(on);
-    if (!sides.length && fixtList().some(f => f.wall === w.id)) sides.push(main);
+    // 0.64.130 (check 2026-12-01): an open side (a hidden wall) holding only a doorway (Meets puts one there) is not a wall to
+    // draw: it printed an elevation and a 3D page of a wall that isn't there. A real wall with only a door or window still prints.
+    if (!sides.length && !w.hidden && fixtList().some(f => f.wall === w.id)) sides.push(main);
     return sides.map(side => ({ w, side, name: wallName(w) + (side !== main ? ' (other side)' : '') }));
   }));
 }
@@ -155,8 +157,13 @@ function printFitAll(v, aspect) {
 function printWallCam(v, ws, aspect) {
   const { w, side } = ws, ids = new Set(S.cabinets.filter(c => c.wall === w.id && c.side === side).map(c => c.id));
   const fx = new Set(fixtList().filter(f => f.wall === w.id && f.side === side && !fixtHole(f)).map(f => f.id));
+  // 0.64.130 (check 2026-12-01): panels and other shapes on the wall count too, and a wall with only a doorway or window
+  // is framed on that opening. Before, such a wall printed the whole room from the corner under that wall's name.
+  const shp = new Set((S.shapes || []).filter(x => x.wall === w.id && x.side === side).map(x => x.id));
   v.root.updateMatrixWorld(true);
-  const box = new THREE.Box3(); v.root.traverse(m => { if (m.isMesh && (ids.has(m.userData.cabId) || fx.has(m.userData.fixtId))) box.expandByObject(m); });
+  const box = new THREE.Box3(), take = m => ids.has(m.userData.cabId) || fx.has(m.userData.fixtId) || shp.has(m.userData.shapeId);
+  v.root.traverse(m => { if (m.isMesh && take(m)) box.expandByObject(m); });
+  if (box.isEmpty()) { fixtList().filter(f => f.wall === w.id).forEach(f => fx.add(f.id)); v.root.traverse(m => { if (m.isMesh && fx.has(m.userData.fixtId)) box.expandByObject(m); }); }
   if (box.isEmpty()) { view3dPreset(v, 'iso'); return; }
   // Taken from inside the room, standing back from the wall at about eye height (Ayden 2026-11-24: the 3D pictures need
   // the walls), so the wall and the walls at its ends show as they will be. Walls between the camera and the cabinets
@@ -186,7 +193,7 @@ function printWallCam(v, ws, aspect) {
   p.position.set(c.x + nx * Dh, eye, c.z + nz * Dh);
   p.lookAt(v.controls.target); v.controls.update(); v.resize();
   // Cabinets and appliances standing near or behind the camera (the run across the room) would block the picture: left out.
-  const ob = new THREE.Box3(), mine = o => { let y = false; o.traverse(m => { if (ids.has(m.userData.cabId) || fx.has(m.userData.fixtId)) y = true; }); return y; };
+  const ob = new THREE.Box3(), mine = o => { let y = false; o.traverse(m => { if (take(m)) y = true; }); return y; };
   v.root.children.forEach(o => {
     if (o.userData.cut || o.userData.noBounds || o.isLight || !o.visible || mine(o)) return;
     ob.setFromObject(o); if (ob.isEmpty()) return;
@@ -459,10 +466,12 @@ function printPricePages(pr, rooms, head, part) {
   const est = pr.estimate ? printEstSec() : '';
   // Cabinet list off (Ayden 2026-11-30: "sometimes i do need it, but this time i dont"): each room shows its total only.
   const brief = pr.priceList === false;
-  const roomTbl = x => brief ? `<h3 class="mp-nh">${esc(x.r.name)}</h3><table class="t mp-t mp-price"><tbody><tr><td><b>${esc(x.r.name)} total</b></td><td class="r"><b>${money(rt(x))}</b></td></tr></tbody></table>` : `<h3 class="mp-nh">${esc(x.r.name)}</h3><table class="t mp-t mp-price"><thead><tr><th>#</th><th>Cabinet</th><th>Size (W × H × D)</th><th class="r">Price</th></tr></thead><tbody>
-    ${x.cabs.map(k => `<tr><td>${esc(k.label || '')}</td><td>${esc(k.c.name)}</td><td>${fmtLen(k.c.w)} × ${fmtLen(k.c.h)} × ${fmtLen(k.c.d)}</td><td class="r">${mm(k.total)}</td></tr>`).join('') || '<tr><td colspan="4">No cabinets</td></tr>'}
-    ${x.lines.map(l => `<tr><td></td><td colspan="2">${esc(lineName(l.name))}</td><td class="r">${mm(l.amount)}</td></tr>`).join('')}</tbody>
-    <tfoot><tr><td colspan="3"><b>${esc(x.r.name)} total</b></td><td class="r"><b>${money(rt(x))}</b></td></tr></tfoot></table>`;
+  // 0.64.130: the rows are rounded together so they add up to the room's printed total to the cent.
+  const rowsOf = x => { const v = ai && typeof roomRowsCents === 'function' ? roomRowsCents([...x.cabs.map(k => k.total * f), ...x.lines.map(l => l.amount * f)], rt(x)) : null; return i => v ? money(v[i]) : null; };
+  const roomTbl = x => { const rv = rowsOf(x), n = x.cabs.length; return brief ? `<h3 class="mp-nh">${esc(x.r.name)}</h3><table class="t mp-t mp-price"><tbody><tr><td><b>${esc(x.r.name)} total</b></td><td class="r"><b>${money(rt(x))}</b></td></tr></tbody></table>` : `<h3 class="mp-nh">${esc(x.r.name)}</h3><table class="t mp-t mp-price"><thead><tr><th>#</th><th>Cabinet</th><th>Size (W × H × D)</th><th class="r">Price</th></tr></thead><tbody>
+    ${x.cabs.map((k, ki) => `<tr><td>${esc(k.label || '')}</td><td>${esc(k.c.name)}</td><td>${fmtLen(k.c.w)} × ${fmtLen(k.c.h)} × ${fmtLen(k.c.d)}</td><td class="r">${rv(ki) || mm(k.total)}</td></tr>`).join('') || '<tr><td colspan="4">No cabinets</td></tr>'}
+    ${x.lines.map((l, li) => `<tr><td></td><td colspan="2">${esc(lineName(l.name))}</td><td class="r">${rv(n + li) || mm(l.amount)}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td colspan="3"><b>${esc(x.r.name)} total</b></td><td class="r"><b>${money(rt(x))}</b></td></tr></tfoot></table>`; };
   // Job charges and markup are spread over the room prices (as on the customer's quote), so the totals are the subtotal,
   // tax and total. Totals: the whole job's (with payments), or the rooms printed with tax on them when only some are.
   // The final amount stands on its own, big and centred on the page, so nobody mistakes a subtotal for it (Ayden 2026-11-30).

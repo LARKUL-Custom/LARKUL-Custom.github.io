@@ -463,31 +463,65 @@ function mozPlace(q, T) {
 // the side skins' outside faces, and the side skins run from behind the front skin to the wall.
 // Gives the skin as slices up its height, each the four corners (inside and outside at both ends) in mm, product frame.
 const mozSideOf = n => /front/i.test(n) ? 'F' : /left/i.test(n) ? 'L' : /right/i.test(n) ? 'R' : null;
+// 0.64.131 (Ayden 2026-12-01, "make sure all my hoods work"): Mozaik saves a hood's bendable skin flat, and only the
+// ones named "Kerfed Skin" were bent over the ribs. Delta's "Top Panel", the double taper's three "Top Panel"s, test
+// delta's "Bulge End" and the CNC Front Angle's "Font Skin" are the same kind of part: a sheet with rows of kerf cuts
+// across it. On a hood, a part with 20 or more parallel grooves is a skin too. Its bend runs along its length when the
+// kerfs cross it (dir 'L'), along its width when they run its length (dir 'W'). The side it covers comes from its name
+// (left, right, front, "froont"...), else from where Mozaik put it (as wide as the hood = the front).
+function mozSkin(r, q, Wmm) {
+  if (q.virt) return { side: q.side, dir: 'L', len: q.L, wid: q.W };
+  if (!r._skin) r._skin = new Map();
+  if (r._skin.has(q)) return r._skin.get(q);
+  let out = null;
+  const named = /kerf/i.test(q.name), hood = r.def && r.def.group === 'hood';
+  if (named || hood) {
+    const g = q.ops.filter(o => o.type === 'groove'), cross = g.filter(o => Math.abs(o.x2 - o.x1) < 1).length, along = g.filter(o => Math.abs(o.y2 - o.y1) < 1).length;
+    const dir = named ? 'L' : cross >= 20 && cross >= along ? 'L' : along >= 20 ? 'W' : null;
+    if (dir) {
+      let side = /left/i.test(q.name) ? 'L' : /right/i.test(q.name) ? 'R' : /fr?o+n?t/i.test(q.name) ? 'F' : null;
+      if (!side) {
+        const at = mozPlace(q), P = q.outline.map(p => at(p.x, p.y, 0)), xs = P.map(p => p.x * 25.4);
+        side = Math.max(...xs) - Math.min(...xs) > Wmm * 0.7 ? 'F' : (Math.max(...xs) + Math.min(...xs)) / 2 < Wmm / 2 ? 'L' : 'R';
+      }
+      out = { side, dir, len: dir === 'L' ? q.L : q.W, wid: dir === 'L' ? q.W : q.L };
+    }
+  }
+  r._skin.set(q, out); return out;
+}
 function mozRibEdge(r, side, Wmm) {
-  const polys = [];
-  r.parts.forEach(o => {
-    if (!/rib/i.test(o.name) || /angled/i.test(o.name) || !(o.qty > 0) || o.outline.length < 3) return;
-    const M = mozRot(o.ang, o.axes), pt = p => ({ x: M[0][0] * p.x + M[0][1] * p.y + o.pos.x, y: M[1][0] * p.x + M[1][1] * p.y + o.pos.y, z: M[2][0] * p.x + M[2][1] * p.y + o.pos.z });
-    const P = o.outline.map(pt), span = k => Math.max(...P.map(p => p[k])) - Math.min(...P.map(p => p[k])), mid = k => P.reduce((a, p) => a + p[k], 0) / P.length;
-    if (side === 'F' ? span('x') > 40 : span('y') > 40) return;
-    if (side === 'L' && mid('x') > Wmm / 2) return; if (side === 'R' && mid('x') < Wmm / 2) return;
-    polys.push(P.map(p => ({ u: side === 'F' ? p.y : p.x, z: p.z })));
-  });
+  let named = mozRibPolys(r, side, Wmm, o => /rib/i.test(o.name) && !/angled/i.test(o.name));
+  // A side with no rib of its own takes its edge from a rib running the whole width (CNC Hood 1's back rib, seen from the front).
+  if (!named.length && side !== 'F') named = mozRibPolys(r, side, Wmm, o => /rib/i.test(o.name) && !/angled/i.test(o.name), true);
+  // A hood whose ribs are not named rib (Delta 2-Piece's Partitions, test delta): any shaped part standing across the skin.
+  const polys = named.length ? named : r.def && r.def.group === 'hood' ? mozRibPolys(r, side, Wmm, o => o.outline.length > 4 && !mozSkin(r, o, Wmm)) : [];
   if (!polys.length) return null;
   const out = side === 'R' ? 1 : -1, all = polys.flat(), z0 = Math.min(...all.map(p => p.z)), z1 = Math.max(...all.map(p => p.z));
   const at = z => { let best = null; polys.forEach(P => P.forEach((a, i) => { const b = P[(i + 1) % P.length]; if ((a.z - z) * (b.z - z) > 0 || a.z === b.z) return; const u = a.u + (z - a.z) / (b.z - a.z) * (b.u - a.u); if (best === null || u * out > best * out) best = u; })); return best; };
   return { out, z0, z1, at };
 }
+function mozRibPolys(r, side, Wmm, pick, wide) {
+  const polys = [];
+  r.parts.forEach(o => {
+    if (!pick(o) || !(o.qty > 0) || o.outline.length < 3) return;
+    const M = mozRot(o.ang, o.axes), pt = p => ({ x: M[0][0] * p.x + M[0][1] * p.y + o.pos.x, y: M[1][0] * p.x + M[1][1] * p.y + o.pos.y, z: M[2][0] * p.x + M[2][1] * p.y + o.pos.z });
+    const P = o.outline.map(pt), span = k => Math.max(...P.map(p => p[k])) - Math.min(...P.map(p => p[k])), mid = k => P.reduce((a, p) => a + p[k], 0) / P.length;
+    if (side === 'F' ? span('x') > 40 : span('y') > 40) return;
+    if (wide) { if (span('x') < Wmm * 0.8) return; }
+    else if (side === 'L' && mid('x') > Wmm / 2) return; else if (side === 'R' && mid('x') < Wmm / 2) return;
+    polys.push(P.map(p => ({ u: side === 'F' ? p.y : p.x, z: p.z })));
+  });
+  return polys;
+}
 function mozKerf(r, q, Wmm, Dmm) {
-  if (!/kerf/i.test(q.name)) return null;
-  const side = mozSideOf(q.name); if (!side) return null;
-  const key = '_kerf' + side; if (r[key] !== undefined) return r[key];
+  const sk = mozSkin(r, q, Wmm); if (!sk) return null;
+  const side = sk.side, key = '_kerf' + side + (q.virt ? 'v' : r.parts.indexOf(q)); if (r[key] !== undefined) return r[key];
   const E = mozRibEdge(r, side, Wmm); if (!E) return (r[key] = null);
-  const skinT = o => { const k = r.parts.find(x => x.qty > 0 && /kerf/i.test(x.name) && mozSideOf(x.name) === o); return k ? k.T : 0; };
+  const skinT = o => { const k = r.parts.concat(r._virt || []).find(x => x.qty > 0 && (mozSkin(r, x, Wmm) || {}).side === o); return k ? k.T : 0; };
   // The rib edge from the top down, for the skin's length.
   const edge = [];
   for (let z = E.z1 - 0.01; z >= E.z0 + 0.01; z -= 3) { const u = E.at(z); if (u !== null) edge.push({ u, z }); }
-  const pts = edge.slice(0, 1); let left = q.L;
+  const pts = edge.slice(0, 1); let left = sk.len;
   for (let i = 1; i < edge.length && left > 0; i++) {
     const a = edge[i - 1], b = edge[i], d = Math.hypot(b.u - a.u, b.z - a.z);
     if (d >= left) { const t = left / d; pts.push({ u: a.u + (b.u - a.u) * t, z: a.z + (b.z - a.z) * t }); left = 0; } else { pts.push(b); left -= d; }
@@ -504,11 +538,22 @@ function mozKerf(r, q, Wmm, Dmm) {
   const P3 = (a, b, e) => side === 'F' ? { x: e, y: a, z: b } : { x: a, y: e, z: b };
   const slices = pts.map((p, i) => {
     const o = outer[i], z = (p.z + o.z) / 2;
-    const e0 = side === 'F' ? lim('L', z, (Wmm - q.W) / 2) : lim('F', z, 0), e1 = side === 'F' ? lim('R', z, (Wmm + q.W) / 2) : Dmm;
+    const e0 = side === 'F' ? lim('L', z, (Wmm - sk.wid) / 2) : lim('F', z, 0), e1 = side === 'F' ? lim('R', z, (Wmm + sk.wid) / 2) : Dmm;
     return [P3(p.u, p.z, e0), P3(o.u, o.z, e0), P3(o.u, o.z, e1), P3(p.u, p.z, e1)];
   });
   return (r[key] = { side, slices });
 }
+// 0.64.131: CNC Hood 1 is only its frame in Mozaik (ribs, cleats and trim; its skins are bent on at the bench and its picture
+// was a SketchUp graphic). So it does not show as a bare skeleton, a hood with ribs and no skin part gets a 1/4" skin over
+// its ribs on the front and both sides, in 3D and the elevation only. It is not cut, priced or listed.
+function mozVirtSkins(r, Wmm, Dmm) {
+  if (r._virt) return r._virt;
+  r._virt = [];
+  if (!(r.def && r.def.group === 'hood') || !r.parts.some(o => o.qty > 0 && /rib/i.test(o.name)) || r.parts.some(q => q.qty > 0 && mozSkin(r, q, Wmm))) return r._virt;
+  ['F', 'L', 'R'].forEach(side => { if (!mozRibEdge(r, side, Wmm)) return; r._virt.push({ name: 'Skin (drawn only)', virt: true, side, qty: 1, T: 6.35, L: 1e6, W: side === 'F' ? Wmm : Dmm, outline: [], ops: [], type: 'FINSKIN', group: 'show' }); });
+  return r._virt;
+}
+const mozVirtMat = r => { const i = r.parts.findIndex(q => q.qty > 0 && mozGroup(q.type) === 'show'); return i >= 0 ? [r.mats[i], r.parts[i]] : [r.mats.find(Boolean), r.parts[0]]; };
 // The bent skin as a closed solid between its slices.
 function mozKerfGeo(kf, D) {
   const S = kf.slices, pos = [], uv = [], k = 24 * 25.4;
@@ -565,6 +610,12 @@ function mozMeshes(c, opts = {}) {
     const mtx = mozMtx(mozRot(q.ang, q.axes), q.pos, D);
     const mesh = new THREE.Mesh(g, M); mesh.applyMatrix4(mtx);
     if (!R3) mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), edgeMat3()));
+    mesh.userData.part = q.name; grp.add(mesh);
+  });
+  mozVirtSkins(r, c.w * 25.4, D * 25.4).forEach(q => {
+    const kf = mozKerf(r, q, c.w * 25.4, D * 25.4); if (!kf) return;
+    const [m0, q0] = mozVirtMat(r), M = mat3(texLook(m0, mozSurf(q0, c), c), opts).clone(); M.side = THREE.DoubleSide;
+    const g = mozKerfGeo(kf, D), mesh = new THREE.Mesh(g, M); if (!R3) mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), edgeMat3()));
     mesh.userData.part = q.name; grp.add(mesh);
   });
   if (c.addParts && c.addParts.length && typeof addedParts3d === 'function') addedParts3d(c, grp, m => mat3(m, opts));
@@ -730,6 +781,7 @@ function mozFrontSVG(c, ex, by, opts = {}) {
       faces.push({ y: ys.reduce((a, b) => a + b, 0) / ys.length, pts, m, metal: q.group === 'metal' });
     });
   });
+  mozVirtSkins(r, c.w * 25.4, c.d * 25.4).forEach(q => { const kf = mozKerf(r, q, c.w * 25.4, c.d * 25.4); if (!kf) return; const [m0, q0] = mozVirtMat(r), pts = mozKerfFace(kf); faces.push({ y: Math.min(...pts.map(p => p.y)), pts, m: texLook(m0, mozSurf(q0, c), c) }); });
   faces.sort((a, b) => b.y - a.y);
   // A product with a notch in its footprint (the corner filler) stands in a corner: what sits in front of the notch's
   // face line is hidden by the cabinets on the other wall, so it is drawn as a dashed outline.
@@ -793,15 +845,24 @@ if (typeof document !== 'undefined') document.addEventListener('click', ev => {
   if (ui.quick && typeof renderQuick === 'function') renderQuick();
 }, true);
 // The products go into the job's own library once each (a product deleted from the library stays deleted).
+// 0.64.131 (Ayden 2026-12-01, "make sure they work"): where a Mozaik hood goes up the wall when placed. Mozaik saved a height
+// for some, but not for the range (Charlie 2-Piece's 54" is 18" over the cooktop; Square Hood's 33" and Quagmire 2-Piece's
+// 36" put them on the range), so it is not used; the rest came in at 0 and were put at the uppers' 54",
+// so a 45" Delta ran 3" through a 96" ceiling and a 30" hood sat 18" over the range. Those now go 30" over a 36" range
+// (66", the shop's insert height) or as high as a 96" ceiling lets them, never under 54"; one taller than 60" (a hood wall
+// with shelves either side) stands on the counter (36"); microwave hoods stay with the uppers (54").
+const mozHoodElev = d => { const I = v => v / 25.4, h = I(d.H); if (h > 60) return 36; if (/microwave/i.test(d.name)) return 54; return r3(Math.max(54, Math.min(66, 96 - h))); };
 function ensureMozLib(s) {
   if (typeof MOZ_LIB === 'undefined' || !s) return s;
   const lib = s.libSet && s.libSet !== 'main' ? ((s.libSets = s.libSets || {}).main = s.libSets.main || []) : (s.library = s.library || []);
   const had = new Set(s.mozLibKeys || []);
+  // Hoods already in the library at the old 54" move to their height once (a height changed by hand stays).
+  if (!s.hoodElev1201) { s.hoodElev1201 = 1; lib.forEach(l => { const d = l.moz && l.group === 'hood' && MOZ_LIB.items.find(x => x.key === l.moz); if (d && l.elev === r3(d.elev > 0 ? d.elev / 25.4 : 54)) l.elev = mozHoodElev(d); }); }
   MOZ_LIB.items.forEach(d => {
     if (had.has(d.key)) return; had.add(d.key);
     if (lib.some(l => l.id === d.key)) return;
     const cat = d.sub === 3 ? 'Tall' : d.sub === 2 ? 'Wall' : 'Base', I = v => r3(v / 25.4);
-    lib.push({ id: d.key, name: d.name, cat, w: I(d.W), h: I(d.H), d: I(d.D), elev: d.elev > 0 ? I(d.elev) : cat === 'Wall' ? 54 : 0, group: d.group, folder: d.folder, moz: d.key,
+    lib.push({ id: d.key, name: d.name, cat, w: I(d.W), h: I(d.H), d: I(d.D), elev: d.group === 'hood' ? mozHoodElev(d) : d.elev > 0 ? I(d.elev) : cat === 'Wall' ? 54 : 0, group: d.group, folder: d.folder, moz: d.key,
       rows: [], params: {}, construction: { toeKick: false, top: 'full' }, ...(d.desc ? { desc: d.desc } : {}) });
   });
   s.mozLibKeys = [...had];

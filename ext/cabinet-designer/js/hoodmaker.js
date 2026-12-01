@@ -1,0 +1,212 @@
+// Hood maker (0.64.131, Ayden 2026-12-01: "i need a great program for drawing hoods, for now add all my hoods from mozaik
+// into this cabinet designer and make sure they work ... this will give you the bases to make something inside cabinet
+// designer to draw hoods easier").
+// A wood range hood is one of Ayden's Mozaik hoods (mozlib.js, built by mozprod.js from his own formulas, so its parts,
+// kerf cuts and CNC operations are his). The Hood tab of the cabinet editor draws one the easy way:
+//   1. Style: every hood in the library as a picture, grouped (tapered, curved, square, microwave, hood walls). Picking
+//      one swaps the hood's build and keeps its size and place.
+//   2. Size: width, height, depth and how high it hangs, with Center over the range, 30" over the range (the shop's insert
+//      height) and Up to the ceiling.
+//   3. Details: the hood's own Mozaik settings in plain words (band heights, taper, curve, trim, straps, chimney, insert
+//      cutout...), only the ones that style has. All settings lists every one of them by its Mozaik name.
+// A selected range or cooktop has Add a wood hood over it: the last style used (Charlie 2-Piece the first time), 6" wider
+// than the range, centered, 30" over it, opened on this tab.
+'use strict';
+
+// The library's hoods in groups. A hood not named here (a copy saved to the library) goes under Other.
+const HOOD_GROUPS = [
+  ['Tapered', ['charlie-2-piece-larkul', 'charlie-2-tone', 'charlie-solid-colors', 'cnc-taper-hood', 'quagmire-1-piece', 'quagmire-2-piece', 'wallaby']],
+  ['Curved (kerfed skins)', ['new-sloped-hood', 'range-hood-compound-curve-step', 'delta', 'delta-2-piece', 'dbl-taper-hood', 'cnc-front-angle-paint-grade', 'cnc-hood-1']],
+  ['Square and box', ['square-hood', 'square-hood-new-style', 'square-vaulted-hood', 'square-custom-inset-doot', 'tango', '21rhdxb4230']],
+  ['Microwave hoods', ['microwave-hood', 'microwave-full-angle']],
+  ['Hood walls with shelves', ['nelson-hood', 'nielson-bead']],
+  ['Older and test versions', ['range-hood-compound-curve-step-old', 'test-delta']],
+];
+const HOOD_FIRST = 'moz-hood-charlie-2-piece-larkul';
+// Mozaik setting names (lower case) in plain words. kind: len (inches), yes (on/off), n (a count).
+const HOOD_PRM = {
+  hoodapronh: ['Bottom band height', 'len'], hoodtopapronh: ['Top band height', 'len'], hoodsideh: ['Straight side height', 'len'],
+  hoodtaperin: ['Front tapers in', 'len', 'How far the front comes back from the bottom band to the top'],
+  hoodtaperbulge: ['Curve', 'len', 'How far the curve bows out'], hoodtaperstarttop: ['Taper starts down from the top', 'len'],
+  sidetaperin: ['Sides taper in', 'len'], sidetaperbulge: ['Side curve', 'len'],
+  toppenmold: ['Trim over the band', 'yes'], botpenmold: ['Trim under the band', 'yes'], toptrim: ['Top trim', 'yes'],
+  penmoldth: ['Trim thickness', 'len'], penmoldh: ['Trim height', 'len'], penmoldw: ['Trim width', 'len'],
+  hoodstrap: ['Straps', 'yes'], hoodstrapquty: ['How many straps', 'n'],
+  hchimp: ['Chimney', 'yes'], hchimh: ['Chimney height', 'len'], vaulth: ['Vault height', 'len'],
+  addfaceframe: ['Face frame', 'yes'], skinfe: ['Skinned finished ends', 'yes'], wtop: ['Top on', 'yes'],
+  hoodbotrec: ['Bottom sits up inside the band', 'len'], hbotrec: ['Bottom sits up inside the band', 'len'], hoodbotrecess: ['Bottom sits up inside the band', 'len'],
+  hoodbotelev: ['Bottom up from the hood bottom', 'len'], bottomh: ['Bottom height', 'len'],
+  hoodcutw: ['Insert cutout width', 'len'], hoodcutd: ['Insert cutout front to back', 'len'], hoodcutin: ['Cutout in from the front', 'len'],
+  blowerw: ['Insert cutout width', 'len'], blowerd: ['Insert cutout front to back', 'len'], blowercutin: ['Cutout in from the front', 'len'], blowerh: ['Insert height', 'len'],
+  lowerdoorh: ['Lower panel height', 'len'], crownh: ['Crown height', 'len'], railw: ['Rail width', 'len'],
+  microwaved: ['Microwave depth', 'len'], insidecabh: ['Side cabinet height', 'len'], insidecabd: ['Side cabinet depth', 'len'], hoodlegw: ['Leg width', 'len'],
+  inside_hoodrad: ['Arch corner radius', 'len'], insidehoodrad: ['Arch corner radius', 'len'], hoodboth: ['Arch top height', 'len'],
+};
+const HOOD_YES = new Set(Object.entries(HOOD_PRM).filter(([, v]) => v[1] !== 'len').map(([k]) => k));
+const hoodKeyOf = id => String(id || '').replace(/^moz-hood-/, '');
+const hoodLibs = () => S.library.filter(l => l.moz && l.group === 'hood' && mozDef(l.moz));
+const isHood = c => !!(c && c.moz && (mozDef(c.moz) || {}).group === 'hood');
+// A Mozaik setting's value on this hood: inches for a length, as Mozaik has it (1 = yes) for the rest.
+function hoodPrm(c, k) {
+  const d = mozDef(c.moz), o = (c.mozPrm || {})[k], yes = HOOD_YES.has(k.toLowerCase());
+  const mm = o !== undefined ? +o * 25.4 : +(d.prm || {})[k] || 0;
+  return yes ? Math.round(mm * 1000) / 1000 : mm / 25.4;
+}
+// The form's handle for one hood's settings (resolve 'hoodp:<cabinet id>' in forms.js): a length is kept in inches, an
+// on/off or a count is kept so mozRun's inches-to-mm gives Mozaik's own number back (1 = yes).
+function hoodPrmRef(id) {
+  const c = cab(id); if (!isHood(c)) return null;
+  return new Proxy({}, {
+    get: (_, k) => typeof k === 'string' ? hoodPrm(c, k) : undefined,
+    set: (_, k, v) => {
+      const yes = HOOD_YES.has(String(k).toLowerCase()), d = mozDef(c.moz), p = { ...(c.mozPrm || {}) };
+      const raw = yes ? (v === true ? 1 : v === false ? 0 : +v || 0) : +v;
+      if (!isFinite(raw)) return true;
+      const same = yes ? Math.abs(raw - (+(d.prm || {})[k] || 0)) < 1e-6 : Math.abs(raw * 25.4 - (+(d.prm || {})[k] || 0)) < 0.01;
+      if (same) delete p[k]; else p[k] = yes ? raw / 25.4 : raw;
+      c.mozPrm = p; if (typeof cabLog === 'function') cabLog(c, `${(HOOD_PRM[String(k).toLowerCase()] || [k])[0]}: ${yes ? raw : fmtLen(raw)}`);
+      return true;
+    },
+  });
+}
+
+// Parts whose outline crosses itself at this hood's settings. Mozaik's own formulas allow it (Delta's ribs keep their back
+// edge where it was when the Bottom band is made shorter than 9", so the rib folds over itself and pokes through the skin).
+function hoodBadParts(c) {
+  if (!c.mozPrm || !Object.keys(c.mozPrm).length) return [];
+  const was = hoodCrossed({ ...c, mozPrm: {} });
+  return hoodCrossed(c).filter(n => !was.includes(n));
+}
+// (Only parts that cross now and not at the style's own settings: a few Mozaik parts touch themselves as drawn.)
+function hoodCrossed(c) {
+  const r = typeof mozRun === 'function' && mozRun(c); if (!r) return [];
+  const X = (a, b, p, q) => { const d = (b.x - a.x) * (q.y - p.y) - (b.y - a.y) * (q.x - p.x); if (Math.abs(d) < 1e-9) return false;
+    const t = ((p.x - a.x) * (q.y - p.y) - (p.y - a.y) * (q.x - p.x)) / d, u = ((p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x)) / d; return t > 1e-6 && t < 1 - 1e-6 && u > 1e-6 && u < 1 - 1e-6; };
+  const bad = new Set();
+  r.parts.forEach(q => { const P = q.qty > 0 && q.outline || [], n = P.length; if (n < 5) return;
+    for (let i = 0; i < n && !bad.has(q.name); i++) for (let j = i + 2; j < n; j++) { if (i === 0 && j === n - 1) continue; if (X(P[i], P[(i + 1) % n], P[j], P[(j + 1) % n])) { bad.add(q.name); break; } } });
+  return [...bad];
+}
+
+// Pictures of each style, drawn once each (one a moment, so the tab opens at once).
+const HOOD_PICS = {}; let hoodPicQ = [];
+function hoodPic(l) {
+  const k = l.id + '|' + l.w + 'x' + l.h + 'x' + l.d;
+  if (HOOD_PICS[k]) return HOOD_PICS[k];
+  if (!hoodPicQ.includes(l.id)) hoodPicQ.push(l.id);
+  if (hoodPicQ.length === 1) setTimeout(hoodPicNext, 30);
+  return '';
+}
+function hoodPicNext() {
+  const id = hoodPicQ[0]; if (!id) return;
+  const l = libItem(id);
+  if (l && typeof libPeek3D === 'function') {
+    const k = l.id + '|' + l.w + 'x' + l.h + 'x' + l.d, put = url => { if (!url) return; HOOD_PICS[k] = url; document.querySelectorAll(`img[data-hoodpic="${CSS.escape(id)}"]`).forEach(im => { im.src = url; im.hidden = false; }); };
+    try { put(libPeek3D(l, put)); } catch (_) { /* no 3D here */ }
+  }
+  hoodPicQ.shift(); if (hoodPicQ.length) setTimeout(hoodPicNext, 30);
+}
+
+// The range or cooktop a hood hangs over: on its wall and side, under any part of it.
+function hoodRange(c) {
+  return fixtList().filter(f => (f.kind === 'range' || f.kind === 'cooktop') && f.wall === c.wall && f.side === c.side && f.off < c.off + c.w && f.off + f.w > c.off)
+    .sort((a, b) => Math.abs(a.off + a.w / 2 - c.off - c.w / 2) - Math.abs(b.off + b.w / 2 - c.off - c.w / 2))[0] || null;
+}
+// The highest the hood's top may go: the room's ceiling line (the ceiling less the room's "off the ceiling" gap, Room tab ›
+// Ceiling), the same line every cabinet is kept under.
+const hoodCeil = c => { if (typeof ceilMax === 'function') { const m = ceilMax(c); if (isFinite(m)) return m; } const w = wall(c.wall); return (w && w.height) || 96; };
+// The shop's insert height: the hood's bottom 30" over the cooking surface (36").
+const HOOD_OVER = 30, COOK_TOP = 36;
+
+function hoodTab(c) {
+  const d = mozDef(c.moz), id = c.id, R = 'cab:' + id, H = 'hoodp:' + id;
+  const libs = hoodLibs(), seen = new Set(), cur = c.libId;
+  const card = l => { seen.add(l.id); const pic = hoodPic(l); return `<button class="hood-card${l.id === cur || l.moz === c.moz ? ' on' : ''}" data-act="hood-style" data-id="${id}|${esc(l.id)}" aria-pressed="${l.id === cur || l.moz === c.moz}" title="${esc(l.name)} · ${fmtLen(l.w, 1)} × ${fmtLen(l.h, 1)} × ${fmtLen(l.d, 1)}">
+      <img data-hoodpic="${esc(l.id)}" alt=""${pic ? ` src="${pic}"` : ' hidden'}><span>${esc(l.name)}</span></button>`; };
+  const groups = HOOD_GROUPS.map(([g, keys]) => { const ls = keys.map(k => libs.find(l => hoodKeyOf(l.moz) === k && !seen.has(l.id))).filter(Boolean); return ls.length ? `<div class="hood-g"><div class="hood-gh">${esc(g)}</div><div class="hood-cards">${ls.map(card).join('')}</div></div>` : ''; }).join('');
+  const rest = libs.filter(l => !seen.has(l.id));
+  const other = rest.length ? `<div class="hood-g"><div class="hood-gh">Other</div><div class="hood-cards">${rest.map(card).join('')}</div></div>` : '';
+  const rg = hoodRange(c), top = r3(c.elev + c.h), ceil = hoodCeil(c);
+  const fit = [];
+  if (rg) fit.push(`Over ${esc(fixtName(rg))}: ${fmtLen(c.elev - COOK_TOP, 1)} above the cooking surface${Math.abs(c.off + c.w / 2 - rg.off - rg.w / 2) > 0.05 ? `, ${fmtLen(Math.abs(c.off + c.w / 2 - rg.off - rg.w / 2), 1)} off center` : ', centered'}.`);
+  else fit.push('No range or cooktop under it on this wall.');
+  if (top > ceil + 0.01) fit.push(`<b>The top is ${fmtLen(top - ceil, 1)} above the ceiling line (${fmtLen(ceil, 1)}).</b> Make it shorter or use Up to the ceiling.`);
+  // The style's own settings in plain words, then all of them by their Mozaik names.
+  const keys = Object.keys(d.prm || {}).filter(k => k.trim());
+  const named = keys.filter(k => HOOD_PRM[k.toLowerCase()]), shown = new Set();
+  const row = (k, label, help) => { const kind = (HOOD_PRM[k.toLowerCase()] || [])[1] || 'len', v = hoodPrm(c, k), own = (c.mozPrm || {})[k] !== undefined;
+    const ctlH = kind === 'yes' ? ctl(H, k, v > 0, 'bool', { label }) : kind === 'n' ? ctl(H, k, v, 'num', { label }) : ctl(H, k, v, 'len', { label });
+    return `<label class="f${kind === 'yes' ? ' hood-yes' : ''}${own ? ' own' : ''}" title="${esc((help ? help + '. ' : '') + 'Mozaik: ' + k)}"><span>${esc(label)}${own ? ` <button class="lnk" data-act="hood-prm-reset" data-id="${id}|${esc(k)}" title="Back to the style's ${kind === 'len' ? fmtLen(+(d.prm[k] || 0) / 25.4, 1) : d.prm[k]}">reset</button>` : ''}</span>${ctlH}</label>`; };
+  const nice = named.filter(k => { const l = HOOD_PRM[k.toLowerCase()][0]; if (shown.has(l)) return false; shown.add(l); return true; }).map(k => row(k, ...HOOD_PRM[k.toLowerCase()].filter((_, i) => i !== 1))).join('');
+  const all = keys.map(k => row(k, k)).join('');
+  const price = (() => { try { const p = priceCab(c, priceSheet()); return money(p.total); } catch (_) { return ''; } })();
+  return `<div class="psec box hood-styles">${secHead('cube', 'Hood style', 'violet')}<div class="note">Your Mozaik hoods. Picking one keeps this hood's size and place.</div>${groups}${other}</div>
+    <div class="psec box">${secHead('ruler', 'Size and place', 'teal')}
+      <div class="grid4">${fld('Width', R, 'w', c.w, 'len')}${fld('Height', R, 'h', c.h, 'len')}${fld('Depth', R, 'd', c.d, 'len')}${fld('Bottom off the floor', R, 'elev', c.elev, 'len')}</div>
+      <div class="row-actions">${rg ? `<button class="btn sm" data-act="hood-center" data-id="${id}">${icon('ends')}Center over the range</button><button class="btn sm" data-act="hood-over" data-id="${id}">${icon('ruler')}${HOOD_OVER}" over the range</button>` : ''}<button class="btn sm" data-act="hood-ceil" data-id="${id}">${icon('ruler')}Up to the ceiling</button></div>
+      <div class="note">${fit.join(' ')} Top at ${fmtLen(top, 1)}; the ceiling line is ${fmtLen(ceil, 1)}.</div></div>
+    <div class="psec box">${secHead('sliders', 'Details', 'amber')}${nice ? `<div class="grid3 hood-prm">${nice}</div>` : '<div class="note">This style has no settings of its own.</div>'}
+      ${all ? `<details class="hood-all"><summary>All settings (${keys.length}, by their Mozaik names)</summary><div class="grid3 hood-prm">${all}</div></details>` : ''}
+      ${(b => b.length ? `<div class="note warn"><b>At these settings Mozaik's ${esc(b.slice(0, 3).join(', '))}${b.length > 3 ? '…' : ''} ${b.length > 1 ? 'cross themselves' : 'crosses itself'}</b> and will not cut right. Put the last change back (reset) or try a bigger number.</div>` : '')(hoodBadParts(c))}
+      <div class="note">Settings come from the Mozaik hood: its parts, kerf cuts and CNC work follow them, like in Mozaik.${price ? ` Price now <b>${price}</b> (Edit prices › Cabinets › Wood hood).` : ''}</div></div>`;
+}
+
+// Swap a hood's style: its build follows the new one, its size and place stay (a hood wall with shelves, or going back from
+// one, takes the new style's own size, since a 36" hood wall or an 81" plain hood is neither).
+function hoodSetStyle(c, l) {
+  const d0 = mozDef(c.moz), d1 = mozDef(l.moz); if (!d1) return;
+  const wall0 = d0 && d0.H / 25.4 > 60, wall1 = d1.H / 25.4 > 60;
+  c.moz = l.moz; c.libId = l.id; c.name = l.name; delete c.mozPrm; delete c.mozFinR;
+  if (l.mozPrm) c.mozPrm = clone(l.mozPrm);
+  if (wall0 !== wall1) { c.w = l.w; c.h = l.h; c.d = l.d; c.elev = l.elev; }
+  ui.hoodLast = l.id; try { localStorage.setItem(KEY + '.hoodLast', l.id); } catch (_) {}
+  if (typeof cabLog === 'function') cabLog(c, 'Hood style: ' + l.name);
+}
+function hoodCenter(c) { const rg = hoodRange(c); if (rg) c.off = r3(rg.off + rg.w / 2 - c.w / 2); }
+function hoodOver(c) {
+  const ceil = hoodCeil(c); c.elev = COOK_TOP + HOOD_OVER;
+  // Taller than the room lets it be at 30" over: it comes down to fit under the ceiling (never under 24" tall).
+  if (c.elev + c.h > ceil) c.h = r3(Math.max(24, ceil - c.elev));
+}
+function hoodCeil2(c) { const ceil = hoodCeil(c); c.h = r3(Math.max(12, ceil - c.elev)); }
+
+// A new wood hood over a range or cooktop (its props panel button).
+function hoodAddOver(f) {
+  const w = wall(f.wall); if (!w) return;
+  let lastId = ui.hoodLast; try { lastId = lastId || localStorage.getItem(KEY + '.hoodLast'); } catch (_) {}
+  const libs = hoodLibs(), l = libs.find(x => x.id === lastId) || libs.find(x => x.id === HOOD_FIRST || x.moz === HOOD_FIRST) || libs[0];
+  if (!l) { flash('There are no hoods in the product library'); return; }
+  let id = null; const gone = [];
+  mutate(() => {
+    // The wood hood takes the place of the upper and the stock hood over the range (Undo brings them back).
+    const lo = f.off, hi = f.off + f.w, over = o => o.wall === f.wall && (o.side || 0) === (f.side || 0) && o.off < hi - 1 && o.off + o.w > lo + 1;
+    S.cabinets = S.cabinets.filter(o => { if (!(over(o) && o.cat === 'Wall' && !isHood(o))) return true; gone.push(`the ${fmtLen(o.w, 1)} upper`); return false; });
+    S.fixtures = S.fixtures.filter(o => { if (!(over(o) && o.kind === 'hood')) return true; gone.push(fixtName(o)); return false; });
+    const c = newCab(S, l, f.wall, f.side, 0), mid = f.off + f.w / 2;
+    if (!(l.h > 60)) {
+      // As wide as the range and 3" past it each side, but no wider than the space between the uppers either side.
+      let room = Infinity;
+      S.cabinets.forEach(o => { if (o.wall !== f.wall || (o.side || 0) !== (f.side || 0) || o.cat !== 'Wall' || isHood(o)) return;
+        if (o.off + o.w <= mid) room = Math.min(room, mid - (o.off + o.w)); else if (o.off >= mid) room = Math.min(room, o.off - mid); });
+      c.w = r3(Math.max(24, Math.min(f.w + 6, room * 2)));
+    }
+    c.off = r3(mid - c.w / 2);
+    if (!(l.h > 60)) hoodOver(c);
+    S.cabinets.push(c); id = c.id;
+  });
+  if (id) { LBL = labels(); ui.edPv = ''; ui.ed3d = true; openEditor(id, 'hood'); flash(`Wood hood added over ${fixtName(f)}${gone.length ? ` in place of ${gone.join(' and ')} (Undo brings ${gone.length > 1 ? 'them' : 'it'} back)` : ''}${cab(id).w < f.w - 0.01 ? `, ${fmtLen(cab(id).w, 1)} wide to fit between the uppers` : ''}. Pick its style on the Hood tab.`); }
+}
+
+function hoodAct(a, id) {
+  if (a === 'hood-add') { const f = fixtById(id); if (f) hoodAddOver(f); return true; }
+  if (a === 'hood-open') { ui.ed3d = true; ui.edPv = ''; openEditor(id, 'hood'); return true; }
+  const [cid, arg] = String(id).split('|'), c = cab(cid); if (!c) return true;
+  switch (a) {
+    case 'hood-style': { const l = libItem(arg); if (l) mutate(() => hoodSetStyle(c, l)); return true; }
+    case 'hood-center': mutate(() => hoodCenter(c)); return true;
+    case 'hood-over': mutate(() => hoodOver(c)); return true;
+    case 'hood-ceil': mutate(() => hoodCeil2(c)); return true;
+    case 'hood-prm-reset': mutate(() => { const p = { ...(c.mozPrm || {}) }; delete p[arg]; c.mozPrm = p; }); return true;
+  }
+  return false;
+}

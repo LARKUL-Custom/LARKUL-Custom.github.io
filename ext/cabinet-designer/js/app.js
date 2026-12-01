@@ -792,7 +792,7 @@ function showCtx(id, x, y) {
   select({ type: 'cab', id });
   const m = $('#ctxmenu'), item = (act, label, extra = '') => `<button role="menuitem" data-act="${act}" data-id="${id}"${extra}>${label}</button>`;
   m.innerHTML = `<div class="ctxhead">${esc(LBL[id] || '')} · ${esc(c.name)}</div>`
-    + item('ed-open', 'Cabinet editor', ' data-kb="Double-click"')
+    + item('ed-open', 'Cabinet editor', ' data-kb="Double-click"') + (typeof isHood === 'function' && isHood(c) ? item('hood-open', 'Hood maker…') : '')
     + (openable(c) ? item('open-toggle', ui.open[id] ? 'Close doors and drawers' : 'Open doors and drawers', ' data-kb="O"') : '')
     + item('light-draw-one', cabStrips(id).some(x => x.where === stripWhereFor(c)) ? 'Remove LED strip' : 'Add LED strip', ` data-kb="${esc((STRIP_SPOTS.find(x => x.v === stripWhereFor(c)) || {}).l || '')}"`) + (cabStrips(id).length ? item('light-copy', 'Copy its lights') : '') + (lightClip && lightClip.length ? item('light-paste', `Paste lights (${lightClip.length})`) : '')
     + (hasFace(c) ? item('multi-faces', 'Faces…') + item('multi-doors', 'Door style…') : '')
@@ -950,6 +950,7 @@ document.addEventListener('click', e => {
   if (/^(rl|rvar|jfield|fx)-/.test(a) && typeof fxAct === 'function' && fxAct(a, id, el)) return;
   if (/^te-/.test(a) && typeof topEditAct === 'function' && topEditAct(a, id)) return;
   if (/^fixt-/.test(a) && typeof fixtAct === 'function' && fixtAct(a, id)) return;
+  if (/^hood-/.test(a) && typeof hoodAct === 'function' && hoodAct(a, id)) return;
   if (/^ctj-/.test(a) && typeof ctjAct === 'function' && ctjAct(a, id)) return;
   if (/^(spl|psd)-/.test(a) && typeof splitCtxAct === 'function' && splitCtxAct(a, id, el)) return;
   if (/^tsel-/.test(a) && typeof topSelAct === 'function' && topSelAct(a, id)) return;
@@ -1719,6 +1720,7 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if
 /* ---------- Boot ---------- */
 (async function boot() {
   S = await loadState();
+  if (typeof keepJobOffCeiling === 'function') keepJobOffCeiling();
   await loadPrices();
   try { const t = localStorage.getItem(KEY + '.tab'); if (t && TABS.some(x => x[0] === t)) ui.tab = t; } catch (_) {}
   try { const d = JSON.parse(localStorage.getItem(KEY + '.dims')); if (d) ui.dims = { ...ui.dims, ...d }; } catch (_) {}

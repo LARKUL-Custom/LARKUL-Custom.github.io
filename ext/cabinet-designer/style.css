@@ -4330,3 +4330,18 @@ table.t.prx-qt td.prx-cn{max-width:200px}
 .prx-navsum{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:6px;padding:8px;border-top:1.5px solid var(--line);font:500 13px var(--f-ui);color:var(--muted)}
 .prx-navsum b{color:var(--ink);font-weight:700;font-variant-numeric:tabular-nums;margin-left:auto}
 .prx-navsum .btn{width:100%;justify-content:center}
+/* 0.64.131 Hood maker (hoodmaker.js): the Hood tab's style pictures and settings. */
+.hood-g{margin-top:10px}
+.hood-gh{font-weight:600;font-size:12.5px;color:var(--muted);margin:0 0 6px}
+.hood-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px}
+.hood-card{display:flex;flex-direction:column;align-items:stretch;gap:4px;padding:6px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);cursor:pointer;text-align:center;font-size:12px;line-height:1.25;min-height:110px}
+.hood-card img{width:100%;aspect-ratio:9/7;object-fit:contain;border-radius:5px;background:var(--sunk)}
+.hood-card img[hidden]{display:block;visibility:hidden}
+.hood-card:hover{border-color:var(--line-strong)}
+.hood-card.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft);font-weight:600}
+.hood-prm{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px 12px;margin-top:6px}
+.hood-prm .f.own > span{color:var(--accent)}
+.hood-prm .f.hood-yes{flex-direction:row;align-items:center;gap:8px}
+.hood-prm .lnk{border:0;background:none;color:var(--accent);padding:0 0 0 4px;font-size:11px;cursor:pointer;text-decoration:underline}
+.hood-all{margin-top:10px}
+.hood-all summary{cursor:pointer;color:var(--muted);font-size:12.5px}

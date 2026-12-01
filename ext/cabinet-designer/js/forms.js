@@ -126,6 +126,8 @@ function resolve(ref) {
     case 'shdpt': return S.shapeDesign && S.shapeDesign.pts[+id];
     case 'shp': return shapeById(id);
     case 'fixt': return typeof fixtById === 'function' ? fixtById(id) : null;
+    // 0.64.131: a wood hood's Mozaik settings on the Hood tab (hoodmaker.js): hoodp:<cabinet id>
+    case 'hoodp': return typeof hoodPrmRef === 'function' ? hoodPrmRef(id) : null;
     case 'fixtpos': return typeof fixtById === 'function' ? fixtById(id) : null;
     case 'shppos': return shapeById(id);
     case 'slib': return shapeLibItem(id);

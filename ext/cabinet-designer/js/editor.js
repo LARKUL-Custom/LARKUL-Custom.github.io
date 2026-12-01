@@ -2,6 +2,8 @@
 // Tabs across the top, the clickable face on the left, actions down the right, Previous and Next to walk the room.
 // Double-click, Enter, the right-click menu and the side panel all open it.
 'use strict';
+// 0.64.131: a wood hood (one of Ayden's Mozaik hoods) has the Hood tab first (hoodmaker.js).
+const edTabsFor = c => typeof isHood === 'function' && isHood(c) ? [['hood', 'Hood', 'cube'], ...ED_TABS] : ED_TABS;
 const ED_TABS = [['size', 'Size', 'ruler'], ['face', 'Face', 'face'], ['interior', 'Interior', 'shelf'], ['materials', 'Materials and hardware', 'palette'], ['ends', 'Ends', 'ends'], ['shape', 'Shape', 'ruler'], ['params', 'Parameters', 'sliders'], ['parts', 'Parts', 'list'], ['price', 'Price', 'tag'], ['info', 'Info', 'hint'], ['notes', 'Notes', 'list']];
 function openEditor(id, tab) {
   if (!cab(id)) return;
@@ -126,6 +128,7 @@ function edTab(c, tab, qr) {
     }
     case 'shape': return cabShapeTab(c);
     case 'parts': return `${edParts(c, b)}<div class="psec box">${secHead('sliders', 'Hardware', 'blue')}<table class="t bomt"><tbody>${Object.entries(b.bom).map(([n, q]) => `<tr><td>${esc(n)}</td><td class="n">${q}</td></tr>`).join('') || '<tr><td class="muted">None</td></tr>'}</tbody></table></div>`;
+    case 'hood': return typeof hoodTab === 'function' ? hoodTab(c) : '';
     case 'price': return edPrice(c) + (typeof qPriceExtras === 'function' ? qPriceExtras(c) : '');
     case 'info': return `${qeInfo(c)}${typeof qInfoExtras === 'function' ? qInfoExtras(c) : ''}<div class="psec box">${secHead('tag', 'Custom fields', 'blue')}${dockBody('cab-cus')}</div>${typeof qLogBox === 'function' ? qLogBox(c) : ''}`;
     case 'notes': return `<div class="psec box">${secHead('list', 'Notes', 'teal')}<label class="f wide"><span>Notes for this cabinet</span><textarea data-obj="${R}" data-field="notes" data-type="text" rows="8" aria-label="Cabinet notes">${esc(c.notes || '')}</textarea></label><div class="note">Notes go out with the job file and the cut list export.</div></div>${typeof qDrawings === 'function' ? qDrawings(c) : ''}`;
@@ -180,7 +183,8 @@ function edStats(c, b) {
 }
 function renderEditor(el, c) {
   const id = c.id, rows = c.rows || [], qr = Math.min(Math.max(0, ui.qeRow | 0), Math.max(0, rows.length - 1));
-  if (!ED_TABS.some(([k]) => k === ui.edTab)) ui.edTab = 'size';
+  const tabs = edTabsFor(c);
+  if (!tabs.some(([k]) => k === ui.edTab)) ui.edTab = 'size';
   const list = edOrder(), at = list.findIndex(x => x.id === id) + 1, b = buildParts(c), log = edLog(c, b), R = 'cab:' + id;
   const keep = el.querySelector('.ed-main'), top = keep ? keep.scrollTop : 0;
   const act = (a, ic, l, x = '') => `<button class="btn${x}" data-act="${a}" data-id="${id}">${icon(ic)}${l}</button>`;
@@ -198,7 +202,7 @@ function renderEditor(el, c) {
       <span class="edx-size">${esc(c.cat || '')}${c.corner ? ' corner' : ''} · ${fmtLen(c.w, 1)} W × ${fmtLen(c.h, 1)} H × ${fmtLen(c.d, 1)} D</span>
       <div class="ed-nav"><button class="btn sm" data-act="ed-step" data-id="-1" title="Previous cabinet">${icon('chevl')}Previous</button><span class="muted">${at} of ${list.length}</span><button class="btn sm" data-act="ed-step" data-id="1" title="Next cabinet">Next${icon('chevr')}</button></div>
       <button class="btn sm qe-x" data-act="qe-close" aria-label="Close the cabinet editor">${icon('close')}</button></div>
-    <div class="ed-tabs edx-tabs" role="tablist" aria-label="Cabinet editor">${ED_TABS.map(([k, l, ic], i) => `<button role="tab" class="tone${i % 6}" data-act="ed-tab" data-id="${k}" aria-selected="${ui.edTab === k}">${icon(ic)}${l}</button>`).join('')}</div>
+    <div class="ed-tabs edx-tabs" role="tablist" aria-label="Cabinet editor">${tabs.map(([k, l, ic], i) => `<button role="tab" class="tone${i % 6}" data-act="ed-tab" data-id="${k}" aria-selected="${ui.edTab === k}">${icon(ic)}${l}</button>`).join('')}</div>
     <div class="edx-body${ui.ed3Big ? ' big3d' : wide ? ' wide' : ''}">
       ${ui.ed3Big ? ed3BigHTML(c) : `${wide ? '' : `<aside class="qe-prev edx-prev">${pvSeg}${ui.edTab === 'face' ? edTools(c, qr) : ''}${pic}${edStats(c, b)}${logBox}</aside>`}
       <section class="edx-main">

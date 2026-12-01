@@ -213,6 +213,7 @@ function loadJobState(s, path) {
   // The last job's library changes go to the shop library first; the job opening gets the shop items it's missing.
   if (typeof shopLibSync === 'function') { shopLibSync(); shopLibOpen(s); }
   S = s; setOpenJob(path);
+  if (typeof keepJobOffCeiling === 'function') keepJobOffCeiling();
   undoStack = []; redoStack = [];
   Object.assign(ui, { sel: null, drawing: null, drawWalls: false, placing: null, ghost: null, open: {}, cutPick: null, cutPickOpen: false, cutRoom: 'all', setRoom: null, partSel: null });
   if (roomViewer) roomViewer.fitted = false; if (designerViewer) designerViewer.fitted = false;

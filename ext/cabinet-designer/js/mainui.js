@@ -352,6 +352,10 @@ function ceilCell() {
   return `<div class="ib-f ib-ceil"><span title="Room setting: cabinets stay this far below the ceiling (room for crown molding). Same as Room tab › Ceiling.">Off ceiling</span><div class="ib-ceilrow">${ctl('rceil', 'gap', ceilGap(), 'len', { label: 'Cabinets off the ceiling (room setting)' })}</div></div>`;
 }
 function keepAllOffCeiling() { (S.cabinets || []).forEach(keepOffCeiling); }
+// 0.64.130 (check 2026-12-01): every room of a job is kept off its ceiling when the job opens, not only the room being
+// worked on when it saves. Before, a room was fixed the first time it was opened, so the cut list and price of a job
+// (7th & Main: uppers 3" lower and talls 3" shorter in 27 of its rooms) changed depending on which rooms had been looked at.
+function keepJobOffCeiling() { if (S && Array.isArray(S.rooms) && typeof withRoom === 'function') S.rooms.forEach(r => withRoom(r, keepAllOffCeiling)); }
 // The height all of this room's walls share, or '' when they differ (the Wall height box then shows Mixed).
 function wallsHeight() {
   const hs = [...new Set((S.walls || []).map(w => r3(+w.height || 96)))];
