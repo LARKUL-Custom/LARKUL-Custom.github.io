@@ -287,6 +287,8 @@ document.addEventListener('change', e => {
     if ((ref.startsWith('cvar:') || ref.startsWith('rvar:') || ref.startsWith('jfield:')) && field === 'k') { o.k = ref.startsWith('jfield:') ? varName(v) : varName(v); return; }
     if (/^(cabp|libp|desp|roomp|rset|pov):|^desp$/.test(ref) && v === '') { delete o[field]; return; }
     if (field.includes('.')) { const [i, k] = field.split('.'); if (o[+i]) o[+i][k] = v; return; }
+    // 0.64.115: typing a material's cost makes it the shop's own (no more "starting price" flag).
+    if (ref.startsWith('mat:') && field === 'cost' && o.costGuess) o.costGuess = 0;
     o[field] = v;
   }, true);
   if (note) flash(note);

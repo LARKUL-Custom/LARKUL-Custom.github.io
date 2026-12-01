@@ -16,7 +16,7 @@ const paintOf = ps => (ps.paint = { rate: 0, ebRate: EB_RATE, bothSides: true, f
 // prefinished material (melamine, prefinished ply) are not painted: they count as edgebanding at the sheet's much lower
 // Edgebanding rate. A material with no pick is guessed from its name, the same way every time.
 const EB_RATE = 1;
-const PREFIN_RX = /melamine|\btfl\b|\blpl\b|\bhpl\b|thermofused|thermofoil|laminate|formica|pre-?finished|\bpf\b|uv[- ]?coated/i;
+const PREFIN_RX = /melamine|\btfl\b|\btfm\b|\blpl\b|\bhpl\b|thermofused|thermofoil|laminate|formica|pre-?finished|\bpf\b|uv[- ]?coated/i;
 const matFinGuess = m => !m || m.kind === 'top' ? 'paint' : PREFIN_RX.test(m.name || '') ? 'pre' : 'paint';
 const matFin = m => m && (m.fin === 'pre' || m.fin === 'paint') ? m.fin : matFinGuess(m);
 const prefin = id => { const m = mat(id); return !!m && matFin(m) === 'pre'; };

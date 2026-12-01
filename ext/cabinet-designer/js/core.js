@@ -659,7 +659,7 @@ function backFit(s, cm, cur, dry) {
     // Oak box), the way drawer bottoms find theirs, so the job never orders the same 1/4 twice.
     const tw = typeof sheetTwin === 'function' && sheetTwin(sheets.filter(x => !/paint/i.test(x.name) === !/paint/i.test(n)), sheetKey(n));
     if (tw) return tw.id;
-    return add({ ...clone(cm), id: uid('m'), name: `${wood} Veneer 1/4`, thick: 0.25, cost: Math.round((+cm.cost || 0) * 0.47), fin: cm.fin });
+    return add({ ...clone(cm), id: uid('m'), name: `${wood} Veneer 1/4`, thick: 0.25, cost: Math.round((+cm.cost || 0) * 0.47), fin: cm.fin, costGuess: 1 });
   }
   if (/^\s*(ply|plywood)\b|prefinished/i.test(n) || cm.id === 'm-ply') {
     const hit = sheets.find(x => x.id === 'm-back') || sheets.find(x => /^\s*ply\s+1\/4\b/i.test(x.name || ''));
@@ -795,7 +795,7 @@ function migrate(s) {
   // 0.55.7: the 0.55.4 Mini Display Cabinet left My library for the Dollhouse set; jobs that got it lose it unless one is drawn.
   if (!s.miniGone) { const used = s.rooms.some(r => (r.cabinets || []).some(c => c.libId === 'mini-ad')), L = !s.libSet || s.libSet === 'main' ? s.library : (s.libSets || {}).main;
     if (!used && Array.isArray(L)) { const i = L.findIndex(l => l.id === 'mini-ad'); if (i >= 0) L.splice(i, 1); } s.miniGone = 1; }
-  const out = attachRoom(ensureOneSheet(ensureBackFit(ensureShapeNames(ensureFinBox(ensureMatSets(ensureRusticOakFinish(ensureRusticWhiteOak(ensureMatGroups(ensureVeneerNames(ensureShakerBevel(ensureLewisDoors(ensureGoldenOak(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s)))))))))))))))))))));
+  const out = attachRoom(ensureFinishSheets(ensureOneSheet(ensureBackFit(ensureShapeNames(ensureFinBox(ensureMatSets(ensureRusticOakFinish(ensureRusticWhiteOak(ensureMatGroups(ensureVeneerNames(ensureShakerBevel(ensureLewisDoors(ensureGoldenOak(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s))))))))))))))))))))));
   // 0.64.56: seen panels left on the box sheet follow the finish; material words come off finish panels' names.
   if (!out.finShapes && typeof ensureFinishShapes === 'function') ensureFinishShapes(out);
   // 0.57.3: bid shelves and products were placed from the wall's centerline end, half the corner wall's thickness inside it.
@@ -992,8 +992,10 @@ function dbxBotFit(s, sm, cur, dry) {
   if (!wood || dry) return cur;
   const lw = String(wood).toLowerCase(), sp = (typeof WOOD_SPECIES !== 'undefined' && WOOD_SPECIES.find(x => x.n.toLowerCase() === lw)) || {}, nm = String(wood).trim().replace(/\b\w/g, ch => ch.toUpperCase());
   // No 1/4 of this wood in the materials yet: the new sheet takes its sheet size from the same wood's other sheets (3/4 veneer).
+  // 0.64.115 (Ayden 2026-12-01: "I'll type each price myself"): its starting cost is 47% of that wood's 3/4 sheet, like a back's
+  // 1/4 (backFit), else $65 for white oak scaled by the wood's $/bd ft, and it is flagged (costGuess) until a cost is typed.
   const big = s.materials.find(x => (x.kind || 'sheet') === 'sheet' && !x.doorBuy && sheetTwin([x], k) && +x.sheetW && +x.sheetL) || {};
-  const m = { id: uid('m'), name: `${nm} Veneer 1/4`, kind: 'sheet', thick: 0.25, sheetW: +big.sheetW || 49, sheetL: +big.sheetL || 97, grain: true, cost: Math.round(DBX_BOT_OAK * (sp.bf || 9) / 9), color: sm.color || sp.col || '#c9a77a', texture: sm.texture || null, procedural: sm.texture ? null : (sm.procedural || 'oak'), texScale: 24 };
+  const m = { id: uid('m'), name: `${nm} Veneer 1/4`, kind: 'sheet', thick: 0.25, sheetW: +big.sheetW || 49, sheetL: +big.sheetL || 97, grain: true, cost: +big.cost > 0 && +big.thick > 0.5 ? Math.round(+big.cost * 0.47) : Math.round(DBX_BOT_OAK * (sp.bf || 9) / 9), color: sm.color || sp.col || '#c9a77a', texture: sm.texture || null, procedural: sm.texture ? null : (sm.procedural || 'oak'), texScale: 24, costGuess: 1 };
   s.materials.push(s.matGrouped && typeof matGroupGuess === 'function' ? { ...m, group: matGroupGuess(m) } : m); return m.id;
 }
 // 0.64.112 (Ayden 2026-11-30: "the drawer bottoms out of rustic oak and rustic oak 1/4 are the same, that applies to
@@ -1073,6 +1075,39 @@ function ensureOneSheet(s) {
   (s.finishes || []).forEach(f => { if (f && f.id === 'fin-pmaple' && String(f.name || '').trim() === 'Painted Maple') f.name = 'Maple (paint grade)'; });
   return s;
 }
+// 0.64.115 (Ayden 2026-12-01: 7th & Main's "Battle Creek Oak TFM" finish "is laminate so it would get its own sheet cost"):
+// a finish is its material. A finish named for its own product (a color, a laminate, a stain line) that was pointed at a sheet
+// another finish or the cabinet boxes also use (the plain 3/4 Melamine) gets its own sheet, named after the finish, so the cut
+// list, optimizer and orders say what is really cut and it can carry its own cost. The new sheet starts at the old sheet's cost
+// (nothing is priced differently until its cost is set). Words that only say how a sheet is finished don't count. Once per job.
+const LAM_SHEET_GUESS = [225, 130];
+const FIN_PLAIN = new Set(['laminate', 'melamine', 'paint', 'painted', 'grade', 'finish', 'natural', 'stain', 'stained', 'white', 'clear', 'prefinished', 'and', 'the', 'hdm']);
+function ensureFinishSheets(s) {
+  if (!s || s.finOwn1 || !Array.isArray(s.finishes) || !Array.isArray(s.materials)) return s;
+  s.finOwn1 = 1;
+  const M = id => s.materials.find(x => x.id === id), ROLES = ['front', 'panel', 'sheet', 'solid'];
+  const boxes = new Set(((s.matTemplates || {}).cabinet || []).flatMap(t => [t.carcass, t.shelf, t.toeKick]));
+  s.finishes.forEach((f, i) => {
+    const m = f && M(f.front || f.sheet); if (!m || (m.kind || 'sheet') !== 'sheet' || m.doorBuy) return;
+    const shared = boxes.has(m.id) || s.finishes.some((g, j) => j !== i && g && ROLES.some(r => g[r] === m.id));
+    if (!shared) return;
+    const mk = sheetKey(m.name), own = [...sheetKey(f.name)].filter(w => !FIN_PLAIN.has(w) && !mk.has(w) && !/^\d+$/.test(w));
+    if (!own.length) return;
+    const nm = `${fmtThick(+m.thick || 0.75)} ${String(f.name).trim()}`;
+    let n = s.materials.find(x => String(x.name || '').trim().toLowerCase() === nm.toLowerCase() && Math.abs(+x.thick - +m.thick) < 0.02);
+    if (!n) {
+      n = { ...clone(m), id: uid('m'), name: nm, costGuess: 1 };
+      if (/\btfm\b|\btfl\b|melamine|laminate|\bhpl\b|\bplam\b/i.test(nm) || /melamine/i.test(m.name || '')) n.fin = 'pre';
+      if (typeof matGroupGuess === 'function' && (m.group || s.matGrouped)) n.group = matGroupGuess(n);
+      // Ayden 2026-12-01: "until i get the cost just assume like $225 per sheet of 3/4 laminate and $130 per 1/4".
+      if (/\btfm\b|\btfl\b|laminate|\bhpl\b|\bplam\b/i.test(nm) || matSheetGroup(nm) === 'Laminate') n.cost = +n.thick > 0.5 ? LAM_SHEET_GUESS[0] : LAM_SHEET_GUESS[1];
+      if (typeof bidFinishPick === 'function') { const t = bidFinishPick(f.name); if (t && !t.startsWith('#')) { n.texture = t; n.procedural = null; } else if (t) n.color = t; }
+      s.materials.push(n);
+    }
+    ROLES.forEach(r => { if (f[r] === m.id) f[r] = n.id; });
+  });
+  return s;
+}
 // Once per job (flag dbxBotFit): every drawer box template starts with Bottom matches the box on, and each solid wood the job
 // already uses for drawer sides gets its 1/4 bottom sheet. Later woods add theirs when picked (woodMatFor).
 function ensureDbxBotFit(s) {
@@ -1128,7 +1163,7 @@ function matGroupGuess(m) {
 const MAT_SHEET_GROUPS = ['Plywood', 'Veneers', 'HDM', 'Melamine', 'Laminate'];
 function matSheetGroup(n) {
   n = String(n || '').toLowerCase();
-  if (/\bhpl\b|\bplam\b|laminate/.test(n)) return 'Laminate';
+  if (/\bhpl\b|\bplam\b|laminate|\btfm\b/.test(n)) return 'Laminate';
   if (/melamine|\btfl\b|\blpl\b|thermofused/.test(n)) return 'Melamine';
   if (/\b(hdf|mdf|hdm)\b|hardboard/.test(n)) return 'HDM';
   if (/\bveneer\b/.test(n)) return 'Veneers';
