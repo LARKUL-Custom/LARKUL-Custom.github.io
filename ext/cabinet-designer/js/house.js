@@ -125,7 +125,7 @@ function houseBuild3(v, list, draw) {
       try { withRoom(h.r, () => { draw(i); if ((h.M.z || 0) > low + 0.5 && layers3d().floor && typeof stairRoomFloor3 === 'function') stairRoomFloor3(v, houseUnder(list, h)); }); } finally { v.root = root; }
       if (i === 0) ceilN = AUTO_CEIL.n;
       // 0.64.119: a See through room has its own floor and shows only through the doorway (walk3d.js seeRooms3).
-      if (h.see && layers3d().floor) withRoom(h.r, () => { const r0 = v.root; v.root = grp; try { floor3(v, (h.r.walls || []).flatMap(w => [[w.x1, w.y1], [w.x2, w.y2]])); } finally { v.root = r0; } });
+      if (h.see && layers3d().floor) withRoom(h.r, () => { const r0 = v.root; v.root = grp; try { floor3(v, (h.r.walls || []).flatMap(w => [[w.x1, w.y1], [w.x2, w.y2]]), 0.04 /* 0.64.121: a hair over this room's floor, never in its plane */); } finally { v.root = r0; } });
       grp.traverse(o => { o.userData.room = h.r.id; });
       if (h.see && typeof seeRoomPrep === 'function') seeRoomPrep(grp);
       root.add(grp);

@@ -1086,7 +1086,12 @@ function seeRoomPrep(g) {
     if (o.isLight) { o.visible = false; return; }
     o.castShadow = false;
     if (!o.material) return;
-    const cl = m => { const k = m.clone(); k.clippingPlanes = pl; k.clipIntersection = false; return k; };
+    // 0.64.121 (Ayden 2026-11-30: "the floor seen in other rooms overlapp and have texture bugs that make it flicker"):
+    // its floor lies in the same plane as this room's floor (which runs on past the walls), so the two fought pixel by
+    // pixel. Inside the opening the next room's floor always wins: it is drawn pulled a hair toward the camera (only the
+    // floor: pulling everything let shelves show through the cabinet doors).
+    const fl = !!o.userData.noBounds && o.geometry && o.geometry.type === 'PlaneGeometry';
+    const cl = m => { const k = m.clone(); k.clippingPlanes = pl; k.clipIntersection = false; if (fl) { k.polygonOffset = true; k.polygonOffsetFactor = -1; k.polygonOffsetUnits = -4; } return k; };
     o.material = Array.isArray(o.material) ? o.material.map(cl) : cl(o.material);
   });
 }
