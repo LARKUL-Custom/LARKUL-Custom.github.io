@@ -53,6 +53,7 @@
             <details class="layers3d" id="layers3d"><summary class="btn sm">Layers</summary><div class="layerpop" id="layerpop"></div></details>
             <button class="btn sm" data-act="render3d" id="render3d" title="Realistic look: wood grain, soft shadows and reflections"></button>
             <label class="sunpick" id="sunpick" title="Time of day for the Realistic look: the sun moves and comes in through the windows (top of the plan is north)" hidden><input type="range" id="sunhour" min="5" max="22" step="0.25" aria-label="Time of day"><span id="sunlbl"></span></label>
+            <button class="btn sm" data-act="photo3d" id="photo3d" title="Photo render: works out how light really travels round the room (sun, sky, every light, bounces, soft shadows and reflections) and makes one still picture of this view. Takes a few seconds to a minute." hidden></button>
             <button class="btn sm" data-act="walk3d" id="walk3d" title="Walk through the room at eye height (5'6&quot;). Esc stops."></button>
             <button class="btn sm" data-act="walkexp" title="Walk file: one file the client downloads and opens in a browser on a computer to turn and walk this job in 3D (a phone only previews an emailed file). It is saved to Files and copied, so Ctrl+V in an email attaches it. No prices or cut data go in."></button>
             <button class="btn sm" data-act="hidden3d" id="hidden3d" title="Hidden line: no colors or textures, just the outlines of every part (like Mozaik)"></button>
@@ -147,6 +148,7 @@
 <script src="js/views2d.js"></script>
 <script src="js/view3d.js"></script>
 <script src="js/real3d.js"></script>
+<script src="js/photo.js"></script>
 <script src="js/landscape.js"></script>
 <script src="js/shapes.js"></script>
 <script src="js/fixtures.js"></script>

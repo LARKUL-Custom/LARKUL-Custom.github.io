@@ -117,7 +117,7 @@ function plPic(rooms) {
   return e => {
     const room = plMainRoom(rooms); if (!room || typeof printPic !== 'function') return null;
     const vw = (room.views || [])[0] || { id: 'iso' }, aspect = e.w / (e.h || 1), key = `cover|${room.id}|${vw.id}|${aspect.toFixed(2)}|fit`;
-    const url = printPic(key, () => print3DShot(room, vw, { real: true, aspect, fit: true }));
+    const url = printPic(key, x => print3DShot(room, vw, { real: true, aspect, fit: true, ...x }), true);
     return url ? { url, key } : null;
   };
 }

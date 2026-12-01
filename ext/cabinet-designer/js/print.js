@@ -103,6 +103,12 @@ function print3DShot(room, vw, o = {}) {
     if (o.fit && !vw.pos) printFitAll(v, o.aspect || 1.5);
     if (real) v.fitShadow();
     v.draw();
+    // 0.64.152: Photo render in print: the same view, handed to the path tracer (photo.js); the picture comes later.
+    if (o.photo && real && typeof photoRender === 'function') {
+      const pr = photoRender(v, { P: o.P, width: W, height: H, samples: o.samples || 160, maxSec: o.maxSec || 50 });
+      if (v.afterShot) { v.afterShot(); v.afterShot = null; }
+      return pr;
+    }
     const url = v.renderer.domElement.toDataURL('image/jpeg', 0.9);
     if (v.afterShot) { v.afterShot(); v.afterShot = null; }
     return url;
@@ -212,7 +218,7 @@ function printWallCam(v, ws, aspect) {
 // renders as well"): real = the same wall picture in the Realistic look (light, shadows, textures), no cabinet numbers.
 function printWall3DPage(room, ws, head, real) {
   const PA = printArea('plan'), aspect = PA.w / PA.h, key = room.id + '|wall|' + ws.w.id + '|' + ws.side + '|' + aspect.toFixed(2) + (real ? '|real' : '');
-  const url = printPic(key, () => print3DShot(room, { id: 'wall' }, { aspect, real: !!real, wall: ws, nums: !real }));
+  const url = printPic(key, x => print3DShot(room, { id: 'wall' }, { aspect, real: !!real, wall: ws, nums: !real, ...x }), !!real);
   if (!url) return '';
   return `<section class="mp-page land mp-draw">${head(room.name, ws.name + (real ? ' · 3D render' : ' · 3D'))}<div class="mp-pic"><img src="${url}" alt="${esc(room.name)} ${esc(ws.name)} in 3D" data-pic="${esc(key)}"></div></section>`;
 }
@@ -284,15 +290,17 @@ function printInstallPage(room, head, pr = {}) {
 
 // Pictures are kept while Print is open; each remembers how to take itself again once textures have loaded.
 const printShots = {};
-function printPic(key, shot) {
-  printShots[key] = shot;
+// photo: this picture can be made again as a Photo render (Print's "Photo render the realistic pictures").
+const printPhotoKeys = new Set();
+function printPic(key, shot, photo) {
+  printShots[key] = shot; if (photo) printPhotoKeys.add(key);
   if (!printPics[key]) { try { printPics[key] = shot(); } catch (_) { printPics[key] = null; } }
   print3DLater();
   return printPics[key];
 }
 function print3DPages(room, head) {
   return print3DViews(room).map(vw => {
-    const PA = printArea('plan'), aspect = PA.w / PA.h, key = room.id + '|' + vw.id + '|' + aspect.toFixed(2), url = printPic(key + '|real', () => print3DShot(room, vw, { aspect, fit: true, real: true }));
+    const PA = printArea('plan'), aspect = PA.w / PA.h, key = room.id + '|' + vw.id + '|' + aspect.toFixed(2), url = printPic(key + '|real', x => print3DShot(room, vw, { aspect, fit: true, real: true, ...x }), true);
     if (!url) return '';
     return `<section class="mp-page land mp-draw">${head(room.name, vw.name || '3D view')}<div class="mp-pic"><img src="${url}" alt="${esc(room.name)} ${esc(vw.name || '3D view')}" data-pic="${esc(key + '|real')}"></div></section>`;
   }).join('');
@@ -304,11 +312,37 @@ function print3DLater() {
   printLate = setTimeout(() => {
     document.querySelectorAll('img[data-pic]').forEach(img => {
       const k = img.dataset.pic, shot = printShots[k]; if (!shot || printLateDone[k]) return;
+      if (printPhotoDone.has(k)) return;
       try { const url = shot(); if (url) { printPics[k] = url; printLateDone[k] = true; document.querySelectorAll(`img[data-pic="${CSS.escape(k)}"]`).forEach(i => { i.src = url; }); } } catch (_) {}
     });
+    printPhotoRun();
   }, 900);
 }
-function printPicsClear() { Object.keys(printPics).forEach(k => delete printPics[k]); printLateDone = {}; }
+function printPicsClear() { Object.keys(printPics).forEach(k => delete printPics[k]); printLateDone = {}; printPhotoDone.clear(); }
+// 0.64.152 (Ayden 2026-12-01: photo renders for print and clients): with "Photo render the realistic pictures" ticked,
+// once the preview is up every realistic picture in it is made again as a Photo render, one at a time, and swapped in as
+// each finishes (a note at the bottom counts them). Kept while Print is open, so changing other picks doesn't redo them.
+const printPhotoDone = new Set(); let printPhotoBusy = false;
+function printPhotoWanted() { try { return typeof mpPreset === 'function' && (mpPreset().items || []).includes('photo'); } catch (_) { return false; } }
+async function printPhotoRun() {
+  if (printPhotoBusy || !printPhotoWanted() || typeof photoLoad !== 'function') return;
+  const todo = () => [...new Set([...document.querySelectorAll('img[data-pic]')].map(i => i.dataset.pic))].filter(k => printPhotoKeys.has(k) && !printPhotoDone.has(k) && printShots[k]);
+  if (!todo().length) return;
+  printPhotoBusy = true;
+  let P; try { P = await photoLoad(); } catch (e) { printPhotoBusy = false; flash('Photo render could not start here: ' + e.message); return; }
+  let done = 0;
+  try {
+    for (let list = todo(); list.length; list = todo()) {
+      const k = list[0], all = done + list.length;
+      flash(`Photo render for print: picture ${done + 1} of ${all}…`);
+      let url = null; try { url = await printShots[k]({ photo: true, P }); } catch (_) {}
+      printPhotoDone.add(k); done++;
+      if (url && typeof url === 'string') { printPics[k] = url; printLateDone[k] = true; document.querySelectorAll(`img[data-pic="${CSS.escape(k)}"]`).forEach(i => { i.src = url; }); }
+      if (!printPhotoWanted()) break;
+    }
+    if (done) flash(`Photo render for print: ${done} picture${done === 1 ? '' : 's'} done`);
+  } finally { printPhotoBusy = false; }
+}
 
 // All the drawing pages for the preset's picks, room by room (plan, then the walls, then 3D).
 // Page order (Ayden 2026-11-19): the realistic 3D pictures come first (after the cover), then the room settings (Job specs)

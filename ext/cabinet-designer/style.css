@@ -4384,3 +4384,13 @@ table.t.prx-qt td.prx-cn{max-width:200px}
 .mp-warnline:focus-visible{outline:2px solid var(--accent,#2563eb);outline-offset:1px}
 .mp-warnshow{flex:none;text-decoration:underline;font-weight:600}
 .mp-warns{display:flex;flex-direction:column;gap:6px;max-height:30vh;overflow:auto}
+/* 0.64.152 Photo render window */
+.photo-modal{position:fixed;inset:0;z-index:75;background:color-mix(in srgb,#0b1220 55%,transparent);display:grid;place-items:center;padding:16px}
+.photo-card{display:flex;flex-direction:column;gap:8px;width:min(1400px,100%);max-height:100%;background:var(--panel);border:1px solid var(--line-strong);border-radius:10px;padding:10px;box-shadow:0 14px 40px rgba(0,0,0,.3)}
+.photo-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.photo-head .grow{flex:1}
+.photo-st{color:var(--muted);font-size:13px}
+.photo-pic{min-height:0;display:grid;place-items:center;background:var(--sunk);border-radius:6px;overflow:hidden}
+.photo-pic canvas,.photo-pic img{display:block;max-width:100%;max-height:calc(100vh - 140px);width:auto;height:auto}
+.photo-bar{height:4px;background:var(--sunk);border-radius:2px;overflow:hidden}
+.photo-bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}

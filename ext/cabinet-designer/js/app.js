@@ -299,6 +299,7 @@ function renderRoom() {
   $('#render3d').innerHTML = `${icon('sun')}Realistic`; $('#render3d').setAttribute('aria-pressed', String(!!ui.render3d && !ui.hidden3d));
   { const sp = $('#sunpick'), real = !!ui.render3d && !ui.hidden3d; if (sp) { sp.hidden = !real; const r = $('#sunhour'); if (r && typeof SUN !== 'undefined' && +r.value !== SUN.hour) r.value = SUN.hour; const l = $('#sunlbl'); if (l && typeof sunLabel === 'function') l.textContent = sunLabel(SUN.hour); } }
   if (typeof renderRoomWalkBtn === 'function') renderRoomWalkBtn();
+  { const b = $('#photo3d'); if (b) { b.innerHTML = `${icon('camera')}Photo render`; b.hidden = !(ui.render3d && !ui.hidden3d); } }
   $('#hidden3d').innerHTML = `${icon('cube')}Hidden line`; $('#hidden3d').setAttribute('aria-pressed', String(!!ui.hidden3d));
   $('[data-act=snap3d]').innerHTML = `${icon('camera')}Save image`;
   { const b = $('[data-act=walkexp]'); if (b) b.innerHTML = `${icon('walk')}Walk file`; }
@@ -1051,6 +1052,7 @@ document.addEventListener('click', e => {
     // Hidden line and Realistic are two looks of the same view: turning one on turns the other off.
     case 'hidden3d': ui.hidden3d = !ui.hidden3d; if (ui.hidden3d) ui.render3d = false; try { localStorage.setItem(KEY + '.hidden', ui.hidden3d ? '1' : '0'); localStorage.setItem(KEY + '.render', ui.render3d ? '1' : '0'); } catch (_) {} renderRoom(); break;
     case 'snap3d': saveRoomImage(); break;
+    case 'photo3d': photoOpen(); break;
     // 0.64.38 (Ayden 2026-11-27: "when i click walk file ask me if its for mobile or pc"): PC is the full detail file,
     // Phone the light one.
     case 'walkexp': {
