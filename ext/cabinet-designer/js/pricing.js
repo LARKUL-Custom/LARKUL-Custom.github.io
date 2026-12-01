@@ -973,7 +973,18 @@ const numOr = (v, d) => v !== '' && v != null && isFinite(+v) ? +v : d;
 const topSqJob = ps => numOr(S.job.topSq, topSqRate(ps));
 const topSqFor = (ps, r) => numOr(r && r.topSq, topSqJob(ps));
 // One top's own $/sq ft (Tops tab, a custom butcher block), else its room's.
-const topRateOf = (ps, room, t) => numOr(t && t.rate, topSqFor(ps, room));
+// 0.64.110 (Ayden 2026-12-01: "we charge like $70sqft for wood tops", "its like countertop pricing"): wood tops the shop
+// makes (butcher block, endgrain, live edge, wood veneer tops) have their own $/sq ft on the price sheet, $70 to start.
+// The job's and room's countertop $/sq ft are for stone the customer may buy elsewhere (often $0), so they don't touch
+// wood tops; This job only can still set a job's own wood top price. A top's own price (Tops tab) still wins.
+const WOOD_TOP_RE = /butcher|end ?grain|wood|oak|maple|walnut|cherry|alder|hickory|birch|ash|veneer|live edge/i, STONE_TOP_RE = /quartz|granite|marble|stone|laminate|solid surface|corian|porcelain|concrete|soapstone/i;
+function woodTop(tpl) {
+  if (!tpl) return false;
+  const m = typeof mat === 'function' && tpl.mat ? mat(tpl.mat) : null, txt = `${tpl.name || ''} ${m ? m.name || '' : ''} ${tpl.mat || ''}`;
+  return !STONE_TOP_RE.test(txt) && (tpl.edge === 'live' || WOOD_TOP_RE.test(txt));
+}
+const woodTopRate = ps => numOr(((ps || {}).topSq || {}).wood, 70);
+const topRateOf = (ps, room, t) => numOr(t && t.rate, t && woodTop(t.tpl) ? woodTopRate(ps) : topSqFor(ps, room));
 // Quote's installer pick, down the right with the quote buttons.
 function installerPick(ps) {
   const cur = jobInstaller(ps), opt = (v, l) => `<option value="${esc(v)}"${(cur ? cur.id : 'none') === v ? ' selected' : ''}>${esc(l)}</option>`;
@@ -1143,10 +1154,11 @@ function priceEditor(ps, lib = false) {
   secs.push(pqSec('paint', 'palette', 'Paint and edgebanding', 'blue', `${pqRow(cx, 'paint', 'rate', 'Paint', paintOf(ps).rate, '$ per sq ft', 'Painted surface. 0 shows the square feet only. Which surfaces count is picked on the Quote.')}
     ${pqRow(cx, 'paint', 'ebRate', 'Edgebanding, prefinished parts', paintOf(ps).ebRate, '$ per sq ft', 'Melamine and prefinished parts are not painted; they pay this instead.')}`));
   // Countertops: the job's own $/sq ft was already on the Quote (S.job.topSq); This job only edits that same number.
-  const topJob = ovTyped(S.job.topSq), topHint = 'Every top style, by the square foot of top.';
+  const topJob = ovTyped(S.job.topSq), topHint = 'Stone and other bought tops, by the square foot of top. Wood tops have their own price below.';
   const topRow = job ? `<div class="pq-row${topJob ? ' jov' : ''}"><span class="pq-l" title="${topHint}">Countertops<i class="pq-i" aria-hidden="true">i</i></span><span class="pq-in">${ctl('job', 'topSq', topJob ? S.job.topSq : '', 'num', { label: 'Countertops, this job', blank: true, ph: String(topSqRate(ps)) })}<em>$ per sq ft</em></span><span class="pq-m">${topJob ? `<button class="pq-back" data-act="pjo-reset" data-id="@topSq" title="Use the shop price again">${icon('undo')}Shop ${money(topSqRate(ps))}</button>` : '<span class="pq-shop">Shop</span>'}</span></div>`
     : pqRow({ ...cx, lib: true }, 'topSq', 'rate', 'Countertops', topSqRate(ps), '$ per sq ft', topHint).replace('<span class="pq-m"></span>', topJob && !lib ? `<span class="pq-m"><span class="pq-jobnote">This job ${money(+S.job.topSq)}</span></span>` : '<span class="pq-m"></span>');
-  secs.push(pqSec('tops', 'ruler', 'Countertops and molding', 'stone', `${topRow}${S.moldings.map(m => pqRow(cx, 'molds', m.id, `${esc(m.name)} molding`, ps.molds[m.id] ?? 0, '$ per ft')).join('')}`));
+  const woodRow = pqRow(cx, 'topSq', 'wood', 'Wood tops', woodTopRate(ps), '$ per sq ft', 'Butcher block, endgrain, live edge and wood veneer tops the shop makes. Not changed by the job or room countertop price.');
+  secs.push(pqSec('tops', 'ruler', 'Countertops and molding', 'stone', `${topRow}${woodRow}${S.moldings.map(m => pqRow(cx, 'molds', m.id, `${esc(m.name)} molding`, ps.molds[m.id] ?? 0, '$ per ft')).join('')}`));
   const cur = jobInstaller(ps);
   secs.push(pqSec('labor', 'home', 'Labor and installers', 'teal', `${pqAdd(cx, 'scribeWall')}
     ${job ? `<div class="pq-note">Installed by <b>${cur ? esc(cur.name) : 'no installer'}</b> (pick at the top of Pricing). Installer prices are the same for every job: change them under Shop prices.</div>` : `<div class="pq-wide">${installersCard(ps)}</div>`}`));

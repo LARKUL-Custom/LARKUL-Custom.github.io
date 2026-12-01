@@ -209,7 +209,7 @@ function ctjEdgeCtx(id, x, y) {
   h += `<div class="ctx-sides" role="group" aria-label="Sides of this top">${order.map(p => `<button data-act="ctj-side" data-id="${esc(key + '|' + p)}" aria-pressed="${p === part}">${{ back: 'Back', front: 'Front' }[p] || ((p === 'S') === (r.side === 1) ? 'Left' : 'Right')}</button>`).join('')}</div>`;
   // 0.63.78 (Ayden 2026-11-25): which tops are in the price, and a top's own $/sq ft (a custom butcher block).
   h += `<div class="ctx-note">Price</div>${b('price=' + (r.priced ? 0 : 1), r.priced ? 'Leave out of the price' : 'Put in the price', false)}${b('price=only', 'Only this top in the price', false)}`;
-  if (r.priced) { const ph = typeof topRoomRate === 'function' ? topRoomRate() : ''; h += `<label class="ctx-in"><span>$/sq ft</span><input type="text" class="num cte-rate" inputmode="decimal" data-id="${esc(key)}" value="${esc(r.rate ?? '')}" placeholder="${esc(ph)}" aria-label="Dollars per square foot for this top"></label>`; }
+  if (r.priced) { const ph = typeof topRoomRate === 'function' ? topRoomRate(r.tpl) : ''; h += `<label class="ctx-in"><span>$/sq ft</span><input type="text" class="num cte-rate" inputmode="decimal" data-id="${esc(key)}" value="${esc(r.rate ?? '')}" placeholder="${esc(ph)}" aria-label="Dollars per square foot for this top"></label>`; }
   if (!r.generic) h += b('off=1', 'Leave this top off', false);
   if (typeof topSelect === 'function' && topSelKey() !== key) h += `<button role="menuitem" data-act="tsel-pick" data-id="${esc(key)}">Move or size this top</button>`;
   m.innerHTML = h; m.hidden = false; m.dataset.ctxAt = `${x},${y}`;
