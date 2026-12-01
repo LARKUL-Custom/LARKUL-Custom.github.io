@@ -177,10 +177,13 @@ function printWallCam(v, ws, aspect) {
   // 0.64.126 (Ayden 2026-12-01: "i want the elevation view renders to look down on those cabinets at an angle to avoid
   // only seeing the countertop"): a run of base cabinets (an island, a counter run) is seen from well above its top,
   // looking down onto it; taller runs keep the eye-height view.
-  const low = box.max.y < 54, eye = low ? box.max.y + Math.max(36, D * 0.45) : Math.max(c.y, 54);
+  // 0.64.128 (Ayden: "base 3d views are so zoomed out now"): the camera keeps its distance and only tips down 30°
+  // (it used to rise straight up from where it stood, which put it much further away).
+  const low = box.max.y < 54, tilt = Math.PI / 6, Dh = low ? front + (D - front) * Math.cos(tilt) : D;
+  const eye = low ? c.y + 3 + (D - front) * Math.sin(tilt) : Math.max(c.y, 54);
   v.cam = p; v.controls.object = p;
   v.controls.target.set(c.x, c.y + 3, c.z);
-  p.position.set(c.x + nx * D, eye, c.z + nz * D);
+  p.position.set(c.x + nx * Dh, eye, c.z + nz * Dh);
   p.lookAt(v.controls.target); v.controls.update(); v.resize();
   // Cabinets and appliances standing near or behind the camera (the run across the room) would block the picture: left out.
   const ob = new THREE.Box3(), mine = o => { let y = false; o.traverse(m => { if (ids.has(m.userData.cabId) || fx.has(m.userData.fixtId)) y = true; }); return y; };
@@ -190,7 +193,7 @@ function printWallCam(v, ws, aspect) {
     const s3 = ob.getSize(new THREE.Vector3()); if (s3.y < 1 && ob.min.y < 0.3) return; // the floor
     const ps = [ob.min.x, ob.max.x].flatMap(x => [ob.min.z, ob.max.z].map(z => (x - c.x) * nx + (z - c.z) * nz)), far = Math.max(...ps), near = Math.min(...ps);
     // 0.64.126: and anything standing clear in front of the run (another island between the camera and it).
-    if (far > D - 30 || near > front + 12) o.visible = false;
+    if (far > Dh - 30 || near > front + 12) o.visible = false;
   });
   printCutaway(v, ids.size ? ids : null);
   v.afterShot = () => { p.fov = keepFov; p.updateProjectionMatrix(); };

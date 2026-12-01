@@ -903,6 +903,9 @@ function buildRoomScene(v) {
     roomScene3(v, {});
   }
   wallCut3(v);
+  // 0.64.128 (Ayden 2026-12-01: "we can see rooms through each other"): rebuilt in the middle of a walk (a setting, a
+  // door, the lights), each joined room is cut back to its doorway again right away, not only once you move.
+  if (v.walk && typeof WALK === 'object' && WALK.on && WALK.v === v && typeof walkRooms === 'function') { try { walkRooms(v); if (typeof walkSolids === 'function') walkSolids(v); } catch (_) {} }
   if (!v.fitted && !v.walk) { v.fitted = true; v.look(roomViewDir(0.75)); }
   if (R3) {
     // 0.64.25: hardware (hinges, guides, shelf holes) casts no shadow: too small to see, and every shadow redraw drew it.

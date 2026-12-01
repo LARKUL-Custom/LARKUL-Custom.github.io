@@ -1312,7 +1312,10 @@ function renderElev(pr) {
     body += `<rect class="ev-cap nss" x="${a}" y="${-cp.height}" width="${cp.t}" height="${cp.height}"/>`;
   });
   // countertops and moldings on this wall side
-  countertopRuns().filter(rn => rn.on && rn.wall === w.id && rn.side === side).forEach(rn => {
+  // 0.64.128 (Ayden 2026-12-01: "shelf is still here"): a top wholly behind a piece in front of it (the open base's top
+  // behind pocket doors) isn't drawn either.
+  const topHid = rn => { const x0 = ctX0(rn), x1 = ctX1(rn), fr = (rn.depth || rn.d || 25) - 1; return cs.some(o => (o.outset || 0) >= fr && o.h > 12 && o.off <= x0 + 0.5 && o.off + o.w >= x1 - 0.5 && (o.elev || 0) <= rn.top + 0.5 && (o.elev || 0) + o.h >= rn.top + rn.thick + (rn.bs || 0) - 0.5); };
+  countertopRuns().filter(rn => rn.on && rn.wall === w.id && rn.side === side && !topHid(rn)).forEach(rn => {
     const a = side === 1 ? ctX0(rn) : L - ctX1(rn), m = texLook(mat(rn.tpl.mat), 'tops'); mats.push(m && m.id);
     // 0.63.12: right-click the top (its ends or front), its backsplash, side splash or waterfall for that side's menu.
     const ce = part => ui.printing ? '' : ` data-ctedge="${esc(rn.key + '|' + part)}"`;

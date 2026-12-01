@@ -179,7 +179,11 @@ function hitShapes(p) { return S.shapes.filter(s => { const poly = shapePlanPoly
 // Elevation: a flat shape shows its front edge as a band, an upright one shows its whole outline.
 function shapesElevSVG(w, side, L, mats) {
   const g = ui.shapeGhost, gh = g && g.wall === w.id && g.side === side ? `<rect class="ghost nss" x="${side === 1 ? g.off : L - g.off - g.w}" y="${-(g.elev + g.h)}" width="${g.w}" height="${g.h}"/>` : '';
-  return gh + S.shapes.filter(s => s.wall === w.id && s.side === side).map(s => {
+  // 0.64.128 (Ayden 2026-12-01: "shelf is still here"): a shape wholly behind a piece standing in front of it (a shelf
+  // or top behind pocket doors) isn't drawn.
+  const hid = s => { const { box } = shapeLocal(s), flat = s.plane === 'flat', dep = flat ? box.h : shapeT(s), h = flat ? shapeT(s) : box.h;
+    return S.cabinets.some(o => o.wall === w.id && o.side === side && (o.outset || 0) >= (s.outset || 0) + dep - 1 && o.h > 12 && o.off <= s.off + 0.5 && o.off + o.w >= s.off + box.w - 0.5 && (o.elev || 0) <= (s.elev || 0) + 0.5 && (o.elev || 0) + o.h >= (s.elev || 0) + h - 0.5); };
+  return gh + S.shapes.filter(s => s.wall === w.id && s.side === side && !hid(s)).map(s => {
     const { box, out } = shapeLocal(s), x0 = side === 1 ? s.off : L - s.off - box.w, m = shapeLook(s); mats.push(m && m.id);
     const sel = ui.sel && ui.sel.type === 'shape' && ui.sel.id === s.id;
     const shape = s.plane === 'flat' ? `<rect ${fillFor(m, 'ev-top')} x="${x0}" y="${-(s.elev + shapeT(s))}" width="${box.w}" height="${shapeT(s)}"/>`

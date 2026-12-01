@@ -795,7 +795,7 @@ function migrate(s) {
   // 0.55.7: the 0.55.4 Mini Display Cabinet left My library for the Dollhouse set; jobs that got it lose it unless one is drawn.
   if (!s.miniGone) { const used = s.rooms.some(r => (r.cabinets || []).some(c => c.libId === 'mini-ad')), L = !s.libSet || s.libSet === 'main' ? s.library : (s.libSets || {}).main;
     if (!used && Array.isArray(L)) { const i = L.findIndex(l => l.id === 'mini-ad'); if (i >= 0) L.splice(i, 1); } s.miniGone = 1; }
-  const out = attachRoom(ensureFinishSheets(ensureOneSheet(ensureBackFit(ensureShapeNames(ensureFinBox(ensureMatSets(ensureRusticOakFinish(ensureRusticWhiteOak(ensureMatGroups(ensureVeneerNames(ensureShakerBevel(ensureLewisDoors(ensureGoldenOak(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s))))))))))))))))))))));
+  const out = attachRoom(ensureStrayDoorways(ensureFinishSheets(ensureOneSheet(ensureBackFit(ensureShapeNames(ensureFinBox(ensureMatSets(ensureRusticOakFinish(ensureRusticWhiteOak(ensureMatGroups(ensureVeneerNames(ensureShakerBevel(ensureLewisDoors(ensureGoldenOak(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s)))))))))))))))))))))));
   // 0.64.56: seen panels left on the box sheet follow the finish; material words come off finish panels' names.
   if (!out.finShapes && typeof ensureFinishShapes === 'function') ensureFinishShapes(out);
   // 0.57.3: bid shelves and products were placed from the wall's centerline end, half the corner wall's thickness inside it.
@@ -1082,6 +1082,28 @@ function ensureOneSheet(s) {
 // (nothing is priced differently until its cost is set). Words that only say how a sheet is finished don't count. Once per job.
 const LAM_SHEET_GUESS = [225, 130];
 const FIN_PLAIN = new Set(['laminate', 'melamine', 'paint', 'painted', 'grade', 'finish', 'natural', 'stain', 'stained', 'white', 'clear', 'prefinished', 'and', 'the', 'hdm']);
+// The first Meets picker (0.64.100) put a plain copy of the other room's doorway, centred on the wall picked, and kept no
+// note that it had done so; trying a few walls left those copies behind, drawn over cabinets (Ayden 2026-12-01, Butlers
+// Pantry: "there is a doorway that doesnt exist", "two doorways"). Such a copy leads nowhere, sits exactly centred on its
+// wall, is the same doorway (kind, style, size, Mozaik mark) as one in another room that leads into this room, and is not
+// that room's own linked doorway. Those are dropped. Once per job.
+function ensureStrayDoorways(s) {
+  if (!s || s.strayDoor1201 || !Array.isArray(s.rooms)) return s;
+  s.strayDoor1201 = 1;
+  s.rooms.forEach(r => {
+    const into = s.rooms.filter(o => o !== r).flatMap(o => (o.fixtures || []).filter(f => f.leadsTo === r.id));
+    if (!into.length) return;
+    r.fixtures = (r.fixtures || []).filter(g => {
+      if (!/^(door|opening)$/.test(g.kind) || g.leadsTo || g.leadsDoor || g.meetFor) return true;
+      const w = (r.walls || []).find(x => x.id === g.wall); if (!w) return true;
+      const L = Math.hypot(w.x2 - w.x1, w.y2 - w.y1);
+      if (Math.abs(+g.off - Math.max(0, (L - g.w) / 2)) > 0.01) return true;
+      const twin = into.some(f => f.kind === g.kind && f.lib === g.lib && Math.abs(f.w - g.w) < 0.01 && Math.abs(f.h - g.h) < 0.01 && !!f.fromMozaik === !!g.fromMozaik && f.leadsDoor !== g.id);
+      return !twin;
+    });
+  });
+  return s;
+}
 function ensureFinishSheets(s) {
   if (!s || s.finOwn1 || !Array.isArray(s.finishes) || !Array.isArray(s.materials)) return s;
   s.finOwn1 = 1;
