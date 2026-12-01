@@ -4321,3 +4321,7 @@ table.t.prx-qt td.prx-cn{max-width:200px}
 .prx-sumn{margin:0;font-size:12.5px}
 .prx-apart .ic{color:var(--accent)}
 .prx-qt tr.rsub td{color:var(--muted);border-top:2px solid var(--line)}
+/* 0.64.118 rooms add up under the room list */
+.prx-navsum{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:6px;padding:8px;border-top:1.5px solid var(--line);font:500 13px var(--f-ui);color:var(--muted)}
+.prx-navsum b{color:var(--ink);font-weight:700;font-variant-numeric:tabular-nums;margin-left:auto}
+.prx-navsum .btn{width:100%;justify-content:center}

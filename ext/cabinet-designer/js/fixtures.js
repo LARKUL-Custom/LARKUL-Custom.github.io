@@ -438,6 +438,15 @@ function fixtPlanSVG(low) {
 }
 
 /* ---------- Elevation ---------- */
+// 0.64.123 (Ayden 2026-12-01: "this shows the washer and dryer when it shouldnt the doors cover it"): an appliance with
+// closed fronts standing in front of it (pocket doors, a cabinet or panel pulled out past it) over its whole face is not
+// drawn in the elevation; it can still be picked there.
+function fixtCovered(f) {
+  if (fixtHole(f) || fixtSink(f)) return false;
+  const fd = f.d || 0;
+  return S.cabinets.some(c => c.wall === f.wall && c.side === f.side && (c.outset || 0) >= fd - 1 && c.h > 12 &&
+    c.off <= f.off + 0.5 && c.off + c.w >= f.off + f.w - 0.5 && (c.elev || 0) <= (f.elev || 0) + 0.5 && (c.elev || 0) + c.h >= (f.elev || 0) + f.h - 0.5);
+}
 function fixtElevSVG(w, side, L, fs, holes) {
   const gh = ui.fixtGhost && ui.fixtGhost.wall === w.id && fixtHole(ui.fixtGhost) === !!holes && (holes || ui.fixtGhost.side === side) ? [ui.fixtGhost] : [];
   return fixtList().concat(gh).filter(f => f.wall === w.id && fixtHole(f) === !!holes && (holes || f.side === side) && f.kind !== 'stairhole').map(f => {
@@ -452,7 +461,7 @@ function fixtElevSVG(w, side, L, fs, holes) {
       s += f.apron ? `<rect class="fixt fx-sink nss" x="${x}" y="${-t}" width="${f.w}" height="${f.h}"/>` : (k => `<rect class="fx-bowl ev nss" x="${x + (f.w - k.w) / 2}" y="${-t}" width="${k.w}" height="${f.h}" rx="${Math.min(k.r, 2)}"/>`)(sinkCut(f));
       s += `<path class="fx-faucet ev nss" d="M${cx - 1} ${-t}V${-t - 11}Q${cx - 1} ${-t - 14} ${cx + 2} ${-t - 14}Q${cx + 5} ${-t - 14} ${cx + 5} ${-t - 11}V${-t - 9.5}"/>`;
       s += `<rect class="ev-hit" x="${x}" y="${-t - 14}" width="${f.w}" height="${14 + f.h}"/>`;
-    } else if (f.panels && !ghost) {
+    } else if ((f.panels || fixtCovered(f)) && !ghost) {
       // 0.61.3: the panel fronts stand in front of it and show instead; it can still be picked there.
       const y = -(f.elev + f.h);
       s += `<rect class="ev-hit" x="${x}" y="${y}" width="${f.w}" height="${f.h}"/>`;
@@ -718,7 +727,11 @@ function fixt3d(v, selCol) {
     const w = wall(f.wall); if (!w) return;
     // A joined doorway's casing and door are drawn once, by the other half (house.js).
     if (typeof houseSkip === 'function' && houseSkip(f)) return;
-    const sel = fixtSel(f.id), hot = sel ? flat3(selCol) : null, tag = o => { o.traverse(m => { if (m.isMesh) m.userData.fixtId = f.id; }); return o; };
+    // 0.64.123: a printed room alone leaves out doorways in its open sides (a hidden wall holding them): nothing to see.
+    if (v.oneRoom && w.hidden && fixtHole(f)) return;
+    // 0.64.123: a doorway, window or door in a wall hides with that wall (cutaway, wallCut3 / printCutaway).
+    const cut = fixtHole(f) && v.wallCuts && v.wallCuts[f.wall];
+    const sel = fixtSel(f.id), hot = sel ? flat3(selCol) : null, tag = o => { o.traverse(m => { if (m.isMesh) m.userData.fixtId = f.id; }); if (cut) o.userData.cut = cut; return o; };
     if (isStair(f)) { tag(stair3(v, f, w, hot)); return; }
     if (fixtHole(f)) {
       // In the wall: glass for a window, a closed slab for a door, and a thin casing on both faces.

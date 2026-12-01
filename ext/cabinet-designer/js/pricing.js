@@ -1027,7 +1027,10 @@ function priceSide(ps, q, view) {
     <tr class="grand"><td>Total</td><td class="n">${money(q.total)}</td></tr>${(ps.payments || []).map((x, i) => { const p = q.payments.find(y => y.pi === i);
       return `<tr class="pay"><td>${esc(x.name)} ${pin(`pshp:${ps.id}:payments.${i}`, 'pct', x.pct, x.name + ' percent')}</td><td class="n">${money(p ? p.amount : 0)}</td></tr>`; }).join('')}</tbody></table>`;
   const jump = view === 'edit' ? ''
-    : view === 'quote' ? `<nav class="prx-nav"><a href="#prx-room-sum" data-act="prx-jump" data-id="room-sum">${icon('list')}<span>Job summary</span></a><div class="prx-navh">Rooms</div>${(() => { const ai = prxApart() ? null : roomsAllIn(q); return q.rooms.map((R, i) => `<a href="#prx-room-${i}" data-act="prx-jump" data-id="room-${i}">${icon('home')}<span>${esc(R.r.name)}</span><b>${money(ai ? ai[i].price : R.total)}</b></a>`).join(''); })()}<a href="#prx-room-hw" data-act="prx-jump" data-id="room-hw">${icon('tag')}<span>Hardware</span><b>${NF0.format(q.rooms.reduce((a, R) => a + Object.values(R.hw || {}).reduce((b, x) => b + x, 0), 0))} pcs</b></a><a href="#prx-room-paint" data-act="prx-jump" data-id="room-paint">${icon('palette')}<span>Paint</span><b>${sqft(q.sq.total)} sq ft</b></a></nav>` : '';
+    : view === 'quote' ? `<nav class="prx-nav"><a href="#prx-room-sum" data-act="prx-jump" data-id="room-sum">${icon('list')}<span>Job summary</span></a><div class="prx-navh">Rooms</div>${(() => { const ai = prxApart() ? null : roomsAllIn(q); return q.rooms.map((R, i) => `<a href="#prx-room-${i}" data-act="prx-jump" data-id="room-${i}">${icon('home')}<span>${esc(R.r.name)}</span><b>${money(ai ? ai[i].price : R.total)}</b></a>`).join('')
+      // 0.64.118 (Ayden 2026-12-01: room prices typed into QuickBooks came to $45 less than the total): the rooms' sum is shown
+      // under them, with tax when there is any, and Copy room prices puts every room and its price on the clipboard to paste.
+      + (ai ? `<div class="prx-navsum"><span>${q.rooms.length} rooms add up to</span><b>${money(ai.reduce((a, x) => a + Math.round(x.price * 100), 0) / 100)}</b>${q.tax ? `<span>+ tax ${money(taxShown(q))}</span>` : ''}<button class="btn sm" data-act="prx-copy-rooms" title="Every room and its price, one per line, to paste into QuickBooks or a spreadsheet">${icon('copy')}Copy room prices</button></div>` : ''); })()}<a href="#prx-room-hw" data-act="prx-jump" data-id="room-hw">${icon('tag')}<span>Hardware</span><b>${NF0.format(q.rooms.reduce((a, R) => a + Object.values(R.hw || {}).reduce((b, x) => b + x, 0), 0))} pcs</b></a><a href="#prx-room-paint" data-act="prx-jump" data-id="room-paint">${icon('palette')}<span>Paint</span><b>${sqft(q.sq.total)} sq ft</b></a></nav>` : '';
   return `<div class="prx-grand"><span>Total for ${esc(S.job.name)}</span><b>${money(q.total)}</b><small>${nCab} cabinets · ${sqft(q.sq.total)} sq ft paint</small></div>
     <div class="prx-fts">${tiles}</div>${tot}${jump}`;
 }
@@ -1317,6 +1320,9 @@ function priceAction(a, id) {
     }
     case 'price-view': ui.priceView = id; break;
     case 'prx-fold': { const r = S.rooms.find(x => x.id === id); if (r) setRoomShut(r, !roomShut(r)); renderPricing(); return; }
+    case 'prx-copy-rooms': { const q = priceJob(ps), ai = roomsAllIn(q), m2 = v => (Math.round(v * 100) / 100).toFixed(2);
+      const t = [...ai.map(x => `${x.R.r.name}\t${m2(x.price)}`), ...(q.tax ? [`Tax ${+ps.tax || 0}%\t${m2(taxShown(q))}`] : []), `Total\t${m2(q.total)}`].join('\n');
+      try { navigator.clipboard.writeText(t).then(() => flash(`Copied ${ai.length} room prices`), () => flash('Could not copy')); } catch (_) { flash('Could not copy'); } return; }
     case 'prx-apart': ui.prxApart = !prxApart(); try { localStorage.setItem(PRX_APART_KEY(), ui.prxApart ? '1' : '0'); } catch (_) {} renderPricing(); return;
     case 'prx-fold-all': S.rooms.forEach(r => setRoomShut(r, id === 'shut')); renderPricing(); return;
     case 'prx-jump': { if (id.startsWith('room-') && id !== 'room-paint' && id !== 'room-hw') { const R = S.rooms[+id.slice(5)]; if (R && roomShut(R)) { setRoomShut(R, false); renderPricing(); } } const el = document.querySelector(`#tab-${ui.tab === 'prices' ? 'prices' : 'pricing'} #${(id.startsWith('room-') ? 'prx-' : 'ps-') + id}`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
@@ -1481,7 +1487,7 @@ document.addEventListener('click', e => {
   document.querySelectorAll('.psmenu[open]').forEach(d => { if (!d.contains(e.target) || (e.target.closest('.menu button') && !e.target.closest('[data-act="ps-del"]'))) d.open = false; });
   const el = e.target.closest('[data-act]'); if (!el) return;
   const a = el.dataset.act;
-  if (a === 'price-view' || a === 'prx-jump' || a === 'prx-fold' || a === 'prx-fold-all' || a === 'prx-apart' || a === 'pov-clear' || a === 'pjo-reset' || a.startsWith('ps-') || a.startsWith('quote-') || a.startsWith('qs-')) { e.stopPropagation(); if (a === 'prx-jump') e.preventDefault(); priceAction(a, el.dataset.id); }
+  if (a === 'price-view' || a === 'prx-jump' || a === 'prx-fold' || a === 'prx-fold-all' || a === 'prx-apart' || a === 'prx-copy-rooms' || a === 'pov-clear' || a === 'pjo-reset' || a.startsWith('ps-') || a.startsWith('quote-') || a.startsWith('qs-')) { e.stopPropagation(); if (a === 'prx-jump') e.preventDefault(); priceAction(a, el.dataset.id); }
 }, true);
 document.addEventListener('change', e => {
   const el = e.target.closest('[data-act-change="ps-pick"]'); if (!el) return;

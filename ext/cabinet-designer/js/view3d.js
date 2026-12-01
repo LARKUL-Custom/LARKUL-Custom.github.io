@@ -882,7 +882,7 @@ function buildRoomScene(v) {
   // 0.63.53: in Walk (and with House on) every room joined to this one through its doorways is drawn round it
   // (house.js); each room in its own group at its place, and one floor under them all.
   // 0.64.119: a walk file leaves out the rooms seen through See through doorways (it steps into them instead).
-  const H = typeof houseOf === 'function' && houseOn() ? houseOf(houseFrame()).filter(h => !(h.see && typeof WX === 'object' && WX.busy)) : null;
+  const H = typeof houseOf === 'function' && houseOn() && !v.oneRoom ? houseOf(houseFrame()).filter(h => !(h.see && typeof WX === 'object' && WX.busy)) : null;
   if (H && H.length > 1) {
     houseBuild3(v, H, () => roomScene3(v, { house: true }));
     if (layers3d().floor) withRoom(H[0].r, () => floor3(v, houseWallPts(H.filter(h => !h.see)), houseLow(H)));
@@ -968,10 +968,16 @@ function roomScene3(v, o) {
   // Cutaway (Layers › Hide walls in front of the camera, on unless turned off): walls between the camera and the room
   // hide as you orbit, so you see in without lowering the opacity. 0.64.109: joined rooms too (wallCut3).
   const cutaway = !!ui.cutaway && wallMode !== 'hidden';
+  // 0.64.123 (Ayden 2026-12-01: "dorrways and windows dont get hidden like walls in preview drawings"): each wall's
+  // cut, so its doorways and windows (fixt3d) hide with it.
+  v.wallCuts = {};
   S.walls.forEach(w => {
     // An island line (a see-through wall from Mozaik) only places cabinets; there's no wall to draw.
-    if (wallMode === 'hidden' || w.hidden) return;
-    const g = wg(w), grp = new THREE.Group(), mx = (w.x1 + w.x2) / 2, my = (w.y1 + w.y2) / 2;
+    if (wallMode === 'hidden') return;
+    const g = wg(w), mx = (w.x1 + w.x2) / 2, my = (w.y1 + w.y2) / 2;
+    // 0.64.123: a hidden wall (one only holding a doorway in an open side) still hides its doorway with the cutaway.
+    if (w.hidden) { if (cutaway) { const inw = w.viewSide ? elevSide(w) : wallInSide3(w, g, mx, my, mid); v.wallCuts[w.id] = { x: mx, z: my, nx: g.n.x * inw, nz: g.n.y * inw, ux: g.u.x, uz: g.u.y, half: g.L / 2 + (w.thick || 4) }; } return; }
+    const grp = new THREE.Group();
     grp.position.set(mx, 0, my);
     grp.rotation.y = Math.atan2(-g.u.y, g.u.x);
     const wm = wallLook3(op, R3 ? realWall3(op) : flat3(cssVar('--wall3d'), op));
@@ -979,7 +985,7 @@ function roomScene3(v, o) {
     // The room side of a wall is the side its cabinets are on (elevSide), else the side facing the middle of the room.
     const hasCabs = S.cabinets.some(c => c.wall === w.id), inward = hasCabs || w.viewSide ? elevSide(w) : wallInSide3(w, g, mx, my, mid);
     const cut = { x: mx, z: my, nx: g.n.x * inward, nz: g.n.y * inward, ux: g.u.x, uz: g.u.y, half: g.L / 2 + (w.thick || 4) };
-    grp.userData.wall = true; if (cutaway) grp.userData.cut = cut;
+    grp.userData.wall = true; if (cutaway) { grp.userData.cut = cut; v.wallCuts[w.id] = cut; }
     v.root.add(grp);
     // 0.63.4: stone or panels on the room side of the wall, with real depth (walldetail.js). Not on faded walls.
     if (wallMode === 'solid' && typeof wdMeshes3 === 'function') { const dg = wdMeshes3(w, inward); if (dg) { dg.userData.wall = true; if (cutaway) dg.userData.cut = cut; v.root.add(dg); } }

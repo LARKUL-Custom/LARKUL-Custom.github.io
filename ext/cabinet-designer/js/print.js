@@ -68,6 +68,9 @@ function printViewer3D() {
     host.style.cssText = 'position:fixed;left:-10000px;top:0;width:1500px;height:1000px;pointer-events:none';
     document.body.appendChild(host); printViewer = new Viewer3D(host);
     printViewer.requestRender = () => {};
+    // 0.64.123 (Ayden 2026-12-01: print pictures drew the whole joined house, framed wrong, with doorway frames standing
+    // in open sides): a printed room is that room alone.
+    printViewer.oneRoom = true;
   }
   return printViewer.ok ? printViewer : null;
 }
@@ -80,7 +83,7 @@ function print3DShot(room, vw, o = {}) {
   v.host.style.width = W + 'px'; v.host.style.height = H + 'px';
   return withRoom(room, () => printQuiet(() => {
     // Printed 3D keeps the walls but cuts away the ones between the camera and the cabinets, and drops the ceiling.
-    const keep = [ui.layers, ui.cutaway, ui.wallOp]; ui.layers = { ...(ui.layers || {}), walls: true, ceiling: false, ...(o.wall ? { labels: true, fasteners: false } : {}) }; ui.cutaway = true; ui.wallOp = 1;
+    const keep = [ui.layers, ui.cutaway, ui.wallOp]; ui.layers = { ...(ui.layers || {}), walls: true, ceiling: false, ...(o.wall ? { labels: o.nums !== false, fasteners: false } : {}) }; ui.cutaway = true; ui.wallOp = 1;
     const real = o.real ?? !!ui.render3d;
     R3 = real;
     try { buildRoomScene(v); } finally { R3 = false; [ui.layers, ui.cutaway, ui.wallOp] = keep; }
@@ -185,11 +188,13 @@ function printWallCam(v, ws, aspect) {
   printCutaway(v, ids.size ? ids : null);
   v.afterShot = () => { p.fov = keepFov; p.updateProjectionMatrix(); };
 }
-function printWall3DPage(room, ws, head) {
-  const PA = printArea('plan'), aspect = PA.w / PA.h, key = room.id + '|wall|' + ws.w.id + '|' + ws.side + '|' + aspect.toFixed(2);
-  const url = printPic(key, () => print3DShot(room, { id: 'wall' }, { aspect, real: false, wall: ws }));
+// 0.64.124 (Ayden 2026-12-01: "an option in the print area to add more pictures, where it get elevation views as 3d
+// renders as well"): real = the same wall picture in the Realistic look (light, shadows, textures), no cabinet numbers.
+function printWall3DPage(room, ws, head, real) {
+  const PA = printArea('plan'), aspect = PA.w / PA.h, key = room.id + '|wall|' + ws.w.id + '|' + ws.side + '|' + aspect.toFixed(2) + (real ? '|real' : '');
+  const url = printPic(key, () => print3DShot(room, { id: 'wall' }, { aspect, real: !!real, wall: ws, nums: !real }));
   if (!url) return '';
-  return `<section class="mp-page land mp-draw">${head(room.name, ws.name + ' · 3D')}<div class="mp-pic"><img src="${url}" alt="${esc(room.name)} ${esc(ws.name)} in 3D" data-pic="${esc(key)}"></div></section>`;
+  return `<section class="mp-page land mp-draw">${head(room.name, ws.name + (real ? ' · 3D render' : ' · 3D'))}<div class="mp-pic"><img src="${url}" alt="${esc(room.name)} ${esc(ws.name)} in 3D" data-pic="${esc(key)}"></div></section>`;
 }
 
 /* ----- Install list (Installer drawings): every cabinet to hang or set, wall by wall, with where it goes and what goes
@@ -293,14 +298,14 @@ function print3DFirst(pr, rooms, head) {
 }
 function printDrawings(pr, rooms, head) {
   const want = k => pr.items.includes(k);
-  if (!want('plan') && !want('elev') && !want('tops') && !want('install') && !want('wall3d')) return [];
+  if (!want('plan') && !want('elev') && !want('tops') && !want('install') && !want('wall3d') && !want('wallreal')) return [];
   const out = [];
   rooms.forEach(room => {
     // Installer drawings: the plan and the install list first, then each wall's elevation with its 3D picture next to it.
     const inst = want('install');
     if (inst && want('plan')) out.push(printPlanPage(room, head));
     if (inst) out.push(printInstallPage(room, head, pr));
-    printWallSides(room).forEach(ws => { if (want('elev')) out.push(printElevPage(room, ws, head)); if (want('wall3d')) out.push(printWall3DPage(room, ws, head)); });
+    printWallSides(room).forEach(ws => { if (want('elev')) out.push(printElevPage(room, ws, head)); if (want('wall3d')) out.push(printWall3DPage(room, ws, head)); if (want('wallreal')) out.push(printWall3DPage(room, ws, head, true)); });
     if (!inst && want('plan')) out.push(printPlanPage(room, head));
     if (want('tops') && typeof printTopsPage === 'function') out.push(printTopsPage(room, head));
   });
