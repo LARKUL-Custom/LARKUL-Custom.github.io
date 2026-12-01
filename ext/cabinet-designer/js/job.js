@@ -109,6 +109,8 @@ function setFollowDown(k, room) {
     if (!room && r.settings && r.settings[k]) { delete r.settings[k]; n++; }
     if (SETTING_FIELDS.includes(k)) (r.cabinets || []).forEach(c => { if (c[k] && !/^mini-/.test(c.libId || '')) { c[k] = ''; n++; } });
   });
+  // 0.64.97: wood boxes (cut from a finish's wood) follow a new wood finish.
+  setFollowDown.wood = k === 'finish' && typeof finBoxFollow === 'function' ? finBoxFollow(S, room || null, false) : 0;
   return n;
 }
 function settingPreview(k, id) {

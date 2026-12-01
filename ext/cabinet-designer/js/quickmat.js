@@ -72,7 +72,7 @@ function saveQuickMat() {
     (q.k === 'cabMatT' ? S.matTemplates.cabinet : q.k === 'drawerMatT' ? S.matTemplates.drawer : finishList()).push(t);
     tid = t.id;
     // Picked the same way the dropdown would: rooms and cabinets under it follow (setFollowDown, Settings rule 0.55.28).
-    const o = resolve(q.ref); if (o) { o[q.k] = t.id; n = setFollowDown(q.k, room); }
+    const o = resolve(q.ref); if (o) { o[q.k] = t.id; n = setFollowDown(q.k, room) + (setFollowDown.wood || 0); }
   });
   ui.qm = null; renderQuickMat();
   flash(`Added ${q.name} to the materials and picked it for ${room ? room.name : 'the whole job'}${n ? `. ${n} room or cabinet pick${n === 1 ? '' : 's'} now follow it; Undo puts ${n === 1 ? 'it' : 'them'} back` : ''}.`);

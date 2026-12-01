@@ -194,6 +194,7 @@ document.addEventListener('change', e => {
       const lk = typeof lookFollowsPick === 'function' ? lookFollowsPick(field, r) : 0;
       if (n) note = `${(SETTINGS.find(x => x.k === field) || {}).label}: ${n} ${r ? 'cabinet' : 'room or cabinet'} pick${n === 1 ? '' : 's'} of ${n === 1 ? 'its' : 'their'} own now follow${n === 1 ? "s" : ""} ${r ? r.name : "the job"}. Undo puts ${n === 1 ? 'it' : 'them'} back.`;
       if (lk) note = (note ? note + ' ' : '') + 'The old Look came off, so its own texture shows. Undo puts it back.';
+      if (field === 'finish' && setFollowDown.wood) { const f = finishList().find(x => x.id === v); note = (note ? note + ' ' : '') + `Wood boxes and wood tops moved to ${f ? f.name : 'the new finish'} too (${setFollowDown.wood}). Undo puts them back.`; }
       return;
     }
     // A slab turned into a framed door gets stiles and rails; a two-piece door gets the 3/8 HDF panel.

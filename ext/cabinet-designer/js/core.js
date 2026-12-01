@@ -738,7 +738,7 @@ function migrate(s) {
   // 0.55.7: the 0.55.4 Mini Display Cabinet left My library for the Dollhouse set; jobs that got it lose it unless one is drawn.
   if (!s.miniGone) { const used = s.rooms.some(r => (r.cabinets || []).some(c => c.libId === 'mini-ad')), L = !s.libSet || s.libSet === 'main' ? s.library : (s.libSets || {}).main;
     if (!used && Array.isArray(L)) { const i = L.findIndex(l => l.id === 'mini-ad'); if (i >= 0) L.splice(i, 1); } s.miniGone = 1; }
-  const out = attachRoom(ensureShapeNames(ensureMatSets(ensureRusticOakFinish(ensureRusticWhiteOak(ensureMatGroups(ensureVeneerNames(ensureShakerBevel(ensureLewisDoors(ensureGoldenOak(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s))))))))))))))))));
+  const out = attachRoom(ensureShapeNames(ensureFinBox(ensureMatSets(ensureRusticOakFinish(ensureRusticWhiteOak(ensureMatGroups(ensureVeneerNames(ensureShakerBevel(ensureLewisDoors(ensureGoldenOak(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s)))))))))))))))))));
   // 0.64.56: seen panels left on the box sheet follow the finish; material words come off finish panels' names.
   if (!out.finShapes && typeof ensureFinishShapes === 'function') ensureFinishShapes(out);
   // 0.57.3: bid shelves and products were placed from the wall's centerline end, half the corner wall's thickness inside it.
@@ -1019,6 +1019,88 @@ function ensureRusticOakFinish(s) {
   s.rwOakFin = 1;
   if (!s.materials.some(m => m.id === 'm-rwoak') || s.finishes.some(f => f.id === RWOAK_FIN.id || f.front === 'm-rwoak')) return s;
   s.finishes.push(clone(RWOAK_FIN)); return s;
+}
+/* 0.64.97 (Ayden 2026-11-30: "when i changed the finish to rustic white oak some rooms and part didnt change for example in
+   argile the closet and the laundry room certain parts didnt change, i shouldnt have any rift white oak"). A box cut from a
+   finish's wood (White oak cabinet (furniture grade): Rift White Oak Veneer 3/4 sides, shelves, nailers, toe kick) is a
+   finished box, so it follows the finish. Picking another wood veneer finish for the job or a room moves the box template
+   to one cut from the new finish's sheet: one the job has, or one made once as "<Wood> cabinet ..." (its back from backFit
+   when there is one). Melamine, ply and painted boxes never change, and a painted or melamine finish leaves a wood box as
+   it is. Saved jobs, once (flag finBox): a box cut from the same wood as its finish in another cut (Rift White Oak box under
+   a Rustic White Oak finish) follows the finish, which is what the finish change should have done. */
+const finWood = m => !!m && (m.kind || 'sheet') === 'sheet' && !m.doorBuy && +m.thick > 0.4 && /\bveneer\b/i.test(m.name || '') && !/paint/i.test(m.name || '');
+const woodKind = m => String((m && m.name) || '').toLowerCase().replace(/\bveneer\b.*$/, '').replace(/\b(rift|rustic|quarter(ed)?|qtr|sawn|plain|flat|select|character|knotty)\b/g, ' ').replace(/\s+/g, ' ').trim();
+const FIN_BOX_KEYS = ['carcass', 'shelf', 'toeKick'];
+// The box template that box template t becomes under finish f, or null when it stays. same: only the same wood in another cut.
+function finBoxTpl(s, t, f, same) {
+  const M = id => s.materials.find(x => x.id === id), to = f && (f.sheet || f.front), tm = M(to);
+  if (!t || !finWood(tm)) return null;
+  const woods = new Set(s.finishes.map(x => x.sheet || x.front).filter(id => id && id !== to && finWood(M(id)) && (!same || woodKind(M(id)) === woodKind(tm))));
+  if (!woods.has(t.carcass)) return null;
+  const want = {}; FIN_BOX_KEYS.forEach(k => { want[k] = woods.has(t[k]) ? to : t[k]; });
+  const cab = s.matTemplates.cabinet;
+  let hit = cab.find(x => FIN_BOX_KEYS.every(k => x[k] === want[k]));
+  if (hit) return hit;
+  const wood = String(tm.name).replace(/\s+veneer\b.*$/i, '').trim(), sfx = (/\bcabinets?\b(.*)$/i.exec(t.name || '') || [])[1] || '';
+  hit = { ...clone(t), ...want, id: uid('mt'), name: `${wood} cabinet${sfx}` };
+  if (typeof backFit === 'function') hit.back = backFit(s, tm, t.back) || t.back;
+  cab.push(hit); return hit;
+}
+// A wood veneer countertop is the same: a top whose core is a finish's wood (White oak veneer top, live edge: Rift White Oak
+// core, Rift White Oak top 1 1/2 face) moves to a copy on the new wood, its face sheet copied once with the wood's name,
+// look and price per sheet scaled like the 3/4 sheets.
+function finTopTpl(s, ct, f, same) {
+  const M = id => s.materials.find(x => x.id === id), to = f && (f.sheet || f.front), tm = M(to), old = ct && M(ct.core);
+  if (!ct || !finWood(tm) || !old || old.id === to || !finWood(old) || (same && woodKind(old) !== woodKind(tm))) return null;
+  if (!s.finishes.some(x => (x.sheet || x.front) === old.id)) return null;
+  const wn = m => String(m.name).replace(/\s+veneer\b.*$/i, '').trim(), ow = wn(old), nw = wn(tm);
+  const swapName = n => { const re = new RegExp(ow.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); return re.test(n) ? n.replace(re, nw) : null; };
+  let face = ct.mat;
+  const fm = M(ct.mat);
+  if (fm && fm.id !== old.id) {
+    const nn = swapName(fm.name || '');
+    if (nn) {
+      let hit = s.materials.find(x => x.name === nn);
+      if (!hit) { hit = { ...clone(fm), id: uid('m'), name: nn, color: tm.color, texture: tm.texture, procedural: tm.procedural, texScale: tm.texScale, cost: +old.cost > 0 ? Math.round((+fm.cost || 0) * (+tm.cost || 0) / +old.cost) : fm.cost }; s.materials.push(hit); }
+      face = hit.id;
+    }
+  } else if (fm) face = to;
+  const tops = s.countertops || [];
+  let hit = tops.find(x => x.core === to && x.mat === face && ['thick', 'edge', 'strips', 'layers', 'frontOverhang', 'endOverhang', 'backsplash'].every(k => x[k] === ct[k]));
+  if (hit) return hit;
+  const nm = /veneer top/i.test(ct.name || '') ? String(ct.name).replace(/^.*?(?=veneer top)/i, nw + ' ') : `${ct.name} (${nw})`;
+  hit = { ...clone(ct), id: uid('top'), name: nm, core: to, mat: face }; tops.push(hit); return hit;
+}
+// Moves the wood boxes and wood veneer tops under the job (room null) or one room to their finish's wood. Returns how many
+// picks changed.
+function finBoxFollow(s, room, same) {
+  if (!s || !Array.isArray(s.finishes) || !s.finishes.length || !s.matTemplates || !Array.isArray(s.matTemplates.cabinet) || !s.matTemplates.cabinet.length) return 0;
+  const d = (s.job && s.job.defaults) || {}, cab = s.matTemplates.cabinet, fin = id => s.finishes.find(f => f.id === id) || s.finishes[0];
+  const tpl = id => cab.find(x => x.id === id) || cab[0];
+  let n = 0;
+  const to = (curId, f) => { const t = tpl(curId), nt = finBoxTpl(s, t, f, same); return nt && nt.id !== t.id ? nt.id : ''; };
+  const tops = s.countertops || [], top = id => tops.find(x => x.id === id) || tops[0];
+  const toTop = (curId, f) => { const t = top(curId), nt = t && finTopTpl(s, t, f, same); return nt && nt.id !== t.id ? nt.id : ''; };
+  if (!room && s.job && s.job.defaults) {
+    const id = to(d.cabMatT, fin(d.finish)); if (id) { d.cabMatT = id; n++; }
+    const ti = d.countertop && toTop(d.countertop, fin(d.finish)); if (ti) { d.countertop = ti; n++; }
+  }
+  (room ? [room] : s.rooms || []).forEach(r => {
+    const rs = r.settings || {}, rf = fin(rs.finish || d.finish);
+    // A room on the job's box with a finish of its own gets a box of its own.
+    if (rs.cabMatT || (rs.finish && rs.finish !== d.finish)) { const id = to(rs.cabMatT || d.cabMatT, rf); if (id) { r.settings = { ...rs, cabMatT: id }; n++; } }
+    (r.cabinets || []).forEach(c => { if (!c.cabMatT) return; const id = to(c.cabMatT, c.finish ? fin(c.finish) : rf); if (id) { c.cabMatT = id; n++; } });
+    if (tops.length) {
+      if (rs.countertop || (rs.finish && rs.finish !== d.finish && d.countertop)) { const id = toTop(rs.countertop || d.countertop, rf); if (id) { r.settings = { ...(r.settings || {}), countertop: id }; n++; } }
+      (r.genTops || []).forEach(g => { if (!g || !g.top) return; const id = toTop(g.top, rf); if (id) { g.top = id; n++; } });
+      Object.values(r.ctRuns || {}).forEach(o => { if (!o || !o.top) return; const id = toTop(o.top, rf); if (id) { o.top = id; n++; } });
+    }
+  });
+  return n;
+}
+function ensureFinBox(s) {
+  if (!s || s.finBox || !Array.isArray(s.finishes) || !s.matTemplates) return s;
+  s.finBox = 1; finBoxFollow(s, null, true); return s;
 }
 function ensureRusticWhiteOak(s) {
   if (!s || s.rwOak || !Array.isArray(s.materials)) return s;
