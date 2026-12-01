@@ -827,7 +827,7 @@ function save() {
 function snapshot() { undoStack.push(JSON.stringify(S)); if (undoStack.length > 80) undoStack.shift(); redoStack = []; }
 function mutate(fn, defer) {
   ui.intSel = []; // picked interior lines point at places that may move
-  snapshot(); fn(); attachRoom(S); if (typeof apFrontSync === 'function') apFrontSync(); if (typeof pocketDoorsSync === 'function') pocketDoorsSync(); if (typeof cornerDepthSync === 'function') cornerDepthSync(); if (typeof panelItemSync === 'function') panelItemSync(); if (typeof islandBackCover === 'function') islandBackCover(S); if (typeof recalcFormulas === 'function') recalcFormulas(); save();
+  snapshot(); fn(); attachRoom(S); if (typeof apFrontSync === 'function') apFrontSync(); if (typeof pocketDoorsSync === 'function') pocketDoorsSync(); if (typeof cornerDepthSync === 'function') cornerDepthSync(); if (typeof panelItemSync === 'function') panelItemSync(); if (typeof islandBackCover === 'function') islandBackCover(S); if (typeof recalcFormulas === 'function') recalcFormulas(); if (typeof helperSync === 'function') helperSync(); save();
   if (defer) setTimeout(() => { const id = document.activeElement && document.activeElement.id; render(); if (id) { const el = document.getElementById(id); if (el) el.focus({ preventScroll: true }); } }, 0);
   else render();
 }
@@ -1555,17 +1555,29 @@ function ensureFinishes(s) {
 // Door names say the shape only, since the finish gives the material (0.48.4): "Slab, white oak" is "Slab".
 const MAT_WORDS = ['paint grade', 'stain grade', 'painted', 'paint', 'prefinished', 'plywood', 'ply', 'veneer', 'melamine', 'thermofoil', 'laminate',
   'rift sawn', 'rift', 'quartersawn', 'quarter sawn', 'flat sawn', 'plain sawn', 'white oak', 'red oak', 'oak', 'alder', 'knotty', 'maple', 'cherry', 'walnut', 'hickory',
-  'birch', 'poplar', 'ash', 'pine', 'mahogany', 'sapele', 'beech', 'teak', 'cedar', 'mdf', 'hdf', 'sage'];
+  'birch', 'poplar', 'ash', 'pine', 'mahogany', 'sapele', 'beech', 'teak', 'cedar', 'mdf', 'hdf', 'sage',
+  // 0.64.134 (Ayden 2026-12-01: "i didnt want material listed in the door menu"): HDM, golden (stain), plastic laminate.
+  'hdm', 'golden', 'plam', 'hpl', 'tfl'];
 function shapeName(n, extra) {
   const words = [...(extra || []), ...MAT_WORDS].sort((a, b) => b.length - a.length).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   let t = String(n || '').replace(new RegExp(`\\b(${words.join('|')})\\b`, 'gi'), ' ');
+  // "5 piece" and "5-piece" are one name.
+  t = t.replace(/\b(\d)\s+piece\b/gi, '$1-piece');
   t = t.replace(/\(\s*[-,\s]*\)/g, '').replace(/\(\s*([^()]*?)[-\s,]*\)/g, (m, a) => a.trim() ? `(${a.trim()})` : '').replace(/\s+([,)])/g, '$1').replace(/,\s*,/g, ',')
     .replace(/\s{2,}/g, ' ').replace(/^[\s,\-–]+|[\s,\-–]+$/g, '').trim();
   return t ? t[0].toUpperCase() + t.slice(1) : String(n || '');
 }
 // Renames door styles and door templates once; styles or templates that end up the same are merged and every pick moves to the one kept.
 function ensureShapeNames(s) {
-  if (!s || s.shapeNames || !Array.isArray(s.doorStyles)) return s;
+  if (!s || s.shapeNames >= 2 || !Array.isArray(s.doorStyles)) return s;
+  // 0.64.134 (Ayden 2026-12-01: "if i put on a shaker door with like alder it will know the price from the bywater search and
+  // i dont need a door style for every piece of material"): runs again (shapeNames 2) for the styles and templates added
+  // since 0.48.4 with a material in the name ("5 piece melamine shaker", "Painted HDM shaker", "White oak shaker (Argil)").
+  // The melamine 5-piece is the plain 5-piece shaker now: a framed front in a melamine finish is ordered and priced from
+  // Bywater's 5 Piece Melamine by itself (withFinish), so its own style and template go.
+  const bw = s.doorStyles.find(d => d.id === BW_STYLE.id), p5 = s.doorStyles.find(d => d.id === 'd-5pc' && d.type === 'fivepiece');
+  if (bw && p5) s.doorStyles[s.doorStyles.indexOf(bw)] = { ...clone(p5), id: bw.id, name: bw.name, mat: bw.mat, panelMat: bw.panelMat };
+  else if (bw) { BW_KEYS.forEach(k => delete bw[k]); delete bw.libNote; delete bw.source; }
   const extra = (s.finishes || []).flatMap(f => String(f.name || '').toLowerCase().split(/[\s,()]+/)).filter(w => w.length > 2 && !/^(grade|the|and|finish|new)$/.test(w));
   const remap = {}, strip = (o, drop) => JSON.stringify(Object.keys(o).filter(k => !drop.includes(k) && !/^v[A-Z]/.test(k)).sort().map(k => [k, o[k]]));
   const ROLE = [['falseFront', 'false fronts'], ['drawer', 'drawer fronts'], ['door', 'doors'], ['wallDoor', 'wall doors']];
@@ -1588,7 +1600,7 @@ function ensureShapeNames(s) {
   (s.doorTemplates || []).forEach(t => walk(t));
   if (Array.isArray(s.doorTemplates)) s.doorTemplates = merge(s.doorTemplates, ['id', 'name', 'group'], true);
   Object.keys(s).forEach(k => { if (k !== 'doorStyles') walk(s[k]); });
-  s.shapeNames = 1;
+  s.shapeNames = 2;
   return s;
 }
 const matSets = () => { if (!Array.isArray(S.matTemplates.job)) ensureMatSets(S); return S.matTemplates.job; };
@@ -1636,6 +1648,43 @@ const effParams = c => { const o = Object.assign({}, SHOP_PARAMS, S.job.params, 
 /* ---------- Rooms and settings ---------- */
 const curRoom = () => S.rooms.find(r => r.id === S.roomId) || S.rooms[0];
 const roomById = id => S.rooms.find(r => r.id === id);
+// 0.64.138 (Ayden 2026-12-01: "13 of the same room ... in the room navigator i only have one option, it would say like room(6)"):
+// a room drawn once can stand for several identical rooms (r.count). Pricing, the Quote, cut lists, parts files, orders and the
+// buy lists count it that many times; it is drawn, edited and listed once, named "Unit A (13)".
+const roomN = r => { const n = Math.round(+((r || {}).count)); return n > 1 ? Math.min(n, 999) : 1; };
+const roomLabel = r => (r ? r.name : '') + (roomN(r) > 1 ? ` (${roomN(r)})` : '');
+// What a room is built from, with its own ids swapped for their order and its name, numbers and doorway links left out, so
+// two rooms drawn the same (Copy, or the Bid Reader's units) give the same text.
+function roomSig(r) {
+  const ids = new Map(); let k = 0;
+  const body = { walls: r.walls, cabinets: r.cabinets, shapes: r.shapes, fixtures: r.fixtures, ctRuns: r.ctRuns, genTops: r.genTops, genMolds: r.genMolds, settings: r.settings, params: r.params,
+    wallThick: r.wallThick, wallHeight: r.wallHeight, topSq: r.topSq, installer: r.installer, autoTops: r.autoTops, bidItems: r.bidItems, dynMat: r.dynMat, wallFin: r.wallFin };
+  const coll = o => { if (Array.isArray(o)) o.forEach(coll); else if (o && typeof o === 'object') { if (typeof o.id === 'string' && !ids.has(o.id)) ids.set(o.id, '#' + k++); Object.values(o).forEach(coll); } };
+  coll(body);
+  const skip = new Set(['num', 'leadsTo', 'leadsDoor', 'join']);
+  return JSON.stringify(body, (key, v) => {
+    if (skip.has(key)) return undefined;
+    if (typeof v === 'string' && ids.has(v)) return ids.get(v);
+    if (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).some(x => ids.has(x))) return Object.fromEntries(Object.entries(v).map(([x, y]) => [ids.has(x) ? ids.get(x) : x, y]));
+    return v;
+  });
+}
+// Rooms of the job drawn exactly the same, in groups of two or more (first room first).
+function sameRoomGroups() {
+  const g = new Map(); S.rooms.forEach(r => { let s; try { s = roomSig(r); } catch (_) { return; } g.set(s, [...(g.get(s) || []), r]); });
+  return [...g.values()].filter(x => x.length > 1);
+}
+// Fold the rooms drawn the same as r into r: r counts them all (its count plus theirs) and they are removed. Undo brings them back.
+function joinSameRooms(r) {
+  const grp = sameRoomGroups().find(x => x[0] === r); if (!grp) return 0;
+  const gone = new Set(grp.slice(1).map(x => x.id));
+  r.count = grp.reduce((a, x) => a + roomN(x), 0);
+  S.rooms = S.rooms.filter(x => !gone.has(x.id));
+  // Doorways that led to a removed room now lead nowhere.
+  S.rooms.forEach(x => (x.fixtures || []).forEach(f => { if (gone.has(f.leadsTo)) { delete f.leadsTo; delete f.leadsDoor; } }));
+  if (gone.has(S.roomId)) S.roomId = r.id;
+  return gone.size;
+}
 // Job setting, overridden by the room, overridden by the cabinet. A blank value means "follow the level above".
 const roomSet = (k, r = curRoom()) => ((r && r.settings) || {})[k] || S.job.defaults[k] || '';
 const cabSet = (c, k) => (c && c[k]) || roomSet(k);
@@ -1654,8 +1703,15 @@ function withFinish(ds, c) {
   // 0.64.75: a two-piece door (Shaker bevel) drops its panel into a rabbet on the back, so a finish with no thin panel sheet
   // (MDF: its panel is the 3/4 front sheet) keeps the style's own thin panel (3/8 HDF) instead of a 3/4 one.
   const panel = ds.panelType === 'raised' ? front : ds.type === 'twopiece' && mat(ds.panelMat) && th(fp) >= th(front) && th(ds.panelMat) < th(front) ? ds.panelMat : fp;
+  // 0.64.134: a framed front in a melamine finish is Bywater's 5 Piece Melamine (ordered, priced per piece, sq ft and edge),
+  // the same as the old "5 piece melamine shaker" style, so no style per material is needed.
+  if (ds.type !== 'slab' && !ds.bwBuy && melFront(mat(front))) return boughtFronts({ ...ds, ...BW_MEL_FIELDS, mat: front, panelMat: panel });
   return boughtFronts({ ...ds, mat: front, panelMat: panel });
 }
+// Melamine (or a laminate finish cut from melamine), not a bought-door material and not HDM/MDF.
+// TFM/TFL (thermally fused) are melamine too, so a "Battle Creek Oak TFM" is melamine, not oak (7th & Main).
+const MEL_WORDS = /\b(melamine|tfm|tfl|lpl|laminate|thermo-?fused)\b/i;
+const melFront = m => !!m && !m.doorBuy && (MEL_WORDS.test(m.name || '') || /melamine|laminate/i.test(m.group || '')) && !/\b(hdm|mdf|hpl|plam)\b/i.test(m.name || '');
 /* ---------- Bought fronts (0.58.7, Ayden 2026-11-18): a material whose doors come from the door maker ----------
    Bywater 5 Piece Melamine: the shape comes from the door style as always, but a front in this material is ordered (Buyout:
    no cut parts, on the Bywater CSV) and priced the way Bywater prices it, not by the style's labor rate. They come finished,
@@ -1691,6 +1747,9 @@ const BW_STYLE = { id: 'd-bw-mel', name: '5 piece melamine shaker', type: 'fivep
   source: 'buyout', bwBuy: true, bwEach: 20.17, bwSq: 8.718, bwFt: 1.775, bwPanelAdd: 23.93, bwSheetSq: +(BW_SHEET / 32).toFixed(3),
   bwProduct: '5 Piece Melamine', bwWood: 'Non Stocked Color (Additional charges will be added)', bwFace: 'Vertical Grain',
   libNote: 'Bywater melamine doors' };
+// The Bywater 5 Piece Melamine fields a front gets when its finish is melamine (withFinish), whatever its style.
+const BW_KEYS = ['bwBuy', 'bwEach', 'bwSq', 'bwFt', 'bwPanelAdd', 'bwSheetSq', 'bwProduct', 'bwWood', 'bwFace'];
+const BW_MEL_FIELDS = Object.fromEntries(BW_KEYS.map(k => [k, BW_STYLE[k]]));
 const BW_TPL = { id: 'door-bw-mel', name: '5 piece melamine shaker', door: 'd-bw-mel', drawer: 'd-bw-mel', falseFront: 'd-bw-mel', minFrameHeight: 0, pull: 'hw-pull128', drawerPull: 'hw-pull128', pullFromEdge: 2, pullFromEnd: 3, drawerPullFromTop: 0 };
 function ensureBoughtDoors(s) {
   if (!s || !Array.isArray(s.materials) || !Array.isArray(s.finishes) || !Array.isArray(s.doorStyles) || !Array.isArray(s.doorTemplates)) return s;

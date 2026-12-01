@@ -602,7 +602,8 @@ const DOOR_WOOD_TABLES = [{ v: 'bw-shaker', l: 'Bywater shaker (SR3 Square)' }, 
 function doorWoodKey(m) {
   if (!m) return '';
   const n = `${m.wood || ''} ${m.name || ''}`.toLowerCase();
-  if (/\b(mdf|hdf|hdm|melamine|laminate|thermofoil)\b/.test(n)) return '';
+  // Melamine and laminates with a wood name ("Battle Creek Oak TFM") are not that wood.
+  if (/\b(mdf|hdf|hdm|melamine|laminate|thermofoil|tfm|tfl|lpl|hpl|plam|thermo-?fused)\b/.test(n) || /melamine|laminate/i.test(m.group || '')) return '';
   if (/walnut/.test(n)) return 'walnut';
   if (/cherry/.test(n)) return 'cherry';
   if (/hickory/.test(n)) return 'hickory';
@@ -846,16 +847,32 @@ function ensureLibPrices(ps) {
   if (ps && !ps.panelMat) { const pa = ps.panelAdd || (ps.panelAdd = { Base: 0, Wall: 0, Tall: 0 }); if (['Base', 'Wall', 'Tall'].every(k => !+pa[k])) Object.assign(pa, { Base: 25, Wall: 25, Tall: 25 }); ps.panelMat = 1; savePrices(); }
   if (moved) save();
 }
+// 0.64.138: a room that stands for n identical rooms (roomN in core.js) is priced once and every amount, count and square foot
+// in it is multiplied by n, so everything that adds rooms up (summary, hardware, paint, profit, print) counts all of them.
+// The cabinet (c), labels and names stay as they are; R.n and k.n say how many, R.each is one room's total.
+function timesN(o, n) {
+  if (typeof o === 'number') return o * n;
+  if (Array.isArray(o)) return o.map(x => timesN(x, n));
+  if (!o || typeof o !== 'object') return o;
+  const out = {}; Object.entries(o).forEach(([k, v]) => { out[k] = k === 'c' || k === 'r' || k === 'label' || k === 'name' || k === 'xi' || k === 'instId' ? v : timesN(v, n); }); return out;
+}
+function roomTimes(R, n) {
+  if (n <= 1) return { ...R, n: 1, each: R.total, name: R.r.name };
+  return { r: R.r, n, each: R.total, name: roomLabel(R.r), cabs: R.cabs.map(k => ({ ...timesN(k, n), n })), lines: R.lines.map(l => ({ ...timesN(l, n), n })), hw: timesN(R.hw, n), sq: timesN(R.sq, n), total: R.total * n,
+    tops: (R.tops || []).map(l => ({ ...timesN(l, n), n })), topsTotal: (R.topsTotal || 0) * n, topsAny: R.topsAny };
+}
 function priceJob(ps) {
   ps = jobSheet(ps);
-  const rooms = S.rooms.map(r => withRoom(r, () => {
+  const rooms = S.rooms.map(r => roomTimes(withRoom(r, () => {
     // 0.61.3: automatic end panel pieces are priced with their cabinet, so they make no line or install footage of their own.
     const all = S.cabinets.filter(c => !c.autoOf).map(c => ({ c, label: LBL[c.id], ...priceCab(c, ps) })), cabs = all.filter(k => !k.own);
     // Products priced on their own go on the room as lines of their own, never in with the cabinets.
     const own = all.filter(k => k.own).map(k => ({ name: `${k.label} ${k.c.name} (${fmtLen(k.c.w, 1)} wide)`, amount: k.total, own: true }));
     // Tops and molding are one line each for the room, not one per wall (Ayden 2026-11-06). The kinds used go in brackets.
     const oneLine = (name, runs, kind, amt, top) => { if (!runs.length) return []; const kinds = [...new Set(runs.map(kind))]; return [{ name: `${name} (${kinds.join(', ')})`, amount: runs.reduce((a, x) => a + amt(x), 0), ...(top ? { top: true } : {}) }]; };
-    const tops = oneLine('Countertops', countertopRuns().filter(t => t.on && t.priced), t => t.tpl.name, t => (t.area ?? t.len * t.depth) / 144 * topRateOf(ps, r, t), true);
+    // 0.64.135: a top at $0 (stone the customer buys elsewhere) is left off, so its kind isn't named on the bid.
+    const topAmt = t => (t.area ?? t.len * t.depth) / 144 * topRateOf(ps, r, t);
+    const topRuns = countertopRuns().filter(t => t.on && t.priced), tops = oneLine('Countertops', topRuns.filter(t => Math.abs(topAmt(t)) >= 0.005), t => t.tpl.name, topAmt, true);
     const molds = oneLine('Molding', moldingRuns(), m => m.m.name, m => m.len / 12 * (+ps.molds[m.m.id] || 0));
     const xs = ps.extras.filter(x => x.per === 'room').map(x => ({ name: x.name, amount: +x.amount || 0 }))
       .concat(ps.extras.filter(x => x.per === 'cabinet' && cabs.length).map(x => ({ name: `${x.name} (${cabs.length} × ${money(+x.amount || 0)})`, amount: (+x.amount || 0) * cabs.length })));
@@ -868,9 +885,9 @@ function priceJob(ps) {
     const inst = !who || pctI ? [] : INST_FT.map(([cat, name]) => { const ft = (cat === 'Specialty' && !specOn ? [] : ftOf(cat)).reduce((a, k) => a + k.c.w, 0) / 12, r = +((who.rates || {})[cat]) || 0;
       return ft && r ? { name: `Installation, ${name.toLowerCase()} (${ftLen(ft)} ft × ${money(r)})`, amount: ft * r, inst: true } : null; }).filter(Boolean);
     // The installer's price list, by what this room has (a per-job line goes on the job, not each room).
-    const list = who && !pctI && (who.items || []).filter(it => +it.amount && it.per !== 'job' && instCount(it.per));
+    const topInst = [], list = who && !pctI && (who.items || []).filter(it => +it.amount && it.per !== 'job' && instCount(it.per));
     if (list && list.length) { const n = instCounts(cabs, all.filter(k => k.own)); list.forEach(it => { const q = n[it.per]; if (!q) return; const [, label, unit] = instCount(it.per);
-      inst.push({ name: `Installation, ${(it.name || label).replace(/^./, ch => ch.toLowerCase())} (${INST_EST[it.per] ? 'est. ' : ''}${q} × ${money(+it.amount)}${['per 8 sq ft', 'per 4 sq ft', 'per 48"'].includes(unit) ? ' ' + unit : ''})`, amount: q * +it.amount, inst: true }); }); }
+      (it.per === 'top8' ? topInst : inst).push({ name: `Installation, ${(it.name || label).replace(/^./, ch => ch.toLowerCase())} (${INST_EST[it.per] ? 'est. ' : ''}${q} × ${money(+it.amount)}${['per 8 sq ft', 'per 4 sq ft', 'per 48"'].includes(unit) ? ' ' + unit : ''})`, amount: q * +it.amount, inst: true, ...(it.per === 'top8' ? { top: true } : {}) }); }); }
     const lb = cabs.map(k => lamBottomOf(k.c)).filter(Boolean), ad = ps.adders || {}, lbRate = (+ad.lamSq || 0) * (1 + (+((ps.materials || {}).waste) || 0) / 100);
     const lamB = lb.length ? [{ name: `Laminated wall cabinet bottoms (${lb.length} × ${money(+ad.perLamBottom || 0)} labor, ${sqft(lb.reduce((a, x) => a + x, 0))} sq ft laminate)`, amount: lb.length * (+ad.perLamBottom || 0) + lb.reduce((a, x) => a + x, 0) * lbRate, cost: lb.reduce((a, x) => a + x, 0) * lbRate }] : [];
     // 0.63.4: each wall in the room marked Scribe (Wall finish box on the wall).
@@ -878,13 +895,17 @@ function priceJob(ps) {
     const scr = scrN && scrR ? [{ name: `Scribe to walls (${scrN} × ${money(scrR)})`, amount: scrN * scrR }] : [];
     // 0.64.116: each line says which group of the Quote's summary it adds into (display only).
     const tag = (ls, grp) => ls.map(l => ({ ...l, grp }));
-    const pre = [...tag(own, 'own'), ...tag(lamB, 'box'), ...tag(scr, 'other'), ...tag(tops, 'tops'), ...tag(molds, 'mold'), ...tag(priceShapes(ps), 'panels'), ...tag(typeof bidPriceLines === 'function' ? bidPriceLines(r) : [], 'other')];
+    // 0.64.135 (Ayden 2026-12-01: "keep the countertop price completely separated from the rest of the bid"): the room's
+    // countertops (and their installation) are not in the room's lines or total; they are the room's own tops list, priced at
+    // their $/sq ft with no charges or markup, added to the job only at the end (before tax).
+    const pre = [...tag(own, 'own'), ...tag(lamB, 'box'), ...tag(scr, 'other'), ...tag(molds, 'mold'), ...tag(priceShapes(ps), 'panels'), ...tag(typeof bidPriceLines === 'function' ? bidPriceLines(r) : [], 'other')];
     if (pctI) { const amt = (cabs.reduce((a, k) => a + k.total, 0) + pre.reduce((a, l) => a + l.amount, 0) + xs.reduce((a, l) => a + l.amount, 0)) * pctI / 100; if (amt) inst.push({ name: `Installation (${pctI}% of the room)`, amount: amt, inst: true }); }
-    if (who) inst.forEach(l => { l.instId = who.id; });
+    if (who) [...inst, ...topInst].forEach(l => { l.instId = who.id; });
+    const topLs = [...tag(tops, 'tops'), ...topInst];
     const lines = [...pre, ...inst, ...xs];
     const hw = {}; cabs.forEach(k => Object.entries(k.bom || {}).forEach(([n, x]) => { hw[n] = (hw[n] || 0) + x; }));
-    return { r, cabs, lines, hw, sq: addSq(cabs.map(k => k.sq)), total: cabs.reduce((a, k) => a + k.total, 0) + lines.reduce((a, k) => a + k.amount, 0) };
-  }));
+    return { r, cabs, lines, hw, sq: addSq(cabs.map(k => k.sq)), total: cabs.reduce((a, k) => a + k.total, 0) + lines.reduce((a, k) => a + k.amount, 0), tops: topLs, topsTotal: topLs.reduce((a, l) => a + l.amount, 0), topsAny: topRuns.length > 0 };
+  }), roomN(r)));
   const jobLines = ps.extras.filter(x => x.per === 'job').map(x => ({ name: x.name, amount: +x.amount || 0 })).concat(typeof jobLinePrices === 'function' ? jobLinePrices() : []);
   // The installer's flat per-job charge, then their minimum: installation is topped up to it. With installers picked per room,
   // each installer used gets their own per-job charge and minimum; with none picked it is the job's installer, as before.
@@ -893,7 +914,7 @@ function priceJob(ps) {
   used.forEach(who => {
     const tag = used.length > 1 ? `, ${who.name}` : '';
     (who.items || []).filter(it => it.per === 'job' && +it.amount).forEach(it => jobLines.push({ name: `Installation, ${(it.name || 'per job').replace(/^./, ch => ch.toLowerCase())}${tag}`, amount: +it.amount, inst: true, instId: who.id }));
-    const did = rooms.reduce((a, R) => a + R.lines.filter(l => l.inst && (!perRoom || l.instId === who.id)).reduce((b, l) => b + l.amount, 0), 0) + jobLines.filter(l => l.inst && (!perRoom || l.instId === who.id)).reduce((a, l) => a + l.amount, 0);
+    const did = rooms.reduce((a, R) => a + [...R.lines, ...R.tops].filter(l => l.inst && (!perRoom || l.instId === who.id)).reduce((b, l) => b + l.amount, 0), 0) + jobLines.filter(l => l.inst && (!perRoom || l.instId === who.id)).reduce((a, l) => a + l.amount, 0);
     if (+who.min > did) jobLines.push({ name: `Installation minimum${tag} (${money(+who.min)} per job)`, amount: +who.min - did, inst: true, instId: who.id });
   });
   // Percent charges (fuel and delivery, commission) are taken on everything above them, before markup and tax.
@@ -901,23 +922,30 @@ function priceJob(ps) {
   const pct = ps.extras.map((x, xi) => ({ x, xi })).filter(({ x }) => x.per === 'pct' && +x.amount).map(({ x, xi }) => ({ name: `${x.name} ${+x.amount}%`, amount: base * +x.amount / 100, xi }));
   jobLines.push(...pct);
   const sub = base + pct.reduce((a, k) => a + k.amount, 0);
-  const markup = sub * (+ps.markup || 0) / 100, tax = (sub + markup) * (+ps.tax || 0) / 100;
+  // Countertops are added after the charges and markup, at their own price.
+  // RULE (Ayden 2026-12-01: "i pay tax on materials so i dont charge the customer any tax"): no sales tax on any bid. A tax %
+  // left on an old price sheet is ignored; q.tax stays 0 so no Tax line shows anywhere.
+  const topsTotal = rooms.reduce((a, R) => a + R.topsTotal, 0);
+  const markup = sub * (+ps.markup || 0) / 100, tax = 0;
   // Linear feet and cabinet total by type, for a price per foot. Cabinets only: tops, molding and charges are left out.
-  const perFt = CAT_FT.map(([cat, name]) => { const ks = rooms.flatMap(R => R.cabs).filter(k => k.c.cat === cat && !k.c.noCount), ft = ks.reduce((a, k) => a + k.c.w, 0) / 12, total = ks.reduce((a, k) => a + k.total, 0); return { cat, name, n: ks.length, ft, total, rate: ft ? total / ft : 0 }; });
-  const total = sub + markup + tax, payments = (ps.payments || []).map((x, pi) => ({ x, pi })).filter(({ x }) => +x.pct).map(({ x, pi }) => ({ name: x.name, pct: +x.pct, amount: total * x.pct / 100, pi }));
-  return { rooms, jobLines, sub, markup, tax, total, payments, sq: addSq(rooms.map(R => R.sq)), perFt };
+  const perFt = CAT_FT.map(([cat, name]) => { const ks = rooms.flatMap(R => R.cabs).filter(k => k.c.cat === cat && !k.c.noCount), ft = ks.reduce((a, k) => a + k.c.w * (k.n || 1), 0) / 12, total = ks.reduce((a, k) => a + k.total, 0); return { cat, name, n: ks.reduce((a, k) => a + (k.n || 1), 0), ft, total, rate: ft ? total / ft : 0 }; });
+  const total = sub + markup + topsTotal + tax, payments = (ps.payments || []).map((x, pi) => ({ x, pi })).filter(({ x }) => +x.pct).map(({ x, pi }) => ({ name: x.name, pct: +x.pct, amount: total * x.pct / 100, pi }));
+  return { rooms, jobLines, sub, markup, topsTotal, tax, total, payments, sq: addSq(rooms.map(R => R.sq)), perFt };
 }
 function quoteCSV(ps) {
   ps = jobSheet(ps);
   const q = priceJob(ps), rows = [['Room', 'Cabinet', 'Name', 'Size', 'Cabinet', 'Doors and fronts', 'Drawers, shelves, inserts', 'Panels and fillers', 'Hardware', 'Materials', 'Paint', 'Paint sq ft', 'Edgebanding', 'Edgebanding sq ft', 'Total']], m = v => (Math.round(v * 100) / 100).toFixed(2);
   q.rooms.forEach(R => {
-    R.cabs.forEach(k => rows.push([R.r.name, k.label, k.c.name, `${fmtLen(k.c.w)} x ${fmtLen(k.c.h)} x ${fmtLen(k.c.d)}`, m(k.box), m(k.doors), m(k.extras), m(k.ends), m(k.hardware), m(k.materials), m(k.paint), k.sq.total.toFixed(1), m(k.banding || 0), (k.sq.eb || 0).toFixed(1), m(k.total)]));
-    R.lines.forEach(l => rows.push([R.r.name, '', l.name, '', '', '', '', '', '', '', '', '', '', '', m(l.amount)]));
+    R.cabs.forEach(k => rows.push([R.name, k.label, k.c.name, `${fmtLen(k.c.w)} x ${fmtLen(k.c.h)} x ${fmtLen(k.c.d)}`, m(k.box), m(k.doors), m(k.extras), m(k.ends), m(k.hardware), m(k.materials), m(k.paint), k.sq.total.toFixed(1), m(k.banding || 0), (k.sq.eb || 0).toFixed(1), m(k.total)]));
+    R.lines.forEach(l => rows.push([R.name, '', l.name, '', '', '', '', '', '', '', '', '', '', '', m(l.amount)]));
   });
   const end = (name, v, sq = '') => rows.push(['', '', name, '', '', '', '', '', '', '', '', sq, '', '', v]);
   q.jobLines.forEach(l => rows.push(['Job', '', l.name, '', '', '', '', '', '', '', '', '', '', '', m(l.amount)]));
   end('Subtotal', m(q.sub), q.sq.total.toFixed(1));
   if (q.markup) end(`Markup ${ps.markup}%`, m(q.markup));
+  // 0.64.135: countertops after the cabinets' subtotal and markup, at their own price.
+  q.rooms.forEach(R => (R.tops || []).forEach(l => rows.push([R.name, '', l.name, '', '', '', '', '', '', '', '', '', '', '', m(l.amount)])));
+  if (topRooms(q).length) end('Countertops', m(q.topsTotal));
   if (q.tax) end(`Tax ${ps.tax}%`, m(q.tax));
   end('Total', m(q.total));
   q.payments.forEach(x => end(`${x.name} (${x.pct}%)`, m(x.amount)));
@@ -974,7 +1002,10 @@ function roomsAllIn(q) {
 // parts: each row's amount with the charges in; returns each row in whole cents, adding up to price.
 function roomRowsCents(parts, price) { return Math.abs(parts.reduce((a, x) => a + x, 0)) > 1e-9 ? spreadCents(parts, price) : parts.map(x => Math.round(x * 100) / 100); }
 // The tax as shown beside all-in rooms: what is left of the total, so subtotal + tax is the total to the cent.
-const taxShown = q => Math.round(q.total * 100) / 100 - Math.round((q.sub + q.markup) * 100) / 100;
+// 0.64.135: countertops are their own amount between the subtotal and the tax.
+const taxShown = q => Math.round(q.total * 100) / 100 - Math.round((q.sub + q.markup) * 100) / 100 - Math.round((q.topsTotal || 0) * 100) / 100;
+// The rooms with countertops, for the separate Countertops section (Quote, printed quote, Print price pages, CSV).
+const topRooms = q => q.rooms.filter(R => R.tops && R.tops.length);
 // Pricing › Quote shows the charges in the rooms unless Ayden asks to see them apart (kept on this computer).
 const PRX_APART_KEY = () => KEY + '.prxapart';
 function prxApart() { if (ui.prxApart == null) { try { ui.prxApart = localStorage.getItem(PRX_APART_KEY()) === '1'; } catch (_) { ui.prxApart = false; } } return ui.prxApart; }
@@ -1013,36 +1044,38 @@ function summaryCard(ps, q) {
   const charges = sm.pct.reduce((a, l) => a + l.amount, 0) + q.markup;
   const MAX = 6, grp = (g, gi) => { const r = g.rows.length > MAX + 1 ? [...g.rows.slice(0, MAX), [`${g.rows.length - MAX} more`, g.rows.slice(MAX).reduce((a, x) => a + x[1], 0)]] : g.rows;
     return `<div class="prx-sg"><div class="prx-sgh">${icon(g.ic)}<span>${esc(g.name)}</span></div><div class="prx-sgt">${money(gT[gi])}${pctOf(gT[gi])}</div>${g.rows.length > 1 || g.rows[0][0] !== g.name ? `<table><tbody>${r.map(([n, v]) => `<tr><td>${esc(n)}</td><td class="n">${money(v * k)}</td></tr>`).join('')}</tbody></table>` : ''}</div>`; };
-  const tail = apart ? [['Before charges', sm.before, 'b'], ...sm.pct.map(l => [l.name, l.amount]), ...(q.markup ? [[`Markup ${NF0.format(+ps.markup || 0)}%`, q.markup]] : []), ...(q.tax ? [[`Tax ${+ps.tax || 0}%`, q.tax]] : [])]
-    : [['Subtotal', allIn, 'b'], ...(q.tax ? [[`Tax ${+ps.tax || 0}%`, taxShown(q)]] : [])];
+  const topT = topRooms(q).length ? [['Countertops (separate)', q.topsTotal, 'b']] : [];
+  const tail = apart ? [['Before charges', sm.before, 'b'], ...sm.pct.map(l => [l.name, l.amount]), ...(q.markup ? [[`Markup ${NF0.format(+ps.markup || 0)}%`, q.markup]] : []), ...topT, ...(q.tax ? [[`Tax ${+ps.tax || 0}%`, q.tax]] : [])]
+    : [[topT.length ? 'Cabinets subtotal' : 'Subtotal', allIn, 'b'], ...topT, ...(q.tax ? [[`Tax ${+ps.tax || 0}%`, taxShown(q)]] : [])];
   const names = [...sm.pct.map(l => l.name.replace(/ [\d.]+%$/, '').toLowerCase()), ...(q.markup ? ['markup'] : [])];
-  const note = !apart && Math.abs(charges) >= 0.005 ? `<div class="note prx-sumn">Every price here includes ${names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0] || 'the charges'} (${money(charges)}), spread over each group and room by its price.</div>` : '';
+  const note = !apart && Math.abs(charges) >= 0.005 ? `<div class="note prx-sumn">Every price here includes ${names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0] || 'the charges'} (${money(charges)}), spread over each group and room by its price.${topT.length ? ' Countertops are priced on their own, with no charges or markup.' : ''}</div>` : '';
   const btn = `<button class="btn sm prx-apart" data-act="prx-apart" title="${apart ? 'Put the charges and markup back inside each room and group price' : 'Show fuel, marketing, commission and markup on their own lines (for you, not the customer)'}">${icon(apart ? 'check' : 'list')}${apart ? 'Charges shown apart' : 'Show charges apart'}</button>`;
   return `<div class="psec box prx-sum" id="prx-room-sum">${secHead('list', 'Job summary', 'teal')}<div>
     <div class="prx-sgs">${sm.groups.map(grp).join('')}</div>
     <div class="prx-sumt"><div class="prx-sumc">${tail.map(([n, v, b]) => `<span${b ? ' class="b"' : ''}>${esc(n)} <b>${money(v)}</b></span>`).join('')}</div>${btn}<div class="prx-sumg"><span>Total</span><b>${money(q.total)}</b></div></div>${note}</div></div>`;
 }
 function priceSide(ps, q, view) {
-  const nCab = q.rooms.reduce((a, R) => a + R.cabs.length, 0);
+  const nCab = q.rooms.reduce((a, R) => a + R.cabs.length * (R.n || 1), 0);
   const tone = { Base: 'amber', Wall: 'blue', Tall: 'violet' };
   const tiles = q.perFt.map(t => `<div class="prx-ft ${tone[t.cat] || 'teal'}"><span>${esc(t.name)}</span><b>${t.n ? money(t.rate) + '<em>/ft</em>' : '–'}</b><small>${t.n ? `${ftLen(t.ft)} ft · ${money(t.total)}` : 'None in this job'}</small></div>`).join('');
   // The percents are edited right here (Ayden 2026-11-18); they save to the price sheet like Edit prices does.
   const pin = (ref, f, v, label) => ref === 'psh:' + ps.id && ovTyped(jobOvVal('_', f)) ? `<span class="prx-pct pq-jobpct" title="This job's own (Edit prices › This job only)">${NF0.format(+jobOvVal('_', f))}% <span class="chip ok">this job</span></span>` : `<span class="prx-pct">${ctl(ref, f, v ?? 0, 'num', { label })}%</span>`, R = 'psh:' + ps.id, X = i => `pshp:${ps.id}:extras.${i}`;
   const pcts = ps.extras.map((x, i) => ({ x, i })).filter(({ x }) => x.per === 'pct').map(({ x, i }) => { const l = q.jobLines.find(k => k.xi === i);
     return `<tr><td>${esc(x.name)} ${pin(X(i), 'amount', x.amount, x.name + ' percent')}</td><td class="n">${money(l ? l.amount : 0)}</td></tr>`; }).join('');
-  const topAmt = q.rooms.reduce((a, Rm) => a + Rm.lines.filter(l => l.top).reduce((b, l) => b + l.amount, 0), 0);
-  const topRow = q.rooms.some(Rm => Rm.lines.some(l => l.top)) || S.job.topSq != null ? `<tr class="prx-topsq"><td>Countertops <span class="prx-pct">$${ctl('job', 'topSq', topSqJob(ps), 'num', { label: 'Countertops dollars per square foot for the job', blank: true, ph: topSqRate(ps) })}/sq ft</span></td><td class="n">${money(topAmt)}</td></tr>` : '';
+  const topAmt = q.topsTotal;
+  const topRow = topRooms(q).length || q.rooms.some(R => R.topsAny) || S.job.topSq != null ? `<tr class="prx-topsq"><td>Countertops <span class="prx-pct">$${ctl('job', 'topSq', topSqJob(ps), 'num', { label: 'Countertops dollars per square foot for the job', blank: true, ph: topSqRate(ps) })}/sq ft</span></td><td class="n">${money(topAmt)}</td></tr>` : '';
   // 0.64.116: one line per group of the Quote's Job summary (the summary card has what is in each).
   const sm = jobSummary(ps, q), subs = sm.groups.filter(g => g.id !== 'tops' || !topRow).map(g => `<tr class="sub"><td>${esc(g.name)}</td><td class="n">${money(g.total)}</td></tr>`).join('');
-  const tot = `<table class="prx-tot"><tbody>${subs}${topRow}<tr class="subt"><td>Before charges</td><td class="n">${money(sm.before)}</td></tr>${pcts}
-    <tr><td>Subtotal</td><td class="n">${money(q.sub)}</td></tr><tr><td>Markup ${pin(R, 'markup', ps.markup, 'Markup percent')}</td><td class="n">${money(q.markup)}</td></tr><tr><td>Tax ${pin(R, 'tax', ps.tax, 'Tax percent')}</td><td class="n">${money(q.tax)}</td></tr>
+  const tot = `<table class="prx-tot"><tbody>${subs}<tr class="subt"><td>Before charges</td><td class="n">${money(sm.before)}</td></tr>${pcts}
+    <tr><td>Subtotal</td><td class="n">${money(q.sub)}</td></tr><tr><td>Markup ${pin(R, 'markup', ps.markup, 'Markup percent')}</td><td class="n">${money(q.markup)}</td></tr>${topRow}
     <tr class="grand"><td>Total</td><td class="n">${money(q.total)}</td></tr>${(ps.payments || []).map((x, i) => { const p = q.payments.find(y => y.pi === i);
       return `<tr class="pay"><td>${esc(x.name)} ${pin(`pshp:${ps.id}:payments.${i}`, 'pct', x.pct, x.name + ' percent')}</td><td class="n">${money(p ? p.amount : 0)}</td></tr>`; }).join('')}</tbody></table>`;
   const jump = view === 'edit' ? ''
-    : view === 'quote' ? `<nav class="prx-nav"><a href="#prx-room-sum" data-act="prx-jump" data-id="room-sum">${icon('list')}<span>Job summary</span></a><div class="prx-navh">Rooms</div>${(() => { const ai = prxApart() ? null : roomsAllIn(q); return q.rooms.map((R, i) => `<a href="#prx-room-${i}" data-act="prx-jump" data-id="room-${i}">${icon('home')}<span>${esc(R.r.name)}</span><b>${money(ai ? ai[i].price : R.total)}</b></a>`).join('')
+    : view === 'quote' ? `<nav class="prx-nav"><a href="#prx-room-sum" data-act="prx-jump" data-id="room-sum">${icon('list')}<span>Job summary</span></a><div class="prx-navh">Rooms</div>${(() => { const ai = prxApart() ? null : roomsAllIn(q); return q.rooms.map((R, i) => `<a href="#prx-room-${i}" data-act="prx-jump" data-id="room-${i}">${icon('home')}<span>${esc(R.name)}</span><b>${money(ai ? ai[i].price : R.total)}</b></a>`).join('')
       // 0.64.118 (Ayden 2026-12-01: room prices typed into QuickBooks came to $45 less than the total): the rooms' sum is shown
       // under them, with tax when there is any, and Copy room prices puts every room and its price on the clipboard to paste.
-      + (ai ? `<div class="prx-navsum"><span>${q.rooms.length} rooms add up to</span><b>${money(ai.reduce((a, x) => a + Math.round(x.price * 100), 0) / 100)}</b>${q.tax ? `<span>+ tax ${money(taxShown(q))}</span>` : ''}<button class="btn sm" data-act="prx-copy-rooms" title="Every room and its price, one per line, to paste into QuickBooks or a spreadsheet">${icon('copy')}Copy room prices</button></div>` : ''); })()}<a href="#prx-room-hw" data-act="prx-jump" data-id="room-hw">${icon('tag')}<span>Hardware</span><b>${NF0.format(q.rooms.reduce((a, R) => a + Object.values(R.hw || {}).reduce((b, x) => b + x, 0), 0))} pcs</b></a><a href="#prx-room-paint" data-act="prx-jump" data-id="room-paint">${icon('palette')}<span>Paint</span><b>${sqft(q.sq.total)} sq ft</b></a></nav>` : '';
+      + (topRooms(q).length ? `<a href="#prx-room-tops" data-act="prx-jump" data-id="room-tops">${icon('ruler')}<span>Countertops</span><b>${money(q.topsTotal)}</b></a>` : '')
+      + (ai ? `<div class="prx-navsum"><span>${q.rooms.length} rooms add up to</span><b>${money(ai.reduce((a, x) => a + Math.round(x.price * 100), 0) / 100)}</b>${topRooms(q).length ? `<span>+ countertops ${money(q.topsTotal)}</span>` : ''}${q.tax ? `<span>+ tax ${money(taxShown(q))}</span>` : ''}<button class="btn sm" data-act="prx-copy-rooms" title="Every room and its price, one per line, to paste into QuickBooks or a spreadsheet">${icon('copy')}Copy room prices</button></div>` : ''); })()}<a href="#prx-room-hw" data-act="prx-jump" data-id="room-hw">${icon('tag')}<span>Hardware</span><b>${NF0.format(q.rooms.reduce((a, R) => a + Object.values(R.hw || {}).reduce((b, x) => b + x, 0), 0))} pcs</b></a><a href="#prx-room-paint" data-act="prx-jump" data-id="room-paint">${icon('palette')}<span>Paint</span><b>${sqft(q.sq.total)} sq ft</b></a></nav>` : '';
   return `<div class="prx-grand"><span>Total for ${esc(S.job.name)}</span><b>${money(q.total)}</b><small>${nCab} cabinets · ${sqft(q.sq.total)} sq ft paint</small></div>
     <div class="prx-fts">${tiles}</div>${tot}${jump}`;
 }
@@ -1103,16 +1136,28 @@ function priceQuote(ps, q = priceJob(ps)) {
     ['Panels, fillers', k => k.ends], ['Hardware', k => k.hardware + X(k, 'pulls')], ['Materials', k => k.materials], ['Paint', k => k.paint + (k.banding || 0)], ['Custom', k => (k.custom || 0) + (k.upcharge || 0)]]
     .filter(([, f]) => allK.some(k => Math.abs(f(k)) >= 0.005));
   const nC = COLS.length + 3;
-  const cabRow = k => `<tr><td class="prx-cn"><span class="chip cab">${k.label}</span> <span title="${esc(k.c.name)}">${esc(k.c.name)}</span></td><td class="n">${fmtLen(k.c.w)} × ${fmtLen(k.c.h)} × ${fmtLen(k.c.d)}</td>${COLS.map(([h, f]) => { const v = f(k); return `<td class="n${Math.abs(v) < 0.005 ? ' z' : ''}"${h === 'Paint' && k.sq.total ? ` title="${sqft(k.sq.total)} sq ft"` : ''}>${Math.abs(v) < 0.005 ? '–' : money(v)}</td>`; }).join('')}<td class="n"><b>${money(k.total)}</b></td></tr>`;
-  const subRow = ks => `<tr class="sub"><td colspan="2">Cabinets (${ks.length})</td>${COLS.map(([, f]) => `<td class="n">${money(ks.reduce((a, k) => a + f(k), 0))}</td>`).join('')}<td class="n">${money(sumK(ks, 'total'))}</td></tr>`;
+  const cabRow = k => `<tr><td class="prx-cn"><span class="chip cab">${k.label}</span> <span title="${esc(k.c.name)}">${esc(k.c.name)}</span>${k.n > 1 ? ` <span class="prx-pct" title="${k.n} rooms the same, ${money(k.total / k.n)} each">× ${k.n}</span>` : ''}</td><td class="n">${fmtLen(k.c.w)} × ${fmtLen(k.c.h)} × ${fmtLen(k.c.d)}</td>${COLS.map(([h, f]) => { const v = f(k); return `<td class="n${Math.abs(v) < 0.005 ? ' z' : ''}"${h === 'Paint' && k.sq.total ? ` title="${sqft(k.sq.total)} sq ft"` : ''}>${Math.abs(v) < 0.005 ? '–' : money(v)}</td>`; }).join('')}<td class="n"><b>${money(k.total)}</b></td></tr>`;
+  const subRow = ks => `<tr class="sub"><td colspan="2">Cabinets (${ks.length}${ks[0] && ks[0].n > 1 ? ` × ${ks[0].n}` : ''})</td>${COLS.map(([, f]) => `<td class="n">${money(ks.reduce((a, k) => a + f(k), 0))}</td>`).join('')}<td class="n">${money(sumK(ks, 'total'))}</td></tr>`;
   const ai = prxApart() ? null : roomsAllIn(q);
-  const room = (R, i) => { const shut = roomShut(R.r), A = ai && ai[i], price = A ? A.price : R.total; return `<div class="psec box prx-room${shut ? ' shut' : ''}" id="prx-room-${i}"><button class="sechead teal prx-fold" data-act="prx-fold" data-id="${esc(R.r.id)}" aria-expanded="${!shut}" title="${shut ? 'Show' : 'Hide'} this room's cabinets">${icon('chevr', shut ? '' : 'rot90')}<span>${esc(R.r.name)}</span>${shut ? `<span class="prx-n">${R.cabs.length} ${R.cabs.length === 1 ? 'cabinet' : 'cabinets'}</span>` : ''}</button><div class="prx-roomh">${shut ? '' : paintNote(R)}${!shut && R.lines.some(l => l.top) ? `<span class="prx-pct prx-roomtop">Tops $${ctl('room:' + R.r.id, 'topSq', R.r.topSq ?? '', 'num', { label: R.r.name + ' countertops dollars per square foot', blank: true, ph: topSqJob(ps) })}/sq ft</span>` : ''}${INSTALLERS.length ? `<span class="prx-pct prx-roominst">Installer ${ctl('room:' + R.r.id, 'installer', R.r.installer || '', 'select', { label: R.r.name + ' installer', options: [{ v: '', l: `Same as the job${jobInstaller(ps) ? ` (${jobInstaller(ps).name})` : ' (none)'}` }, ...INSTALLERS.map(i => ({ v: i.id, l: i.name })), { v: 'none', l: 'No installer' }] })}</span>` : ''}<b class="money"${A ? ` title="${money(R.total)} before the charges, plus ${money(A.share)}"` : ''}>${money(price)}</b></div>${shut ? '</div>' : `<div class="tscroll"><table class="t quote prx-qt">
+  const room = (R, i) => { const shut = roomShut(R.r), A = ai && ai[i], price = A ? A.price : R.total; return `<div class="psec box prx-room${shut ? ' shut' : ''}" id="prx-room-${i}"><button class="sechead teal prx-fold" data-act="prx-fold" data-id="${esc(R.r.id)}" aria-expanded="${!shut}" title="${shut ? 'Show' : 'Hide'} this room's cabinets">${icon('chevr', shut ? '' : 'rot90')}<span>${esc(R.name)}</span>${shut ? `<span class="prx-n">${R.cabs.length} ${R.cabs.length === 1 ? 'cabinet' : 'cabinets'}</span>` : ''}</button><div class="prx-roomh">${R.n > 1 ? `<span class="prx-pct prx-roomn" title="Drawn once, priced ${R.n} times. Change how many on the room's card (Job tab) or the Room details panel.">${R.n} the same, ${money(R.each)} each before charges</span>` : ''}${shut ? '' : paintNote(R)}${INSTALLERS.length ? `<span class="prx-pct prx-roominst">Installer ${ctl('room:' + R.r.id, 'installer', R.r.installer || '', 'select', { label: R.r.name + ' installer', options: [{ v: '', l: `Same as the job${jobInstaller(ps) ? ` (${jobInstaller(ps).name})` : ' (none)'}` }, ...INSTALLERS.map(i => ({ v: i.id, l: i.name })), { v: 'none', l: 'No installer' }] })}</span>` : ''}<b class="money"${A ? ` title="${money(R.total)} before the charges, plus ${money(A.share)}"` : ''}>${money(price)}</b></div>${shut ? '</div>' : `<div class="tscroll"><table class="t quote prx-qt">
     <thead><tr><th>Cabinet</th><th class="r">Size</th>${COLS.map(([h]) => `<th class="r">${h}</th>`).join('')}<th class="r">Total</th></tr></thead>
     <tbody>${R.cabs.map(cabRow).join('') || (R.lines.some(l => l.own) ? '' : `<tr><td colspan="${nC}" class="muted">No cabinets yet</td></tr>`)}${R.cabs.length ? subRow(R.cabs) : ''}
-    ${R.lines.map(l => `<tr class="extra"><td colspan="${nC - 1}">${esc(l.name)}</td><td class="n">${money(l.amount)}</td></tr>`).join('')}${A && Math.abs(A.share) >= 0.005 ? `<tr class="rsub"><td colspan="${nC - 1}">Before charges</td><td class="n">${money(R.total)}</td></tr><tr class="extra"><td colspan="${nC - 1}">Share of charges and markup (by price)</td><td class="n">${money(A.share)}</td></tr><tr class="rtot"><td colspan="${nC - 1}">${esc(R.r.name)} price</td><td class="n">${money(price)}</td></tr>` : R.lines.length ? `<tr class="rtot"><td colspan="${nC - 1}">${esc(R.r.name)} total</td><td class="n">${money(R.total)}</td></tr>` : ''}</tbody></table></div></div>`}`; };
+    ${R.lines.map(l => `<tr class="extra"><td colspan="${nC - 1}">${esc(l.name)}</td><td class="n">${money(l.amount)}</td></tr>`).join('')}${A && Math.abs(A.share) >= 0.005 ? `<tr class="rsub"><td colspan="${nC - 1}">Before charges</td><td class="n">${money(R.total)}</td></tr><tr class="extra"><td colspan="${nC - 1}">Share of charges and markup (by price)</td><td class="n">${money(A.share)}</td></tr><tr class="rtot"><td colspan="${nC - 1}">${esc(R.name)} price</td><td class="n">${money(price)}</td></tr>` : R.lines.length ? `<tr class="rtot"><td colspan="${nC - 1}">${esc(R.name)} total</td><td class="n">${money(R.total)}</td></tr>` : ''}</tbody></table></div></div>`}`; };
   const anyOpen = q.rooms.some(R => !roomShut(R.r));
   const fold = q.rooms.length > 1 ? `<button class="btn" data-act="prx-fold-all" data-id="${anyOpen ? 'shut' : 'open'}">${icon('chevr', anyOpen ? '' : 'rot90')}${anyOpen ? 'Collapse all rooms' : 'Expand all rooms'}</button>` : '';
-  return `${summaryCard(ps, q)}<div class="prx-qh"><div class="note help">Per foot is each type's cabinet total over its width in feet. Tops, molding, installation and extra charges are not in it.</div>${fold}</div>${typeof whatIfCard === 'function' ? whatIfCard(ps, q) : ''}${q.rooms.map(room).join('')}${typeof bidQuoteCard === 'function' ? bidQuoteCard() : ''}${typeof jobLinesCard === 'function' ? jobLinesCard() : ''}${hardwareCard(ps, q)}${paintCard(ps, q)}`;
+  return `${summaryCard(ps, q)}<div class="prx-qh"><div class="note help">Per foot is each type's cabinet total over its width in feet. Tops, molding, installation and extra charges are not in it.</div>${fold}</div>${typeof whatIfCard === 'function' ? whatIfCard(ps, q) : ''}${q.rooms.map(room).join('')}${topsCard(ps, q)}${typeof bidQuoteCard === 'function' ? bidQuoteCard() : ''}${typeof jobLinesCard === 'function' ? jobLinesCard() : ''}${hardwareCard(ps, q)}${paintCard(ps, q)}`;
+}
+// 0.64.135 (Ayden 2026-12-01: "keep the countertop price completely separated from the rest of the bid"): every room's
+// countertops in one card after the rooms, with their own total. Not in any room's price, and no charges or markup on them.
+function topsCard(ps, q) {
+  // Rooms whose tops are all $0 (stone bought elsewhere) get a row too, so their $/sq ft can still be set; not printed.
+  const Rs = q.rooms.filter(R => (R.tops && R.tops.length) || R.topsAny); if (!Rs.length) return '';
+  const rate = R => `<span class="prx-pct prx-roomtop">$${ctl('room:' + R.r.id, 'topSq', R.r.topSq ?? '', 'num', { label: R.r.name + ' countertops dollars per square foot', blank: true, ph: topSqJob(ps) })}/sq ft</span>`;
+  return `<div class="psec box prx-room prx-tops" id="prx-room-tops">${secHead('ruler', 'Countertops (separate from the cabinets)', 'amber')}<div><div class="tscroll"><table class="t quote prx-qt">
+    <thead><tr><th>Room</th><th>Countertops</th><th class="r">Price</th></tr></thead><tbody>
+    ${Rs.map(R => !R.tops.length ? `<tr><td><b>${esc(R.name)}</b> ${rate(R)}</td><td class="muted">No charge (not on the bid)</td><td class="n">–</td></tr>` : R.tops.map((l, i) => `<tr><td>${i ? '' : `<b>${esc(R.r.name)}</b> ${rate(R)}`}</td><td>${esc(l.name)}</td><td class="n">${money(l.amount)}</td></tr>`).join('')).join('')}
+    <tr class="rtot"><td colspan="2">Countertops total</td><td class="n">${money(q.topsTotal)}</td></tr></tbody></table></div>
+    <div class="note">Priced at each top's $/sq ft (a room's own rate here, else the job's on the left). Not in the room prices above, and no fuel, marketing, commission or markup on them.${q.tax ? ' Tax is added on them.' : ''}</div></div></div>`;
 }
 // Which rooms are folded on Pricing › Quote, per job, kept on this computer. Only the view; prices are untouched.
 const PRX_FOLD_KEY = () => KEY + '.prxfold';
@@ -1131,7 +1176,7 @@ function hardwareCard(ps, q) {
   const grp = n => { const k = kindOf(n); return ORDER.findIndex(([g]) => g === k) >= 0 ? k : ''; };
   const many = q.rooms.length > 1, each = n => +((ps.hardware || {}).items || {})[n] || 0, on = ps.hardware && ps.hardware.on;
   const cnt = v => v ? NF0.format(Math.round(v * 100) / 100) : '–';
-  const head = `<tr><th>Hardware</th>${many ? q.rooms.map(R => `<th class="r">${esc(R.r.name)}</th>`).join('') : ''}<th class="r">Job total</th>${on ? '<th class="r">Each</th><th class="r">Cost</th>' : ''}</tr>`;
+  const head = `<tr><th>Hardware</th>${many ? q.rooms.map(R => `<th class="r">${esc(R.name)}</th>`).join('') : ''}<th class="r">Job total</th>${on ? '<th class="r">Each</th><th class="r">Cost</th>' : ''}</tr>`;
   const body = ORDER.map(([g, label]) => { const ns = names.filter(n => grp(n) === g).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })); if (!ns.length) return '';
     // A group's heading has its cost only: hinges and plates (or guides and locks) added together is not a useful count.
     return `<tr class="prx-hwg"><td><b>${label}</b></td>${many ? q.rooms.map(() => '<td></td>').join('') : ''}<td></td>${on ? `<td></td><td class="n"><b>${money(ns.reduce((a, n) => a + tot[n] * each(n), 0))}</b></td>` : ''}</tr>`
@@ -1144,7 +1189,7 @@ function paintCard(ps, q) {
   const po = paintOf(ps);
   return `<div class="psec box paintcard" id="prx-room-paint">${secHead('palette', `Paint · ${sqft(q.sq.total)} sq ft`, 'violet')}<div>
     <div class="row-actions">${PAINT_PARTS.map(([k, l]) => toggleBtn('ps-paint', po[k], l, k)).join('')}${toggleBtn('ps-paint', po.bothSides, 'Both sides of doors and fronts', 'bothSides')}</div>
-    <div class="tscroll"><table class="t"><thead><tr><th>Surface</th>${q.rooms.length > 1 ? q.rooms.map(R => `<th class="r">${esc(R.r.name)}</th>`).join('') : ''}<th class="r">Sq ft</th></tr></thead><tbody>
+    <div class="tscroll"><table class="t"><thead><tr><th>Surface</th>${q.rooms.length > 1 ? q.rooms.map(R => `<th class="r">${esc(R.name)}</th>`).join('') : ''}<th class="r">Sq ft</th></tr></thead><tbody>
     ${PAINT_PARTS.filter(([k]) => po[k]).map(([k, l]) => `<tr><td>${l}</td>${q.rooms.length > 1 ? q.rooms.map(R => `<td class="n">${sqft(R.sq[k])}</td>`).join('') : ''}<td class="n">${sqft(q.sq[k])}</td></tr>`).join('') || '<tr><td colspan="2" class="muted">No surfaces counted</td></tr>'}
     <tr class="grand"><td>Total</td>${q.rooms.length > 1 ? q.rooms.map(R => `<td class="n">${sqft(R.sq.total)}</td>`).join('') : ''}<td class="n">${sqft(q.sq.total)}</td></tr>
     ${+po.rate ? `<tr><td>Paint price, in the room totals</td>${q.rooms.length > 1 ? q.rooms.map(R => `<td class="n">${money(R.cabs.reduce((a, k) => a + k.paint, 0))}</td>`).join('') : ''}<td class="n">${money(q.rooms.reduce((a, R) => a + R.cabs.reduce((b, k) => b + k.paint, 0), 0))}</td></tr>` : ''}
@@ -1162,7 +1207,7 @@ function paintCard(ps, q) {
 // Rows are one line each (the explanation is on the ⓘ), two or three to a line on a wide screen.
 const PRICE_SECS = [['cab', 'Cabinets', 'box', 'Cabinets'], ['prod', 'Products with own price', 'stack', 'Cabinets'], ['drawers', 'Shelves and drawers', 'shelf', 'Cabinets'], ['panels', 'Panels and fillers', 'ends', 'Cabinets'], ['addons', 'Other add-ons', 'plus', 'Cabinets'],
   ['doors', 'Doors and fronts', 'door', 'Materials and finish'], ['mats', 'Materials', 'palette', 'Materials and finish'], ['hw', 'Hardware', 'sliders', 'Materials and finish'], ['paint', 'Paint and edgebanding', 'palette', 'Materials and finish'], ['tops', 'Countertops and molding', 'ruler', 'Materials and finish'],
-  ['labor', 'Labor and installers', 'home', 'Job'], ['markup', 'Markup, tax and charges', 'tag', 'Job'], ['pay', 'Payment schedule', 'list', 'Job'], ['lib', 'Door styles, materials, inserts', 'tag', 'Job']];
+  ['labor', 'Labor and installers', 'home', 'Job'], ['markup', 'Markup and charges', 'tag', 'Job'], ['pay', 'Payment schedule', 'list', 'Job'], ['lib', 'Door styles, materials, inserts', 'tag', 'Job']];
 // Plain names for the sheet's adders (a label PRICE_ADDERS has that isn't here is used as it is).
 const PQ_ADD = { perShelf: ['Adjustable shelf', '$ each'], perDrawer: ['Drawer, extra charge', '$ each', 'On top of the drawer box price. Slides are hardware.'], dbxUp: ['Solid wood drawer boxes, % markup', '%', 'On the supplier average for that box.'], dbxMin: ['Solid wood drawer boxes, at least over the average', '$ each'],
   perPull: ['Pull or knob, drilling and putting on', '$ each'], perFiller: ['Filler, cutting to fit', '$ each', 'On top of its material.'], perLamBottom: ['Laminated wall cabinet bottom, labor', '$ each'],
@@ -1254,8 +1299,8 @@ function priceEditor(ps, lib = false) {
     ${job ? `<div class="pq-note">Installed by <b>${cur ? esc(cur.name) : 'no installer'}</b> (pick at the top of Pricing). Installer prices are the same for every job: change them under Shop prices.</div>` : `<div class="pq-wide">${installersCard(ps)}</div>`}`));
   const ex = ps.extras.map((x, i) => job ? `<div class="pq-row"><span class="pq-l">${esc(x.name)}</span><span class="pq-in pq-ro">${pqFmt(x.amount, x.per === 'pct' ? '%' : '$')}</span><span class="pq-m pq-shop">${{ job: 'per job', room: 'per room', cabinet: 'per cabinet', pct: 'of the job' }[x.per] || ''}</span></div>`
     : `<div class="xrow pq-wide">${ctl(P('extras.' + i), 'name', x.name, 'text', { label: 'Charge name' })}${ctl(P('extras.' + i), 'amount', x.amount, 'num', { label: 'Amount' })}${ctl(P('extras.' + i), 'per', x.per, 'select', { label: 'Per', options: [{ v: 'job', l: 'Per job' }, { v: 'room', l: 'Per room' }, { v: 'cabinet', l: 'Per cabinet' }, { v: 'pct', l: '% of the job' }] })}<button class="btn sm danger" data-act="ps-x-del" data-id="${i}" aria-label="Remove charge">${icon('trash')}</button></div>`).join('') || '<div class="pq-note">None</div>';
-  secs.push(pqSec('markup', 'tag', 'Markup, tax and charges', 'teal', `${job ? '' : `<div class="pq-row"><span class="pq-l">Price level name</span><span class="pq-in pq-txt">${ctl('psh:' + ps.id, 'name', ps.name, 'text', { label: 'Price level name' })}</span><span class="pq-m"></span></div>`}
-    ${pqRow(cx, '_', 'markup', 'Markup', ps.markup, '%', 'On the whole job, after the charges below.')}${pqRow(cx, '_', 'tax', 'Tax', ps.tax, '%')}
+  secs.push(pqSec('markup', 'tag', 'Markup and charges', 'teal', `${job ? '' : `<div class="pq-row"><span class="pq-l">Price level name</span><span class="pq-in pq-txt">${ctl('psh:' + ps.id, 'name', ps.name, 'text', { label: 'Price level name' })}</span><span class="pq-m"></span></div>`}
+    ${pqRow(cx, '_', 'markup', 'Markup', ps.markup, '%', 'On the whole job, after the charges below.')}
     ${pqSub(`Extra charges${job ? ' (shop setting)' : ` <button class="btn sm" data-act="ps-x-add">${icon('plus')}Add charge</button>`}`)}${ex}
     ${!job && cnt.length ? `<label class="checkrow pq-wide">${ctl('psh:' + ps.id, 'hideZero', !!ps.hideZero, 'bool', { label: 'Hide lines that come to $0' })} Hide lines that come to $0 on the quote</label>` : ''}`));
   const payT = (ps.payments || []).reduce((a, x) => a + (+x.pct || 0), 0);
@@ -1273,8 +1318,9 @@ function priceEditor(ps, lib = false) {
 }
 // What this job uses from the door, insert and material libraries, at the library's price, with a box to change it for this job.
 function libUsage(ps) {
-  const doors = {}, ins = {}, mats = {}, add = (o, id, sq, n = 1) => { const u = o[id] = o[id] || { n: 0, sq: 0 }; u.n += n; u.sq += sq; };
-  S.rooms.forEach(r => withRoom(r, () => {
+  let N = 1; // 0.64.138: a room standing for N the same uses N times as much
+  const doors = {}, ins = {}, mats = {}, add = (o, id, sq, n = 1) => { const u = o[id] = o[id] || { n: 0, sq: 0 }; u.n += n * N; u.sq += sq * N; };
+  S.rooms.forEach(r => withRoom(r, () => { N = roomN(r);
     S.cabinets.forEach(c => {
       try { computeFronts(c).forEach(f => { if (f.type !== 'open') add(doors, frontStyle(c, f).ds.id, (f.x1 - f.x0) * (f.z1 - f.z0) / 144); }); } catch (_) {}
       const b = buildParts(c);
@@ -1334,11 +1380,11 @@ function priceAction(a, id) {
     case 'price-view': ui.priceView = id; break;
     case 'prx-fold': { const r = S.rooms.find(x => x.id === id); if (r) setRoomShut(r, !roomShut(r)); renderPricing(); return; }
     case 'prx-copy-rooms': { const q = priceJob(ps), ai = roomsAllIn(q), m2 = v => (Math.round(v * 100) / 100).toFixed(2);
-      const t = [...ai.map(x => `${x.R.r.name}\t${m2(x.price)}`), ...(q.tax ? [`Tax ${+ps.tax || 0}%\t${m2(taxShown(q))}`] : []), `Total\t${m2(q.total)}`].join('\n');
+      const t = [...ai.map(x => `${x.R.name}\t${m2(x.price)}`), ...(topRooms(q).length ? [`Countertops\t${m2(q.topsTotal)}`] : []), ...(q.tax ? [`Tax ${+ps.tax || 0}%\t${m2(taxShown(q))}`] : []), `Total\t${m2(q.total)}`].join('\n');
       try { navigator.clipboard.writeText(t).then(() => flash(`Copied ${ai.length} room prices`), () => flash('Could not copy')); } catch (_) { flash('Could not copy'); } return; }
     case 'prx-apart': ui.prxApart = !prxApart(); try { localStorage.setItem(PRX_APART_KEY(), ui.prxApart ? '1' : '0'); } catch (_) {} renderPricing(); return;
     case 'prx-fold-all': S.rooms.forEach(r => setRoomShut(r, id === 'shut')); renderPricing(); return;
-    case 'prx-jump': { if (id.startsWith('room-') && id !== 'room-paint' && id !== 'room-hw') { const R = S.rooms[+id.slice(5)]; if (R && roomShut(R)) { setRoomShut(R, false); renderPricing(); } } const el = document.querySelector(`#tab-${ui.tab === 'prices' ? 'prices' : 'pricing'} #${(id.startsWith('room-') ? 'prx-' : 'ps-') + id}`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    case 'prx-jump': { if (id.startsWith('room-') && id !== 'room-paint' && id !== 'room-hw' && id !== 'room-tops') { const R = S.rooms[+id.slice(5)]; if (R && roomShut(R)) { setRoomShut(R, false); renderPricing(); } } const el = document.querySelector(`#tab-${ui.tab === 'prices' ? 'prices' : 'pricing'} #${(id.startsWith('room-') ? 'prx-' : 'ps-') + id}`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
     case 'ps-new': { const n = defaultPriceSheet('New price sheet'); PRICES.push(n); showSheet(n); ui.priceView = 'edit'; break; }
     case 'ps-dup': { const n = { ...clone(ps), id: uid('ps'), name: ps.name + ' copy' }; PRICES.push(n); showSheet(n); break; }
     case 'ps-del': if (!ui.psConfirm) { ui.psConfirm = true; renderPricing(); return; } ui.psConfirm = false; PRICES = PRICES.filter(p => p !== ps);
@@ -1455,20 +1501,25 @@ function quoteDoc(ps, detail, showPaint) {
     // Customer copy: the rows are rounded together so they add up to the room's price (roomRowsCents).
     const rc = detail ? null : roomRowsCents([...R.cabs.map(k => (k.total - paintOf_(k)) * f), ...(rp ? [rp * f] : []), ...R.lines.map(l => l.amount * f)], ai.get(R));
     const rv = (i, v) => rc ? money(rc[i]) : mm(v), nC = R.cabs.length, nP = rp ? 1 : 0;
-    return `<section><h2>${esc(R.r.name)}</h2><table><thead><tr><th>#</th><th>Cabinet</th><th>Size (W × H × D)</th>${cols.map(([, l]) => `<th class="r">${l}</th>`).join('')}${sqCol ? '<th class="r">Paint sq ft</th>' : ''}<th class="r">Price</th></tr></thead><tbody>
-    ${R.cabs.map((k, ki) => `<tr><td class="tag">${esc(k.label)}</td><td>${esc(k.c.name)}</td><td>${fmtLen(k.c.w)} × ${fmtLen(k.c.h)} × ${fmtLen(k.c.d)}</td>${cols.map(([c]) => `<td class="r">${money(k[c])}</td>`).join('')}${sqCol ? `<td class="r">${sqft(k.sq.total)}</td>` : ''}<td class="r">${rv(ki, k.total - paintOf_(k))}</td></tr>`).join('') || `<tr><td colspan="${span + 1}">No cabinets</td></tr>`}
+    return `<section><h2>${esc(R.name)}</h2>${R.n > 1 ? `<div class="qp-sub">${R.n} rooms the same. Prices below are for all ${R.n}.</div>` : ''}<table><thead><tr><th>#</th><th>Cabinet</th><th>Size (W × H × D)</th>${cols.map(([, l]) => `<th class="r">${l}</th>`).join('')}${sqCol ? '<th class="r">Paint sq ft</th>' : ''}<th class="r">Price</th></tr></thead><tbody>
+    ${R.cabs.map((k, ki) => `<tr><td class="tag">${esc(k.label)}</td><td>${esc(k.c.name)}${k.n > 1 ? ` × ${k.n}` : ''}</td><td>${fmtLen(k.c.w)} × ${fmtLen(k.c.h)} × ${fmtLen(k.c.d)}</td>${cols.map(([c]) => `<td class="r">${money(k[c])}</td>`).join('')}${sqCol ? `<td class="r">${sqft(k.sq.total)}</td>` : ''}<td class="r">${rv(ki, k.total - paintOf_(k))}</td></tr>`).join('') || `<tr><td colspan="${span + 1}">No cabinets</td></tr>`}
     ${rp ? `<tr class="line"><td></td><td colspan="${span - 1}">Painting</td><td class="r">${rv(nC, rp)}</td></tr>` : ''}
     ${R.lines.map((l, li) => `<tr class="line"><td></td><td colspan="${span - 1}">${esc(detail ? l.name : lineName(l.name))}</td><td class="r">${rv(nC + nP + li, l.amount)}</td></tr>`).join('')}</tbody>
-    <tfoot><tr><td colspan="${span}">${esc(R.r.name)} total${sqCol && R.sq.total ? ` (includes ${sqft(R.sq.total)} sq ft paint)` : ''}</td><td class="r">${detail ? money(R.total) : money(ai.get(R))}</td></tr></tfoot></table></section>`; };
+    <tfoot><tr><td colspan="${span}">${esc(R.name)} total${sqCol && R.sq.total ? ` (includes ${sqft(R.sq.total)} sq ft paint)` : ''}</td><td class="r">${detail ? money(R.total) : money(ai.get(R))}</td></tr></tfoot></table></section>`; };
   const paint = sqCol ? `<section class="qp-side"><h2>Paint</h2><table><tbody>${PAINT_PARTS.filter(([k]) => po[k]).map(([k, l]) => `<tr><td>${l}${k === 'fronts' && po.bothSides ? ' (both faces)' : ''}</td><td class="r">${sqft(q.sq[k])} sq ft</td></tr>`).join('')}</tbody>
     <tfoot><tr><td>Total painted surface</td><td class="r">${sqft(q.sq.total)} sq ft</td></tr></tfoot></table></section>` : '';
+  // 0.64.135: countertops are their own section after the rooms, and their own line between the subtotal and the tax.
+  const TR = topRooms(q), topsT = TR.length ? `<tr><td>Countertops</td><td class="r">${money(q.topsTotal)}</td></tr>` : '';
+  const topsSec = TR.length ? `<section><h2>Countertops</h2><table><thead><tr><th>Room</th><th>Countertops</th><th class="r">Price</th></tr></thead><tbody>
+    ${TR.map(R => R.tops.map((l, i) => `<tr><td>${i ? '' : esc(R.name)}</td><td>${esc(detail ? l.name : lineName(l.name))}</td><td class="r">${money(l.amount)}</td></tr>`).join('')).join('')}</tbody>
+    <tfoot><tr><td colspan="2">Countertops total</td><td class="r">${money(q.topsTotal)}</td></tr></tfoot></table></section>` : '';
   const totals = detail ? `${q.jobLines.map(l => `<tr><td>${esc(l.name)}</td><td class="r">${money(l.amount)}</td></tr>`).join('')}
-    <tr><td>Subtotal</td><td class="r">${money(q.sub)}</td></tr>${q.markup ? `<tr><td>Markup ${ps.markup}%</td><td class="r">${money(q.markup)}</td></tr>` : ''}`
-    : `<tr><td>Subtotal</td><td class="r">${money(q.sub + q.markup)}</td></tr>`;
+    <tr><td>Subtotal</td><td class="r">${money(q.sub)}</td></tr>${q.markup ? `<tr><td>Markup ${ps.markup}%</td><td class="r">${money(q.markup)}</td></tr>` : ''}${topsT}`
+    : `<tr><td>${TR.length ? 'Cabinets subtotal' : 'Subtotal'}</td><td class="r">${money(q.sub + q.markup)}</td></tr>${topsT}`;
   return `<div class="qpage">
   <header class="qp-head"><div><h1>${detail ? 'Quote, shop copy' : 'Quote'}</h1><div class="qp-job">${esc(S.job.name)}</div>${S.job.customer ? `<div class="qp-sub">For ${esc(S.job.customer)}</div>` : ''}</div>
-    <div class="qp-meta"><div>${date}</div><div>${q.rooms.reduce((a, R) => a + R.cabs.length, 0)} cabinets, ${q.rooms.length} ${q.rooms.length === 1 ? 'room' : 'rooms'}</div></div></header>
-  ${q.rooms.map(room).join('')}
+    <div class="qp-meta"><div>${date}</div><div>${q.rooms.reduce((a, R) => a + R.cabs.length * (R.n || 1), 0)} cabinets, ${q.rooms.reduce((a, R) => a + (R.n || 1), 0)} ${q.rooms.reduce((a, R) => a + (R.n || 1), 0) === 1 ? 'room' : 'rooms'}</div></div></header>
+  ${q.rooms.map(room).join('')}${topsSec}
   <table class="qp-totals"><tbody>${totals}${q.tax ? `<tr><td>Tax ${ps.tax}%</td><td class="r">${money(detail ? q.tax : taxShown(q))}</td></tr>` : ''}
     <tr class="grand"><td>Total</td><td class="r">${money(q.total)}</td></tr></tbody></table>
   ${(() => { const W = typeof whatIfPrintRows === 'function' ? whatIfPrintRows(ps, q) : []; return W.length ? `<table class="qp-totals qp-wi"><thead><tr><th>Options</th><th class="r">Difference</th><th class="r">New total</th></tr></thead><tbody>${W.map(R => `<tr><td>${esc(R.name)}</td><td class="r">${wiSigned(R.diff)}</td><td class="r">${money(R.total)}</td></tr>`).join('')}</tbody></table>` : ''; })()}

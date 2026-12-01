@@ -65,6 +65,15 @@ const hubJobs = {
   },
   current: () => Hub.storage.get('current').then(r => r && (r.value || r)).catch(() => null),
   setCurrent: path => Hub.storage.set('current', path).catch(() => {}),
+  // 0.64.140: customers (and folders) removed in the Job manager. Their jobs sit in Trash until it's emptied.
+  removed: () => Hub.storage.get('removedFolders').then(r => Array.isArray(r) ? r : r && Array.isArray(r.value) ? r.value : []).catch(() => []),
+  setRemoved: v => Hub.storage.set('removedFolders', v).catch(() => {}),
+  // Deletes a customer folder only when nothing but empty folders is left in it (a file someone put there stays).
+  async removeIfBare(folder) {
+    const all = await Hub.myFiles.list(`${JOB_ROOT}/${folder}`, { recursive: true }).catch(() => null);
+    if (!all || all.some(f => f.type !== 'folder')) return false;
+    await Hub.myFiles.delete(`${JOB_ROOT}/${folder}`); return true;
+  },
 };
 const localJobs = {
   idx() { try { return JSON.parse(localStorage.getItem(KEY + '.jobs')) || { files: {}, folders: [] }; } catch (_) { return { files: {}, folders: [] }; } },
@@ -94,6 +103,9 @@ const localJobs = {
   async moveJob(from, to) { if (from !== to) await this.move(from, to); return to; },
   current: async () => { try { return localStorage.getItem(KEY + '.current'); } catch (_) { return null; } },
   setCurrent: async path => { try { localStorage.setItem(KEY + '.current', path); } catch (_) {} },
+  removed: async () => { try { return JSON.parse(localStorage.getItem(KEY + '.removedFolders')) || []; } catch (_) { return []; } },
+  setRemoved: async v => { try { localStorage.setItem(KEY + '.removedFolders', JSON.stringify(v)); } catch (_) {} },
+  async removeIfBare(folder) { if (Object.keys(this.idx().files).some(p => p.startsWith(`${JOB_ROOT}/${folder}/`))) return false; await this.remove(`${JOB_ROOT}/${folder}`); return true; },
 };
 const jobStore = () => inHub() ? hubJobs : localJobs;
 
@@ -103,6 +115,22 @@ async function refreshJobs() {
   jobs.list = r.files.map(f => ({ ...f, folder: jobFolderOf(f.path), name: jobNameOf(f.path) })).sort((a, b) => (b.modified || '').localeCompare(a.modified || ''));
   const all = [...r.folders, ...jobs.list.map(j => j.folder)].flatMap(f => f.split('/').length > 1 ? [topFolder(f), f] : [f]);
   jobs.folders = [...new Set(all)].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  jobs.removed = await jobStore().removed();
+}
+// 0.64.140 (Ayden 2026-12-01: "i cant rename customers or remove them"). A removed customer or folder is hidden from the
+// Job manager; its jobs went to Trash. Restoring one of them, or putting a job there again, brings it back.
+const isRemoved = f => (jobs.removed || []).some(r => inFolder(f, r));
+async function unremove(folder) {
+  const keep = (jobs.removed || []).filter(r => !inFolder(folder, r));
+  if (keep.length !== (jobs.removed || []).length) { jobs.removed = keep; await jobStore().setRemoved(keep); }
+}
+// After Trash is emptied: a removed customer with no jobs left has its folder deleted (when nothing else is in it).
+async function tidyRemoved() {
+  const st = jobStore(), left = [];
+  for (const r of jobs.removed || []) {
+    if (jobs.list.some(j => inFolder(j.folder, r)) || !await st.removeIfBare(r).catch(() => false)) left.push(r);
+  }
+  if (left.length !== (jobs.removed || []).length) { jobs.removed = left; await st.setRemoved(left); await refreshJobs(); }
 }
 // A path for this folder and name that no other job uses (a "(2)" is added when needed). The job's folder must not
 // be taken by another job or by a customer's own folder either (Windows ignores case, so neither does this).
@@ -253,7 +281,7 @@ async function newJob(name, folder, customer) {
   await flushJob();
   const s = blankJob(name, customer), p = freePath(folder, name);
   ['status', 'stageAt', 'was', 'tag'].forEach(k => delete s.job[k]);
-  await jobStore().mkdir(folder).catch(() => {});
+  await jobStore().mkdir(folder).catch(() => {}); await unremove(folder);
   await jobStore().write(p, JSON.stringify(s)); await jobStore().mkJob(p);
   await refreshJobs();
   // The new job shows in the job manager, picked, ready to open.
@@ -319,8 +347,9 @@ function renderJobs() {
   const sel = rows.find(j => j.path === jobs.sel), sm = sel ? jobMeta(sel) : null, trash = jobs.tab === 'trash';
   const th = (k, l, cls = '') => `<th class="${cls}"><button class="jm-sort" data-act="jobs-sort" data-id="${k}" aria-pressed="${jobs.sort === k}">${l}${jobs.sort === k ? (jobs.dir > 0 ? ' ▲' : ' ▼') : ''}</button></th>`;
   const sid = sel ? esc(sel.path) : '', dis = sel ? '' : ' disabled';
-  const custs = jobs.folders.filter(f => !f.includes('/'));
-  const subsOf = c => jobs.folders.filter(f => f.startsWith(c + '/'));
+  const shown = jobs.folders.filter(f => !isRemoved(f));
+  const custs = shown.filter(f => !f.includes('/'));
+  const subsOf = c => shown.filter(f => f.startsWith(c + '/'));
   const viewTop = topFolder(jobs.view);
   const fopt = (f, on) => `<option value="${esc(f)}"${f === on ? ' selected' : ''}>${esc(f.replace('/', ' › '))}</option>`;
 
@@ -328,9 +357,9 @@ function renderJobs() {
   const tree = custs.map(c => {
     const open = jobs.open[c] || viewTop === c, subs = subsOf(c);
     return `<div class="jm-cust${open ? ' open' : ''}">
-      <button class="folderbtn" data-act="jobs-folder" data-id="${esc(c)}" data-drop="${esc(c)}" aria-current="${!trash && jobs.view === c}" aria-expanded="${open}">
+      <button class="folderbtn" data-act="jobs-folder" data-id="${esc(c)}" data-drop="${esc(c)}" data-fctx="${esc(c)}" title="Right-click to rename or remove" aria-current="${!trash && jobs.view === c}" aria-expanded="${open}">
         <i class="jm-caret" data-act="jobs-fold" data-id="${esc(c)}">${subs.length ? icon(open ? 'chevd' : 'chevr') : ''}</i>${icon('user')}<span>${esc(c)}</span><b>${count(c)}</b></button>
-      ${open ? subs.map(f => `<button class="folderbtn sub" data-act="jobs-folder" data-id="${esc(f)}" data-drop="${esc(f)}" aria-current="${!trash && jobs.view === f}">${icon('folder')}<span>${esc(f.slice(c.length + 1))}</span><b>${count(f)}</b></button>`).join('') : ''}
+      ${open ? subs.map(f => `<button class="folderbtn sub" data-act="jobs-folder" data-id="${esc(f)}" data-drop="${esc(f)}" data-fctx="${esc(f)}" aria-current="${!trash && jobs.view === f}">${icon('folder')}<span>${esc(f.slice(c.length + 1))}</span><b>${count(f)}</b></button>`).join('') : ''}
       ${open && jobs.view && topFolder(jobs.view) === c && !jobs.view.includes('/') ? `<div class="folderadd sub"><input type="text" id="nf-sub" placeholder="New folder in ${esc(c)}" aria-label="New folder in ${esc(c)}"><button class="btn sm" data-act="folder-add-sub">${icon('plus')}Add</button></div>` : ''}
     </div>`;
   }).join('');
@@ -343,8 +372,6 @@ function renderJobs() {
       <div class="folderadd"><input type="text" id="nf-name" placeholder="New customer" aria-label="New customer name"><button class="btn sm" data-act="folder-add">${icon('plus')}Add</button></div>
       <button class="folderbtn jm-trash" data-act="jobs-tab" data-id="trash" aria-current="${trash}">${icon('trash')}<span>Trash</span><b>${trashN}</b></button>
     </div>
-    ${jobs.view && !trash ? `<div class="folderops">${jobs.renFolder ? `<input type="text" id="rf-name" value="${esc(jobs.view.split('/').pop())}" aria-label="Folder name"><button class="btn sm primary" data-act="folder-rename">Save</button><button class="btn sm" data-act="folder-rename-show">Cancel</button>`
-      : `<button class="btn sm" data-act="folder-rename-show">${icon('edit')}Rename</button>${count(jobs.view) || jobs.list.some(j => inFolder(j.folder, jobs.view)) ? '' : `<button class="btn sm danger" data-act="folder-del">${icon('trash')}Delete</button>`}`}</div>` : ''}
   </nav>`;
 
   // New job: name, customer and the folder inside it. It is made here and shows in the list, picked.
@@ -374,7 +401,16 @@ function renderJobs() {
       <label class="btn">${icon('upload')}Import job<input type="file" multiple data-job-import hidden title="A Cabinet Designer job, or a Mozaik job (zipped job folder or .moz room files)"></label></div>`;
 
   const editBar = !sel ? '' : jobs.edit === 'rename' ? `<div class="jm-bar"><label class="f"><span>New name for ${esc(sel.name)}</span><input type="text" id="jm-name" value="${esc(sel.name)}"></label><button class="btn primary" data-act="jobs-rename" data-id="${sid}">Rename</button><button class="btn" data-act="jobs-edit" data-id="">Cancel</button></div>`
-    : jobs.edit === 'move' ? `<div class="jm-bar"><label class="f"><span>Move ${esc(sel.name)} to</span><select id="mv-folder">${jobs.folders.map(f => fopt(f, sel.folder)).join('')}</select></label><button class="btn primary" data-act="job-move" data-id="${sid}">Move</button><button class="btn" data-act="jobs-edit" data-id="">Cancel</button></div>` : '';
+    : jobs.edit === 'move' ? `<div class="jm-bar"><label class="f"><span>Move ${esc(sel.name)} to</span><select id="mv-folder">${shown.map(f => fopt(f, sel.folder)).join('')}</select></label><button class="btn primary" data-act="job-move" data-id="${sid}">Move</button><button class="btn" data-act="jobs-edit" data-id="">Cancel</button></div>` : '';
+  // 0.64.140: the picked customer (or folder) heads the list, with Rename and Remove beside its name.
+  const fv = !trash && jobs.view && jobs.folders.includes(jobs.view) ? jobs.view : '', isCust = fv && !fv.includes('/'), kind = isCust ? 'customer' : 'folder';
+  const fvN = fv.split('/').pop(), fvJobs = fv ? jobs.list.filter(j => inFolder(j.folder, fv)) : [], fvLive = fvJobs.filter(j => jobStatus(j) !== 'trash').length;
+  const folderHead = !fv ? '' : `<h3 class="jm-where">${icon(isCust ? 'user' : 'folder')}${esc(fv.replace('/', ' › '))}</h3>
+    <div class="jm-fops"><button class="btn sm" data-act="folder-rename-show">${icon('edit')}Rename ${kind}</button><button class="btn sm danger" data-act="folder-remove" data-id="${esc(fv)}">${icon('trash')}Remove ${kind}</button></div>`;
+  const folderBar = !fv ? '' : jobs.renFolder ? `<div class="jm-bar"><label class="f"><span>New name for ${esc(fvN)}</span><input type="text" id="rf-name" value="${esc(fvN)}"></label><button class="btn primary" data-act="folder-rename">Rename</button><button class="btn" data-act="folder-rename-show">Cancel</button>
+      ${isCust && fvJobs.length ? `<span class="muted jm-note">The folder is renamed on disk and ${fvJobs.length === 1 ? 'its job shows' : `its ${fvJobs.length} jobs show`} the new customer name.</span>` : ''}</div>`
+    : jobs.confirm === 'rmf' + fv ? `<div class="jm-bar jm-warn"><span>${fvJobs.length ? `Remove ${esc(fvN)}? ${fvLive ? `${fvLive === 1 ? 'Its job goes' : `Its ${fvLive} jobs go`} to Trash, so you can still restore ${fvLive === 1 ? 'it' : 'them'}. ` : ''}The ${kind} comes back if you restore one of ${fvJobs.length === 1 ? 'its job' : 'its jobs'}. Its folder is deleted when you empty the Trash.` : `Remove ${esc(fvN)}? It has no jobs, so its empty folder is deleted.`}</span>
+      <button class="btn danger" data-act="folder-remove" data-id="${esc(fv)}">Remove ${esc(fvN)}</button><button class="btn" data-act="folder-remove-no">Cancel</button></div>` : '';
   const where = jobs.q ? 'all customers' : jobs.view ? jobs.view.replace('/', ' › ') : 'all customers';
 
   el.innerHTML = `<div class="jobs jm">
@@ -383,9 +419,10 @@ function renderJobs() {
     <div class="jm-body">
       ${left}
       <section class="joblist">
-        <div class="jm-top">${trash ? `<h3 class="jm-where">${icon('trash')}Trash</h3>` : ''}
+        <div class="jm-top">${trash ? `<h3 class="jm-where">${icon('trash')}Trash</h3>` : folderHead}
           <div class="jobsearch">${icon('search')}<input type="text" id="jobq" placeholder="Search name, customer or tag" value="${esc(jobs.q)}" aria-label="Search jobs"></div></div>
         ${newForm}
+        ${folderBar}
         ${editBar}
         <div class="card tscroll jm-grid"><table class="t jm-table"><thead><tr><th class="jm-pic"></th>${th('name', 'Job name')}${th('customer', 'Customer', 'jm-opt')}${th('folder', 'Folder', 'jm-opt')}${th('tag', 'Tag', 'jm-opt')}${th('cabs', 'Rooms · cabinets', 'jm-opt')}${th('modified', 'Saved')}</tr></thead>
         <tbody>${rows.map(j => {
@@ -433,7 +470,7 @@ async function jobAction(a, id, id2) {
         break;
       }
       case 'job-close': await closeJob(); break;
-      case 'jobs-folder': jobs.tab = ''; jobs.sel = null; jobs.view = id; jobs.renFolder = false; jobs.newCust = null; if (id) jobs.open[topFolder(id)] = true; renderJobs(); break;
+      case 'jobs-folder': jobs.tab = ''; jobs.sel = null; jobs.view = id; jobs.renFolder = false; jobs.confirm = null; jobs.newCust = null; if (id) jobs.open[topFolder(id)] = true; renderJobs(); break;
       case 'jobs-fold': jobs.open[id] = !(jobs.open[id] || topFolder(jobs.view) === id); if (!jobs.open[id] && topFolder(jobs.view) === id) jobs.view = id; renderJobs(); break;
       case 'jobs-tab': jobs.tab = id; jobs.sel = null; jobs.edit = null; jobs.confirm = null; renderJobs(); break;
       case 'jobs-sort': if (jobs.sort === id) jobs.dir = -jobs.dir; else { jobs.sort = id; jobs.dir = id === 'modified' || id === 'cabs' ? -1 : 1; } renderJobs(); break;
@@ -458,12 +495,12 @@ async function jobAction(a, id, id2) {
         if (id === jobs.path && !jobs.closed) { jobs.closed = true; }
         jobs.sel = null; renderJobs(); flash('Moved to Trash'); break;
       }
-      case 'jobs-restore': { const m = jobMeta(jobs.list.find(x => x.path === id)); await setJobMeta(id, { status: jobStatusId(m.was && m.was !== 'trash' ? m.was : ''), was: '' }); jobs.sel = null; renderJobs(); flash('Restored'); break; }
+      case 'jobs-restore': { const rj = jobs.list.find(x => x.path === id), m = jobMeta(rj); if (rj) await unremove(rj.folder); await setJobMeta(id, { status: jobStatusId(m.was && m.was !== 'trash' ? m.was : ''), was: '' }); jobs.sel = null; renderJobs(); flash('Restored'); break; }
       case 'jobs-empty': {
         if (jobs.confirm !== 'empty') { jobs.confirm = 'empty'; renderJobs(); break; }
         jobs.confirm = null;
         for (const j of jobs.list.filter(x => jobStatus(x) === 'trash')) { if (j.path === jobs.path) { clearTimeout(jobTimer); await jobQueue; jobs.path = null; jobs.closed = true; } await st.removeJob(j.path); }
-        await refreshJobs(); renderJobs(); flash('Trash emptied'); break;
+        await refreshJobs(); await tidyRemoved(); renderJobs(); flash('Trash emptied'); break;
       }
       case 'jobs-export': {
         if (id === jobs.path) await flushJob();
@@ -487,7 +524,7 @@ async function jobAction(a, id, id2) {
         const f = safeFolder(typeof id2 === 'string' ? id2 : $('#mv-folder').value) || 'My jobs', j = jobs.list.find(x => x.path === id);
         if (f === j.folder) { jobs.edit = null; renderJobs(); break; }
         if (id === jobs.path) await flushJob();
-        await st.mkdir(f).catch(() => {}); const to = await st.moveJob(id, freePath(f, j.name, id));
+        await st.mkdir(f).catch(() => {}); await unremove(f); const to = await st.moveJob(id, freePath(f, j.name, id));
         if (id === jobs.path) { jobs.path = to; jobs.folder = f; st.setCurrent(to); }
         jobs.edit = null; jobs.sel = to; await refreshJobs(); renderJobs(); showSaveState(); flash('Moved to ' + f); break;
       }
@@ -495,29 +532,60 @@ async function jobAction(a, id, id2) {
         if (jobs.confirm !== 'del' + id) { jobs.confirm = 'del' + id; renderJobs(); break; }
         jobs.confirm = null;
         if (id === jobs.path) { clearTimeout(jobTimer); await jobQueue; jobs.path = null; jobs.closed = true; }
-        await st.removeJob(id); jobs.sel = null; await refreshJobs(); renderJobs(); flash('Job deleted'); break;
+        await st.removeJob(id); jobs.sel = null; await refreshJobs(); await tidyRemoved(); renderJobs(); flash('Job deleted'); break;
       }
-      case 'folder-add': { const f = safeName($('#nf-name').value); if (!f) break; await st.mkdir(f); jobs.view = f; jobs.open[f] = true; await refreshJobs(); renderJobs(); requestAnimationFrame(() => { const i = $('#nf-sub'); if (i) i.focus(); }); break; }
-      case 'folder-add-sub': { const c = topFolder(jobs.view), n = safeName($('#nf-sub').value); if (!c || !n) break; const f = c + '/' + n; await st.mkdir(f); jobs.view = f; jobs.open[c] = true; await refreshJobs(); renderJobs(); break; }
-      case 'folder-rename-show': jobs.renFolder = !jobs.renFolder; renderJobs(); break;
+      case 'folder-add': { const f = safeName($('#nf-name').value); if (!f) break; await st.mkdir(f); await unremove(f); jobs.view = f; jobs.tab = ''; jobs.sel = null; jobs.open[f] = true; await refreshJobs(); renderJobs(); requestAnimationFrame(() => { const i = $('#nf-sub'); if (i) i.focus(); }); break; }
+      case 'folder-add-sub': { const c = topFolder(jobs.view), n = safeName($('#nf-sub').value); if (!c || !n) break; const f = c + '/' + n; await st.mkdir(f); await unremove(f); jobs.view = f; jobs.open[c] = true; await refreshJobs(); renderJobs(); break; }
+      case 'folder-ctx-rename': jobs.view = id; jobs.tab = ''; jobs.sel = null; jobs.open[topFolder(id)] = true; jobs.renFolder = false; // falls through to open the rename box
+      case 'folder-rename-show': jobs.renFolder = !jobs.renFolder; jobs.confirm = null; renderJobs(); requestAnimationFrame(() => { const i = $('#rf-name'); if (i) { i.focus(); i.select(); } }); break;
+      // Renames the customer (or folder) on disk: its jobs, renderings and walk files go along. A customer's jobs
+      // also take the new customer name, so the Customer column, prints and quotes match.
       case 'folder-rename': {
         const old = jobs.view, par = old.includes('/') ? topFolder(old) + '/' : '', n = safeName($('#rf-name').value), f = n && par + n;
         if (!n || f === old) { jobs.renFolder = false; renderJobs(); break; }
-        if (jobs.folders.includes(f)) { flash('A folder with that name already exists.'); break; }
+        if (jobs.folders.some(x => x !== old && x.toLowerCase() === f.toLowerCase())) { flash(`There is already ${par ? 'a folder' : 'a customer'} called ${n}.`); break; }
         if (jobs.path && inFolder(jobs.folder, old)) await flushJob();
-        await st.move(`${JOB_ROOT}/${old}`, `${JOB_ROOT}/${f}`);
-        if (jobs.path && inFolder(jobFolderOf(jobs.path), old)) { jobs.folder = f + jobs.folder.slice(old.length); jobs.path = `${JOB_ROOT}/${f}${jobs.path.slice(JOB_ROOT.length + 1 + old.length)}`; st.setCurrent(jobs.path); }
+        const A = `${JOB_ROOT}/${old}`, B = `${JOB_ROOT}/${f}`, under = jobs.list.filter(j => inFolder(j.folder, old));
+        // Windows sees Smith and smith as the same name, so a change of case goes through a spare name.
+        if (A.toLowerCase() === B.toLowerCase()) { await st.move(A, A + '.renaming'); await st.move(A + '.renaming', B); } else await st.move(A, B);
+        if (jobs.path && inFolder(jobFolderOf(jobs.path), old)) { jobs.folder = f + jobs.folder.slice(old.length); jobs.path = B + jobs.path.slice(A.length); st.setCurrent(jobs.path); }
+        if (!par) for (const j of under) {
+          const p = B + j.path.slice(A.length), same = c => !c || c.toLowerCase() === old.toLowerCase();
+          if (p === jobs.path && !jobs.closed && S) { if (same(S.job.customer)) { S.job.customer = n; await flushJob(); } continue; }
+          try { const s = await st.read(p); if (s && s.job && same(s.job.customer)) { s.job.customer = n; await st.write(p, JSON.stringify(s)); } } catch (e) { console.warn('Could not update the customer name in', p, e); }
+        }
         if (jobs.open[old]) jobs.open[f] = true;
-        jobs.view = f; jobs.renFolder = false; await refreshJobs(); renderJobs(); showSaveState(); break;
+        if (jobs.sel && jobs.sel.startsWith(A + '/')) jobs.sel = B + jobs.sel.slice(A.length);
+        jobs.view = f; jobs.renFolder = false; await refreshJobs(); renderJobs(); showSaveState(); if (!par) render(); flash(`Renamed to ${n}`); break;
       }
-      case 'folder-del': { if (jobs.list.some(j => inFolder(j.folder, jobs.view))) { flash('Move the jobs out of this folder first.'); break; } const up = jobs.view.includes('/') ? topFolder(jobs.view) : ''; await st.remove(`${JOB_ROOT}/${jobs.view}`); jobs.view = up; await refreshJobs(); renderJobs(); break; }
+      // Removes a customer (or folder): asks first. Its jobs go to Trash and it is hidden; the folder is deleted when
+      // the Trash is emptied. Restoring one of its jobs brings it back. An empty one is deleted straight away.
+      case 'folder-remove-no': jobs.confirm = null; renderJobs(); break;
+      case 'folder-remove': {
+        const f = id || jobs.view; if (!f) break;
+        if (jobs.view !== f) { jobs.view = f; jobs.tab = ''; jobs.sel = null; jobs.open[topFolder(f)] = true; }
+        if (jobs.confirm !== 'rmf' + f) { jobs.confirm = 'rmf' + f; jobs.renFolder = false; renderJobs(); break; }
+        jobs.confirm = null;
+        const under = jobs.list.filter(j => inFolder(j.folder, f)), now = new Date().toISOString();
+        await Promise.all(under.map(j => jobInfo(j)));
+        const live = under.filter(j => jobStatus(j) !== 'trash');
+        for (const j of live) {
+          if (j.path === jobs.path && !jobs.closed && S) { Object.assign(S.job, { status: 'trash', was: '', stageAt: now }); await flushJob(); jobs.closed = true; continue; }
+          const s = await st.read(j.path); Object.assign(s.job, { was: jobStatusId(s.job.status), status: 'trash', stageAt: now }); await st.write(j.path, JSON.stringify(s));
+        }
+        const gone = !under.length && await st.removeIfBare(f).catch(() => false);
+        if (!gone) { jobs.removed = [...(jobs.removed || []).filter(r => !inFolder(r, f)), f]; await st.setRemoved(jobs.removed); }
+        jobs.view = f.includes('/') ? topFolder(f) : ''; jobs.sel = null; await refreshJobs(); renderJobs();
+        flash(`Removed ${f.split('/').pop()}` + (live.length ? `. ${live.length} job${live.length === 1 ? '' : 's'} moved to Trash.` : ''));
+        break;
+      }
     }
   } catch (e) { flash('Something went wrong: ' + e.message); refreshJobs().then(renderJobs); }
 }
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]'); if (!el) return;
   const a = el.dataset.act;
-  if (a === 'jobs' || a === 'job-close' || a.startsWith('job-') || a.startsWith('jobs-') || a.startsWith('folder-')) { e.stopPropagation(); jobAction(a, el.dataset.id); }
+  if (a === 'jobs' || a === 'job-close' || a.startsWith('job-') || a.startsWith('jobs-') || a.startsWith('folder-')) { e.stopPropagation(); if (el.closest('#ctxmenu')) hideCtx(); jobAction(a, el.dataset.id); }
 }, true);
 document.addEventListener('input', e => { if (e.target.id === 'jobq') { jobs.q = e.target.value; renderJobsSoon(); } });
 document.addEventListener('change', e => {
@@ -526,6 +594,17 @@ document.addEventListener('change', e => {
   if (e.target.id === 'jm-tag' && jobs.sel) setJobMeta(jobs.sel, { tag: e.target.value.trim().slice(0, 40) }).then(renderJobs, err => flash('Could not save: ' + err.message));
   const inp = e.target.closest('input[data-job-import]');
   if (inp && inp.files[0]) { const f = [...inp.files]; (isMozaikPick(f) ? importMozaik(f).catch(err => flash('Could not import from Mozaik: ' + err.message)) : importJob(f[0])); inp.value = ''; }
+});
+// 0.64.140: right-click a customer or folder in the left list to rename or remove it.
+document.addEventListener('contextmenu', e => {
+  const b = jobs.shown && e.target.closest && e.target.closest('#jobsheet [data-fctx]'); if (!b) return;
+  e.preventDefault();
+  const f = b.dataset.fctx, kind = f.includes('/') ? 'folder' : 'customer', m = $('#ctxmenu');
+  m.innerHTML = `<div class="ctxhead">${esc(f.replace('/', ' › '))}</div><button role="menuitem" data-act="folder-ctx-rename" data-id="${esc(f)}">Rename ${kind}</button><button role="menuitem" class="danger" data-act="folder-remove" data-id="${esc(f)}">Remove ${kind}…</button>`;
+  m.hidden = false; m.classList.add('over-modal');
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.max(8, Math.min(e.clientX, innerWidth - r.width - 8)) + 'px';
+  m.style.top = Math.max(8, Math.min(e.clientY, innerHeight - r.height - 8)) + 'px';
 });
 // Drag a job row onto a customer or folder in the left column to move it there.
 document.addEventListener('dragstart', e => { const r = e.target.closest && e.target.closest('tr.jm-row'); if (!r) return; e.dataTransfer.setData('text/x-cdjob', r.dataset.id); e.dataTransfer.effectAllowed = 'move'; });

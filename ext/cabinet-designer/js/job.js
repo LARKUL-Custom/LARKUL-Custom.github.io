@@ -46,7 +46,7 @@ function renderJob() {
   const j = S.job;
   let parts = 0, ops = 0;
   const per = S.rooms.map(r => withRoom(r, () => {
-    const n = {}; S.cabinets.forEach(c => { n[c.cat] = (n[c.cat] || 0) + 1; const b = buildParts(c); b.parts.forEach(p => { parts += p.qty; ops += p.ops.length * p.qty; }); });
+    const n = {}; S.cabinets.forEach(c => { n[c.cat] = (n[c.cat] || 0) + 1; const b = buildParts(c); b.parts.forEach(p => { parts += p.qty * roomN(r); ops += p.ops.length * p.qty * roomN(r); }); });
     return n;
   }));
   $('#tab-job').innerHTML = `<div class="pagehead"><div><h2>Job</h2><p>Each room has its own walls, cabinets and settings. Open a room to draw in it, or set what every room uses on the Settings tab.</p></div>
@@ -59,15 +59,17 @@ function renderJob() {
       ${fld('Cabinet labels', 'job', 'labelStyle', j.labelStyle || 'num', 'select', { options: [{ v: 'num', l: 'Job numbers (#101, #102 … room 2 is #201)' }, { v: 'type', l: 'Type letters (B1, W1, T1)' }], wide: true })}
       <label class="f wide"><span>Notes</span><textarea data-obj="job" data-field="notes" data-type="text" rows="3" aria-label="Notes">${esc(j.notes || '')}</textarea></label>
     </div>
-    <div class="card stats"><div class="stat"><span class="eyebrow">Rooms</span><b>${S.rooms.length}</b></div><div class="stat"><span class="eyebrow">Cabinets</span><b>${allCabs().length}</b></div><div class="stat"><span class="eyebrow">Parts</span><b>${parts}</b></div><div class="stat"><span class="eyebrow">Machining ops</span><b>${ops}</b></div>${saveNote ? `<div class="warnbox">${esc(saveNote)}</div>` : ''}</div>
+    <div class="card stats"><div class="stat"><span class="eyebrow">Rooms</span><b>${S.rooms.reduce((a, r) => a + roomN(r), 0)}</b></div><div class="stat"><span class="eyebrow">Cabinets</span><b>${S.rooms.reduce((a, r) => a + r.cabinets.length * roomN(r), 0)}</b></div><div class="stat"><span class="eyebrow">Parts</span><b>${parts}</b></div><div class="stat"><span class="eyebrow">Machining ops</span><b>${ops}</b></div>${saveNote ? `<div class="warnbox">${esc(saveNote)}</div>` : ''}</div>
   </div>
+  ${(() => { const G = sameRoomGroups(); return G.length ? `<div class="card cardbody samerooms"><h3>${icon('copy')}Rooms drawn the same</h3><div class="note">These rooms are exact copies. Make each set one room with a count: it is drawn and edited once, and priced, cut and ordered that many times.</div>
+    ${G.map(g => `<div class="samerow"><span><b>${esc(g[0].name)}</b> and ${g.length - 1} more: ${esc(g.slice(1).map(x => x.name).join(', '))}</span><button class="btn sm primary" data-act="room-join-same" data-id="${g[0].id}">Make one room ×${g.reduce((a, x) => a + roomN(x), 0)}</button></div>`).join('')}</div>` : ''; })()}
   <div class="roomcards">${S.rooms.map((r, i) => {
     const n = per[i], on = r.id === S.roomId, own = Object.keys(r.settings || {}).filter(k => r.settings[k]).length + Object.keys(r.params || {}).length;
     const dt = doorTpl(roomSet('doorT', r)), mt = cabMatT(roomSet('cabMatT', r));
     return `<div class="card roomcard${on ? ' on' : ''}">
       <button class="thumbbtn" data-act="room-open" data-id="${r.id}" aria-label="Open ${esc(r.name)}">${roomThumb(r)}</button>
       <div class="cardbody">
-        <div class="pshead">${ctl('room:' + r.id, 'name', r.name, 'text', { label: 'Room name' })}${on ? '<span class="chip cab">Open</span>' : ''}</div>
+        <div class="pshead">${ctl('room:' + r.id, 'name', r.name, 'text', { label: 'Room name' })}<label class="roomn" title="How many of this room: drawn once, priced and cut this many times">×${ctl('room:' + r.id, 'count', roomN(r), 'int', { label: 'How many of ' + r.name })}</label>${on ? '<span class="chip cab">Open</span>' : ''}</div>
         <div class="note">${r.walls.length} walls · ${n.Base || 0} base · ${n.Wall || 0} wall · ${n.Tall || 0} tall</div>
         <div class="roomsum">${swatch(mat(doorStyle(dt.door).mat), 16)}<span>${esc(dt.name)}</span></div>
         <div class="roomsum">${swatch(mat(mt.carcass), 16)}<span>${esc(mt.name)}</span></div>
@@ -368,9 +370,9 @@ function renderDash() {
   const label = k => TPL_WALL[k] || SETTINGS.find(x => x.k === k).label.replace(' (edgebanding)', '');
   return `<div class="card dashcard"><div class="cardhead"><h3>${icon('home')}Rooms in this job</h3><div class="row-actions"><button class="btn" data-act="dash-csv">${icon('download')}Export</button><button class="btn primary" data-act="room-add">${icon('plus')}Add room</button></div></div>
     <div class="subtabs dashcats" role="tablist">${TPL_CATS.map(([id, l]) => `<button role="tab" data-act="dash-cat" data-id="${id}" aria-selected="${cat[0] === id}">${l}</button>`).join('')}</div>
-    <div class="tscroll"><table class="t dashtable"><thead><tr><th></th><th>Room</th><th class="r">Cabinets</th>${dtKeys(cat[2]).map(k => `<th>${label(k)}</th>`).join('')}<th></th></tr></thead><tbody>
+    <div class="tscroll"><table class="t dashtable"><thead><tr><th></th><th>Room</th><th class="r" title="How many of this room: drawn once, priced and cut this many times">How many</th><th class="r">Cabinets</th>${dtKeys(cat[2]).map(k => `<th>${label(k)}</th>`).join('')}<th></th></tr></thead><tbody>
     ${S.rooms.map((r, i) => `<tr class="${r.id === S.roomId ? 'on' : ''}"><td class="mv"><button class="btn sm iconbtn" data-act="room-move" data-id="${r.id}:-1" title="Move up" aria-label="Move ${esc(r.name)} up"${i ? '' : ' disabled'}>↑</button><button class="btn sm iconbtn" data-act="room-move" data-id="${r.id}:1" title="Move down" aria-label="Move ${esc(r.name)} down"${i < n - 1 ? '' : ' disabled'}>↓</button></td>
-      <td style="min-width:150px">${ctl('room:' + r.id, 'name', r.name, 'text', { label: 'Room name' })}</td><td class="n">${r.cabinets.length}</td>
+      <td style="min-width:150px">${ctl('room:' + r.id, 'name', r.name, 'text', { label: 'Room name' })}</td><td style="width:70px">${ctl('room:' + r.id, 'count', roomN(r), 'int', { label: 'How many of ' + r.name })}</td><td class="n">${r.cabinets.length}</td>
       ${dtKeys(cat[2]).map(k => `<td style="min-width:${TPL_WALL[k] ? 100 : 190}px">${cell(r, k)}</td>`).join('')}
       <td><div class="row-actions nowrap"><button class="btn sm primary" data-act="room-open" data-id="${r.id}">Open</button><button class="btn sm" data-act="room-dup" data-id="${r.id}" title="Duplicate room">${icon('copy')}Copy</button><button class="btn sm danger" data-act="room-del" data-id="${r.id}" title="Delete room" aria-label="Delete room"${n < 2 ? ' disabled' : ''}>${icon('trash')}</button></div></td></tr>`).join('')}
     </tbody></table></div><div class="cardbody"><div class="note">Outlined picks are the room's own. "Job ·" picks follow Templates and hardware.</div></div></div>`;

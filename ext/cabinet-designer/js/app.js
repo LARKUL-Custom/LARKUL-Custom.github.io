@@ -52,7 +52,7 @@ function renderNow() {
     + `<button data-act="libmenu" id="libbtn" aria-haspopup="menu" aria-expanded="${!$('#libmenu').hidden}" aria-selected="${libOn}">${tabIcon('libs')}<span>${libOn ? [...LIB_TABS, ...HIDDEN_TABS].find(([k]) => k === ui.tab)[1] : 'Libraries'} ▾</span></button>`);
   setHTML($('#libmenu'), LIB_TABS.map(([k, l]) => `<button role="menuitem" data-act="tab" data-id="${k}" aria-current="${ui.tab === k}">${l}</button>`).join(''));
   const jn = $('#jobname'); if (document.activeElement !== jn) jn.value = S.job.name;
-  setHTML($('#roomsel'), S.rooms.map((r, i) => `<option value="${r.id}"${r.id === S.roomId ? ' selected' : ''}>${i + 1}. ${esc(r.name)}</option>`).join('') + '<option value="__add">+ Add room</option>');
+  setHTML($('#roomsel'), S.rooms.map((r, i) => `<option value="${r.id}"${r.id === S.roomId ? ' selected' : ''}>${i + 1}. ${esc(roomLabel(r))}</option>`).join('') + '<option value="__add">+ Add room</option>');
   TABS.forEach(([k]) => { $('#tab-' + k).hidden = ui.tab !== k; });
   if (ui.tab !== 'room') $('#quickedit').hidden = true;
   if (ui.tab !== 'room') $('#dock').innerHTML = '';
@@ -361,6 +361,7 @@ function renderPropsBody(el = $('#props')) {
     <div class="stats3"><div class="t-wall"><b>${S.walls.length}</b><span>walls</span></div><div class="t-base"><b>${n.Base || 0}</b><span>base</span></div><div class="t-upper"><b>${n.Wall || 0}</b><span>wall</span></div><div class="t-tall"><b>${n.Tall || 0}</b><span>tall</span></div></div>
     ${saveNote ? `<div class="warnbox">${esc(saveNote)}</div>` : ''}</div>
   <div class="psec">${fld('Room name', 'room:' + rm.id, 'name', rm.name, 'text')}
+    ${fld('How many of this room', 'room:' + rm.id, 'count', roomN(rm), 'int')}<div class="note">${roomN(rm) > 1 ? `Drawn once, counted ${roomN(rm)} times in pricing, the Quote, cut lists, the CNC file and orders. Changes here are in every one.` : 'For identical rooms (like 13 units the same): draw it once and put how many here. It is priced and cut that many times.'}</div>
     <div class="note">Click a cabinet or a wall to edit it. Room settings are on the Settings tab, under Job dashboard.</div><button class="btn" data-act="set-dash">${icon('home')}Job dashboard</button>
     ${S.job.labelStyle !== 'type' ? `<div class="note">Cabinets here are numbered #${rm.block || ''}01 and up. They keep their numbers as you edit; renumber to put them back in wall order.</div><button class="btn" data-act="renumber">${icon('list')}Renumber cabinets</button>` : ''}</div>
   <div class="psec how">${secHead('hint', 'How to', 'blue')}
@@ -576,7 +577,7 @@ function renderQuick() {
 // Tabs of the details dock: what each one shows depends on what is selected.
 function dockTabs() {
   // A picked item's ends (Auto, Filler, Panel, None) are in its item bar, so there is no Ends tab (Ayden 2026-11-24).
-  return [['item', 'Item', 'ruler'], ['tops', 'Tops', 'stack'], ['molding', 'Molding', 'stack'], ['tex', 'Textures', 'palette'], ['room', 'Room', 'home'], ['lights', 'Lights', 'sun'], ['layout', 'Layout', 'magnet']];
+  return [['item', 'Item', 'ruler'], ['tops', 'Tops', 'stack'], ['molding', 'Molding', 'stack'], ['tex', 'Textures', 'palette'], ['room', 'Room', 'home'], ['lights', 'Lights', 'sun'], ['layout', 'Layout', 'magnet'], ...(typeof helperDock === 'function' ? [['helper', helperTabLabel(), 'hint']] : [])];
 }
 function renderDock() {
   const el = $('#dock'); if (!el) return;
@@ -617,6 +618,7 @@ function dockBody(k) {
   const rm = curRoom(), c = ui.sel && ui.sel.type === 'cab' && cab(ui.sel.id);
   if (k === 'tops') return `${roomCycleRow('dock-rooms')}${typeof topOpRow === 'function' ? topOpRow() : ''}${autoTopsCard(countertopRuns(), opts(S.countertops))}${genTopsCard(opts(S.countertops))}<div class="row-actions"><button class="btn sm" data-act="tab" data-id="countertops">Countertop styles</button></div>`;
   if (k === 'lights') return lightsCard();
+  if (k === 'helper') return helperDock();
   if (k === 'tex') return texDock();
   if (k === 'molding') return `<div class="card cardbody">${autoMoldBox(moldingRuns())}</div>${typeof moldLookCard === 'function' ? moldLookCard() : ''}${genMoldsCard()}<div class="row-actions"><button class="btn sm" data-act="tab" data-id="moldings">Molding library and totals</button></div>`;
   if (k === 'room') return roomDockBody();
@@ -951,6 +953,7 @@ document.addEventListener('click', e => {
   if (/^te-/.test(a) && typeof topEditAct === 'function' && topEditAct(a, id)) return;
   if (/^fixt-/.test(a) && typeof fixtAct === 'function' && fixtAct(a, id)) return;
   if (/^hood-/.test(a) && typeof hoodAct === 'function' && hoodAct(a, id)) return;
+  if (/^help-/.test(a) && typeof helpAct === 'function' && helpAct(a, id, el)) return;
   if (/^ctj-/.test(a) && typeof ctjAct === 'function' && ctjAct(a, id)) return;
   if (/^(spl|psd)-/.test(a) && typeof splitCtxAct === 'function' && splitCtxAct(a, id, el)) return;
   if (/^tsel-/.test(a) && typeof topSelAct === 'function' && topSelAct(a, id)) return;
@@ -996,6 +999,7 @@ document.addEventListener('click', e => {
     case 'set-dash': ui.setTab = 'rooms'; goTab('settings'); break;
     case 'set-tab': ui.setTab = id; renderSettings(); break;
     case 'room-add': { addRoom(); ui.sel = null; if (roomViewer) roomViewer.fitted = false; goTab('room'); startWalls(); flash('New room. Click in the plan to start drawing walls.'); break; }
+    case 'room-join-same': { const r = roomById(id); if (!r) break; let n = 0, name = r.name; mutate(() => { n = joinSameRooms(r); }); if (n) flash(`${n} room${n === 1 ? '' : 's'} drawn the same joined into ${name}, now ×${roomN(roomById(id))}. Undo splits them back.`); break; }
     case 'room-dup': { const r = duplicateRoom(roomById(id)); mutate(() => { S.rooms.splice(S.rooms.indexOf(roomById(id)) + 1, 0, r); }); break; }
     case 'room-del': {
       if (S.rooms.length < 2) break;

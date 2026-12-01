@@ -411,7 +411,7 @@ if (typeof priceJob === 'function') {
     let added = 0;
     q.rooms.forEach(R => { const ls = withRoom(R.r, () => vCountLines(ps, R.cabs)); ls.forEach(l => { R.lines.push(l); R.total += l.amount; added += l.amount; }); if (ps.hideZero) R.lines = R.lines.filter(l => Math.abs(l.amount) > 0.004); });
     if (ps.hideZero) q.jobLines = q.jobLines.filter(l => Math.abs(l.amount) > 0.004);
-    if (added) { q.sub += added; q.markup = q.sub * (+ps.markup || 0) / 100; q.tax = (q.sub + q.markup) * (+ps.tax || 0) / 100; q.total = q.sub + q.markup + q.tax; }
+    if (added) { q.sub += added; q.markup = q.sub * (+ps.markup || 0) / 100; q.tax = 0; q.total = q.sub + q.markup + (q.topsTotal || 0); q.payments.forEach(x => { x.amount = q.total * x.pct / 100; }); }
     return q;
   };
 }

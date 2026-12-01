@@ -74,22 +74,11 @@ function hoodPrmRef(id) {
   });
 }
 
-// Parts whose outline crosses itself at this hood's settings. Mozaik's own formulas allow it (Delta's ribs keep their back
-// edge where it was when the Bottom band is made shorter than 9", so the rib folds over itself and pokes through the skin).
+// Parts that Mozaik's own formulas would fold over themselves at this hood's settings (Delta's ribs with a Bottom band
+// under 9"). mozRun trims the folded loop off (they stay inside the skin); the Hood tab says so.
 function hoodBadParts(c) {
-  if (!c.mozPrm || !Object.keys(c.mozPrm).length) return [];
-  const was = hoodCrossed({ ...c, mozPrm: {} });
-  return hoodCrossed(c).filter(n => !was.includes(n));
-}
-// (Only parts that cross now and not at the style's own settings: a few Mozaik parts touch themselves as drawn.)
-function hoodCrossed(c) {
   const r = typeof mozRun === 'function' && mozRun(c); if (!r) return [];
-  const X = (a, b, p, q) => { const d = (b.x - a.x) * (q.y - p.y) - (b.y - a.y) * (q.x - p.x); if (Math.abs(d) < 1e-9) return false;
-    const t = ((p.x - a.x) * (q.y - p.y) - (p.y - a.y) * (q.x - p.x)) / d, u = ((p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x)) / d; return t > 1e-6 && t < 1 - 1e-6 && u > 1e-6 && u < 1 - 1e-6; };
-  const bad = new Set();
-  r.parts.forEach(q => { const P = q.qty > 0 && q.outline || [], n = P.length; if (n < 5) return;
-    for (let i = 0; i < n && !bad.has(q.name); i++) for (let j = i + 2; j < n; j++) { if (i === 0 && j === n - 1) continue; if (X(P[i], P[(i + 1) % n], P[j], P[(j + 1) % n])) { bad.add(q.name); break; } } });
-  return [...bad];
+  return [...new Set(r.parts.filter(q => q.uncrossed).map(q => q.name))];
 }
 
 // Pictures of each style, drawn once each (one a moment, so the tab opens at once).
@@ -154,7 +143,8 @@ function hoodTab(c) {
       <div class="note">${fit.join(' ')} Top at ${fmtLen(top, 1)}; the ceiling line is ${fmtLen(ceil, 1)}.</div></div>
     <div class="psec box">${secHead('sliders', 'Details', 'amber')}${nice || varRow ? `<div class="grid3 hood-prm">${varRow}${nice}</div>` : '<div class="note">This style has no settings of its own.</div>'}
       ${all ? `<details class="hood-all"><summary>All settings (${keys.length}, by their Mozaik names)</summary><div class="grid3 hood-prm">${all}</div></details>` : ''}
-      ${(b => b.length ? `<div class="note warn"><b>At these settings Mozaik's ${esc(b.slice(0, 3).join(', '))}${b.length > 3 ? '…' : ''} ${b.length > 1 ? 'cross themselves' : 'crosses itself'}</b> and will not cut right. Put the last change back (reset) or try a bigger number.</div>` : '')(hoodBadParts(c))}
+      ${(o => o.length ? `<div class="note warn"><b>The ${esc(hoodCutKey(c) ? 'insert cutout' : 'cut')} runs ${fmtLen(Math.max(...o.map(x => x.over)) / 25.4, 1)} past the edge of the ${esc(o[0].name)}</b>, so the CNC would cut it in two. Use a narrower insert or a wider hood.${hoodCutKey(c) ? ` <button class="btn sm" data-act="hood-fitcut" data-id="${id}">Fit the cutout (1" from each edge)</button>` : ''}</div>` : '')(mozOffPart(mozRun(c)))}
+      ${(b => b.length ? `<div class="note warn">At these settings Mozaik's ${esc(b.slice(0, 3).join(', '))}${b.length > 3 ? '…' : ''} would fold over ${b.length > 1 ? 'themselves' : 'itself'} and poke out of the hood, so ${b.length > 1 ? 'they are' : 'it is'} trimmed to stay inside (also on the cut list). Check the shape on the Parts tab before cutting.</div>` : '')(hoodBadParts(c))}
       <div class="note">Settings come from the Mozaik hood: its parts, kerf cuts and CNC work follow them, like in Mozaik.${price ? ` Price now <b>${price}</b> (Edit prices › Cabinets › Wood hood).` : ''}</div></div>`;
 }
 
@@ -168,6 +158,14 @@ function hoodSetStyle(c, l) {
   if (wall0 !== wall1) { c.w = l.w; c.h = l.h; c.d = l.d; c.elev = l.elev; }
   ui.hoodLast = l.id; try { localStorage.setItem(KEY + '.hoodLast', l.id); } catch (_) {}
   if (typeof cabLog === 'function') cabLog(c, 'Hood style: ' + l.name);
+}
+// The hood's insert cutout width setting (Delta's HoodCutW, the hood walls' BlowerW), if it has one.
+const hoodCutKey = c => Object.keys((mozDef(c.moz) || {}).prm || {}).find(k => /^(hoodcutw|blowerw)$/i.test(k)) || null;
+// Narrows the insert cutout until it is 1" inside the part it is cut from.
+function hoodFitCut(c) {
+  const k = hoodCutKey(c); if (!k) return;
+  for (let n = 0; n < 4; n++) { const o = mozOffPart(mozRun(c)); if (!o.length) break;
+    const w = hoodPrm(c, k) - 2 * (Math.max(...o.map(x => x.over)) / 25.4 + 1); if (!(w > 6)) break; hoodPrmRef(c.id)[k] = Math.floor(w * 8) / 8; }
 }
 function hoodCenter(c) { const rg = hoodRange(c); if (rg) c.off = r3(rg.off + rg.w / 2 - c.w / 2); }
 function hoodOver(c) {
@@ -215,6 +213,7 @@ function hoodAct(a, id) {
     case 'hood-ceil': mutate(() => hoodCeil2(c)); return true;
     case 'hood-variant': { const v = HOOD_VAR_OF[c.moz]; if (!v) return true; const to = v[1] ? HOOD_VARIANT[v[0]].off : v[0], d1 = mozDef(to); if (!d1) return true;
       mutate(() => { c.moz = to; delete c.mozPrm; if (typeof cabLog === 'function') cabLog(c, `${HOOD_VARIANT[v[0]].label}: ${v[1] ? 'no' : 'yes'}`); }); return true; }
+    case 'hood-fitcut': mutate(() => hoodFitCut(c)); return true;
     case 'hood-prm-reset': mutate(() => { const p = { ...(c.mozPrm || {}) }; delete p[arg]; c.mozPrm = p; }); return true;
   }
   return false;

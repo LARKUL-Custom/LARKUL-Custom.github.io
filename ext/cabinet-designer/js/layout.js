@@ -255,11 +255,23 @@ function snapToWall(pt, spec, excludeId, delta, px) {
   if (!excludeId) { const d = dropOff(spec, w.id, r.side, want, off, px); return d && { wall: w.id, side: r.side, ...d }; }
   return off === null ? null : { wall: w.id, side: r.side, off: Math.round(off * 1000) / 1000 };
 }
-// True when a cabinet's box runs into a wall or another cabinet (at its own spot, or at o).
-function conflicts(c, o) {
+// 0.64.142 (Ayden 2026-12-01: "fillers and things dont really count to overlap since they are scribed"): fillers (and
+// ceiling fillers), panels and the automatic panel pieces are cut to fit on site, so running into something is not an
+// overlap for them, nor for what they run into. Placement (findFree, snapping) still keeps them apart as before.
+const isScribe = c => !!c && (c.made === 'panel' || !!c.autoOf || (c.moz && typeof mozDef === 'function' && (mozDef(c.moz) || {}).group === 'filler'));
+const scribeHit = (c, k) => isScribe(c) || (k.kind === 'cab' && isScribe(S.cabinets.find(x => x.id === k.id)));
+// True when a cabinet's box runs into a wall or another cabinet (at its own spot, or at o), scribe pieces included: for
+// placing things (sliding a run, auto panels, bid pieces), so nothing is put down over something else.
+function conflictsStrict(c, o) {
   const wl = o ? o.wall : c.wall, sd = o ? o.side : c.side, off = o ? o.off : c.off;
   if (!wall(wl) || c.made === 'pocketdoors') return false;
   return obstacles(wl, sd, c, c.id).some(k => Math.min(k.a1, off + c.w) - Math.max(k.a0, off) > 0.01);
+}
+// The same for flagging an overlap (shown red, listed before it goes out): scribe pieces don't count.
+function conflicts(c, o) {
+  const wl = o ? o.wall : c.wall, sd = o ? o.side : c.side, off = o ? o.off : c.off;
+  if (!wall(wl) || c.made === 'pocketdoors' || isScribe(c)) return false;
+  return obstacles(wl, sd, c, c.id).some(k => Math.min(k.a1, off + c.w) - Math.max(k.a0, off) > 0.01 && !scribeHit(c, k));
 }
 // 0.62.4 (Ayden 2026-11-24: "I don't care if it overlaps as long as it tells me in some way so I can fix it before it
 // gets sent out"): every piece in the job that runs into a wall, a cabinet or an appliance, room by room, each pair once.
@@ -270,7 +282,7 @@ function jobOverlaps() {
   (S.rooms || []).forEach(r => withRoom(r, () => S.cabinets.forEach(c => {
     if (!c.wall || !wall(c.wall) || c.made === 'pocketdoors') return;
     obstacles(c.wall, c.side, c, c.id).forEach(k => {
-      if (Math.min(k.a1, c.off + c.w) - Math.max(k.a0, c.off) <= 0.01) return;
+      if (Math.min(k.a1, c.off + c.w) - Math.max(k.a0, c.off) <= 0.01 || scribeHit(c, k)) return;
       const key = r.id + '|' + [c.id, k.kind + ':' + k.id].sort().join('|'), key2 = r.id + '|' + [k.id, 'cab:' + c.id].sort().join('|');
       if (seen.has(key) || seen.has(key2)) return; seen.add(key); seen.add(r.id + '|' + ['cab:' + c.id, k.id].sort().join('|'));
       const o = k.kind === 'cab' && S.cabinets.find(x => x.id === k.id), f = k.kind !== 'cab' && k.kind !== 'wall' && (S.fixtures || []).find(x => x.id === k.id);
@@ -283,9 +295,10 @@ function jobOverlaps() {
 }
 // The warning box listing them (empty when there are none).
 function overlapsNote(list) {
-  const L = list || jobOverlaps(); if (!L.length) return '';
+  const hn = typeof helperNote === 'function' ? helperNote() : '';
+  const L = list || jobOverlaps(); if (!L.length) return hn;
   const many = S.rooms.length > 1, show = L.slice(0, 8);
-  return `<div class="warnbox ovl-note"><b>${L.length} overlap${L.length === 1 ? '' : 's'} to fix before this goes out:</b> ${show.map(o => esc(`${many ? o.room.name + ': ' : ''}${o.c.name} ${cabTag(o.c)} runs into ${o.what}`)).join('; ')}${L.length > show.length ? `; and ${L.length - show.length} more` : ''}. They show red in the plan.</div>`;
+  return `<div class="warnbox ovl-note"><b>${L.length} overlap${L.length === 1 ? '' : 's'} to fix before this goes out:</b> ${show.map(o => esc(`${many ? o.room.name + ': ' : ''}${o.c.name} ${cabTag(o.c)} runs into ${o.what}`)).join('; ')}${L.length > show.length ? `; and ${L.length - show.length} more` : ''}. They show red in the plan.</div>${hn}`;
 }
 // Moves a cabinet to the nearest free spot on its wall side. Returns false when there is no room for it.
 function settle(c) {
@@ -694,7 +707,7 @@ function shiftRun(c, d) {
   const was = run.map(k => k.off);
   run.forEach(k => { k.off = Math.round((k.off + d) * 1000) / 1000; });
   const L = wg(wall(c.wall)).L;
-  if (run.some(k => k.off < -0.01 || k.off + k.w > L + 0.01 || conflicts(k))) { run.forEach((k, i) => { k.off = was[i]; }); return false; }
+  if (run.some(k => k.off < -0.01 || k.off + k.w > L + 0.01 || conflictsStrict(k))) { run.forEach((k, i) => { k.off = was[i]; }); return false; }
   return true;
 }
 
@@ -855,7 +868,7 @@ function autofillWall(c) {
     for (let i = 0; i < n; i++) {
       const nc = clone(c); nc.id = uid('c'); nc.w = r3(i === n - 1 ? b - off : each); nc.off = r3(off);
       off += nc.w;
-      if (conflicts(nc)) continue;
+      if (conflictsStrict(nc)) continue;
       S.cabinets.push(nc); made.push(nc);
     }
   });

@@ -226,18 +226,23 @@ function bidPlamFinish(text, d, set) {
     }
     mats.push(m);
     S.doorStyles = S.doorStyles || [];
-    const ds = { id: uid('ds'), name: `Slab PLAM ${color.slice(0, 40)} (both faces, self edge)`, type: 'slab', mat: m.id, stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-back', rate: 12, min: 20 };
-    if (typeof jobDoorLib === 'function' && jobDoorLib()) ds.lib = jobDoorLib();
-    S.doorStyles.push(ds);
-    const cur = (S.doorTemplates || []).find(t => t.id === d.doorT) || (S.doorTemplates || [])[0] || {};
-    const dt = { ...JSON.parse(JSON.stringify(cur)), id: uid('door'), name: `${color.slice(0, 50)} PLAM slab`, door: ds.id, drawer: ds.id, falseFront: ds.id, minFrameHeight: 99 };
-    if (ds.lib) dt.lib = ds.lib;
-    (S.doorTemplates = S.doorTemplates || []).push(dt);
+    // 0.64.134 (Ayden 2026-12-01: no door style for every material): the laminate is the finish; the doors are the job's
+    // plain slab template (a new "Slab" one only when the job has none).
+    const isSlab = id => ((S.doorStyles.find(x => x.id === id) || {}).type === 'slab');
+    let dt = (S.doorTemplates || []).find(t => isSlab(t.door) && isSlab(t.drawer || t.door));
+    if (!dt) {
+      let ds = S.doorStyles.find(x => x.type === 'slab' && (!x.design || x.design === 'none'));
+      if (!ds) { ds = { id: uid('ds'), name: 'Slab', type: 'slab', mat: m.id, stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-back', rate: 12, min: 20 }; if (typeof jobDoorLib === 'function' && jobDoorLib()) ds.lib = jobDoorLib(); S.doorStyles.push(ds); }
+      const cur = (S.doorTemplates || []).find(t => t.id === d.doorT) || (S.doorTemplates || [])[0] || {};
+      dt = { ...JSON.parse(JSON.stringify(cur)), id: uid('door'), name: 'Slab', door: ds.id, drawer: ds.id, falseFront: ds.id, minFrameHeight: 99 };
+      if (ds.lib) dt.lib = ds.lib;
+      (S.doorTemplates = S.doorTemplates || []).push(dt);
+    }
     fin = { id: uid('fin'), name: `${color} PLAM`, front: m.id, panel: m.id, sheet: m.id, solid: m.id };
     (S.finishes = S.finishes || []).push(fin);
     d.doorT = dt.id;
     if ((S.panels || []).some(p => p.id === 'p-flat')) d.panelStyle = 'p-flat';
-    set.push(`Finish: made "${fin.name}" (priced as ${base.name}) with a slab door in it, from the bid's "${seg.slice(0, 80)}"`);
+    set.push(`Finish: made "${fin.name}" (priced as ${base.name}) with ${dt.name} doors, from the bid's "${seg.slice(0, 80)}"`);
   } else set.push(`Finish changed to ${fin.name} (the bid asks for ${seg.slice(0, 60)})`);
   d.finish = fin.id;
   return true;

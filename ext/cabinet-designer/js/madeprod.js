@@ -782,14 +782,14 @@ function addFridgePanels(rm, fx) {
         const was = S.cabinets.map(k => [k, k.off]);
         const ok = [...new Set(tight.map(b => b.id))].every(id => { const k = cab(id); if (!k) return false; const gap = dir < 0 ? edge - (k.off + k.w) : k.off - edge; return gap >= t - 0.01 || shiftRun(k, dir * r3(t - gap)); });
         S.cabinets.push(c);
-        if (!ok || conflicts(c)) {
+        if (!ok || conflictsStrict(c)) {
           S.cabinets.pop(); was.forEach(([k, v]) => { k.off = v; });
           // No room that way (a wall or filler past the run): slide the cabinet over the fridge the other way instead.
           const free = r3(dir < 0 ? Math.max(...tight.map(b => b.a1)) : Math.min(...tight.map(b => b.a0)));
           const move = r3(dir < 0 ? free + t - edge : edge - (free - t));
           const ok2 = o.up.length && move > 0 && o.up.every(k => shiftRun(k, -dir * move));
           c.off = r3(dir < 0 ? free : free - t); S.cabinets.push(c);
-          if (!ok2 || conflicts(c)) { S.cabinets.pop(); was.forEach(([k, v]) => { k.off = v; }); skipped++; return; }
+          if (!ok2 || conflictsStrict(c)) { S.cabinets.pop(); was.forEach(([k, v]) => { k.off = v; }); skipped++; return; }
           o.a0 = r3(o.a0 - dir * move); o.a1 = r3(o.a1 - dir * move);
         }
         added++;

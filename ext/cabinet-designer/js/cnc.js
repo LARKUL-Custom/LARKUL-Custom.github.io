@@ -145,7 +145,7 @@ function cncPartFile(scoped) {
     const m = S.materials.find(x => x.id === s.material);
     if (!m || m.kind !== 'sheet') { skipped.push(`${rm.name} · ${s.name}: not a sheet material, left off`); return; }
     used.add(m.id);
-    parts.push({ id: `${ri + 1}-S${si + 1}`, name: s.name, cabinet: 'Shapes', room: rm.name, material: m.id, quantity: 1, outline: s.outline, grain: m.grain ? 'x' : 'none', ops: [] });
+    parts.push({ id: `${ri + 1}-S${si + 1}`, name: s.name, cabinet: 'Shapes', room: rm.name, material: m.id, quantity: rm.count || 1, outline: s.outline, grain: m.grain ? 'x' : 'none', ops: [] });
   }));
   // Carve tab signs set to "Cut it with the job": their cut-out shapes (or the whole board) as parts (js/vclib.js).
   if (typeof vcJobParts === 'function' && (!scoped || ui.cutRoom === 'all' || !roomById(ui.cutRoom))) { const v = vcJobParts(); v.parts.forEach(p => { used.add(p.material); parts.push(p); }); skipped.push(...v.skipped); }

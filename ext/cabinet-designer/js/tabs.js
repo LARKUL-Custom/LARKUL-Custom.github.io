@@ -175,18 +175,19 @@ function materialUsage() {
   const use = {}, bom = {};
   S.materials.forEach(m => use[m.id] = { area: 0, count: 0, edge: 0 });
   S.rooms.forEach(rm => withRoom(rm, () => {
+    const N = roomN(rm); // 0.64.138: a room drawn once for N the same
     // 0.58.27: each cabinet is built once for both its parts and its hardware (it was built twice).
     S.cabinets.forEach(c => {
       const b = buildParts(c);
       if (!c.noCut) b.parts.forEach(p => {
         const u = use[p.mat]; if (!u) return;
-        u.area += p.L * p.W * p.qty; u.count += p.qty;
-        u.edge += bandLen(p) * p.qty;
+        u.area += p.L * p.W * p.qty * N; u.count += p.qty * N;
+        u.edge += bandLen(p) * p.qty * N;
       });
-      Object.entries(b.bom).forEach(([k, q]) => bom[k] = (bom[k] || 0) + q);
+      Object.entries(b.bom).forEach(([k, q]) => bom[k] = (bom[k] || 0) + q * N);
     });
-    countertopRuns().filter(r => r.on).forEach(r => { const u = use[r.tpl.mat]; if (u) { u.area += r.area ?? r.len * r.depth; u.count++; } });
-    moldingRuns().forEach(r => { const u = use[r.m.mat]; if (u) { u.area += r.len * r.h * 1.1; u.count++; } });
+    countertopRuns().filter(r => r.on).forEach(r => { const u = use[r.tpl.mat]; if (u) { u.area += (r.area ?? r.len * r.depth) * N; u.count += N; } });
+    moldingRuns().forEach(r => { const u = use[r.m.mat]; if (u) { u.area += r.len * r.h * 1.1 * N; u.count += N; } });
   }));
   return { use, bom };
 }
@@ -1044,13 +1045,13 @@ function roomCycleRow(cls = '') {
   if (!S.rooms.length) return '';
   const one = S.rooms.length < 2;
   return `<div class="roomcyc${cls ? ' ' + cls : ''}"><button class="btn sm icon-only" data-act="room-step" data-id="-1" title="Previous room" aria-label="Previous room"${one ? ' disabled' : ''}>${icon('chevl')}</button>`
-    + `<select data-roomcyc aria-label="Room">${S.rooms.map((r, i) => `<option value="${esc(r.id)}"${r.id === S.roomId ? ' selected' : ''}>${i + 1}. ${esc(r.name)}</option>`).join('')}</select>`
+    + `<select data-roomcyc aria-label="Room">${S.rooms.map((r, i) => `<option value="${esc(r.id)}"${r.id === S.roomId ? ' selected' : ''}>${i + 1}. ${esc(roomLabel(r))}</option>`).join('')}</select>`
     + `<button class="btn sm icon-only" data-act="room-step" data-id="1" title="Next room" aria-label="Next room"${one ? ' disabled' : ''}>${icon('chevr')}</button></div>`;
 }
 function roomStep(d) {
   const n = S.rooms.length; if (n < 2) return;
   const i = Math.max(0, S.rooms.findIndex(r => r.id === S.roomId)), r = S.rooms[(i + d + n) % n];
-  ui.topRun = ''; switchRoom(r.id); flash(`${r.name} (room ${S.rooms.indexOf(r) + 1} of ${n})`);
+  ui.topRun = ''; switchRoom(r.id); flash(`${roomLabel(r)} (room ${S.rooms.indexOf(r) + 1} of ${n})`);
 }
 document.addEventListener('change', e => {
   const el = e.target; if (!el.matches || !el.matches('select[data-roomcyc]')) return;
@@ -1230,7 +1231,7 @@ function renderMoldings() {
 // Banded length per edgeband over the whole job, in inches.
 function bandUsage() {
   const use = {};
-  S.rooms.forEach(rm => withRoom(rm, () => allParts().forEach(p => EDGE_KEYS.forEach(k => { const id = p.band[k]; if (id) use[id] = (use[id] || 0) + (k[0] === 'L' ? p.L : p.W) * p.qty; }))));
+  S.rooms.forEach(rm => withRoom(rm, () => allParts().forEach(p => EDGE_KEYS.forEach(k => { const id = p.band[k]; if (id) use[id] = (use[id] || 0) + (k[0] === 'L' ? p.L : p.W) * p.qty * roomN(rm); }))));
   return use;
 }
 function ptMini(t) {
@@ -1358,12 +1359,14 @@ function opText(o) {
 function cutScope() {
   const rooms = ui.cutRoom === 'all' ? S.rooms : [roomById(ui.cutRoom) || curRoom()];
   const parts = [], tops = [], molds = [], cabs = [];
+  // 0.64.138: a room standing for N the same cuts N of every part (qty × N); tops and molding say × N.
   rooms.forEach(rm => withRoom(rm, () => {
-    S.cabinets.forEach(c => { cabs.push({ c, room: rm }); if (!c.noCut) buildParts(c).parts.forEach(p => { if (cutKeep(cutPartKey(p))) parts.push({ ...p, room: rm.name }); }); });
-    shapeParts().forEach(p => { if (cutKeep(cutPartKey(p))) parts.push({ ...p, room: rm.name }); });
-    if (typeof topCoreParts === 'function') topCoreParts().forEach(p => { if (cutKeep(cutPartKey(p))) parts.push({ ...p, room: rm.name }); });
-    countertopRuns().filter(r => r.on).forEach(r => tops.push({ ...r, room: rm.name, wallN: wallName(wall(r.wall)) + (typeof ctjNote === 'function' ? ctjNote(r) : '') }));
-    moldingRuns().forEach(r => molds.push({ ...r, room: rm.name, wallN: wallName(wall(r.wall)) }));
+    const N = roomN(rm), room = roomLabel(rm), xN = p => N > 1 ? { ...p, qty: p.qty * N, room } : { ...p, room };
+    S.cabinets.forEach(c => { cabs.push({ c, room: rm }); if (!c.noCut) buildParts(c).parts.forEach(p => { if (cutKeep(cutPartKey(p))) parts.push(xN(p)); }); });
+    shapeParts().forEach(p => { if (cutKeep(cutPartKey(p))) parts.push(xN(p)); });
+    if (typeof topCoreParts === 'function') topCoreParts().forEach(p => { if (cutKeep(cutPartKey(p))) parts.push(xN(p)); });
+    countertopRuns().filter(r => r.on).forEach(r => tops.push({ ...r, room, n: N, wallN: wallName(wall(r.wall)) + (typeof ctjNote === 'function' ? ctjNote(r) : '') }));
+    moldingRuns().forEach(r => molds.push({ ...r, room, n: N, wallN: wallName(wall(r.wall)) }));
   }));
   return { rooms, parts, tops, molds, cabs };
 }
@@ -1389,7 +1392,7 @@ function renderCutlist() {
   // Left: totals, then one tile per material that filters the list (the old Material dropdown).
   const matTile = (m, ps) => { const M = mat(m) || {}, n = sheets(m, ps); return `<button class="cl-mat${ui.cutMat === m ? ' on' : ''}" data-act="cut-mat" data-id="${esc(m)}">${swatch(M, 26)}<span><b>${esc(M.name || m)}</b><small>${cnt(ps)} parts${n ? ` · about ${n} sheet${n === 1 ? '' : 's'}` : ''}</small></span></button>`; };
   const side = `<div class="prx-grand cl-grand"><span>${ui.cutCab ? 'One cabinet' : ui.cutRoom === 'all' ? `Whole job, ${S.rooms.length} rooms` : esc((roomById(ui.cutRoom) || curRoom()).name)}</span><b>${cnt(inCab)} parts</b><small>${Math.round(area(inCab))} sq ft · about ${nSheets} sheets with waste</small></div>
-    <label class="cl-f"><span>Room</span><select id="cutroom"><option value="all">Whole job (${S.rooms.length} rooms)</option>${S.rooms.map(r => `<option value="${r.id}"${ui.cutRoom === r.id ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
+    <label class="cl-f"><span>Room</span><select id="cutroom"><option value="all">Whole job (${S.rooms.length} rooms)</option>${S.rooms.map(r => `<option value="${r.id}"${ui.cutRoom === r.id ? ' selected' : ''}>${esc(roomLabel(r))}</option>`).join('')}</select></label>
     <label class="cl-f"><span>Cabinet</span><select id="cutcab"><option value="">All</option>${cabsIn.map(([k, l]) => `<option value="${esc(k)}"${ui.cutCab === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
     <label class="cl-f"><span>What to cut</span><button class="btn${ui.cutPick ? ' on' : ''}" data-act="cut-pk-open" aria-expanded="${!!ui.cutPickOpen}">${icon('check')}${esc(cutPickText(sc.rooms))}</button></label>
     <div class="prx-navh">Materials</div><div class="cl-mats"><button class="cl-mat all${ui.cutMat ? '' : ' on'}" data-act="cut-mat" data-id=""><span class="cl-allic">${icon('stack')}</span><span><b>All materials</b><small>${cnt(inCab)} parts</small></span></button>${Object.entries(allMat).map(([m, ps]) => matTile(m, ps)).join('')}</div>`;
@@ -1406,9 +1409,9 @@ function renderCutlist() {
       <div class="tscroll" style="max-height:260px;overflow:auto"><table class="t"><thead><tr><th>Operation</th><th>For</th></tr></thead><tbody>${sel.ops.map(o => `<tr><td>${esc(opText(o))}</td><td class="muted">${esc(o.why || '')}</td></tr>`).join('') || '<tr><td colspan="2" class="muted">No machining on this part</td></tr>'}</tbody></table></div></div>` : '';
   const empty = `<div class="psec box">${secHead('list', 'Parts', 'teal')}<div class="note">${ui.cutPick ? 'Nothing picked to cut. Use What to cut on the left to pick cabinets, fillers and panels.' : 'No parts yet. Place cabinets in the Room tab.'}</div></div>`;
   const tops = `<div class="psec box">${secHead('ruler', 'Countertops', 'amber')}<div class="tscroll"><table class="t"><thead><tr><th>Top</th><th>Where</th><th class="r">Length</th><th class="r">Depth</th><th>Material</th></tr></thead><tbody>
-      ${sc.tops.map(r => `<tr><td>${esc(r.tpl.name)}</td><td>${multi ? esc(r.room) + ' · ' : ''}${r.wallN}</td><td class="n">${fmtLen(r.len)}</td><td class="n">${fmtLen(r.depth)}</td><td>${esc((mat(r.tpl.mat) || {}).name || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No countertops. Build them on the Tops tab.</td></tr>'}</tbody></table></div></div>
+      ${sc.tops.map(r => `<tr><td>${esc(r.tpl.name)}${r.n > 1 ? ` × ${r.n}` : ''}</td><td>${multi ? esc(r.room) + ' · ' : ''}${r.wallN}</td><td class="n">${fmtLen(r.len)}</td><td class="n">${fmtLen(r.depth)}</td><td>${esc((mat(r.tpl.mat) || {}).name || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No countertops. Build them on the Tops tab.</td></tr>'}</tbody></table></div></div>
     <div class="psec box">${secHead('ruler', 'Molding', 'violet')}<div class="tscroll"><table class="t"><thead><tr><th>Molding</th><th>Where</th><th class="r">Length</th><th class="r">Height</th><th>Material</th></tr></thead><tbody>
-      ${sc.molds.map(r => `<tr><td>${esc(r.m.name)}</td><td>${multi ? esc(r.room) + ' · ' : ''}${r.wallN}</td><td class="n">${fmtLen(r.len)}</td><td class="n">${fmtLen(r.h)}</td><td>${esc((mat(r.m.mat) || {}).name || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No molding. Build it on the Molding tab.</td></tr>'}</tbody></table></div></div>`;
+      ${sc.molds.map(r => `<tr><td>${esc(r.m.name)}${r.n > 1 ? ` × ${r.n}` : ''}</td><td>${multi ? esc(r.room) + ' · ' : ''}${r.wallN}</td><td class="n">${fmtLen(r.len)}</td><td class="n">${fmtLen(r.h)}</td><td>${esc((mat(r.m.mat) || {}).name || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No molding. Build it on the Molding tab.</td></tr>'}</tbody></table></div></div>`;
   const body = view === 'tops' ? tops : view === 'cnc' ? cncCard() : `<div class="cl-split"><div class="cl-list">${Object.entries(byMat).map(matBox).join('') || empty}</div><div class="cl-side">${detail}</div></div>`;
   const b = (act, ic, l, x = '', id = '') => `<button class="btn${x}" data-act="${act}"${id ? ` data-id="${esc(id)}"` : ''}>${icon(ic)}${l}</button>`;
   const acts = `<div class="prx-acts">${inHub() ? b('cnc-save', 'check', 'Save CNC parts to Files', ' primary') + b('cnc-download', 'download', 'Download parts file') : b('cnc-download', 'download', 'Download parts file', ' primary')}
@@ -1425,10 +1428,13 @@ function exportData(units) {
   const f = units === 'mm' ? 25.4 : 1, r = v => Math.round(v * f * 1000) / 1000;
   const lenKeys = new Set(PARAM_DEFS.filter(d => d.type === 'len').map(d => d.k));
   const conv = o => { const out = {}; Object.entries(o).forEach(([k, v]) => out[k] = typeof v === 'number' && k !== 'qty' && k !== 'user' && k !== 'passes' ? r(v) : k === 'pts' && Array.isArray(v) ? v.map(q => ({ x: r(q.x), y: r(q.y) })) : v); return out; };
-  const partEx = q => ({ name: q.report || q.name, ...(q.report ? { partName: q.name } : {}), kind: q.kind, material: q.mat, qty: q.qty, length: r(q.L), width: r(q.W), thickness: r(q.T), grain: q.grain, edges: q.edges,
+  const partEx = q => ({ name: q.report || q.name, ...(q.report ? { partName: q.name } : {}), kind: q.kind, material: q.mat, qty: q.qty * N, length: r(q.L), width: r(q.W), thickness: r(q.T), grain: q.grain, edges: q.edges,
           edgebanding: Object.fromEntries(EDGE_KEYS.map(k => { const eb = edgeband(q.band[k]); return [k, eb ? { edge: partKind(q.kind).edges[k], band: eb.name, thicknessMM: eb.thickMM } : null]; })), ops: q.ops.map(conv), ...(q.note ? { comment: q.note } : {}), ...(q.cncGroup ? { cncGroup: q.cncGroup } : {}), ...(q.outline ? { outline: q.outline.map(o => ({ x: r(o.x), y: r(o.y) })) } : {}), ...(q.outline && q.outlineEdges ? { outlineEdges: q.outlineEdges.slice() } : {}) });
-  const room = rm => withRoom(rm, () => ({
-    name: rm.name,
+  // 0.64.138: a room standing for N the same says count: N, and its parts and hardware are N times (the CNC file, cut list
+  // and labels follow the part qty).
+  let N = 1;
+  const room = rm => withRoom(rm, () => (N = roomN(rm), {
+    name: rm.name, ...(N > 1 ? { count: N } : {}),
     settings: { cabinetMaterials: cabMatT(roomSet('cabMatT')).name, drawerMaterials: cabDrawerMatT(null).name, doorTemplate: doorTpl(roomSet('doorT')).name,
       drawerSlide: (hwPick(roomSet('slide'), 'slide') || {}).name, hinge: (hwPick(roomSet('hinge'), 'hinge') || {}).name, shelfPin: (hwPick(roomSet('shelfpin'), 'shelfpin') || {}).name },
     walls: S.walls.map(w => ({ id: w.id, name: wallName(w), x1: r(w.x1), y1: r(w.y1), x2: r(w.x2), y2: r(w.y2), thickness: r(w.thick), height: r(w.height) })),
@@ -1444,7 +1450,7 @@ function exportData(units) {
         frontLayout: c.rows.map(x => ({ ...x, h: x.h === '*' ? '*' : r(x.h) })),
         fronts: b.fronts.filter(x => x.type !== 'open').map(x => ({ type: x.type, width: r(x.x1 - x.x0), height: r(x.z1 - x.z0) })),
         parameters: pp, custom: Object.fromEntries((c.custom || []).filter(x => x.k).map(x => [x.k, x.v])),
-        warnings: b.warn, hardware: b.bom,
+        warnings: b.warn, hardware: N > 1 ? Object.fromEntries(Object.entries(b.bom || {}).map(([k, v]) => [k, v * N])) : b.bom,
         parts: (c.noCut ? [] : b.parts).map(partEx),
       };
     }).concat(typeof topExportCab === 'function' ? topExportCab(partEx) : []),
@@ -1565,12 +1571,12 @@ function doorOrderCSV(units) {
       // Grain-matched fronts stay one line per cabinet so the shop can cut them from one panel in order.
       c.grainMatch ? `${c.grainMatch === 'h' ? 'Horizontal' : 'Vertical'} ${(S.rooms.length > 1 ? rm.name + ' ' : '') + LBL[c.id]}` : ''];
     const key = row.join('|'), e = lines.get(key) || { row, qty: 0, rooms: new Set(), cabs: [] };
-    e.qty++; e.rooms.add(rm.name); e.cabs.push((S.rooms.length > 1 ? rm.name + ' ' : '') + LBL[c.id]); lines.set(key, e);
+    e.qty += roomN(rm); e.rooms.add(roomLabel(rm)); e.cabs.push((S.rooms.length > 1 ? rm.name + ' ' : '') + LBL[c.id]); lines.set(key, e);
   }))));
   buyPanelList().forEach(({ rm, c, ds, w, h }) => {
     const row = ['End panel', ds.name, ({ routed: 'Routed one-piece', twopiece: 'Two-piece', fivepiece: '5-piece' })[ds.type] || ds.type, (mat(ds.mat) || {}).name || '', r(w), r(h), ds.panelType || '', ds.design !== 'none' ? ds.design : '', ds.edgeProfile || '', ds.insideProfile || '', r(ds.stile), r(ds.rail), '', ''];
     const key = row.join('|'), e = lines.get(key) || { row, qty: 0, rooms: new Set(), cabs: [] };
-    e.qty++; e.rooms.add(rm.name); e.cabs.push((S.rooms.length > 1 ? rm.name + ' ' : '') + (LBL[c.id] || c.name)); lines.set(key, e);
+    e.qty += roomN(rm); e.rooms.add(roomLabel(rm)); e.cabs.push((S.rooms.length > 1 ? rm.name + ' ' : '') + (LBL[c.id] || c.name)); lines.set(key, e);
   });
   const u = units === 'mm' ? 'mm' : 'in';
   const head = ['Line', 'Qty', 'Type', 'Style', 'Construction', 'Material', `Width (${u})`, `Height (${u})`, 'Panel', 'Design', 'Outside edge', 'Inside profile', `Stile (${u})`, `Rail (${u})`, 'Hinge side', 'Grain match', 'Rooms', 'Cabinets'];
@@ -1592,7 +1598,7 @@ function buyoutOrderCSV(units) {
       w('topRail', ds.rail), w('botRail', ds.rail), w('leftStile', ds.stile), w('rightStile', ds.stile), w('horizRail', ds.midRailW || ds.rail), w('vertRail', ds.midStileW || ds.stile),
       bored ? 'Bored' : 'None', r(fr.x1 - fr.x0), r(fr.z1 - fr.z0), framed ? doorMids(ds, fr.x1 - fr.x0, fr.z1 - fr.z0).nS + 1 : 1, framed ? doorMids(ds, fr.x1 - fr.x0, fr.z1 - fr.z0).nR + 1 : 1, bored && fr.type === 'door' ? fr.hinge || 'N' : 'N'];
     const key = row.join('|'), e = lines.get(key) || { row, qty: 0, cabs: [] };
-    e.qty++; e.cabs.push((S.rooms.length > 1 ? rm.name + ' ' : '') + LBL[c.id]); lines.set(key, e);
+    e.qty += roomN(rm); e.cabs.push((S.rooms.length > 1 ? rm.name + ' ' : '') + LBL[c.id]); lines.set(key, e);
   }))));
   buyPanelList().forEach(({ rm, c, ds, w: pw, h: ph }) => {
     const w = (k, d) => r(+ds[k] || d), m = doorMids(ds, pw, ph);
@@ -1601,7 +1607,7 @@ function buyoutOrderCSV(units) {
       w('topRail', ds.rail), w('botRail', ds.rail), w('leftStile', ds.stile), w('rightStile', ds.stile), w('horizRail', ds.midRailW || ds.rail), w('vertRail', ds.midStileW || ds.stile),
       'None', r(pw), r(ph), m.nS + 1, m.nR + 1, 'N'];
     const key = row.join('|'), e = lines.get(key) || { row, qty: 0, cabs: [] };
-    e.qty++; e.cabs.push((S.rooms.length > 1 ? rm.name + ' ' : '') + (LBL[c.id] || c.name)); lines.set(key, e);
+    e.qty += roomN(rm); e.cabs.push((S.rooms.length > 1 ? rm.name + ' ' : '') + (LBL[c.id] || c.name)); lines.set(key, e);
   });
   const u = units === 'mm' ? 'mm' : 'in';
   const head = ['Line', 'Door style', 'Part type', 'Wood', 'Panel face', 'Panel material', 'Stile and rail profile', 'Edge profile', `Top rail (${u})`, `Bottom rail (${u})`, `Left stile (${u})`, `Right stile (${u})`, `Horiz. rail (${u})`, `Vert. rail (${u})`, 'Cabinet door hinge boring', 'Qty', `Width (${u})`, `Height (${u})`, 'Panels wide', 'Panels high', 'Hinge boring', 'Cab #'];
@@ -1637,14 +1643,14 @@ function bywaterRows() {
     const row = [w, h, door ? 'Door' : 'Drawer Front', b.product, b.folder, b.wood, b.face, b.profile, b.panel, b.sr, b.edge, door ? '4" on center' : 'None'];
     const key = ri + '|' + row.join('|'), e = lines.get(key) || { row, qty: 0, room: rm.block || ri + 1, cabs: new Map(), order: door ? 0 : framed ? 1 : 2, W: fr.x1 - fr.x0, H: fr.z1 - fr.z0, ri };
     const cn = String(LBL[c.id] || '').replace(/^#/, '');
-    e.qty++; e.cabs.set(cn, (e.cabs.get(cn) || 0) + 1); lines.set(key, e);
+    e.qty += roomN(rm); e.cabs.set(cn, (e.cabs.get(cn) || 0) + roomN(rm)); lines.set(key, e);
   }))));
   // End panels go on as doors with no hinge boring.
   buyPanelList().forEach(({ rm, ri, c, ds, w: pw, h: ph }) => {
     const b = bywaterStyle(ds, true), row = [fmtLen(pw), fmtLen(ph), 'Door', b.product, b.folder, b.wood, b.face, b.profile, b.panel, b.sr, b.edge, 'None'];
     const key = ri + '|' + row.join('|'), e = lines.get(key) || { row, qty: 0, room: rm.block || ri + 1, cabs: new Map(), order: 0, W: pw, H: ph, ri };
     const cn = String(LBL[c.id] || c.name || '').replace(/^#/, '');
-    e.qty++; e.cabs.set(cn, (e.cabs.get(cn) || 0) + 1); lines.set(key, e);
+    e.qty += roomN(rm); e.cabs.set(cn, (e.cabs.get(cn) || 0) + roomN(rm)); lines.set(key, e);
   });
   return [...lines.values()].sort((a, b) => a.order - b.order || a.ri - b.ri || a.row[3].localeCompare(b.row[3]) || b.H - a.H || b.W - a.W)
     .map(e => [e.qty, e.row[0], e.row[1], e.row[2], `R${e.room}:` + [...e.cabs].map(([n, q]) => q > 1 ? `${n}(${q})` : n).join(','), ...e.row.slice(3)]);
@@ -1693,7 +1699,8 @@ function scheduleSummary() {
       });
       if (paint) n.painted++;
     });
-    return { name: rm.name, ...n };
+    KEYS.forEach(k => { n[k] *= roomN(rm); });
+    return { name: roomLabel(rm), ...n };
   }));
   const totals = Object.fromEntries(KEYS.map(k => [k, rooms.reduce((a, r) => a + r[k], 0)]));
   return { format: 'larkul.schedule-job', version: 1, sent: new Date().toISOString(), from: 'cabinet-designer', designerJob: jobs.path || '',

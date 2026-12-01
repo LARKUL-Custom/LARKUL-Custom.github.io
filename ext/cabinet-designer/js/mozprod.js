@@ -366,6 +366,73 @@ function mozMatFor(c, q) {
 }
 const mozCache = new Map();
 // The product worked out at this cabinet's size, in mm, with each part's material. Cached by everything it reads.
+// 0.64.140 (Ayden 2026-12-01: "the inside supports go through the front, i want that gone"; the build check found them):
+// Mozaik draws some hood supports longer than they can be. CNC Front Angle's Hood Rib and Delta 2-Piece's Partitions run
+// out through the finished front band (their tips show on its face). A hidden part (not a finished one) that comes out on
+// the outside face of a finished panel on the outside of the hood is cut back to that panel's inside face, where the
+// panel covers it. A part that stops inside the panel (a dado or a rabbet) is left alone. The cut list, the CNC file, 3D and the elevation all get it.
+function mozTrimHidden(r, W, D, H) {
+  const rot = q => mozRot(q.ang, q.axes), axT = R => [0, 1, 2].reduce((b, i) => Math.abs(R[i][2]) > Math.abs(R[b][2]) ? i : b, 0);
+  const box = q => { const R = rot(q), lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; q.outline.forEach(p => [0, q.T].forEach(z => { for (let i = 0; i < 3; i++) { const v = R[i][0] * p.x + R[i][1] * p.y + R[i][2] * z + [q.pos.x, q.pos.y, q.pos.z][i]; lo[i] = Math.min(lo[i], v); hi[i] = Math.max(hi[i], v); } })); return { lo, hi }; };
+  const mid = [W / 2, D / 2, H / 2];
+  const live = r.parts.filter(q => q.qty > 0 && q.outline && q.outline.length >= 3 && q.group !== 'metal');
+  // Finished panels on the outside of the hood (not a skin saved flat: mozKerf bends those over the ribs).
+  const shows = live.filter(q => mozGroup(q.type) === 'show' && !mozSkin(r, q, W)).map(q => ({ q, R: rot(q), b: box(q) }))
+    .filter(({ R, b }) => { const k = axT(R), S = [W, D, H][k]; return b.lo[k] < 1 || b.hi[k] > S - 1; });
+  live.filter(q => mozGroup(q.type) !== 'show').forEach(a => {
+    const Ra = rot(a), ka = axT(Ra), P0 = [a.pos.x, a.pos.y, a.pos.z];
+    const toL = w => [0, 1, 2].map(j => Ra[0][j] * (w[0] - P0[0]) + Ra[1][j] * (w[1] - P0[1]) + Ra[2][j] * (w[2] - P0[2]));
+    shows.forEach(({ q: b, R: Rb, b: bb }) => {
+      if (b === a) return;
+      const k = axT(Rb); if (k === ka) return;
+      const T = bb.hi[k] - bb.lo[k]; if (T < 3) return;
+      // The panel's box in the support's own flat (x, y) and through its thickness (z).
+      const C = []; for (let m = 0; m < 8; m++) C.push(toL([m & 1 ? bb.hi[0] : bb.lo[0], m & 2 ? bb.hi[1] : bb.lo[1], m & 4 ? bb.hi[2] : bb.lo[2]]));
+      const rl = [0, 1, 2].map(j => Math.min(...C.map(c => c[j]))), rh = [0, 1, 2].map(j => Math.max(...C.map(c => c[j])));
+      if (rh[2] < 0.5 || rl[2] > a.T - 0.5) return;
+      const j = [0, 1].reduce((m, i) => Math.abs(Ra[k][i]) > Math.abs(Ra[k][m]) ? i : m, 0), o = 1 - j;
+      const cL = toL(mid), inner = cL[j] > (rl[j] + rh[j]) / 2 ? rh[j] : rl[j], outer = inner === rh[j] ? rl[j] : rh[j], sgn = inner > outer ? 1 : -1;
+      const P = a.outline, deep = Math.max(0, ...P.filter(p => p[o === 0 ? 'x' : 'y'] > rl[o] + 0.5 && p[o === 0 ? 'x' : 'y'] < rh[o] - 0.5).map(p => (inner - p[j === 0 ? 'x' : 'y']) * sgn));
+      if (deep < T - 0.5) return; // it has to come out on the panel's outside face to show
+      const J = j === 0 ? 'x' : 'y', O = o === 0 ? 'x' : 'y', inR = p => p[O] > rl[o] - 0.01 && p[O] < rh[o] + 0.01 && (inner - p[J]) * sgn > 0.01;
+      // Add the points where the outline crosses the panel's inside face and its two ends, then push what is inside back.
+      const out = [];
+      P.forEach((p, i) => { const n = P[(i + 1) % P.length]; out.push({ ...p }); const ts = [];
+        [[J, inner], [O, rl[o]], [O, rh[o]]].forEach(([K, v]) => { const d = n[K] - p[K]; if (Math.abs(d) < 1e-9) return; const t = (v - p[K]) / d; if (t > 1e-6 && t < 1 - 1e-6) ts.push(t); });
+        ts.sort((x, y) => x - y).forEach(t => out.push({ x: p.x + (n.x - p.x) * t, y: p.y + (n.y - p.y) * t })); });
+      out.forEach(p => { if (inR(p)) p[J] = inner; });
+      if (!a.outline0) a.outline0 = a.outline; // the skin still bends over the rib's full front edge (mozRibPolys)
+      a.outline = out.filter((p, i) => { const n = out[(i + 1) % out.length]; return Math.hypot(n.x - p.x, n.y - p.y) > 0.01; });
+      a.trimmed = (a.trimmed || []).concat(b.name);
+    });
+  });
+}
+// Where a closed outline crosses itself: the first pair of edges [i, j] that cross, with the crossing point, or null.
+function mozCrossAt(P) {
+  const n = P.length; if (!P || n < 5) return null;
+  for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
+    if (i === 0 && j === n - 1) continue;
+    const a = P[i], b = P[(i + 1) % n], p = P[j], q = P[(j + 1) % n], d = (b.x - a.x) * (q.y - p.y) - (b.y - a.y) * (q.x - p.x); if (Math.abs(d) < 1e-9) continue;
+    const t = ((p.x - a.x) * (q.y - p.y) - (p.y - a.y) * (q.x - p.x)) / d, u = ((p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x)) / d;
+    if (t > 1e-6 && t < 1 - 1e-6 && u > 1e-6 && u < 1 - 1e-6) return { i, j, x: { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t } };
+  }
+  return null;
+}
+// The outline untangled where it folds over itself. First try leaving out one corner of the two crossing edges (Delta's
+// rib: its inside corner, so the inside line runs straight down to the rib's foot and the front edge the skin bends over
+// keeps its whole length); the one that leaves the most rib wins. Else the folded loop is cut off at the crossing.
+function mozUncross(P) {
+  const area = Q => Math.abs(Q.reduce((s, p, k) => { const n = Q[(k + 1) % Q.length]; return s + p.x * n.y - n.x * p.y; }, 0)) / 2;
+  for (let guard = 0; guard < 20; guard++) {
+    const X = mozCrossAt(P); if (!X) break;
+    const n = P.length, ks = [...new Set([X.j + 1, X.j, X.i + 1, X.i].map(k => k % n))];
+    const fix = ks.map(k => P.filter((_, m) => m !== k)).filter(Q => !mozCrossAt(Q)).sort((A, B) => area(B) - area(A))[0];
+    if (fix) { P = fix; continue; }
+    const A = [X.x, ...P.slice(X.i + 1, X.j + 1)], B = [...P.slice(0, X.i + 1), X.x, ...P.slice(X.j + 1)];
+    P = area(A) >= area(B) ? A : B;
+  }
+  return P;
+}
 function mozRun(c) {
   const def = mozDefFor(c); if (!def) return null;
   const mats = def.parts.map(q => mozMatFor(c, q)), key = [c.moz, c.w, c.h, c.d, JSON.stringify(c.mozPrm || {}), isCornerFiller(c) ? cfNotch(c).join('x') : '', c.mozFinR ? 'R' : '', mats.map(m => m && m.id + ':' + m.thick).join(',')].join('|');
@@ -382,6 +449,16 @@ function mozRun(c) {
     thickPart: q => { const m = mats[def.parts.indexOf(q)]; return m ? m.thick * 25.4 : q.mt; },
   });
   r.mats = mats; r.def = def;
+  // 0.64.133 (Ayden 2026-12-01: "the inside supports go through the front, i want that gone"): some of Mozaik's hood
+  // formulas only hold near the hood's own settings. Delta's ribs keep their inside corner where it was when the Bottom
+  // band is made shorter than 9", so each rib folds over itself and its tip pokes out through the skin. A hood part that
+  // crosses itself at these settings (and not at the style's own) loses the folded-over loop: the rib stays the shape
+  // the skin bends over, inside the hood, in 3D, the elevation, the cut list and the CNC file.
+  if (def.group === 'hood') mozTrimHidden(r, c.w * 25.4, c.d * 25.4, c.h * 25.4);
+  if (def.group === 'hood' && c.mozPrm && Object.keys(c.mozPrm).length) {
+    const r0 = mozRun({ ...c, mozPrm: {} }), was = new Set(r0 ? r0.parts.filter(q => q.qty > 0 && mozCrossAt(q.outline)).map(q => q.name) : []);
+    r.parts.forEach(q => { if (q.qty > 0 && q.outline && q.outline.length > 4 && !was.has(q.name) && mozCrossAt(q.outline)) { q.outline = mozUncross(q.outline); q.uncrossed = true; } });
+  }
   // Mozaik only hides the shelf's rod slots by shelf width, so a shorter bracket would leave slots past its end.
   // A slot is kept only where it lands on the bracket (the long back groove is the bracket's backplate).
   if (bk) r.parts.forEach(q => {
@@ -505,7 +582,7 @@ function mozRibPolys(r, side, Wmm, pick, wide) {
   r.parts.forEach(o => {
     if (!pick(o) || !(o.qty > 0) || o.outline.length < 3) return;
     const M = mozRot(o.ang, o.axes), pt = p => ({ x: M[0][0] * p.x + M[0][1] * p.y + o.pos.x, y: M[1][0] * p.x + M[1][1] * p.y + o.pos.y, z: M[2][0] * p.x + M[2][1] * p.y + o.pos.z });
-    const P = o.outline.map(pt), span = k => Math.max(...P.map(p => p[k])) - Math.min(...P.map(p => p[k])), mid = k => P.reduce((a, p) => a + p[k], 0) / P.length;
+    const P = (o.outline0 || o.outline).map(pt), span = k => Math.max(...P.map(p => p[k])) - Math.min(...P.map(p => p[k])), mid = k => P.reduce((a, p) => a + p[k], 0) / P.length;
     if (side === 'F' ? span('x') > 40 : span('y') > 40) return;
     if (wide) { if (span('x') < Wmm * 0.8) return; }
     else if (side === 'L' && mid('x') > Wmm / 2) return; else if (side === 'R' && mid('x') < Wmm / 2) return;
@@ -589,8 +666,26 @@ function mozMtx(R, P, D) {
 function mozLook(r, q) {
   if (!(r.def && r.def.group === 'hood') || q.group === 'metal') return null;
   const ps = (q.ops || []).filter(o => o.type === 'path' && o.closed && !o.pocket && o.pts && o.pts.length >= 3 && o.tool !== -1);
-  const holes = ps.filter(o => o.depth >= q.T - 0.5), lines = ps.filter(o => o.depth > 0.5 && o.depth < q.T - 0.5);
+  // A cut that runs past the part's edge (an insert cutout wider than the hood's bottom) is not a hole: mozOffPart lists it.
+  const holes = ps.filter(o => o.depth >= q.T - 0.5 && !mozOffCut(q, o)), lines = ps.filter(o => o.depth > 0.5 && o.depth < q.T - 0.5);
   return holes.length || lines.length ? { holes, lines } : null;
+}
+// 0.64.135 (Ayden 2026-12-01, the hood picture: the bottom stuck out past the sides): does a closed cut leave its part?
+// Delta's insert cutout is 32 3/8" wide however wide the hood is, so on a 28 1/2" hood it ran past the bottom's ends
+// (on the CNC it would cut the bottom in two). Points within 1 mm of the edge count as on it.
+function mozOffCut(q, o) {
+  const P = q.outline, inP = (x, y) => { let c = false; for (let a = 0, b = P.length - 1; a < P.length; b = a++) { if ((P[a].y > y) !== (P[b].y > y) && x < (P[b].x - P[a].x) * (y - P[a].y) / (P[b].y - P[a].y) + P[a].x) c = !c; } return c; };
+  const near = (x, y) => P.some((a, k) => { const b = P[(k + 1) % P.length], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l2)); return Math.hypot(x - a.x - t * dx, y - a.y - t * dy) < 1; });
+  return o.pts.some(p => !inP(p.x, p.y) && !near(p.x, p.y));
+}
+// The closed through cuts that run off their part, for the Hood tab: [{ part, name, over (mm past the edge, widest) }].
+function mozOffPart(r) {
+  const out = [];
+  (r ? r.parts : []).forEach(q => { if (!(q.qty > 0) || !q.outline || q.outline.length < 3) return;
+    (q.ops || []).forEach(o => { if (o.type !== 'path' || !o.closed || o.pocket || !(o.depth >= q.T - 0.5) || !o.pts || o.pts.length < 3 || o.tool === -1 || !mozOffCut(q, o)) return;
+      const xs = q.outline.map(p => p.x), ys = q.outline.map(p => p.y), over = Math.max(...o.pts.map(p => Math.max(Math.min(...xs) - p.x, p.x - Math.max(...xs), Math.min(...ys) - p.y, p.y - Math.max(...ys))));
+      out.push({ part: q, name: q.name, over }); }); });
+  return out;
 }
 const MOZ_REVEAL = 3.175; // the reveal's width on the face, mm (an 1/8" bit)
 function mozRevealGeo(o, T) {

@@ -16,15 +16,18 @@ function printQuiet(fn) {
   try { return fn(); } finally { K.forEach(k => { ui[k] = keep[k]; }); }
 }
 
-// The wall sides of a room that have something to show: cabinets, appliances or shapes, or a door or window.
+// The wall sides of a room that have something to show: cabinets, panels, shapes, appliances, a stone or panelled wall
+// or Wave Wall art. 0.64.137 (Ayden 2026-12-01: "eliminate useless window and wall elevations that dont show anything"):
+// a wall with only a door, window or opening on it (or only a 3D decor model or a stair opening) is a bare wall: no
+// elevation, 3D or render page for it. The doors and windows still show on the floor plan.
+const printFxShows = f => !fixtHole(f) && f.kind !== 'model' && f.kind !== 'stairhole';
 function printWallSides(room) {
   return withRoom(room, () => S.walls.flatMap(w => {
-    const on = sd => S.cabinets.some(c => c.wall === w.id && c.side === sd) || (S.shapes || []).some(s => s.wall === w.id && s.side === sd) || fixtList().some(f => f.wall === w.id && f.side === sd && !fixtHole(f));
-    const main = elevSide(w), sides = [main, -main].filter(on);
-    // 0.64.130 (check 2026-12-01): an open side (a hidden wall) holding only a doorway (Meets puts one there) is not a wall to
-    // draw: it printed an elevation and a 3D page of a wall that isn't there. A real wall with only a door or window still prints.
-    if (!sides.length && !w.hidden && fixtList().some(f => f.wall === w.id)) sides.push(main);
-    return sides.map(side => ({ w, side, name: wallName(w) + (side !== main ? ' (other side)' : '') }));
+    const main = elevSide(w);
+    const on = sd => S.cabinets.some(c => c.wall === w.id && c.side === sd) || (S.shapes || []).some(s => s.wall === w.id && (+s.side || 1) === sd)
+      || fixtList().some(f => f.wall === w.id && f.side === sd && printFxShows(f))
+      || sd === main && ((typeof wallDetail === 'function' && !!wallDetail(w)) || (typeof wwaArts === 'function' && wwaArts(w).length > 0));
+    return [main, -main].filter(on).map(side => ({ w, side, name: wallName(w) + (side !== main ? ' (other side)' : '') }));
   }));
 }
 
@@ -468,31 +471,38 @@ function printPricePages(pr, rooms, head, part) {
   const brief = pr.priceList === false;
   // 0.64.130: the rows are rounded together so they add up to the room's printed total to the cent.
   const rowsOf = x => { const v = ai && typeof roomRowsCents === 'function' ? roomRowsCents([...x.cabs.map(k => k.total * f), ...x.lines.map(l => l.amount * f)], rt(x)) : null; return i => v ? money(v[i]) : null; };
-  const roomTbl = x => { const rv = rowsOf(x), n = x.cabs.length; return brief ? `<h3 class="mp-nh">${esc(x.r.name)}</h3><table class="t mp-t mp-price"><tbody><tr><td><b>${esc(x.r.name)} total</b></td><td class="r"><b>${money(rt(x))}</b></td></tr></tbody></table>` : `<h3 class="mp-nh">${esc(x.r.name)}</h3><table class="t mp-t mp-price"><thead><tr><th>#</th><th>Cabinet</th><th>Size (W × H × D)</th><th class="r">Price</th></tr></thead><tbody>
-    ${x.cabs.map((k, ki) => `<tr><td>${esc(k.label || '')}</td><td>${esc(k.c.name)}</td><td>${fmtLen(k.c.w)} × ${fmtLen(k.c.h)} × ${fmtLen(k.c.d)}</td><td class="r">${rv(ki) || mm(k.total)}</td></tr>`).join('') || '<tr><td colspan="4">No cabinets</td></tr>'}
+  const roomTbl = x => { const rv = rowsOf(x), n = x.cabs.length; return brief ? `<h3 class="mp-nh">${esc(x.name)}</h3><table class="t mp-t mp-price"><tbody><tr><td><b>${esc(x.name)} total</b></td><td class="r"><b>${money(rt(x))}</b></td></tr></tbody></table>` : `<h3 class="mp-nh">${esc(x.name)}</h3><table class="t mp-t mp-price"><thead><tr><th>#</th><th>Cabinet</th><th>Size (W × H × D)</th><th class="r">Price</th></tr></thead><tbody>
+    ${x.cabs.map((k, ki) => `<tr><td>${esc(k.label || '')}</td><td>${esc(k.c.name)}${k.n > 1 ? ` × ${k.n}` : ''}</td><td>${fmtLen(k.c.w)} × ${fmtLen(k.c.h)} × ${fmtLen(k.c.d)}</td><td class="r">${rv(ki) || mm(k.total)}</td></tr>`).join('') || '<tr><td colspan="4">No cabinets</td></tr>'}
     ${x.lines.map((l, li) => `<tr><td></td><td colspan="2">${esc(lineName(l.name))}</td><td class="r">${rv(n + li) || mm(l.amount)}</td></tr>`).join('')}</tbody>
-    <tfoot><tr><td colspan="3"><b>${esc(x.r.name)} total</b></td><td class="r"><b>${money(rt(x))}</b></td></tr></tfoot></table>`; };
+    <tfoot><tr><td colspan="3"><b>${esc(x.name)} total</b></td><td class="r"><b>${money(rt(x))}</b></td></tr></tfoot></table>`; };
   // Job charges and markup are spread over the room prices (as on the customer's quote), so the totals are the subtotal,
   // tax and total. Totals: the whole job's (with payments), or the rooms printed with tax on them when only some are.
   // The final amount stands on its own, big and centred on the page, so nobody mistakes a subtotal for it (Ayden 2026-11-30).
   const finalBox = (label, v) => `<div class="mp-final"><span>${esc(label)}</span><b>${money(v)}</b></div>`;
-  const roomsSum = R.reduce((a, x) => a + rt(x), 0), taxPart = roomsSum * (+ps.tax || 0) / 100;
+  const roomsSum = R.reduce((a, x) => a + rt(x), 0), taxPart = 0; // no tax on bids (Ayden 2026-12-01)
+  // 0.64.135 (Ayden 2026-12-01: "keep the countertop price completely separated from the rest of the bid"): the printed rooms'
+  // countertops are their own table and their own line after the cabinets' subtotal, at their own price (no charges, no markup).
+  const TR = R.filter(x => x.tops && x.tops.length), topsSum = TR.reduce((a, x) => a + x.topsTotal, 0);
+  const topsTbl = TR.length ? `<h3 class="mp-nh">Countertops</h3><table class="t mp-t mp-price"><thead><tr><th>Room</th><th>Countertops</th><th class="r">Price</th></tr></thead><tbody>
+    ${TR.map(x => x.tops.map((l, i) => `<tr><td>${i ? '' : esc(x.name)}</td><td>${esc(lineName(l.name))}</td><td class="r">${money(l.amount)}</td></tr>`).join('')).join('')}</tbody>
+    <tfoot><tr><td colspan="2"><b>Countertops total</b></td><td class="r"><b>${money(topsSum)}</b></td></tr></tfoot></table>` : '';
+  const topsRow = TR.length ? `<tr><td>Countertops</td><td class="r">${money(topsSum)}</td></tr>` : '';
   const totals = whole
-    ? `<table class="t mp-t mp-ptot"><tbody><tr><td>Subtotal</td><td class="r">${money(roomsSum)}</td></tr>
+    ? `<table class="t mp-t mp-ptot"><tbody><tr><td>${TR.length ? 'Cabinets subtotal' : 'Subtotal'}</td><td class="r">${money(roomsSum)}</td></tr>${topsRow}
       ${q.tax ? `<tr><td>Tax ${ps.tax}%</td><td class="r">${money(typeof taxShown === 'function' ? taxShown(q) : q.tax)}</td></tr>` : ''}</tbody></table>${finalBox(pr.estimate ? 'Estimated total' : 'Total', q.total)}
       ${(() => { const W = typeof whatIfPrintRows === 'function' ? whatIfPrintRows(ps, q) : []; return W.length ? `<table class="t mp-t mp-ptot mp-pwi"><thead><tr><th>Options</th><th class="r">Difference</th><th class="r">New total</th></tr></thead><tbody>${W.map(o => `<tr><td>${esc(o.name)}</td><td class="r">${wiSigned(o.diff)}</td><td class="r"><b>${money(o.total)}</b></td></tr>`).join('')}</tbody></table>` : ''; })()}
       ${q.payments.length ? `<table class="t mp-t mp-ptot"><thead><tr><th>Payment schedule</th><th class="r">Amount</th></tr></thead><tbody>${q.payments.map(x => `<tr><td>${esc(x.name)} (${x.pct}%)</td><td class="r">${money(x.amount)}</td></tr>`).join('')}</tbody></table>` : ''}`
-    : `<table class="t mp-t mp-ptot"><tbody><tr><td>${esc(R.map(x => x.r.name).join(', '))}</td><td class="r">${money(roomsSum)}</td></tr>${taxPart ? `<tr><td>Tax ${ps.tax}%</td><td class="r">${money(taxPart)}</td></tr>` : ''}</tbody></table>${finalBox((pr.estimate ? 'Estimated total' : 'Total') + ' for these rooms', roomsSum + taxPart)}`;
+    : `<table class="t mp-t mp-ptot"><tbody><tr><td>${esc(R.map(x => x.name).join(', '))}</td><td class="r">${money(roomsSum)}</td></tr>${topsRow}</tbody></table>${finalBox((pr.estimate ? 'Estimated total' : 'Total') + ' for these rooms', roomsSum + topsSum + taxPart)}`;
   const page = (what, body) => `<section class="mp-page mp-flow mp-draw mp-pricep">${head(what.room, what.sheet)}${body}</section>`;
   // Per room (Ayden 2026-11-19): one page per room at the end, plus a separate whole-job price page right after the
   // Notes sheet (part 'summary'); part 'rooms' gives the room pages only.
   if (pr.priceBy === 'room') {
-    const sumPage = page({ room: whole ? 'All rooms' : R.map(x => x.r.name).join(', '), sheet: 'Price summary' }, `<h3 class="mp-nh">Price summary</h3><table class="t mp-t mp-price"><tbody>${R.map(x => `<tr><td>${esc(x.r.name)}</td><td class="r">${money(rt(x))}</td></tr>`).join('')}</tbody></table>${totals}${est}`);
+    const sumPage = page({ room: whole ? 'All rooms' : R.map(x => x.name).join(', '), sheet: 'Price summary' }, `<h3 class="mp-nh">Price summary</h3><table class="t mp-t mp-price"><tbody>${R.map(x => `<tr><td>${esc(x.name)}</td><td class="r">${money(rt(x))}</td></tr>`).join('')}${TR.length ? `<tr><td>Countertops (separate)</td><td class="r">${money(topsSum)}</td></tr>` : ''}</tbody></table>${topsTbl}${totals}${est}`);
     if (part === 'summary') return [sumPage];
-    const out = R.map(x => page({ room: x.r.name, sheet: 'Price' }, roomTbl(x)));
+    const out = R.map(x => page({ room: x.name, sheet: 'Price' }, roomTbl(x)));
     return part === 'rooms' ? out : [sumPage, ...out];
   }
   if (part === 'summary') return [];
-  const body = brief ? `<table class="t mp-t mp-price"><thead><tr><th>Room</th><th class="r">Price</th></tr></thead><tbody>${R.map(x => `<tr><td>${esc(x.r.name)}</td><td class="r">${money(rt(x))}</td></tr>`).join('')}</tbody></table>` : R.map(roomTbl).join('');
-  return [page({ room: whole ? 'All rooms' : R.map(x => x.r.name).join(', '), sheet: 'Price' }, body + totals + est)];
+  const body = brief ? `<table class="t mp-t mp-price"><thead><tr><th>Room</th><th class="r">Price</th></tr></thead><tbody>${R.map(x => `<tr><td>${esc(x.name)}</td><td class="r">${money(rt(x))}</td></tr>`).join('')}</tbody></table>` : R.map(roomTbl).join('');
+  return [page({ room: whole ? 'All rooms' : R.map(x => x.name).join(', '), sheet: 'Price' }, body + topsTbl + totals + est)];
 }

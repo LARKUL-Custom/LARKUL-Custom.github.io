@@ -360,7 +360,7 @@ function bidShelfSupports(rm, onlyBid) {
         if (typeof madeSync === 'function') madeSync(c);
         if (dir < 0) c.off = r3(edge - c.w);
         S.cabinets.push(c);
-        if (typeof conflicts === 'function' && conflicts(c)) { S.cabinets.pop(); return; }
+        if (typeof conflictsStrict === 'function' && conflictsStrict(c)) { S.cabinets.pop(); return; }
         added++;
       });
     });
