@@ -172,7 +172,7 @@ function walkLeafOf(v, id) { let f = null; v.root.traverse(o => { if (!f && o.us
 // already leading here, else its first door that leads nowhere.
 function doorLink(f, roomId) {
   const here = S.roomId, old = roomById(f.leadsTo);
-  if (old) (old.fixtures || []).forEach(g => { if (g.leadsDoor === f.id) { delete g.leadsTo; delete g.leadsDoor; } });
+  if (old) (old.fixtures || []).slice().forEach(g => { if (g.leadsDoor === f.id) { delete g.leadsTo; delete g.leadsDoor; if (typeof doorMadeGone === 'function') doorMadeGone(old, g, f); } });
   delete f.leadsTo; delete f.leadsDoor;
   const r = roomById(roomId); if (!r || roomId === here) return;
   f.leadsTo = roomId;

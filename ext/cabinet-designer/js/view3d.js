@@ -158,9 +158,9 @@ function flat3(color, opacity) {
 }
 const edgeMat3 = () => edgeMat3.m || (edgeMat3.m = new THREE.LineBasicMaterial({ color: 0x2b2b2b, transparent: true, opacity: 0.35 }));
 // Box with UVs in world inches so textures keep their real scale on every face.
-function box3(w, h, d, material, x, y, z, edges = true) {
+function box3(w, h, d, material, x, y, z, edges = true, ease = true) {
   // Realistic: parts thicker than a back get eased edges (see bevelBox3).
-  const mn = Math.min(w, h, d), bev = R3 && !BEVEL3.off && mn >= 0.3 && typeof bevelBox3 === 'function' && !(material.transparent);
+  const mn = Math.min(w, h, d), bev = ease && R3 && !BEVEL3.off && mn >= 0.3 && typeof bevelBox3 === 'function' && !(material.transparent);
   const g = bev ? bevelBox3(w, h, d, Math.min(0.07, mn / 5)) : new THREE.BoxGeometry(Math.max(w, 0.01), Math.max(h, 0.01), Math.max(d, 0.01));
   const k = (material.userData && material.userData.texScale) || 24;
   const uv = g.attributes.uv, dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]], per = uv.count / 6;

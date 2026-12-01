@@ -611,13 +611,46 @@ function fixtWall3(w, g, wm, edges, only = fixtHole) {
   if (typeof houseCover === 'function') (houseCover(w) || []).forEach(c => holes.push({ a0: c.a0, a1: c.a1, z0: 0, z1: H }));
   holes.sort((a, b) => a.a0 - b.a0);
   if (!holes.length) return [box3(L + t, H, t, wm, 0, H / 2, 0, edges)];
-  const out = [], piece = (a0, a1, z0, z1) => { if (a1 - a0 > 0.01 && z1 - z0 > 0.01) out.push(box3(a1 - a0, z1 - z0, t, wm, (a0 + a1) / 2 - L / 2, (z0 + z1) / 2, 0, edges)); };
+  // 0.64.106 (Ayden 2026-11-30: "weird seams above doorways"): the pieces round a doorway meet with square edges (an eased
+  // edge on each left a groove up the wall from each jamb) and their faces carry the wall's texture on from piece to
+  // piece (each face's texture started at its own corner).
+  const k = (wm.userData && wm.userData.texScale) || 24;
+  // Every piece is also cut at the heights of every hole's top and bottom, so the pieces beside a doorway meet the ones
+  // over it corner to corner (a piece edge running past another piece's corner leaves a hairline crack).
+  const zs = [...new Set(holes.flatMap(o => [o.z0, o.z1]).filter(z => z > 0.01 && z < H - 0.01).map(z => Math.round(z * 1000) / 1000))].sort((a, b) => a - b);
+  const out = [], piece = (a0, a1, z0, z1) => {
+    if (!(a1 - a0 > 0.01 && z1 - z0 > 0.01)) return;
+    const cut = zs.find(z => z > z0 + 0.01 && z < z1 - 0.01);
+    if (cut !== undefined) { piece(a0, a1, z0, cut); piece(a0, a1, cut, z1); return; }
+    rects.push({ a0, a1, z0, z1 });
+  }, rects = [], mesh = ({ a0, a1, z0, z1 }) => {
+    // A face against the next piece isn't drawn: at the shared corner it would show through as a bright line.
+    const by = (fn) => rects.some(fn), ov = (p0, p1, q0, q1) => Math.min(p1, q1) - Math.max(p0, q0) > 0.001, eq = (p, q) => Math.abs(p - q) < 0.001;
+    // Each piece is built at its own corners (not from a middle and a size), so two pieces meeting share exactly the same
+    // numbers along that edge and no hairline shows between them; the faces' texture runs on from piece to piece.
+    const X0 = a0 - L / 2, X1 = a1 - L / 2, Z = t / 2, pos = [], nor = [], uvs = [];
+    const quad = (p, n, uv) => [0, 1, 2, 0, 2, 3].forEach(i => { pos.push(...p[i]); nor.push(...n); uvs.push(...uv[i]); });
+    const fu = (x, y, s) => [s * x / k, y / k];
+    quad([[X0, z0, Z], [X1, z0, Z], [X1, z1, Z], [X0, z1, Z]], [0, 0, 1], [fu(X0, z0, 1), fu(X1, z0, 1), fu(X1, z1, 1), fu(X0, z1, 1)]);
+    quad([[X1, z0, -Z], [X0, z0, -Z], [X0, z1, -Z], [X1, z1, -Z]], [0, 0, -1], [fu(X1, z0, -1), fu(X0, z0, -1), fu(X0, z1, -1), fu(X1, z1, -1)]);
+    if (!by(r => eq(r.z0, z1) && ov(r.a0, r.a1, a0, a1))) quad([[X0, z1, Z], [X1, z1, Z], [X1, z1, -Z], [X0, z1, -Z]], [0, 1, 0], [[X0 / k, Z / k], [X1 / k, Z / k], [X1 / k, -Z / k], [X0 / k, -Z / k]]);
+    if (!by(r => eq(r.z1, z0) && ov(r.a0, r.a1, a0, a1))) quad([[X0, z0, -Z], [X1, z0, -Z], [X1, z0, Z], [X0, z0, Z]], [0, -1, 0], [[X0 / k, -Z / k], [X1 / k, -Z / k], [X1 / k, Z / k], [X0 / k, Z / k]]);
+    if (!by(r => eq(r.a0, a1) && ov(r.z0, r.z1, z0, z1))) quad([[X1, z0, Z], [X1, z0, -Z], [X1, z1, -Z], [X1, z1, Z]], [1, 0, 0], [[Z / k, z0 / k], [-Z / k, z0 / k], [-Z / k, z1 / k], [Z / k, z1 / k]]);
+    if (!by(r => eq(r.a1, a0) && ov(r.z0, r.z1, z0, z1))) quad([[X0, z0, -Z], [X0, z0, Z], [X0, z1, Z], [X0, z1, -Z]], [-1, 0, 0], [[-Z / k, z0 / k], [Z / k, z0 / k], [Z / k, z1 / k], [-Z / k, z1 / k]]);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.computeBoundingBox(); geo.computeBoundingSphere();
+    const m = new THREE.Mesh(geo, wm);
+    if (edges && !R3) m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat3()));
+    out.push(m);
+  };
   let at = -t / 2;
   holes.forEach(o => {
     const a0 = Math.max(at, o.a0); if (o.a1 <= a0) return;
     piece(at, a0, 0, H); piece(a0, o.a1, 0, o.z0); piece(a0, o.a1, o.z1, H); at = o.a1;
   });
   piece(at, L + t / 2, 0, H);
+  rects.forEach(mesh);
   // 0.63.30: an arched opening fills the wall back in above its curve.
   fixtList().filter(f => f.wall === w.id && fixtHole(f) && only(f) && doorIsArch(f) && !(typeof houseSkip === 'function' && houseSkip(f))).forEach(f => out.push(archSpandrel3(f, L, t, wm)));
   return out;

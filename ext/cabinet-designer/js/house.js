@@ -19,7 +19,7 @@ function houseJoinM(rA, f, rB, g) {
   const nA = { x: a.g.n.x * a.inn, y: a.g.n.y * a.inn }, nB = { x: b.g.n.x * b.inn, y: b.g.n.y * b.inn };
   const t = Math.atan2(-nA.y, -nA.x) - Math.atan2(nB.y, nB.x);
   // Square turns stay exactly square, so walls drawn at right angles line up without slivers.
-  const sq = v => Math.abs(v) < 1e-9 ? 0 : Math.abs(Math.abs(v) - 1) < 1e-9 ? Math.sign(v) : v;
+  const sq = v => Math.abs(v) < 1e-4 ? 0 : Math.abs(Math.abs(v) - 1) < 1e-4 ? Math.sign(v) : v;
   const M = { c: sq(Math.cos(t)), s: sq(Math.sin(t)), x: 0, y: 0 }, p = m2pt(M, b.cx, b.cy);
   M.x = a.cx - p.x; M.y = a.cy - p.y;
   return M;
@@ -50,7 +50,9 @@ function houseOf(id) {
   return [me, ...out.filter(o => o !== me)].map(o => ({ r: o.r, M: m2mul(I, o.M) }));
 }
 // The joined rooms are drawn while walking, and in the 3D view with House on.
-function houseOn() { return (typeof WALK === 'object' && (WALK.on || WALK.pending)) || !!ui.house3d; }
+// 0.64.106 (Ayden 2026-11-30: "i dont want a house option i just want that on"): rooms joined at doorways always show
+// together in 3D (no House button any more).
+function houseOn() { return true; }
 function houseFrame() { return typeof WALK === 'object' && (WALK.on || WALK.pending) && roomById(WALK.frame) ? WALK.frame : S.roomId; }
 function houseSize(id = S.roomId) { return houseOf(id).length; }
 
@@ -153,15 +155,87 @@ function doorSetJoin(f, on) {
 // free doorway, so a doorway whose room had none free (or picked the wrong one of two) never joined: no Joined box, and
 // through it Walk showed only floor and sky. Meets picks which doorway of the other room this one is, any of them
 // (one already linked elsewhere is moved here), or a new doorway the same as this one on a wall of that room.
+// 0.64.106 (Ayden 2026-11-30: "it wants to connect to walls with cabinets instead of the open space"): a new doorway goes
+// in the open part of a wall (the longest stretch with no cabinet, appliance, doorway or shape against it), on an open
+// side of the room (a hidden Mozaik wall, or a side with no wall at all: a hidden wall is added there), never over
+// cabinets. Open sides come first in the list; a wall with no stretch wide enough isn't offered.
+function doorFreeSpot(r, w, width) {
+  const g = wg(w), L = g.L, busy = [], T = (w.thick || 4) / 2;
+  if (!w.hidden) withRoom(r, () => {
+    (r.cabinets || []).forEach(c => {
+      const P = typeof cabPoly === 'function' ? cabPoly(c) : null; if (!P || !P.length) return;
+      const pr = P.map(p => ({ a: (p.x - w.x1) * g.u.x + (p.y - w.y1) * g.u.y, n: Math.abs((p.x - w.x1) * g.n.x + (p.y - w.y1) * g.n.y) }));
+      if (Math.min(...pr.map(q => q.n)) > T + 3) return;
+      busy.push([Math.min(...pr.map(q => q.a)), Math.max(...pr.map(q => q.a))]);
+    });
+  });
+  (r.fixtures || []).concat(r.shapes || []).forEach(x => { if (x.wall === w.id && x.w > 0) busy.push([x.off, x.off + x.w]); });
+  busy.sort((p, q) => p[0] - q[0]);
+  let at = 0, best = null;
+  const gap = (a, b) => { if (b - a > (best ? best.b - best.a : -1)) best = { a, b }; };
+  busy.forEach(([a, b]) => { if (a > at) gap(at, Math.min(a, L)); at = Math.max(at, b); });
+  if (at < L) gap(at, L);
+  // Keep clear of the corners by the walls' thickness, so the casing doesn't run into the next wall.
+  if (!best) return null;
+  const a = best.a + (best.a < 0.5 ? T * 2 : 0), b = best.b - (best.b > L - 0.5 ? T * 2 : 0);
+  return b - a >= width ? { off: r3(Math.max(0, (a + b - width) / 2)), free: b - a } : null;
+}
+// The open sides of a room drawn with no wall there. A run of walls with two loose ends is closed the way its end walls
+// point (an L: on along each end wall to where they'd meet), so a doorway there stays square to the room; anything
+// else uses Walk's Close open sides stretches.
+function doorOpenSides(r) {
+  const ws = (r.walls || []).filter(w => !w.hidden && !w.island && Math.hypot(w.x2 - w.x1, w.y2 - w.y1) > 1);
+  const ends = [];
+  ws.forEach(w => [[w.x1, w.y1, w.x2, w.y2], [w.x2, w.y2, w.x1, w.y1]].forEach(([x, y, ox, oy]) => {
+    if (ws.some(v => v !== w && [[v.x1, v.y1], [v.x2, v.y2]].some(([a, b]) => Math.hypot(a - x, b - y) <= (v.thick || 4) + 2))) return;
+    const L = Math.hypot(x - ox, y - oy); ends.push({ x, y, dx: (x - ox) / L, dy: (y - oy) / L, w });
+  }));
+  if (ends.length === 2) {
+    const [P, Q] = ends, cr = P.dx * Q.dy - P.dy * Q.dx, segs = [];
+    if (Math.abs(cr) < 1e-6) segs.push([P, Q]);
+    else {
+      const t = ((Q.x - P.x) * Q.dy - (Q.y - P.y) * Q.dx) / cr, u = ((Q.x - P.x) * P.dy - (Q.y - P.y) * P.dx) / cr;
+      if (t > -1 && u > -1) { const C = { x: P.x + P.dx * t, y: P.y + P.dy * t }; segs.push([P, C, P.w], [C, Q, Q.w]); } else segs.push([P, Q]);
+    }
+    return segs.map(([A, B, w]) => ({ ax: A.x, ay: A.y, bx: B.x, by: B.y, w })).filter(q => Math.hypot(q.bx - q.ax, q.by - q.ay) > 6);
+  }
+  return typeof walkOpenSides === 'function' ? walkOpenSides(r.walls || []).segs : [];
+}
 function doorMeetOpts(f) {
   const r = roomById(f.leadsTo); if (!r) return [];
-  const ws = (r.walls || []).filter(w => !w.hidden), wn = w => 'Wall ' + ((r.walls || []).indexOf(w) + 1);
-  const opts = (r.fixtures || []).filter(g => g.kind === 'door' || g.kind === 'opening').map(g => {
-    const w = (r.walls || []).find(x => x.id === g.wall), to = g.id !== f.leadsDoor && g.leadsDoor && roomById(g.leadsTo);
-    return { v: g.id, l: `${fixtName(g)}${w ? ' on ' + wn(w) : ''}${to ? ` (now meets a doorway in ${to.name})` : ''}` };
+  const wn = w => 'Wall ' + ((r.walls || []).indexOf(w) + 1), nm = fixtName(f).toLowerCase();
+  // Each doorway told apart by its size and place on its wall; one that already meets a doorway of another room isn't
+  // offered (pick that room's doorway to move it).
+  const where = g => { const w = (r.walls || []).find(x => x.id === g.wall); return w ? (w.hidden ? 'in the open side' : `on ${wn(w)}, ${fmtLen(g.off)} along`) : ''; };
+  const opts = (r.fixtures || []).filter(g => (g.kind === 'door' || g.kind === 'opening') && (g.id === f.leadsDoor || !(roomById(g.leadsTo) && g.leadsDoor && g.leadsTo !== S.roomId)))
+    .sort((a, b) => (b.id === f.leadsDoor) - (a.id === f.leadsDoor))
+    .map(g => ({ v: g.id, l: `${g.id === f.leadsDoor ? '✓ ' : ''}${fixtName(g)} ${fmtLen(g.w)} wide ${where(g)}${g.meetFor === f.id ? ' (added for this doorway)' : ''}${g.id !== f.leadsDoor && g.leadsDoor && g.leadsTo === S.roomId ? ` (now meets ${fixtName(fixtList().find(x => x.id === g.leadsDoor) || {}) || "another doorway"} here)` : ''}` }));
+  const open = [], walls = [];
+  (r.walls || []).filter(w => !w.island).forEach(w => {
+    const sp = doorFreeSpot(r, w, f.w); if (!sp) return;
+    (w.hidden ? open : walls).push({ free: sp.free, v: 'new:' + w.id, l: w.hidden ? `New ${nm} in the open side (${fmtLen(sp.free)} open)` : `New ${nm} on ${wn(w)} (${fmtLen(sp.free)} clear)` });
   });
-  ws.forEach(w => { if (wg(w).L >= f.w + 2) opts.push({ v: 'new:' + w.id, l: `New ${fixtName(f).toLowerCase()} on ${wn(w)}` }); });
-  return f.leadsDoor && opts.some(o => o.v === f.leadsDoor) ? opts : [{ v: '', l: 'Pick its doorway in ' + r.name }, ...opts];
+  // Sides with no wall at all (the room is drawn open there).
+  doorOpenSides(r).forEach((q, i) => {
+    // One already holding a hidden wall (added here before, or a Mozaik open wall) is listed by that wall instead.
+    const mx = (q.ax + q.bx) / 2, my = (q.ay + q.by) / 2;
+    if ((r.walls || []).some(w => w.hidden && (() => { const g = wg(w), a = (mx - w.x1) * g.u.x + (my - w.y1) * g.u.y; return a > -1 && a < g.L + 1 && Math.abs((mx - w.x1) * g.n.x + (my - w.y1) * g.n.y) < (w.thick || 4) + 1; })())) return;
+    const L = Math.hypot(q.bx - q.ax, q.by - q.ay); if (L >= f.w + 1) open.push({ v: 'side:' + i, l: `New ${nm} in the open side${q.w ? ' next to ' + wn(q.w) : ''} (${fmtLen(L)} with no wall)` });
+  });
+  walls.sort((p, q) => q.free - p.free);
+  const cur = opts.filter(o => o.v === f.leadsDoor), rest = opts.filter(o => o.v !== f.leadsDoor);
+  // In groups, so each kind of choice is plain: open sides first, then the doorways already there, then new ones on a wall.
+  const G = (a, g) => a.map(({ v, l }) => ({ v, l, g }));
+  const all = [...G(cur), ...G(open, 'Open sides of ' + r.name), ...G(rest, 'Doorways already in ' + r.name), ...G(walls, 'New doorway in a clear stretch of wall')];
+  return f.leadsDoor && all.some(o => o.v === f.leadsDoor) ? all : [{ v: '', l: 'Pick its doorway in ' + r.name }, ...all];
+}
+// A doorway Meets added for doorway f (and the hidden wall it added for it) goes again when f meets another one or leads
+// somewhere else, so trying a few choices leaves no spare doorways behind.
+function doorMadeGone(r, g, f) {
+  if (!r || !g || g.meetFor !== f.id || g.leadsDoor) return;
+  r.fixtures = (r.fixtures || []).filter(x => x !== g);
+  const w = (r.walls || []).find(x => x.id === g.wall);
+  if (w && w.meetFor === f.id && !(r.fixtures || []).some(x => x.wall === w.id) && !(r.cabinets || []).some(c => c.wall === w.id) && !(r.shapes || []).some(x => x.wall === w.id)) r.walls = r.walls.filter(x => x !== w);
 }
 function doorMeet(f, v) {
   const here = S.roomId, r = roomById(f.leadsTo); if (!r || r.id === here) return;
@@ -169,13 +243,22 @@ function doorMeet(f, v) {
   const old = (r.fixtures || []).find(x => x.id === f.leadsDoor);
   if (old && old.leadsDoor === f.id) { delete old.leadsTo; delete old.leadsDoor; delete old.join; }
   delete f.leadsDoor; delete f.join;
+  if (old && old.id !== v) doorMadeGone(r, old, f);
   if (!v) return;
   let g;
-  if (v.startsWith('new:')) {
-    const w = (r.walls || []).find(x => x.id === v.slice(4)); if (!w) return;
-    const L = wg(w).L;
-    g = { ...clone(f), id: uid('fx'), wall: w.id, off: r3(Math.max(0, (L - f.w) / 2)), side: 1 };
-    delete g.leadsTo; delete g.leadsDoor; delete g.join;
+  if (v.startsWith('new:') || v.startsWith('side:')) {
+    let w;
+    if (v.startsWith('side:')) {
+      // An open side with no wall: a hidden wall along it holds the doorway (nothing is drawn there).
+      const q = doorOpenSides(r)[+v.slice(5)]; if (!q) return;
+      const like = (r.walls || []).find(x => !x.hidden) || {};
+      w = { id: uid('w'), x1: r3(q.ax), y1: r3(q.ay), x2: r3(q.bx), y2: r3(q.by), thick: like.thick || 4.5, height: like.height || 96, hidden: true, meetFor: f.id };
+      (r.walls = r.walls || []).push(w);
+    } else w = (r.walls || []).find(x => x.id === v.slice(4));
+    if (!w) return;
+    const sp = doorFreeSpot(r, w, f.w) || { off: r3(Math.max(0, (wg(w).L - f.w) / 2)) };
+    g = { ...clone(f), id: uid('fx'), wall: w.id, off: sp.off, side: 1, meetFor: f.id };
+    delete g.leadsTo; delete g.leadsDoor; delete g.join; delete g.fromMozaik;
     (r.fixtures = r.fixtures || []).push(g);
   } else g = (r.fixtures || []).find(x => x.id === v);
   if (!g) return;
