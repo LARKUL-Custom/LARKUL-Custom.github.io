@@ -414,8 +414,8 @@ async function renderTeamBanner(folder) {
   }
   const online = (g.members || []).filter((m) => m.online && m.id !== g.me.id).length;
   el.innerHTML = `<div><strong>🤝 Team files · shared with ${esc(g.group.name)}</strong><p class="muted">Anything you upload here copies to everyone in the group, and what they upload shows up here. ${g.connected ? `<span class="sync-ok">● Connected</span>` : '<span class="sync-bad">● Not connected</span>, your changes will copy over when it\'s back'}${online ? ` · ${online} other${online === 1 ? '' : 's'} online` : ''}${g.pending ? ` · ${g.pending} waiting to copy` : ''}.<br>${g.backup?.on ? '🛟 This computer keeps a backup of every version, so nothing deleted here is gone for good.' : "🛟 The group's main computer keeps a backup of every version and every deleted file."}</p></div>
-    <button class="btn" id="team-backup">🛟 Backup &amp; deleted files</button>`;
-  $('#team-backup').onclick = () => backupDialog();
+    ${state.phone ? '' : '<button class="btn" id="team-backup">🛟 Backup &amp; deleted files</button>'}`;
+  if ($('#team-backup')) $('#team-backup').onclick = () => backupDialog();
 }
 
 // Everything the team backup has kept: deleted files first, then older versions, each restorable.
@@ -1268,7 +1268,7 @@ function openItemHref(item) {
 
 let lastPresence = '';
 function groupPresence(force = false) {
-  if (!state.group?.joined || state.remote) return;
+  if (!state.group?.joined || (state.remote && !state.phone)) return;
   const [, tab = 'home', id] = location.hash.split('/');
   const ext = tab === 'ext' ? extById(decodeURIComponent(id || '')) : null;
   const p = document.hidden ? null : ext ? { app: ext.id, appName: ext.name } : { app: tab, appName: $('.nav-item.active span:nth-child(2)')?.textContent || tab };
@@ -1315,9 +1315,81 @@ async function loadGroup() {
   renderGroup();
 }
 
+// The phone app: sign in with Google, then pick a group a PC started in Google Drive.
+async function renderPhoneGroupStart(s) {
+  const body = $('#group-body');
+  const key = s.google.signedIn ? `in:${s.google.email}` : 'out';
+  if (body.dataset.phoneStart === key) return; // don't wipe what someone is typing
+  body.dataset.phoneStart = key;
+  body.classList.add('group-phone-start');
+  $('#group-title').textContent = 'Work group';
+  $('#group-sub').textContent = 'See and work on the jobs your team shares from their PCs. Changes on this phone copy to the PCs, and theirs come here, while the hub app is open.';
+  $('#group-actions').innerHTML = '';
+  if (!s.google.signedIn) {
+    body.innerHTML = `
+      <div class="home-grid group-start">
+        <div class="card span-2">
+          <h2>Sign in with Google</h2>
+          <p class="muted">Your team's work group lives in a Google Drive folder. Sign in with the Google account that folder is shared with. The hub only uses it to read and save the group's folder.</p>
+          ${s.google.clientId ? '<button class="btn primary" id="phone-google">Sign in with Google</button>' : '<p class="err">Google sign-in isn\'t set up in this version of the app.</p>'}
+        </div>
+      </div>`;
+    if ($('#phone-google')) $('#phone-google').onclick = () => window.hubPhone?.googleSignIn();
+    return;
+  }
+  body.innerHTML = '<div class="empty">Looking for work groups in your Google Drive…</div>';
+  let groups;
+  try {
+    groups = await api('/api/group/drive-groups');
+  } catch (err) {
+    body.dataset.phoneStart = '';
+    body.innerHTML = `<div class="card"><p class="err">${esc(err.message)}</p><button class="btn" id="phone-retry">Try again</button></div>`;
+    $('#phone-retry').onclick = () => renderGroup();
+    return;
+  }
+  body.innerHTML = `
+    <div class="home-grid group-start">
+      <form class="card span-2" id="phone-group-form">
+        <h2>Join your team's group</h2>
+        <p class="muted">Signed in as ${esc(s.google.email || s.google.name || 'your Google account')}. <a href="#" id="phone-google-out">Use another account</a></p>
+        ${groups.length ? `
+          <p><strong>Group</strong></p>${groups.map((g, i) => `
+          <label style="display:flex;align-items:center;gap:8px;margin:6px 0"><input type="radio" name="folderId" value="${esc(g.folderId)}" ${i ? '' : 'checked'}> <strong>${esc(g.groupName)}</strong> <span class="muted small">(folder ${esc(g.folderName)})</span></label>`).join('')}
+          <label class="field"><span>Your name</span><input name="name" value="${esc(s.google.name || '')}" placeholder="Ayden" required></label>
+          <button class="btn primary">Join the group</button>`
+        : `<p>No work group is shared with this Google account yet. On a PC, start the group in a folder inside Google Drive (Work group › Use a shared folder), share that folder with this account in Google Drive, then come back here.</p>
+          <button type="button" class="btn" id="phone-retry">Look again</button>`}
+      </form>
+    </div>`;
+  $('#phone-google-out').onclick = async (e) => {
+    e.preventDefault();
+    await api('/api/group/google', { method: 'DELETE' }).catch(() => {});
+    window.hubPhone?.googleSignIn({ chooseAccount: true });
+  };
+  if ($('#phone-retry')) $('#phone-retry').onclick = () => { body.dataset.phoneStart = ''; renderGroup(); };
+  $('#phone-group-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button.primary');
+    btn.disabled = true;
+    btn.textContent = 'Joining…';
+    try {
+      state.group = await api('/api/group/use-drive', { method: 'POST', json: Object.fromEntries(new FormData(e.target)) });
+      toast(`You joined ${state.group.group.name}.`);
+      body.dataset.phoneStart = '';
+      groupPresence(true);
+      renderGroup();
+    } catch (err) {
+      toast(err.message, 'error');
+      btn.disabled = false;
+      btn.textContent = 'Join the group';
+    }
+  };
+}
+
 function renderGroup() {
   const s = state.group || { joined: false };
   const body = $('#group-body');
+  if (!s.joined && state.phone) return renderPhoneGroupStart(s);
   if (!s.joined) {
     // Don't wipe what someone is typing.
     if (body.querySelector('.group-start')) return;
@@ -1388,11 +1460,16 @@ function renderGroup() {
     return;
   }
 
+  body.classList.remove('group-phone-start');
+  body.dataset.phoneStart = '';
   $('#group-title').textContent = s.group.name;
-  const where = s.mode === 'folder' ? ` · shared folder <code>${esc(s.folder)}</code>` : s.hosting ? ' · this computer is the host' : ` to ${esc(s.hostUrl)}`;
+  const where = s.cloud === 'google' ? ` · Google Drive folder <code>${esc(s.folder)}</code>` : s.mode === 'folder' ? ` · shared folder <code>${esc(s.folder)}</code>` : s.hosting ? ' · this computer is the host' : ` to ${esc(s.hostUrl)}`;
   $('#group-sub').innerHTML = `${s.connected
     ? `<span class="sync-ok">● Connected</span>${where}`
-    : `<span class="sync-bad">● ${s.mode === 'folder' ? "Can't open the shared folder" : `Can't reach the host${s.hosting ? '' : ` at ${esc(s.hostUrl)}`}`}</span> · your changes are saved on this computer and will copy over when it's back`}${s.pending ? ` · ${s.pending} change${s.pending === 1 ? '' : 's'} waiting` : ''}`;
+    : s.google && !s.google.signedIn
+      ? `<span class="sync-bad">● Signed out of Google</span> · your changes are saved on this phone. <button class="btn small primary" id="group-google">Sign in to sync</button>`
+      : `<span class="sync-bad">● ${s.cloud === 'google' ? `Can't reach Google Drive${s.error ? `: ${esc(s.error)}` : ''}` : s.mode === 'folder' ? "Can't open the shared folder" : `Can't reach the host${s.hosting ? '' : ` at ${esc(s.hostUrl)}`}`}</span> · your changes are saved on this ${state.phone ? 'phone' : 'computer'} and will copy over when it's back`}${s.pending ? ` · ${s.pending} change${s.pending === 1 ? '' : 's'} waiting` : ''}`;
+  if ($('#group-google')) $('#group-google').onclick = () => window.hubPhone?.googleSignIn();
   $('#group-actions').innerHTML = `
     <button class="btn" id="group-sync">Sync now</button>
     <button class="btn primary" id="group-share">Share a job…</button>`;
@@ -1450,6 +1527,7 @@ function renderGroup() {
         }).join('') : '<div class="empty">Nothing yet.</div>'}</div>
       </div>
 
+      ${state.phone ? '' : `
       <div class="card span-2">
         <div class="card-head"><h2>🛟 Backup</h2>
           <div><button class="btn ghost small" id="group-backup-settings">Settings…</button> <button class="btn small" id="group-backup-open">Backup &amp; deleted files</button></div></div>
@@ -1458,9 +1536,14 @@ function renderGroup() {
           : `<p><span class="muted">● Off on this computer.</span> The group's main computer keeps the backup. Turn it on here too with <strong>Settings…</strong> if you'd like a second copy.</p>`}
         ${s.backup?.error ? `<p class="err">${esc(s.backup.error)}</p>` : ''}
         <p class="muted small">Team files: <a href="#/files/Team%20Files">open the shared Team Files folder</a> to upload and download with everyone.</p>
-      </div>
+      </div>`}
 
-      ${s.mode === 'folder' ? `
+      ${s.cloud === 'google' ? `
+      <div class="card span-2">
+        <div class="card-head"><h2>Add a computer or phone</h2></div>
+        <p>In Google Drive, share the folder <code>${esc(s.folder)}</code> with the person's Google account. On a PC, they install Google Drive for desktop, add the folder to their drive, and in the hub open <strong>Work group</strong> and pick that folder. On a phone, they open the hub app, go to <strong>Work group</strong>, and sign in with Google.</p>
+        <p class="muted small">This phone syncs while the hub app is open. To take someone out, stop sharing the folder with them in Google Drive.</p>
+      </div>` : s.mode === 'folder' ? `
       <div class="card span-2">
         <div class="card-head"><h2>Add a computer</h2></div>
         <p>In your cloud app (OneDrive, Google Drive or Dropbox), share the folder <code>${esc(s.folder.split(/[\\/]/).pop())}</code> with the person. On their computer, make it sync (OneDrive: open the share and click <strong>Add shortcut to My files</strong>; Google Drive: <strong>Add shortcut to Drive</strong>), then in the hub open <strong>Work group › Use a shared cloud folder</strong> and pick that folder.</p>
@@ -1506,7 +1589,7 @@ function renderGroup() {
         await api('/api/group/new-code', { method: 'POST' });
       }
       if (e.target.id === 'group-leave') {
-        if (!(await confirmDialog(`Leave ${s.group.name}? Shared jobs stay on this computer, but stop syncing.${s.mode === 'folder' ? ' The shared folder stays as it is for the others.' : ''}`, 'Leave'))) return;
+        if (!(await confirmDialog(`Leave ${s.group.name}? Shared jobs stay on this ${state.phone ? 'phone' : 'computer'}, but stop syncing.${s.mode === 'folder' ? ' The shared folder stays as it is for the others.' : ''}`, 'Leave'))) return;
         await api('/api/group/leave', { method: 'POST' });
       }
       if (e.target.id === 'group-stop') {
@@ -1736,11 +1819,9 @@ $('#open-explorer').hidden = Boolean(state.remote);
 document.body.classList.toggle('remote', info.remote);
 document.body.classList.toggle('standalone', Boolean(info.standalone));
 if (info.standalone) {
-  // phone-boot.js adds the phone's own menu items.
-  // Work groups sync through a folder on the PC, so the phone app leaves them out.
-  state.noGroup = true;
-  $('.nav-item[data-tab="group"]').hidden = true;
-  if (location.hash.startsWith('#/group')) location.hash = '#/home';
+  // phone-boot.js adds the phone's own menu items. The phone joins the work group through
+  // Google Drive (phone/group-drive.js).
+  state.phone = true;
 } else if (info.remote) {
   $('#sign-out').hidden = false;
   $('#sign-out').onclick = async (e) => {

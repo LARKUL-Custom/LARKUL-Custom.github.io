@@ -35,6 +35,70 @@ $('#phone-installing')?.remove();
 // Ask the phone to keep the hub's data even when space runs low (Safari decides by itself).
 navigator.storage?.persist?.().catch(() => {});
 
+// ---- Google sign-in, for the work group in Google Drive (group-drive.js) -------------------
+// Google's sign-in page sends the phone back here with an access token in the address. It lasts
+// an hour; when it runs out, the app goes through Google again as it opens (no tap needed while
+// the phone is still signed in to Google), or the Work group page shows a Sign in button.
+const GOOGLE_SCOPE = 'https://www.googleapis.com/auth/drive';
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch {} },
+};
+
+async function googleSignIn({ silent = false, chooseAccount = false } = {}) {
+  const s = await fetch('/api/group/status').then((r) => r.json());
+  if (!s.google?.clientId) return;
+  const state = crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2);
+  store.set('hub.googleState', JSON.stringify({ state, back: location.hash || '#/group', silent }));
+  const u = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  u.searchParams.set('client_id', s.google.clientId);
+  u.searchParams.set('redirect_uri', `${location.origin}/`);
+  u.searchParams.set('response_type', 'token');
+  u.searchParams.set('scope', GOOGLE_SCOPE);
+  u.searchParams.set('include_granted_scopes', 'true');
+  u.searchParams.set('state', state);
+  if (silent) u.searchParams.set('prompt', 'none');
+  if (chooseAccount) u.searchParams.set('prompt', 'select_account');
+  if (s.google.email && !chooseAccount) u.searchParams.set('login_hint', s.google.email);
+  location.href = u.href;
+}
+window.hubPhone = { googleSignIn };
+
+// Back from Google: keep the token (in the phone's storage, through the service worker) and
+// put the address back the way it was.
+if (/[#&](access_token|error)=/.test(location.hash)) {
+  const got = new URLSearchParams(location.hash.slice(1));
+  let saved = {};
+  try { saved = JSON.parse(store.get('hub.googleState') || '{}'); } catch {}
+  store.set('hub.googleState', null);
+  history.replaceState(null, '', `${location.pathname}${saved.back || '#/group'}`);
+  if (got.get('state') && got.get('state') === saved.state) {
+    if (got.get('access_token')) {
+      await fetch('/api/group/google', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: got.get('access_token'), expiresIn: got.get('expires_in') }) }).catch(() => {});
+    } else if (!saved.silent) {
+      setTimeout(() => toast(got.get('error') === 'access_denied' ? 'Google sign-in was cancelled.' : `Google sign-in didn't work: ${got.get('error')}`, 'error'), 1500);
+    }
+  }
+} else {
+  // Opening the app in a group with the hour's sign-in used up: go through Google again, but only
+  // with signal (a page that can't load would leave the app stuck) and not more than every 10 minutes.
+  try {
+    const s = await fetch('/api/group/status').then((r) => r.json());
+    const last = Number(store.get('hub.googleSilent') || 0);
+    if (s.joined && s.google && !s.google.signedIn && s.google.email && navigator.onLine && Date.now() - last > 10 * 60 * 1000) {
+      const online = await Promise.race([
+        fetch('https://www.googleapis.com/generate_204', { mode: 'no-cors', cache: 'no-store' }).then(() => true, () => false),
+        new Promise((resolve) => setTimeout(() => resolve(false), 3000)),
+      ]);
+      if (online) {
+        store.set('hub.googleSilent', String(Date.now()));
+        await googleSignIn({ silent: true });
+        await new Promise(() => {}); // leaving for Google's page
+      }
+    }
+  } catch {}
+}
+
 await import('/app.js');
 
 // A new version arrived in the background (the phone checks each time the app opens).
