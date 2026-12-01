@@ -4317,3 +4317,7 @@ table.t.prx-qt{font-size:13px}
 table.t.prx-qt th{white-space:normal;line-height:1.15;vertical-align:bottom;padding:5px 5px}
 table.t.prx-qt td{padding:4px 5px}
 table.t.prx-qt td.prx-cn{max-width:200px}
+/* 0.64.117 charges spread over the rooms */
+.prx-sumn{margin:0;font-size:12.5px}
+.prx-apart .ic{color:var(--accent)}
+.prx-qt tr.rsub td{color:var(--muted);border-top:2px solid var(--line)}
