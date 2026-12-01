@@ -655,7 +655,7 @@ button,select,input{touch-action:manipulation}
 .walkbar .walklights[aria-pressed=true]{background:var(--ink);color:#fff}
 .walkhint{position:absolute;top:calc(100% + 8px);left:50%;transform:translateX(-50%);background:rgba(29,37,51,.88);color:#fff;font-size:13px;padding:7px 12px;border-radius:9px;white-space:normal;width:max-content;max-width:min(92vw,420px);text-align:center;pointer-events:none}
 .walkbar:has(.walkhint){padding-left:5px}
-.walksun span{display:none}.walksun input{width:min(24vw,140px)}
+.walksun .wst{display:none}.walksun input{width:min(24vw,140px)}
 .walklight select{height:44px;max-width:42vw;font-size:13px;padding:4px}
 .wx-wrap:has(.walkui) .wx-top{display:none}
 .walkstick{width:128px;height:128px;left:max(18px,env(safe-area-inset-left));bottom:max(22px,env(safe-area-inset-bottom))}.walkstick i{width:52px;height:52px}

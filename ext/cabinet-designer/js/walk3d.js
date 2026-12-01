@@ -18,9 +18,16 @@ function walkCrouch(on) {
   WALK.crouch = on === undefined ? !WALK.crouch : !!on;
   walkCrouchBtn(); walkLoop();
 }
+// 0.64.125 (Ayden 2026-12-01: "add keybinds for all of the walk tools with a tiny key below the word so they know what
+// to press"): each Walk bar button's word with its key in small letters under it (not on touch screens).
+const WALK_KEYS = { full: 'F', lights: 'L', winonly: 'O', walls: 'B', reset: 'R', crouch: 'C', stop: 'Esc', sun: '[ ]' };
+function wkLabel(text, k) {
+  const key = WALK_KEYS[k]; if (!key || matchMedia('(pointer: coarse)').matches) return text;
+  return `<span class="wkl">${text}<kbd class="wkk">${key}</kbd></span>`;
+}
 function walkCrouchBtn() {
   const b = WALK.ui && WALK.ui.querySelector('[data-walk=crouch]'); if (!b) return;
-  b.innerHTML = `${icon(WALK.crouch ? 'check' : 'down')}${WALK.crouch ? 'Stand up' : 'Crouch'}`;
+  b.innerHTML = `${icon(WALK.crouch ? 'check' : 'down')}${b.classList.contains('walkcrouch') ? (WALK.crouch ? 'Stand up' : 'Crouch') : wkLabel(WALK.crouch ? 'Stand up' : 'Crouch', 'crouch')}`;
   b.classList.toggle('on', !!WALK.crouch); b.setAttribute('aria-pressed', String(!!WALK.crouch));
 }
 
@@ -88,13 +95,29 @@ function walkRooms(v) {
     planes[p.r.id] = [new THREE.Plane(new THREE.Vector3(-n.x, 0, -n.y), c.x * n.x + c.y * n.y + d.T / 2 + 0.05), ...(box || [])];
   });
   WALK.planes = planes;
+  // 0.64.125: rooms further away, through the doorways that lead to them (walkChains3).
+  const chains = {}, depth = { [S.roomId]: [] };
+  if (r && M) {
+    const q = [r];
+    for (let i = 0; i < q.length; i++) {
+      const a = q[i], path = depth[a.id]; if (path.length >= 4) continue;
+      (a.fixtures || []).forEach(f => {
+        const p = doorLive(f, a); if (!p || depth[p.r.id] || planes[p.r.id]) { if (p && !depth[p.r.id] && planes[p.r.id]) { depth[p.r.id] = [{ r: a, f }]; q.push(p.r); } return; }
+        depth[p.r.id] = [...path, { r: a, f }]; q.push(p.r);
+        if (depth[p.r.id].length >= 2) chains[p.r.id] = { path: depth[p.r.id], pl: Array.from({ length: 1 + 4 * depth[p.r.id].length }, () => new THREE.Plane(new THREE.Vector3(0, 1, 0), 1e6)) };
+      });
+    }
+  }
+  WALK.chains = chains;
   // 0.64.107: the room up or down the stairs from this one shows whole (the ceiling or floor between hides it but at the
   // stairs' opening).
   const whole = walkStairRooms(r);
   v.renderer.localClippingEnabled = true; v.renderer.shadowMap.needsUpdate = true;
   v.root.children.forEach(g => {
     const id = g.userData.room; if (!id || g.userData.see) return;
-    const pl = id === S.roomId || whole.has(id) ? null : planes[id];
+    const ch = !(id === S.roomId || whole.has(id) || planes[id]) && chains[id];
+    g.userData.chain = !!ch;
+    const pl = id === S.roomId || whole.has(id) ? null : planes[id] || (ch && ch.pl);
     g.visible = id === S.roomId || whole.has(id) || !!pl;
     const bx = new THREE.Box3(), ctr = new THREE.Vector3(); g.updateMatrixWorld(true);
     g.traverse(o => {
@@ -104,13 +127,13 @@ function walkRooms(v) {
       let lamp = false; for (let p = o; p; p = p.parent) if (p.userData.layer === 'lights') lamp = true;
       if (lamp) {
         if (u.cutHide) { o.visible = true; delete u.cutHide; }
-        if (pl && g.visible && o.visible && walkCutPt(pl, bx.setFromObject(o).getCenter(ctr))) { o.visible = false; u.cutHide = true; }
+        if (pl && g.visible && o.visible && (ch || walkCutPt(pl, bx.setFromObject(o).getCenter(ctr)))) { o.visible = false; u.cutHide = true; }
         return;
       }
       if (u.mat0) { [].concat(o.material).forEach(m => m.dispose && m.dispose()); o.material = u.mat0; delete u.mat0; }
       if (!pl || !g.visible) return;
       u.mat0 = o.material;
-      const cl = m => { const k = m.clone(); k.clippingPlanes = pl; k.clipIntersection = true; return k; };
+      const cl = m => { const k = m.clone(); k.clippingPlanes = pl; k.clipIntersection = !ch; return k; };
       o.material = Array.isArray(o.material) ? o.material.map(cl) : cl(o.material);
     });
   });
@@ -239,6 +262,7 @@ function walkCross(f) {
   const to = roomById(f.leadsTo); if (!to) return;
   if (typeof roomQuiet === 'function') roomQuiet(to.id); else switchRoom(to.id);
   WALK.door = {}; walkRooms(WALK.v); walkSolids(WALK.v);
+  if (typeof houseLand3 === 'function') houseLand3(WALK.v);
   walkNote(to.name);
 }
 // 0.64.107: walked up (or down) the stairs into the room over (or under) this one: it becomes the open room, as through
@@ -259,9 +283,19 @@ function walkLevels(v) {
   }
   return false;
 }
+function walkFade() {
+  const box = WALK.ui; if (!box) return;
+  let el = box.querySelector('.walkfade'); if (!el) { el = document.createElement('div'); el.className = 'walkfade'; box.appendChild(el); }
+  el.style.transition = 'none'; el.style.opacity = '0.85'; void el.offsetWidth;
+  requestAnimationFrame(() => requestAnimationFrame(() => { el.style.transition = 'opacity .38s ease-out'; el.style.opacity = '0'; }));
+}
 function walkGoRoom(f) {
   const from = S.roomId, to = roomById(f.leadsTo); if (!to) return;
   const v = WALK.v, keepYaw = WALK.yaw;
+  // 0.64.125 (Ayden 2026-12-01: "make transitions between rooms smoother"): you keep looking the same way relative to
+  // the doorway (not turned square to it), and the jump is a quick dip of the picture instead of a hard cut.
+  const fr = roomById(from), od = fr && doorWhere(fr, f), rel = od ? keepYaw - Math.atan2(od.g.n.x * od.inn, od.g.n.y * od.inn) : 0;
+  walkFade();
   WALK.frame = to.id;
   switchRoom(to.id); v.fitted = true;
   if (ui.viewMode !== '3d') return;
@@ -272,7 +306,7 @@ function walkGoRoom(f) {
   const d = g && doorWhere(to, g);
   if (d) {
     const nx = d.g.n.x * d.inn, ny = d.g.n.y * d.inn, k = d.T / 2 + WALK.r + 14;
-    walkSetLocal(d.cx + nx * k, d.cy + ny * k, Math.atan2(-nx, -ny));
+    walkSetLocal(d.cx + nx * k, d.cy + ny * k, Math.atan2(-nx, -ny) + Math.max(-1.2, Math.min(1.2, Math.atan2(Math.sin(rel), Math.cos(rel)))));
     // Its door is open, the way you came through.
     const lg = walkLeafDoor(g);
     if (lg) { const key = leafKey(lg); DOORS.goal[key] = 1; DOORS.t[key] = 1; buildRoom3D(); walkRooms(v); walkSolids(v); }
@@ -407,7 +441,7 @@ function walkSolid(o, any) {
   if (!m0 || m0.visible === false || m0.colorWrite === false || !o.geometry) return false;
   if (any) { for (let p = o; p; p = p.parent) if (p.visible === false) return false; return true; }
   let leaf = false;
-  for (let p = o; p; p = p.parent) if (p.userData.see) return false;
+  for (let p = o; p; p = p.parent) if (p.userData.see || p.userData.chain) return false;
   for (let p = o; p; p = p.parent) { if (p.userData.layer === 'lights') return false; if (p.visible === false && !p.userData.cut) return false; if (p.userData.doorLeaf) leaf = true; if (p.userData.wallDetail) return false; }
   // Stone and panels on a wall never block (their mesh's box ran across the doorways: an invisible wall, Ayden
   // 2026-11-24); the wall behind them does. A doorway's casing, jambs or imported model never blocks it (an imported Mozaik door or opening is one mesh whose
@@ -640,6 +674,14 @@ window.addEventListener('keydown', e => {
   }
   if (e.code === 'KeyF' && !e.repeat) { walkFull(!walkIsFull()); return; }
   if (e.code === 'KeyC') { if (!e.repeat) walkCrouch(); return; }
+  // 0.64.125: the rest of the Walk bar's buttons by key (the same as clicking them); [ and ] move the time of day.
+  const btn = { KeyL: 'lights', KeyO: 'winonly', KeyB: 'walls', KeyR: 'reset' }[e.code];
+  if (btn) { if (!e.repeat) { const b = WALK.ui && WALK.ui.querySelector(`[data-walk=${btn}]`); if (b) b.click(); } return; }
+  if (e.code === 'BracketLeft' || e.code === 'BracketRight') {
+    const r = WALK.ui && WALK.ui.querySelector('.walksun input');
+    if (r) { const h = Math.max(+r.min, Math.min(+r.max, +r.value + (e.code === 'BracketLeft' ? -0.5 : 0.5))); r.value = h; walkSunSet(WALK.v, h); walkNote('Time of day ' + sunLabel(h)); }
+    return;
+  }
   WALK.keys[e.code] = true; walkLoop();
 }, true);
 window.addEventListener('keyup', e => { if (WALK.on) { delete WALK.keys[e.code]; } }, true);
@@ -725,18 +767,18 @@ function walkUI(v, on) {
   const box = document.createElement('div'); box.className = 'walkui';
   // 0.64.26: on a phone or tablet that allows it (Android; not iPhone), Full screen hides the browser's own bars.
   const fullOk = !coarse || !!document.fullscreenEnabled;
-  box.innerHTML = `<div class="walkbar"><span class="walkhint">${coarse ? 'Stick or tap the floor to walk · drag to look · pinch to step · tap a cabinet to open it' : 'W A S D or arrows to walk · C to crouch · drag to look · click a cabinet to open it'}</span>`
-    + (fullOk ? `<button class="btn sm" data-walk="full" title="${coarse ? 'Fill the screen' : 'Fill the screen and look by moving the mouse (F). Esc comes back.'}">${icon('expand')}Full screen</button>` : '')
+  box.innerHTML = `<div class="walkbar"><span class="walkhint">${coarse ? 'Stick or tap the floor to walk · drag to look · pinch to step · tap a cabinet to open it' : 'W A S D or arrows to walk · drag to look · click a cabinet to open it · each button\'s key is under its name'}</span>`
+    + (fullOk ? `<button class="btn sm" data-walk="full" title="${coarse ? 'Fill the screen' : 'Fill the screen and look by moving the mouse (F). Esc comes back.'}">${icon('expand')}${wkLabel('Full screen', 'full')}</button>` : '')
     // 0.63.31 (Ayden 2026-11-24): the time of day and the room's lights, right in the Walk bar, to set before full screen.
-    + (v.real && typeof SUN === 'object' ? `<label class="walksun" title="Time of day">${icon('sun')}<input type="range" min="5" max="22" step="0.25" value="${SUN.hour}" aria-label="Time of day"><span>${sunLabel(SUN.hour)}</span></label>` : '')
+    + (v.real && typeof SUN === 'object' ? `<label class="walksun" title="Time of day ([ earlier, ] later)">${coarse ? icon('sun') : `<span class="wkl">${icon('sun')}<kbd class="wkk">[ ]</kbd></span>`}<input type="range" min="5" max="22" step="0.25" value="${SUN.hour}" aria-label="Time of day"><span class="wst">${sunLabel(SUN.hour)}</span></label>` : '')
     + `<button class="btn sm walklights" data-walk="lights" aria-pressed="false" title="Turn the room's ceiling lights and LED strips off or on"></button>`
     // 0.64.1: Only through windows, the same setting as the Lights tab's (0.64.7), off unless turned on.
     + (v.real && typeof winSeal3 === 'function' ? `<button class="btn sm" data-walk="winonly" aria-pressed="false" title="Daylight only comes in through the windows (no sky light from outside the drawing), following the time of day. Lights you placed stay on; the automatic cans go off. Same setting as the Lights tab's."></button>` : '')
     // 0.64.1: the walls Walk puts along open sides of the room, on or off.
     + (typeof walkAutoWalls === 'function' && typeof roomScene3 === 'function' ? `<button class="btn sm" data-walk="walls" aria-pressed="false" title="Close in the open sides of the room with plain walls while walking, so you never look out into empty space. Only for the walk: nothing is added to the drawing."></button>` : '')
-    + (v.real && typeof resetLighting === 'function' ? `<button class="btn sm" data-walk="reset" title="Reset lighting: 3 PM daylight, room lights on, automatic ceiling cans, Only through windows off">${icon('regen')}Reset lighting</button>` : '')
+    + (v.real && typeof resetLighting === 'function' ? `<button class="btn sm" data-walk="reset" title="Reset lighting (R): 3 PM daylight, room lights on, automatic ceiling cans, Only through windows off">${icon('regen')}${wkLabel('Reset lighting', 'reset')}</button>` : '')
     + (coarse ? '' : `<button class="btn sm" data-walk="crouch" aria-pressed="false" title="Crouch down to look into the base cabinets (C). C again stands up."></button>`)
-    + `<button class="btn sm" data-walk="stop" title="Stop walking">${icon('close')}Stop walking</button></div><div class="walkdot"></div>`
+    + `<button class="btn sm" data-walk="stop" title="Stop walking (Esc)">${icon('close')}${wkLabel('Stop walking', 'stop')}</button></div><div class="walkdot"></div>`
     + (coarse ? '<div class="walkstick"><i></i></div><button class="btn walkcrouch" data-walk="crouch" aria-pressed="false" title="Crouch down to look into the base cabinets; tap again to stand up"></button>' : '');
   v.host.parentElement.appendChild(box); WALK.ui = box;
   WALK.hintT = setTimeout(() => { const h = box.querySelector('.walkhint'); if (h) h.classList.add('gone'); }, 6000);
@@ -828,7 +870,7 @@ function walkUI(v, on) {
 // Time of day from the Walk bar: the app's own slider (sunSet: saved, shadows fitted) or, in a walk file, just the sun.
 function walkSunSet(v, h) {
   if (typeof sunSet === 'function') sunSet(h); else { SUN.hour = h; if (v.fitShadow) v.fitShadow(); v.requestRender(); }
-  const l = WALK.ui && WALK.ui.querySelector('.walksun span'); if (l) l.textContent = sunLabel(h);
+  const l = WALK.ui && WALK.ui.querySelector('.walksun .wst'); if (l) l.textContent = sunLabel(h);
   // The other time sliders on the page follow (the one beside Realistic, the walk file's bar).
   ['sunhour', 'wxsun'].forEach(id => { const r = document.getElementById(id); if (r && +r.value !== h) r.value = h; });
   const wl = document.getElementById('wxsunl'); if (wl) wl.textContent = sunLabel(h);
@@ -857,9 +899,9 @@ function walkLights(v, force) {
 function walkBarBtns() {
   const b = WALK.ui && WALK.ui.querySelector('[data-walk=winonly]');
   const wo = typeof lay === 'function' && !!lay().winOnly;
-  if (b) { b.innerHTML = `${icon(wo ? 'check' : 'sun')}Only through windows`; b.classList.toggle('on', wo); b.setAttribute('aria-pressed', String(wo)); }
+  if (b) { b.innerHTML = `${icon(wo ? 'check' : 'sun')}${wkLabel('Only through windows', 'winonly')}`; b.classList.toggle('on', wo); b.setAttribute('aria-pressed', String(wo)); }
   const a = WALK.ui && WALK.ui.querySelector('[data-walk=walls]'), on = WALK.autoWalls === true;
-  if (a) { a.innerHTML = `${icon(on ? 'check' : 'wall')}Close open sides`; a.classList.toggle('on', on); a.setAttribute('aria-pressed', String(on)); }
+  if (a) { a.innerHTML = `${icon(on ? 'check' : 'wall')}${wkLabel('Close open sides', 'walls')}`; a.classList.toggle('on', on); a.setAttribute('aria-pressed', String(on)); }
 }
 // The room drawn again in the middle of a walk (a Walk bar setting changed): the walker stays put.
 function walkRebuild(v) {
@@ -870,7 +912,7 @@ function walkRebuild(v) {
 }
 function walkLightsBtn() {
   const b = WALK.ui && WALK.ui.querySelector('[data-walk=lights]'); if (!b) return;
-  b.innerHTML = `${icon('bulb')}${WALK.dark ? 'Lights on' : 'Lights off'}`; b.setAttribute('aria-pressed', String(!!WALK.dark)); b.title = WALK.dark ? 'Turn the room lights on' : 'Turn the room lights off';
+  b.innerHTML = `${icon('bulb')}${wkLabel(WALK.dark ? 'Lights on' : 'Lights off', 'lights')}`; b.setAttribute('aria-pressed', String(!!WALK.dark)); b.title = WALK.dark ? 'Turn the room lights on' : 'Turn the room lights off';
 }
 
 // Opens or closes the cabinet under the pointer when it is within reach of the room (12').
@@ -1046,35 +1088,47 @@ function walkAutoWalls(v, wm, ceilMat) {
 // shows only inside the opening as seen from the camera: its pieces carry clipping planes (the far face of the doorway's
 // wall, and one through the camera and each side of the opening), moved every frame. From the far side of that wall, or
 // with no See through doorway into it from the open room, it hides. Nothing in it lights, shadows or blocks this room.
+// The view through doorway f of room r (at M in the scene) from camera point C: pl[k..k+3] become the planes through the
+// camera and each side of its opening (inside = what shows through it), and pl[far] (when given) the far face of its
+// wall. False when the camera isn't on this room's side of that wall.
+function doorPortal(r, f, M, C, pl, k, far) {
+  const d = doorWhere(r, f); if (!d) return false;
+  const [a0, a1, z0, z1] = fixtInner(f), y = M.z || 0, n = m2dir(M, -d.g.n.x * d.inn, -d.g.n.y * d.inn), c = m2pt(M, d.cx, d.cy);
+  if ((C.x - c.x) * n.x + (C.z - c.y) * n.y >= d.T / 2 - 0.5) return false;
+  const at = a => m2pt(M, d.w.x1 + d.g.u.x * a, d.w.y1 + d.g.u.y * a), A = at(a0), B = at(a1);
+  const Q = [new THREE.Vector3(A.x, y + z0, A.y), new THREE.Vector3(B.x, y + z0, B.y), new THREE.Vector3(B.x, y + z1, B.y), new THREE.Vector3(A.x, y + z1, A.y)];
+  if (far !== undefined) pl[far].setFromNormalAndCoplanarPoint(new THREE.Vector3(n.x, 0, n.y), new THREE.Vector3(c.x + n.x * (d.T / 2 + 0.05), 0, c.y + n.y * (d.T / 2 + 0.05)));
+  const mid = new THREE.Vector3(c.x + n.x * 12, y + (z0 + z1) / 2, c.y + n.y * 12);
+  for (let i = 0; i < 4; i++) {
+    const nn = Q[i].clone().sub(C).cross(Q[(i + 1) % 4].clone().sub(C)); if (nn.lengthSq() < 1e-9) return false;
+    pl[k + i].setFromNormalAndCoplanarPoint(nn.normalize(), C);
+    if (pl[k + i].distanceToPoint(mid) < 0) pl[k + i].negate();
+  }
+  return true;
+}
 function seeRooms3(v) {
   if (!v || !v.root || !v.cam) return;
+  if (WALK.on && WALK.chains) walkChains3(v);
   const groups = v.root.children.filter(g => g.userData.see); if (!groups.length) return;
   const r = curRoom(), M = r && walkM(r.id), C = v.cam.position;
   groups.forEach(g => {
-    const pl = g.userData.seePl; let on = false;
     const f = r && M && (r.fixtures || []).find(x => doorSee(x) && x.leadsTo === g.userData.room);
-    const d = f && doorWhere(r, f);
-    if (d) {
-      const [a0, a1, z0, z1] = fixtInner(f), y = M.z || 0, n = m2dir(M, -d.g.n.x * d.inn, -d.g.n.y * d.inn), c = m2pt(M, d.cx, d.cy);
-      const at = a => { const p = m2pt(M, d.w.x1 + d.g.u.x * a, d.w.y1 + d.g.u.y * a); return p; };
-      const A = at(a0), B = at(a1), N = new THREE.Vector3(n.x, 0, n.y);
-      const Q = [new THREE.Vector3(A.x, y + z0, A.y), new THREE.Vector3(B.x, y + z0, B.y), new THREE.Vector3(B.x, y + z1, B.y), new THREE.Vector3(A.x, y + z1, A.y)];
-      // The camera has to be on this room's side of the doorway's wall.
-      if ((C.x - c.x) * n.x + (C.z - c.y) * n.y < d.T / 2 - 0.5) {
-        on = true;
-        pl[0].setFromNormalAndCoplanarPoint(N, new THREE.Vector3(c.x + n.x * (d.T / 2 + 0.05), 0, c.y + n.y * (d.T / 2 + 0.05)));
-        const mid = new THREE.Vector3(c.x + n.x * 12, y + (z0 + z1) / 2, c.y + n.y * 12);
-        for (let i = 0; i < 4; i++) {
-          const e1 = Q[i].clone().sub(C), e2 = Q[(i + 1) % 4].clone().sub(C), nn = e1.cross(e2);
-          if (nn.lengthSq() < 1e-9) { on = false; break; }
-          pl[i + 1].setFromNormalAndCoplanarPoint(nn.normalize(), C);
-          if (pl[i + 1].distanceToPoint(mid) < 0) pl[i + 1].negate();
-        }
-      }
-    }
-    g.visible = on;
+    g.visible = !!f && doorPortal(r, f, M, C, g.userData.seePl, 1, 0);
   });
   v.renderer.localClippingEnabled = true;
+}
+// 0.64.125 (Ayden 2026-11-30: "when im inside another room i can see through other rooms across the house"): while
+// walking, a room two or more doorways away showed nothing, so its doorway looked straight out to the yard. Now it
+// shows through each doorway on the way to it (the planes of every opening on the path, and the far face of the last
+// doorway's wall), moved every frame like See through rooms; it never blocks the way or lights this room.
+function walkChains3(v) {
+  const C = v.cam.position;
+  v.root.children.forEach(g => {
+    const c = g.userData.chain && WALK.chains[g.userData.room]; if (!c) return;
+    let on = true;
+    c.path.forEach((s, i) => { if (on && !doorPortal(s.r, s.f, walkM(s.r.id), C, c.pl, 1 + i * 4, i === c.path.length - 1 ? 0 : undefined)) on = false; });
+    g.visible = on;
+  });
 }
 // Gives every piece of a See through room its own copy of its look with the moving clipping planes (once, as it's built),
 // and keeps it from lighting or shadowing anything.

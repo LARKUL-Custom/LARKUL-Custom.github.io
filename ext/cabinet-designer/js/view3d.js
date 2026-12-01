@@ -645,6 +645,15 @@ class Viewer3D {
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     if ('outputEncoding' in this.renderer && THREE.sRGBEncoding) this.renderer.outputEncoding = THREE.sRGBEncoding;
     host.appendChild(this.renderer.domElement);
+    // 0.64.125 (Ayden 2026-12-01: "every time i go into 3d its a grey screen even when i hit fit"): when the browser drops
+    // the 3D's graphics memory (too many 3D pictures at once, e.g. after printing), ask for it back and draw the room
+    // again once it returns, instead of staying grey until the page is reloaded.
+    this.renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true; });
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+      this.lost = false; this.realSets = null;
+      if (typeof roomViewer !== 'undefined' && this === roomViewer && typeof buildRoom3D === 'function') { try { buildRoom3D(); } catch (_) {} }
+      this.requestRender();
+    });
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.scene = new THREE.Scene();
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x8a8577, 0.85); this.scene.add(this.hemi);
@@ -885,10 +894,11 @@ function buildRoomScene(v) {
   const H = typeof houseOf === 'function' && houseOn() && !v.oneRoom ? houseOf(houseFrame()).filter(h => !(h.see && typeof WX === 'object' && WX.busy)) : null;
   if (H && H.length > 1) {
     houseBuild3(v, H, () => roomScene3(v, { house: true }));
-    if (layers3d().floor) withRoom(H[0].r, () => floor3(v, houseWallPts(H.filter(h => !h.see)), houseLow(H)));
+    if (layers3d().floor) withRoom(H[0].r, () => floor3(v, houseWallPts(H.filter(h => !h.see)), houseLow(H), R3 && typeof landOf === 'function' && landOf() !== 'plain' ? 8 : undefined));
     v.houseBuilt = true;
+    if (R3 && typeof houseLand3 === 'function') houseLand3(v);
   } else {
-    if (typeof HOUSE3 === 'object') HOUSE3.M = { [S.roomId]: M2_ID };
+    if (typeof HOUSE3 === 'object') { HOUSE3.M = { [S.roomId]: M2_ID }; HOUSE3.list = null; }
     v.houseBuilt = false;
     roomScene3(v, {});
   }
@@ -903,10 +913,12 @@ function buildRoomScene(v) {
   v.requestRender();
 }
 // Floor under the room (pts: its wall ends), well past the walls, so open sides and wide views never run off its edge.
-function floor3(v, pts, y = 0) {
+// 0.64.125: with an outside (landscape) the floor stops just past the walls (pad), so windows look out on the yard,
+// not on floor running on outside.
+function floor3(v, pts, y = 0, padTo) {
   if (!pts.length) return;
   const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-  const pad = Math.max(120, 0.6 * Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)));
+  const pad = padTo != null ? padTo : Math.max(120, 0.6 * Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)));
   const x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, y0 = Math.min(...ys) - pad, y1 = Math.max(...ys) + pad;
   const fg = new THREE.PlaneGeometry(x1 - x0, y1 - y0);
   const fpk = texPickOf('floor');
@@ -954,6 +966,8 @@ function wallCut3(v) {
     list.forEach(o => {
       if (v.walk || !o.parent) return hide(o, false);
       const c = o.userData.cut, p = o.parent.worldToLocal(cp.clone());
+      // 0.64.125: a ceiling step's drop hides while you look down into the room from over it.
+      if (c.drop != null) return hide(o, p.y > c.drop + 2);
       hide(o, (p.x - c.x) * c.nx + (p.z - c.z) * c.nz <= -2);
     });
   };
@@ -1006,19 +1020,20 @@ function roomScene3(v, o) {
     const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), hgt = Math.max(...S.walls.map(w => w.height || 96));
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
     const vc = typeof vCeiling3d === 'function' ? vCeiling3d(v, ceilLook3(R3 ? realCeil3() : flat3(cssVar('--wall3d')))) : null;
-    if (vc) v.root.add(vc);
+    if (vc) { if (cutaway) vc.traverse(o => { if (o.userData.ceilDrop != null) o.userData.cut = { drop: o.userData.ceilDrop }; }); v.root.add(vc); }
     else { const cl = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, y1 - y0), ceilLook3(R3 ? realCeil3() : flat3(cssVar('--wall3d'))));
       cl.rotation.x = Math.PI / 2; cl.position.set((x0 + x1) / 2, hgt, (y0 + y1) / 2); cl.userData.noBounds = true; cl.userData.wall = true; v.root.add(cl); }
   }
   // 0.63.48: with a landscape outside (Room tab › Outside, landscape.js) the floor stops at the walls and the ground takes over.
   const landOn = R3 && pts.length && typeof landOf === 'function' && landOf() !== 'plain';
   const loop = landOn && typeof roomLoop === 'function' ? roomLoop() : null;
-  if (landOn) {
+  // 0.64.125: in a house the outside is added once, round the whole house (house.js houseLand3).
+  if (landOn && !o.house) {
     const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), t = Math.max(4, ...S.walls.map(w => +w.thick || 4));
     landAdd(v, { x0: Math.min(...xs) - t, x1: Math.max(...xs) + t, y0: Math.min(...ys) - t, y1: Math.max(...ys) + t });
   }
   // 0.64.107: a room with an opening for stairs from below has it cut out of its floor.
-  if (pts.length && L.floor && !o.house) { if (typeof stairHoles === 'function' && stairHoles('stairhole').length) stairPadFloor3(v, pts); else floor3(v, pts); }
+  if (pts.length && L.floor && !o.house) { if (typeof stairHoles === 'function' && stairHoles('stairhole').length) stairPadFloor3(v, pts); else floor3(v, pts, 0, landOn ? 8 : undefined); }
   const selId = ui.sel && ui.sel.type === 'cab' ? ui.sel.id : null, selCol = cssVar('--sel'), dropCol = cssVar('--drop');
   // Labels grow with the room so they stay readable when the whole room is in view.
   const ext = pts.length ? Math.hypot(Math.max(...pts.map(p => p[0])) - Math.min(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1])) - Math.min(...pts.map(p => p[1]))) : 120;

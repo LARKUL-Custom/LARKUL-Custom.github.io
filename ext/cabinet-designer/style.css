@@ -3776,9 +3776,12 @@ main.lib-on > .page > .pagehead:first-child h2::before{box-shadow:none}
 .walkui.locked .walkdot{display:block}
 .walkui.locked [data-walk=full],.walkui.full [data-walk=full]{display:none}
 .walkui.locked .walkbar{opacity:.85}
-.walksun{display:flex;align-items:center;gap:5px;color:var(--t-n,#555);white-space:nowrap}.walksun input{width:96px;accent-color:var(--accent,#2563eb)}.walksun span{min-width:58px}
+.walkui .walkfade{position:absolute;inset:0;background:#0d0f14;opacity:0;pointer-events:none;z-index:1}
+/* 0.64.125: each Walk bar button's key, small under its word */
+.walkbar .wkl{display:inline-flex;flex-direction:column;align-items:center;line-height:1.05}.walkbar .wkk{font:600 9px/1 inherit;font-family:inherit;opacity:.6;margin-top:2px;letter-spacing:.02em;background:none;border:0;padding:0;color:inherit}
+.walksun{display:flex;align-items:center;gap:5px;color:var(--t-n,#555);white-space:nowrap}.walksun input{width:96px;accent-color:var(--accent,#2563eb)}.walksun .wst{min-width:58px}
 .walklights[aria-pressed=true]{background:var(--ink,#1d2533);border-color:var(--ink,#1d2533);color:#fff}
-@media (max-width:640px){.walksun input{width:70px}.walksun span{display:none}}
+@media (max-width:640px){.walksun input{width:70px}.walksun .wst{display:none}}
 .view3d-wrap:fullscreen{border-radius:0;width:100vw;height:100vh}
 .walkstick{position:absolute;left:14px;bottom:46px;width:100px;height:100px;border-radius:50%;border:1px solid rgba(0,0,0,.25);background:rgba(255,255,255,.35);pointer-events:auto;touch-action:none;display:grid;place-items:center}
 .walkstick i{width:40px;height:40px;border-radius:50%;background:rgba(255,255,255,.9);border:1px solid rgba(0,0,0,.3);display:block}

@@ -111,7 +111,7 @@ function houseSkip(f) { return !!(HOUSE3.skip && HOUSE3.skip.has(S.roomId + ':' 
 // The ceiling lights are shared out so a big house doesn't slow the 3D down, and only the first room's bounce light
 // stays (it lights everything in the scene).
 function houseBuild3(v, list, draw) {
-  HOUSE3.M = {}; list.forEach(h => { HOUSE3.M[h.r.id] = h.M; });
+  HOUSE3.M = {}; HOUSE3.list = list; list.forEach(h => { HOUSE3.M[h.r.id] = h.M; });
   const prep = housePrep(list), root = v.root;
   HOUSE3.cover = prep.cover; HOUSE3.skip = prep.skip;
   LAMPS3.cap = Math.max(6, Math.floor(36 / list.length)); LAMPS3.sh = 8;
@@ -140,6 +140,23 @@ function houseUnder(list, h) {
   return tops.length ? z - Math.max(...tops) : 0;
 }
 // Every wall end of the house, in the scene.
+// 0.64.125 (Ayden 2026-12-01: "windows dont interact with total room outside, and i can set outside view per room but
+// you can see it doesnt really work"): a house gets ONE outside, round the whole house, unclipped, so every window and
+// open side looks out at the same yard. It is the outside of the room you are in (Room tab › Outside), and changes when
+// you walk into a room with another outside. (Each room used to add its own, cut to that room's box: through a window
+// you saw part landscape, part grey and the floor.)
+function houseLand3(v) {
+  if (!v || !v.root || !v.real || typeof landAdd !== 'function') return;
+  const H = (HOUSE3.list || []).filter(h => !h.see); if (!H.length) return;
+  const old = v.root.children.find(o => o.userData.houseLand), P = houseWallPts(H);
+  if (!P.length) return;
+  const xs = P.map(p => p[0]), ys = P.map(p => p[1]), t = 6, n = v.root.children.length;
+  if (old) v.root.remove(old);
+  landAdd(v, { x0: Math.min(...xs) - t, x1: Math.max(...xs) + t, y0: Math.min(...ys) - t, y1: Math.max(...ys) + t });
+  const g = v.root.children.length > n - (old ? 1 : 0) ? v.root.children[v.root.children.length - 1] : null;
+  if (g) g.userData.houseLand = true;
+  if (g !== old && typeof sunSet === 'function' && typeof SUN === 'object') sunSet(SUN.hour);
+}
 function houseWallPts(list) { return list.flatMap(h => (h.r.walls || []).flatMap(w => [m2pt(h.M, w.x1, w.y1), m2pt(h.M, w.x2, w.y2)]).map(p => [p.x, p.y])); }
 
 // Into the next room without drawing anything again (Walk through a joined doorway): what is open, picked and listed

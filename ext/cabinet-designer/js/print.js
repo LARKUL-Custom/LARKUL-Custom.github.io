@@ -130,7 +130,10 @@ function printFitAll(v, aspect) {
   if (v.beforeDraw) v.beforeDraw(); // the cutaway hides the walls in front for this camera
   const cam = v.cam; cam.updateMatrixWorld(true);
   const inv = cam.matrixWorldInverse.clone(), pts = [], b = new THREE.Box3(), q = new THREE.Vector3();
-  const seen = o => { for (let x = o; x; x = x.parent) { if (x.visible === false || (x.userData && x.userData.noBounds)) return false; } return true; };
+  // 0.64.125 (Ayden 2026-12-01: "i want the main views to be closer to the main part of the design per room"): framed
+  // on the cabinets, tops and appliances only; the walls round them (and their doorways and windows) may run off the
+  // edge of the picture.
+  const seen = o => { for (let x = o; x; x = x.parent) { if (x.visible === false || (x.userData && (x.userData.noBounds || x.userData.wall || x.userData.cut || x.userData.wallDetail))) return false; } return true; };
   v.root.traverse(m => {
     if (!m.isMesh || m.isSprite || !seen(m)) return;
     b.setFromObject(m); if (b.isEmpty()) return;

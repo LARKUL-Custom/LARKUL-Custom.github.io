@@ -228,13 +228,15 @@ function ceilZoneRef(id) {
 // The stepped ceiling in 3D: each area's ceiling facing down, and a drop face where a higher area meets a lower one,
 // facing the higher side (from the tall part of the room you see the drop down to the low ceiling).
 function vCeilSteps3d(g, material) {
-  const pos = [], tri = (a, b, c, n) => {
+  // 0.64.125 (Ayden 2026-12-01: "3d view doesnt remove the stepped walls"): the drops are their own mesh, so the
+  // cutaway can hide them when you look down into the room from above (view3d.js wallCut3).
+  const pos = [], dpos = [], top = { v: 0 }, tri = (a, b, c, n, out = pos) => {
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
     if (cx * n[0] + cy * n[1] + cz * n[2] < 0) [b, c] = [c, b];
-    pos.push(...a, ...b, ...c);
+    out.push(...a, ...b, ...c);
   };
-  const quad = (a, b, c, d, n) => { tri(a, b, c, n); tri(a, c, d, n); };
+  const quad = (a, b, c, d, n, out) => { tri(a, b, c, n, out); tri(a, c, d, n, out); };
   const { xs, ys, nx, ny, H, loop } = g;
   // 0.64.107: stairs' openings are left out of the ceiling here too.
   const holes = typeof stairHoles === 'function' ? stairHoles('stair').map(h => h.map(p => [p.x, p.y])) : [];
@@ -255,11 +257,16 @@ function vCeilSteps3d(g, material) {
     }
     // Drops on the right and bottom sides (each shared side once).
     const r = i + 1 < nx ? H[i + 1][j] : null, d = j + 1 < ny ? H[i][j + 1] : null;
-    if (r > 0 && Math.abs(r - h) > 0.01) { const lo = Math.min(h, r), hi = Math.max(h, r); quad([x1, lo, y0], [x1, lo, y1], [x1, hi, y1], [x1, hi, y0], [h > r ? -1 : 1, 0, 0]); }
-    if (d > 0 && Math.abs(d - h) > 0.01) { const lo = Math.min(h, d), hi = Math.max(h, d); quad([x0, lo, y1], [x1, lo, y1], [x1, hi, y1], [x0, hi, y1], [0, 0, h > d ? -1 : 1]); }
+    if (r > 0 && Math.abs(r - h) > 0.01) { const lo = Math.min(h, r), hi = Math.max(h, r); quad([x1, lo, y0], [x1, lo, y1], [x1, hi, y1], [x1, hi, y0], [h > r ? -1 : 1, 0, 0], dpos); top.v = Math.max(top.v, hi); }
+    if (d > 0 && Math.abs(d - h) > 0.01) { const lo = Math.min(h, d), hi = Math.max(h, d); quad([x0, lo, y1], [x1, lo, y1], [x1, hi, y1], [x0, hi, y1], [0, 0, h > d ? -1 : 1], dpos); top.v = Math.max(top.v, hi); }
   }
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, material); mesh.userData.noBounds = true; mesh.userData.wall = true; mesh.userData.ceilSteps = true; return mesh;
+  const mesh = new THREE.Mesh(geo, material); mesh.userData.noBounds = true; mesh.userData.wall = true; mesh.userData.ceilSteps = true;
+  if (dpos.length) {
+    const dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.Float32BufferAttribute(dpos, 3)); dg.computeVertexNormals();
+    const dm = new THREE.Mesh(dg, material); dm.userData.noBounds = true; dm.userData.wall = true; dm.userData.ceilDrop = top.v; mesh.add(dm);
+  }
+  return mesh;
 }
 // The plan's ceiling drop lines: each side where two areas meet at different heights, labelled "120 | 96" across it.
 function ceilDropsSVG(fs) {

@@ -88,7 +88,7 @@ function resetLighting() {
   if (typeof WALK === 'object' && WALK.on && typeof walkLights === 'function' && typeof roomViewer !== 'undefined' && roomViewer) {
     WALK.dark = false; walkLights(roomViewer, false); if (typeof walkLightsBtn === 'function') walkLightsBtn(); if (typeof walkBarBtns === 'function') walkBarBtns();
     if (typeof walkSunSet === 'function') walkSunSet(roomViewer, 15);
-    const r = WALK.ui && WALK.ui.querySelector('.walksun input'); if (r) { r.value = 15; const t = WALK.ui.querySelector('.walksun span'); if (t) t.textContent = sunLabel(15); }
+    const r = WALK.ui && WALK.ui.querySelector('.walksun input'); if (r) { r.value = 15; const t = WALK.ui.querySelector('.walksun .wst'); if (t) t.textContent = sunLabel(15); }
   }
   const mine = roomLights().filter(l => l.kind === 'ceiling').length, auto = autoPucks().length;
   flash(`Lighting reset: 3 PM daylight${auto ? `, ${auto} ceiling cans` : ''}${mine ? `, your ${mine} ceiling light${mine === 1 ? '' : 's'} kept` : ''}.`);
