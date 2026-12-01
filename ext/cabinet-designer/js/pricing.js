@@ -854,6 +854,7 @@ function renderPricing() {
     <span class="ed-gap"></span>${PRICES.length > 1 ? `<button class="btn danger" data-act="ps-del">${icon('trash')}${ui.psConfirm ? 'Click again to delete' : 'Delete this sheet'}</button>` : ''}</div>`;
   $('#tab-pricing').innerHTML = `<div class="prx"><aside class="prx-side">${priceSide(ps, q, view)}</aside>
     <section class="prx-main"><div class="prx-top"><h2>Pricing</h2>${tabs}<div class="prx-r">${sheetPick}${installerPick(ps)}</div></div><div class="prx-body ${view}">${body}</div></section>${acts}</div>`;
+  pqRefind('pricing');
 }
 // The left column: the job total, price per foot by type, the totals with markup, tax and payments, and where to jump.
 // 0.64.13 (Ayden 2026-11-26: "give me subtotals in pricing"): each room's cabinets add up column by column under the
@@ -887,7 +888,7 @@ function priceSide(ps, q, view) {
     <tr><td>Subtotal</td><td class="n">${money(q.sub)}</td></tr><tr><td>Markup ${pin(R, 'markup', ps.markup, 'Markup percent')}</td><td class="n">${money(q.markup)}</td></tr><tr><td>Tax ${pin(R, 'tax', ps.tax, 'Tax percent')}</td><td class="n">${money(q.tax)}</td></tr>
     <tr class="grand"><td>Total</td><td class="n">${money(q.total)}</td></tr>${(ps.payments || []).map((x, i) => { const p = q.payments.find(y => y.pi === i);
       return `<tr class="pay"><td>${esc(x.name)} ${pin(`pshp:${ps.id}:payments.${i}`, 'pct', x.pct, x.name + ' percent')}</td><td class="n">${money(p ? p.amount : 0)}</td></tr>`; }).join('')}</tbody></table>`;
-  const jump = view === 'edit' ? `<nav class="prx-nav"><div class="prx-navh">Jump to</div>${PRICE_SECS.filter(([k]) => k !== 'lib' || ui.psMode === 'job').map(([k, l, ic]) => `<a href="#ps-${k}" data-act="prx-jump" data-id="${k}">${icon(ic)}${l}</a>`).join('')}</nav>`
+  const jump = view === 'edit' ? ''
     : view === 'quote' ? `<nav class="prx-nav"><div class="prx-navh">Rooms</div>${q.rooms.map((R, i) => `<a href="#prx-room-${i}" data-act="prx-jump" data-id="room-${i}">${icon('home')}<span>${esc(R.r.name)}</span><b>${money(R.total)}</b></a>`).join('')}<a href="#prx-room-hw" data-act="prx-jump" data-id="room-hw">${icon('tag')}<span>Hardware</span><b>${NF0.format(q.rooms.reduce((a, R) => a + Object.values(R.hw || {}).reduce((b, x) => b + x, 0), 0))} pcs</b></a><a href="#prx-room-paint" data-act="prx-jump" data-id="room-paint">${icon('palette')}<span>Paint</span><b>${sqft(q.sq.total)} sq ft</b></a></nav>` : '';
   return `<div class="prx-grand"><span>Total for ${esc(S.job.name)}</span><b>${money(q.total)}</b><small>${nCab} cabinets · ${sqft(q.sq.total)} sq ft paint</small></div>
     <div class="prx-fts">${tiles}</div>${tot}${jump}`;
@@ -982,11 +983,16 @@ function paintCard(ps, q) {
 // installers, markup and tax, payments. The same page is the shop's price library (Libraries › Prices, or Shop prices
 // here: every job on that price level) and, with This job only, the job's own prices on top of it, each marked with a
 // button back to the shop price.
-const PRICE_SECS = [['cab', 'Cabinet charges', 'box'], ['parts', 'Shelves, drawers and parts', 'shelf'], ['doors', 'Doors and fronts', 'door'], ['mats', 'Materials', 'palette'], ['hw', 'Hardware', 'sliders'], ['paint', 'Paint and edgebanding', 'palette'], ['tops', 'Countertops and molding', 'ruler'], ['labor', 'Labor and installers', 'home'], ['markup', 'Markup, tax and charges', 'tag'], ['pay', 'Payment schedule', 'list'], ['lib', 'Door styles, materials, inserts', 'tag']];
+// 0.64.102 (Ayden 2026-12-01: "edit prices still doesnt feel clean or categorized", "lots of open and empty space and way taller
+// than it should be"): one category at a time, picked from a list down the left (grouped), with a search box over every price.
+// Rows are one line each (the explanation is on the ⓘ), two or three to a line on a wide screen.
+const PRICE_SECS = [['cab', 'Cabinets', 'box', 'Cabinets'], ['prod', 'Products with own price', 'stack', 'Cabinets'], ['drawers', 'Shelves and drawers', 'shelf', 'Cabinets'], ['panels', 'Panels and fillers', 'ends', 'Cabinets'], ['addons', 'Other add-ons', 'plus', 'Cabinets'],
+  ['doors', 'Doors and fronts', 'door', 'Materials and finish'], ['mats', 'Materials', 'palette', 'Materials and finish'], ['hw', 'Hardware', 'sliders', 'Materials and finish'], ['paint', 'Paint and edgebanding', 'palette', 'Materials and finish'], ['tops', 'Countertops and molding', 'ruler', 'Materials and finish'],
+  ['labor', 'Labor and installers', 'home', 'Job'], ['markup', 'Markup, tax and charges', 'tag', 'Job'], ['pay', 'Payment schedule', 'list', 'Job'], ['lib', 'Door styles, materials, inserts', 'tag', 'Job']];
 // Plain names for the sheet's adders (a label PRICE_ADDERS has that isn't here is used as it is).
 const PQ_ADD = { perShelf: ['Adjustable shelf', '$ each'], perDrawer: ['Drawer, extra charge', '$ each', 'On top of the drawer box price. Slides are hardware.'], dbxUp: ['Solid wood drawer boxes, % markup', '%', 'On the supplier average for that box.'], dbxMin: ['Solid wood drawer boxes, at least over the average', '$ each'],
   perPull: ['Pull or knob, drilling and putting on', '$ each'], perFiller: ['Filler, cutting to fit', '$ each', 'On top of its material.'], perLamBottom: ['Laminated wall cabinet bottom, labor', '$ each'],
-  lamSq: ['Laminate for those bottoms', '$/sq ft', 'Waste is added.'], perBracket: ['Concealed floating shelf bracket', '$ each'], perBlocking: ['In-wall blocking for a floating shelf', '$ each'], scribeWall: ['Scribe to a wall', '$ per wall', 'Each wall marked Scribe: fillers and panels are scribed to it.'] };
+  lamSq: ['Laminate for those bottoms', '$ per sq ft', 'Waste is added.'], perBracket: ['Concealed floating shelf bracket', '$ each'], perBlocking: ['In-wall blocking for a floating shelf', '$ each'], scribeWall: ['Scribe to a wall', '$ per wall', 'Each wall marked Scribe: fillers and panels are scribed to it.'] };
 const pqHasAdder = k => PRICE_ADDERS.some(a => a[0] === k);
 const pqFmt = (v, unit) => /^%/.test(unit || '') ? `${NF0.format(+v || 0)}%` : money(+v || 0);
 // One price row. In the shop it edits the sheet; for this job it edits the job's own number, blank = the shop price.
@@ -995,18 +1001,18 @@ function pqRow(cx, gp, k, label, shopVal, unit = '$', hint = '', x = {}) {
   let input, mark = '';
   if (cx.job) {
     input = ctl('pjs:' + gp, k, on ? jv : '', 'num', { label: `${label}, this job`, blank: true, ph: String(+shopVal || 0) });
-    mark = on ? `<button class="pq-back" data-act="pjo-reset" data-id="${esc(gp + '|' + k)}" title="Use the shop price again">${icon('undo')}Shop ${pqFmt(shopVal, unit)}</button>` : '<span class="pq-shop">Shop price</span>';
+    mark = on ? `<button class="pq-back" data-act="pjo-reset" data-id="${esc(gp + '|' + k)}" title="Use the shop price again">${icon('undo')}Shop ${pqFmt(shopVal, unit)}</button>` : '<span class="pq-shop">shop</span>';
   } else {
     const ref = gp === '_' ? 'psh:' + cx.ps.id : `pshp:${cx.ps.id}:${gp}`;
     input = ctl(ref, k, shopVal ?? (x.blank ? '' : 0), 'num', { label, blank: !!x.blank, ph: x.ph || '' });
     if (on && !cx.lib) mark = `<span class="pq-jobnote" title="${esc(S.job.name)} has its own price for this (This job only)">This job ${pqFmt(jv, unit)}</span>`;
   }
-  return `<div class="pq-row${on && cx.job ? ' jov' : ''}"><span class="pq-l">${label}${hint ? `<small>${hint}</small>` : ''}</span><span class="pq-in">${input}<em>${unit}</em></span><span class="pq-m">${mark}</span></div>`;
+  return `<div class="pq-row${on && cx.job ? ' jov' : ''}"><span class="pq-l"${hint ? ` title="${esc(hint)}"` : ''}>${label}${hint ? '<i class="pq-i" aria-hidden="true">i</i>' : ''}</span><span class="pq-in">${input}<em>${unit}</em></span><span class="pq-m">${mark}</span></div>`;
 }
 const pqAdd = (cx, k) => { if (!pqHasAdder(k)) return ''; const [l, u, h] = PQ_ADD[k] || [(PRICE_ADDERS.find(a => a[0] === k) || [])[1] || k, '$']; return pqRow(cx, 'adders', k, l, cx.ps.adders[k], u, h || ''); };
 const pqSub = t => `<div class="pq-sub">${t}</div>`;
 const pqGo = (tab, label) => `<button class="linkbtn pq-go" data-act="ps-go" data-id="${tab}">${label} ${icon('chevr')}</button>`;
-const pqSec = (id, ic, title, tone, body, head = '', wide = false) => `<div class="psec box prx-sec pq-sec${wide ? ' wide' : ''}" id="ps-${id}">${secHead(ic, title, tone)}${head ? `<div class="prx-h">${head}</div>` : ''}<div class="cardbody">${body}</div></div>`;
+const pqSec = (id, ic, title, tone, body, head = '') => `<div class="pq-sec" id="ps-${id}" data-cat="${id}"><div class="pq-sech">${icon(ic)}<h3>${title}</h3>${head ? `<div class="pq-secr">${head}</div>` : ''}</div><div class="pq-body">${body}</div></div>`;
 // A switch that belongs to the price level (Added to cabinets): shown, not changed, on This job only.
 const pqSwitch = (cx, act, on) => cx.job ? `<span class="pq-shop">${on ? 'Added to cabinets' : 'Not added'} (shop setting)</span>` : toggleBtn(act, on, on ? 'Added to cabinets' : 'Not added');
 // Hardware lines by kind, like the hardware library.
@@ -1027,58 +1033,67 @@ function priceEditor(ps, lib = false) {
       : `You are editing the <b>${esc(ps.name)}</b> price level in the shop's price library. A change here reaches every job priced on ${esc(ps.name)}${PRICES.length > 1 ? '' : ''}. Also in Libraries › Prices.`}</div>
     ${job && nOv ? `<button class="btn" data-act="pov-clear">${icon('undo')}Reset this job to shop prices</button>` : ''}</div>`;
 
-  // Cabinet charges: the flat charge plus per foot by type, then products with a price of their own.
-  const cabRows = ['Base', 'Wall', 'Tall'].map(cat => `<tr><td><span class="catpill cat-${cat}">${cat}</span></td><td>${pqRow(cx, 'cab.' + cat, 'base', 'Each cabinet', ps.cab[cat].base, '$')}</td><td>${pqRow(cx, 'cab.' + cat, 'perFt', 'Per foot of width', ps.cab[cat].perFt, '$/ft')}</td></tr>`).join('');
+  // Cabinets: by type, a charge each and per foot of width, in one small table.
+  const cabRows = ['Base', 'Wall', 'Tall'].map(cat => `<tr><td><span class="catpill cat-${cat}">${cat}</span></td><td>${pqRow(cx, 'cab.' + cat, 'base', 'Each', ps.cab[cat].base, '$ each')}</td><td>${pqRow(cx, 'cab.' + cat, 'perFt', 'Per foot', ps.cab[cat].perFt, '$ per ft')}</td></tr>`).join('');
   const prodRows = prods.map(l => { const o = ps.products[l.id] || {}, phv = k => o[k] !== undefined && o[k] !== '' ? o[k] : o.own ? 0 : ps.cab[l.cat][k];
-    const cell = k => job ? pqRow(cx, 'products.' + l.id, k, k === 'base' ? 'Each' : 'Per foot', phv(k), k === 'base' ? '$' : '$/ft') : `<span class="pq-in">${ctl(P('products.' + l.id), k, o[k] ?? '', 'num', { label: `${l.name} ${k === 'base' ? 'each' : 'per foot'}`, blank: true, ph: String(o.own ? 0 : ps.cab[l.cat][k]) })}<em>${k === 'base' ? '$' : '$/ft'}</em></span>`;
-    return `<tr${o.own ? ' class="own"' : ''}><td>${esc(l.name)}</td><td><span class="catpill cat-${l.cat}">${l.cat}</span></td><td style="width:90px">${job ? (o.own ? 'Yes' : '<span class="muted">No</span>') : ctl(P('products.' + l.id), 'own', !!o.own, 'bool', { label: l.name + ' has its own price' })}</td><td>${cell('base')}</td><td>${cell('perFt')}</td></tr>`; }).join('');
-  const cabSec = pqSec('cab', 'box', 'Cabinet charges', 'amber', `<div class="note">Every cabinet is a charge each plus a charge per foot of its width, by type. Doors, drawers, materials and hardware are added on top.</div>
-    <table class="t pq-cab"><tbody>${cabRows}</tbody></table>
-    ${pqSub(`Products with their own price <button class="btn sm" data-act="ps-prod">${showProd ? 'Show priced only' : `Show all ${S.library.filter(l => l.cat !== 'Shape').length}`}</button>`)}
-    <div class="note">Give one library product its own charges instead of its type's. Tick Own price for things that are not cabinets (floating shelves, mantels): the row is their whole price.</div>
-    ${prods.length ? `<div class="tscroll"><table class="t"><thead><tr><th>Product</th><th>Type</th><th title="Priced only by this row: not a cabinet, not in the cabinet count, no installation, doors, materials or hardware">Own price</th><th>Each</th><th>Per foot</th></tr></thead><tbody>${prodRows}</tbody></table></div>` : '<div class="note">No product has its own price yet. Show all to set one.</div>'}`, '', true);
-
-  // Shelves, drawers and the other parts of a cabinet that are charged each.
-  const partsSec = pqSec('parts', 'shelf', 'Shelves, drawers and parts', 'blue', `${pqSub('Shelves')}${pqAdd(cx, 'perShelf')}
-    ${pqSub('Drawers')}${pqAdd(cx, 'perDrawer')}${pqAdd(cx, 'dbxUp')}${pqAdd(cx, 'dbxMin')}${lib || !pqHasAdder('dbxUp') ? '' : `<label class="f wide pq-name"><span>Solid wood box markup on this job</span>${ctl('job', 'dbxNoUp', S.job.dbxNoUp ? '1' : '', 'select', { label: 'Solid wood drawer box markup on this job', options: [{ v: '', l: 'On (the % above)' }, { v: '1', l: 'Off, sell at the Bywater/Lewis average' }] })}</label>`}<div class="pq-link">The price of each drawer box is on its drawer box template. ${pqGo(drawLib[0], drawLib[1])}</div>
-    ${pqSub('Inserts')}<div class="pq-link">Roll-outs, trays, lazy susans: each kind has its own price. ${pqGo('inserts', 'Libraries › Inserts › Insert prices')}</div>
-    ${pqSub('Pulls and knobs')}${pqAdd(cx, 'perPull')}<div class="note">The pull itself is priced under Hardware.</div>
-    ${pqSub('End panels and fillers')}${PANEL_CATS.map(([k, l]) => pqRow(cx, 'panelAdd', k, l.replace(/^(\w+) height panel$/, '$1 height end panel').replace('Tall panel', 'Tall end panel'), (ps.panelAdd || {})[k] ?? 0, '$ each')).join('')}
-    <div class="note">A flat slab end panel or loose panel is its material plus this. A panel in a framed door style is priced as that door instead.</div>${pqAdd(cx, 'perFiller')}
-    ${pqSub('Laminated bottoms (wall cabinets)')}${pqAdd(cx, 'perLamBottom')}${pqAdd(cx, 'lamSq')}
-    ${pqSub('Floating shelves')}${pqAdd(cx, 'perBracket')}${pqAdd(cx, 'perBlocking')}
-    ${cnt.length ? `${pqSub('Charges by count')}<div class="note">Added to each room for every one counted.</div>${cnt.map(([k, l]) => pqRow(cx, 'counts', k, l, (ps.counts || {})[k] ?? '', '$ each', '', { blank: true, ph: '0' })).join('')}` : ''}`);
-
+    const cell = k => job ? pqRow(cx, 'products.' + l.id, k, '', phv(k), k === 'base' ? '$ each' : '$ per ft') : `<span class="pq-in">${ctl(P('products.' + l.id), k, o[k] ?? '', 'num', { label: `${l.name} ${k === 'base' ? 'each' : 'per foot'}`, blank: true, ph: String(o.own ? 0 : ps.cab[l.cat][k]) })}<em>${k === 'base' ? '$ each' : '$ per ft'}</em></span>`;
+    return `<tr class="pq-srow${o.own ? ' own' : ''}"><td>${esc(l.name)}</td><td><span class="catpill cat-${l.cat}">${l.cat}</span></td><td>${job ? (o.own ? 'Yes' : '<span class="muted">No</span>') : ctl(P('products.' + l.id), 'own', !!o.own, 'bool', { label: l.name + ' has its own price' })}</td><td>${cell('base')}</td><td>${cell('perFt')}</td></tr>`; }).join('');
+  const secs = [];
+  secs.push(pqSec('cab', 'box', 'Cabinets', 'amber', `<table class="t pq-cab"><thead><tr><th>Type</th><th>Each cabinet</th><th>Per foot of width</th></tr></thead><tbody>${cabRows}</tbody></table>
+    <div class="pq-note">Doors, drawers, materials and hardware are added on top of these.</div>`));
+  secs.push(pqSec('prod', 'stack', 'Products with own price', 'violet', `${prods.length ? `<table class="t pq-prod"><thead><tr><th>Product</th><th>Type</th><th title="Priced only by this row: not a cabinet, not in the cabinet count, no installation, doors, materials or hardware">Own price</th><th>Each</th><th>Per foot</th></tr></thead><tbody>${prodRows}</tbody></table>` : '<div class="pq-note">No product has its own price yet. Show all to set one.</div>'}
+    <div class="pq-note">Blank uses its type's price. Tick Own price for things that are not cabinets (floating shelves, mantels): the row is their whole price.</div>`,
+    `<button class="btn sm" data-act="ps-prod">${showProd ? 'Show priced only' : `Show all ${S.library.filter(l => l.cat !== 'Shape').length}`}</button>`));
+  // 0.64.102 (Ayden 2026-12-01: "feels like 3 of these options are the same"): the solid wood box markup, its least-over and
+  // this job's on/off are one row: supplier average + [%], at least $[ ] more, On/Off for this job.
+  const pqCtl = (gp, k, v, label) => { const jv = jobOvVal(gp, k), on = ovTyped(jv);
+    return { on, html: job ? ctl('pjs:' + gp, k, on ? jv : '', 'num', { label: label + ', this job', blank: true, ph: String(+v || 0) }) : ctl(`pshp:${ps.id}:${gp}`, k, v ?? 0, 'num', { label }) }; };
+  const dbxRow = () => { if (!pqHasAdder('dbxUp')) return ''; const a = ps.adders, u = pqCtl('adders', 'dbxUp', a.dbxUp, 'Solid wood drawer box markup %'), m = pqCtl('adders', 'dbxMin', a.dbxMin ?? 15, 'Solid wood drawer box, at least $ over the average'), jo = u.on || m.on;
+    const back = jo ? `<button class="pq-back" data-act="pjo-reset" data-id="adders|dbxUp" title="Use the shop markup again">${icon('undo')}Shop ${NF0.format(+a.dbxUp || 0)}%</button>${m.on ? `<button class="pq-back" data-act="pjo-reset" data-id="adders|dbxMin" title="Use the shop amount again">${icon('undo')}Shop ${money(+(a.dbxMin ?? 15))}</button>` : ''}` : '';
+    const onOff = lib ? '' : ctl('job', 'dbxNoUp', S.job.dbxNoUp ? '1' : '', 'select', { label: 'Solid wood drawer box markup on this job', options: [{ v: '', l: 'On for this job' }, { v: '1', l: 'Off for this job' }] });
+    return `<div class="pq-row pq-dbx${jo && job ? ' jov' : ''}"><span class="pq-l" title="What a solid wood box sells for: its supplier (Bywater/Lewis) average plus this markup, and never less than the $ amount over the average. Off for this job sells at the average.">Solid wood drawer boxes<i class="pq-i" aria-hidden="true">i</i></span>
+      <span class="pq-in pq-multi"><em>average +</em>${u.html}<em>%, at least $</em>${m.html}<em>more</em>${onOff}</span><span class="pq-m">${back}</span></div>`; };
+  secs.push(pqSec('drawers', 'shelf', 'Shelves and drawers', 'blue', `${pqAdd(cx, 'perShelf')}${pqAdd(cx, 'perDrawer')}${dbxRow()}
+    <div class="pq-note">Price per drawer box: ${pqGo(drawLib[0], drawLib[1])} · Inserts (roll-outs, trays, lazy susans): ${pqGo('inserts', 'Libraries › Inserts › Insert prices')}</div>`));
+  secs.push(pqSec('panels', 'ends', 'Panels and fillers', 'teal', `${PANEL_CATS.map(([k, l]) => pqRow(cx, 'panelAdd', k, `${k} end panel`, (ps.panelAdd || {})[k] ?? 0, '$ each', 'A flat slab end panel or loose panel is its material plus this. A panel in a framed door style is priced as that door instead.')).join('')}${pqAdd(cx, 'perFiller')}`));
+  secs.push(pqSec('addons', 'plus', 'Other add-ons', 'rose', `${pqAdd(cx, 'perPull')}${pqAdd(cx, 'perLamBottom')}${pqAdd(cx, 'lamSq')}${pqAdd(cx, 'perBracket')}${pqAdd(cx, 'perBlocking')}
+    ${cnt.length ? `${pqSub('Charges by count (each one in a room)')}${cnt.map(([k, l]) => pqRow(cx, 'counts', k, l, (ps.counts || {})[k] ?? '', '$ each', '', { blank: true, ph: '0' })).join('')}` : ''}`));
   const gm = (k, l) => pqRow(cx, 'groupMarkup', k, l, (ps.groupMarkup || {})[k] ?? 0, '%', 'Inside the cabinet prices.');
-  const doorsSec = pqSec('doors', 'door', 'Doors and fronts', 'amber', `${gm('doors', 'Doors and fronts markup')}
-    <div class="pq-link">Each door style's price per sq ft, per front and minimum are on the style. ${pqGo('doors', 'Libraries › Doors')}${job ? ' This job\'s own door prices are under Door styles, materials, inserts below.' : ''}</div>`, pqSwitch(cx, 'ps-doors', ps.doors.on));
-  const matsSec = pqSec('mats', 'palette', 'Materials', 'violet', `${pqRow(cx, 'materials', 'waste', 'Waste', ps.materials.waste, '%', 'Each cabinet pays for the part of a sheet it uses, plus this.')}${gm('materials', 'Materials markup')}
-    <div class="pq-link">Each material's price per sheet is on the material. ${pqGo('materials', 'Libraries › Materials')} Edge banding is priced by the roll in the same place.</div>`, pqSwitch(cx, 'ps-mats', ps.materials.on));
+  secs.push(pqSec('doors', 'door', 'Doors and fronts', 'amber', `${gm('doors', 'Doors and fronts markup')}
+    <div class="pq-note">Price per sq ft, per front and minimum are on each door style: ${pqGo('doors', 'Libraries › Doors')}${job ? ' · This job\'s own: Door styles, materials, inserts.' : ''}</div>`, pqSwitch(cx, 'ps-doors', ps.doors.on)));
+  secs.push(pqSec('mats', 'palette', 'Materials', 'violet', `${pqRow(cx, 'materials', 'waste', 'Waste', ps.materials.waste, '%', 'Each cabinet pays for the part of a sheet it uses, plus this.')}${gm('materials', 'Materials markup')}
+    <div class="pq-note">Price per sheet and edge banding per roll: ${pqGo('materials', 'Libraries › Materials')}</div>`, pqSwitch(cx, 'ps-mats', ps.materials.on)));
   const HWG = [['hinge', 'Hinges and plates'], ['slide', 'Drawer guides and locks'], ['pull', 'Pulls and knobs'], ['', 'Other hardware']], grpOf = n => { const k = hwKindOf(n); return HWG.some(([g]) => g === k) ? k : ''; };
-  const hwSec = pqSec('hw', 'sliders', 'Hardware', 'amber', `${gm('hardware', 'Hardware markup')}
-    ${HWG.map(([g, l]) => { const ns = hwNames.filter(n => grpOf(n) === g); return ns.length ? pqSub(l) + ns.map(n => pqRow(cx, 'hardware.items', n, esc(n), ps.hardware.items[n] ?? 0, '$ each')).join('') : ''; }).join('') || '<div class="note">No hardware on the cabinets yet.</div>'}`, pqSwitch(cx, 'ps-hw', ps.hardware.on));
-  const paintSec = pqSec('paint', 'palette', 'Paint and edgebanding', 'blue', `${pqRow(cx, 'paint', 'rate', 'Paint', paintOf(ps).rate, '$/sq ft', 'Painted surface. 0 shows the square feet only.')}
-    ${pqRow(cx, 'paint', 'ebRate', 'Edgebanding on prefinished parts', paintOf(ps).ebRate, '$/sq ft', 'Melamine and prefinished parts are not painted; they pay this instead.')}
-    <div class="note">Which surfaces count is picked on the Quote's Paint card.</div>`);
+  secs.push(pqSec('hw', 'sliders', 'Hardware', 'slate', `${gm('hardware', 'Hardware markup')}
+    ${HWG.map(([g, l]) => { const ns = hwNames.filter(n => grpOf(n) === g); return ns.length ? pqSub(l) + ns.map(n => pqRow(cx, 'hardware.items', n, esc(n), ps.hardware.items[n] ?? 0, '$ each')).join('') : ''; }).join('') || '<div class="pq-note">No hardware on the cabinets yet.</div>'}`, pqSwitch(cx, 'ps-hw', ps.hardware.on)));
+  secs.push(pqSec('paint', 'palette', 'Paint and edgebanding', 'blue', `${pqRow(cx, 'paint', 'rate', 'Paint', paintOf(ps).rate, '$ per sq ft', 'Painted surface. 0 shows the square feet only. Which surfaces count is picked on the Quote.')}
+    ${pqRow(cx, 'paint', 'ebRate', 'Edgebanding, prefinished parts', paintOf(ps).ebRate, '$ per sq ft', 'Melamine and prefinished parts are not painted; they pay this instead.')}`));
   // Countertops: the job's own $/sq ft was already on the Quote (S.job.topSq); This job only edits that same number.
-  const topJob = ovTyped(S.job.topSq);
-  const topRow = job ? `<div class="pq-row${topJob ? ' jov' : ''}"><span class="pq-l">Countertops<small>Every top style, by the square foot of top.</small></span><span class="pq-in">${ctl('job', 'topSq', topJob ? S.job.topSq : '', 'num', { label: 'Countertops, this job', blank: true, ph: String(topSqRate(ps)) })}<em>$/sq ft</em></span><span class="pq-m">${topJob ? `<button class="pq-back" data-act="pjo-reset" data-id="@topSq" title="Use the shop price again">${icon('undo')}Shop ${money(topSqRate(ps))}</button>` : '<span class="pq-shop">Shop price</span>'}</span></div>`
-    : pqRow({ ...cx, lib: true }, 'topSq', 'rate', 'Countertops', topSqRate(ps), '$/sq ft', 'Every top style, by the square foot of top.') + (topJob && !lib ? `<div class="note pq-jobnote">This job uses ${money(+S.job.topSq)}/sq ft.</div>` : '');
-  const topsSec = pqSec('tops', 'ruler', 'Countertops and molding', 'violet', `${topRow}${pqSub('Molding')}${S.moldings.map(m => pqRow(cx, 'molds', m.id, esc(m.name), ps.molds[m.id] ?? 0, '$/ft')).join('')}`);
+  const topJob = ovTyped(S.job.topSq), topHint = 'Every top style, by the square foot of top.';
+  const topRow = job ? `<div class="pq-row${topJob ? ' jov' : ''}"><span class="pq-l" title="${topHint}">Countertops<i class="pq-i" aria-hidden="true">i</i></span><span class="pq-in">${ctl('job', 'topSq', topJob ? S.job.topSq : '', 'num', { label: 'Countertops, this job', blank: true, ph: String(topSqRate(ps)) })}<em>$ per sq ft</em></span><span class="pq-m">${topJob ? `<button class="pq-back" data-act="pjo-reset" data-id="@topSq" title="Use the shop price again">${icon('undo')}Shop ${money(topSqRate(ps))}</button>` : '<span class="pq-shop">Shop</span>'}</span></div>`
+    : pqRow({ ...cx, lib: true }, 'topSq', 'rate', 'Countertops', topSqRate(ps), '$ per sq ft', topHint).replace('<span class="pq-m"></span>', topJob && !lib ? `<span class="pq-m"><span class="pq-jobnote">This job ${money(+S.job.topSq)}</span></span>` : '<span class="pq-m"></span>');
+  secs.push(pqSec('tops', 'ruler', 'Countertops and molding', 'stone', `${topRow}${S.moldings.map(m => pqRow(cx, 'molds', m.id, `${esc(m.name)} molding`, ps.molds[m.id] ?? 0, '$ per ft')).join('')}`));
   const cur = jobInstaller(ps);
-  const laborSec = `${pqSec('labor', 'home', 'Labor and installers', 'teal', `${pqAdd(cx, 'scribeWall')}<div class="note">Shelves, drawers, pulls, fillers and panels above are each charged with their labor in.</div>
-    ${job ? `<div class="note">${esc(S.job.name)} is installed by <b>${cur ? esc(cur.name) : 'no installer'}</b> (pick it at the top of Pricing). Installer prices are the same for every job: change them under Shop prices.</div>` : ''}`)}${job ? '' : installersCard(ps)}`;
-  const ex = ps.extras.map((x, i) => job ? `<div class="pq-row"><span class="pq-l">${esc(x.name)}</span><span class="pq-in">${pqFmt(x.amount, x.per === 'pct' ? '%' : '$')}</span><span class="pq-m pq-shop">${{ job: 'Per job', room: 'Per room', cabinet: 'Per cabinet', pct: 'Of the job' }[x.per] || ''}</span></div>`
-    : `<div class="xrow">${ctl(P('extras.' + i), 'name', x.name, 'text', { label: 'Charge name' })}${ctl(P('extras.' + i), 'amount', x.amount, 'num', { label: 'Amount' })}${ctl(P('extras.' + i), 'per', x.per, 'select', { label: 'Per', options: [{ v: 'job', l: 'Per job' }, { v: 'room', l: 'Per room' }, { v: 'cabinet', l: 'Per cabinet' }, { v: 'pct', l: '% of the job' }] })}<button class="btn sm danger" data-act="ps-x-del" data-id="${i}" aria-label="Remove charge">${icon('trash')}</button></div>`).join('') || '<div class="note">None</div>';
-  const markSec = pqSec('markup', 'tag', 'Markup, tax and charges', 'teal', `${job ? '' : `<label class="f wide pq-name"><span>Price level name</span>${ctl('psh:' + ps.id, 'name', ps.name, 'text', { label: 'Price level name' })}</label>`}
+  secs.push(pqSec('labor', 'home', 'Labor and installers', 'teal', `${pqAdd(cx, 'scribeWall')}
+    ${job ? `<div class="pq-note">Installed by <b>${cur ? esc(cur.name) : 'no installer'}</b> (pick at the top of Pricing). Installer prices are the same for every job: change them under Shop prices.</div>` : `<div class="pq-wide">${installersCard(ps)}</div>`}`));
+  const ex = ps.extras.map((x, i) => job ? `<div class="pq-row"><span class="pq-l">${esc(x.name)}</span><span class="pq-in pq-ro">${pqFmt(x.amount, x.per === 'pct' ? '%' : '$')}</span><span class="pq-m pq-shop">${{ job: 'per job', room: 'per room', cabinet: 'per cabinet', pct: 'of the job' }[x.per] || ''}</span></div>`
+    : `<div class="xrow pq-wide">${ctl(P('extras.' + i), 'name', x.name, 'text', { label: 'Charge name' })}${ctl(P('extras.' + i), 'amount', x.amount, 'num', { label: 'Amount' })}${ctl(P('extras.' + i), 'per', x.per, 'select', { label: 'Per', options: [{ v: 'job', l: 'Per job' }, { v: 'room', l: 'Per room' }, { v: 'cabinet', l: 'Per cabinet' }, { v: 'pct', l: '% of the job' }] })}<button class="btn sm danger" data-act="ps-x-del" data-id="${i}" aria-label="Remove charge">${icon('trash')}</button></div>`).join('') || '<div class="pq-note">None</div>';
+  secs.push(pqSec('markup', 'tag', 'Markup, tax and charges', 'teal', `${job ? '' : `<div class="pq-row"><span class="pq-l">Price level name</span><span class="pq-in pq-txt">${ctl('psh:' + ps.id, 'name', ps.name, 'text', { label: 'Price level name' })}</span><span class="pq-m"></span></div>`}
     ${pqRow(cx, '_', 'markup', 'Markup', ps.markup, '%', 'On the whole job, after the charges below.')}${pqRow(cx, '_', 'tax', 'Tax', ps.tax, '%')}
-    ${pqSub(`Extra charges${job ? '' : ` <button class="btn sm" data-act="ps-x-add">${icon('plus')}Add charge</button>`}`)}${ex}${job ? '<div class="note">Extra charges belong to the price level: change them under Shop prices. The percents can also be changed on the left of the Quote.</div>' : ''}
-    ${!job && cnt.length ? `<label class="checkrow">${ctl('psh:' + ps.id, 'hideZero', !!ps.hideZero, 'bool', { label: 'Hide lines that come to $0' })} Hide lines that come to $0 on the quote</label>` : ''}`, '', true);
+    ${pqSub(`Extra charges${job ? ' (shop setting)' : ` <button class="btn sm" data-act="ps-x-add">${icon('plus')}Add charge</button>`}`)}${ex}
+    ${!job && cnt.length ? `<label class="checkrow pq-wide">${ctl('psh:' + ps.id, 'hideZero', !!ps.hideZero, 'bool', { label: 'Hide lines that come to $0' })} Hide lines that come to $0 on the quote</label>` : ''}`));
   const payT = (ps.payments || []).reduce((a, x) => a + (+x.pct || 0), 0);
-  const paySec = pqSec('pay', 'list', 'Payment schedule', 'rose', (ps.payments || []).map((x, i) => job ? `<div class="pq-row"><span class="pq-l">${esc(x.name)}</span><span class="pq-in">${NF0.format(+x.pct || 0)}%</span><span class="pq-m"></span></div>`
-    : `<div class="xrow pay">${ctl(P('payments.' + i), 'name', x.name, 'text', { label: 'Payment' })}${ctl(P('payments.' + i), 'pct', x.pct, 'num', { label: 'Percent of total' })}<button class="btn sm danger" data-act="ps-pay-del" data-id="${i}" aria-label="Remove payment">${icon('trash')}</button></div>`).join('') || '<div class="note">None</div>',
-    `<span class="note"${payT !== 100 ? ' style="color:var(--danger,#c62828)"' : ''}>Adds up to ${payT}%</span>${job ? '' : `<button class="btn sm" data-act="ps-pay-add">${icon('plus')}Add payment</button>`}`, true);
-  return `${head}<div class="pricegrid pq-grid">${cabSec}${partsSec}${doorsSec}${matsSec}${hwSec}${paintSec}${topsSec}${laborSec}${markSec}${paySec}${job ? jobPriceCard(ps) : ''}</div>`;
+  secs.push(pqSec('pay', 'list', 'Payment schedule', 'rose', (ps.payments || []).map((x, i) => job ? `<div class="pq-row"><span class="pq-l">${esc(x.name)}</span><span class="pq-in pq-ro">${NF0.format(+x.pct || 0)}%</span><span class="pq-m"></span></div>`
+    : `<div class="xrow pay pq-wide">${ctl(P('payments.' + i), 'name', x.name, 'text', { label: 'Payment' })}${ctl(P('payments.' + i), 'pct', x.pct, 'num', { label: 'Percent of total' })}<button class="btn sm danger" data-act="ps-pay-del" data-id="${i}" aria-label="Remove payment">${icon('trash')}</button></div>`).join('') || '<div class="pq-note">None</div>',
+    `<span class="pq-shop"${payT !== 100 ? ' style="color:var(--danger,#c62828)"' : ''}>Adds up to ${payT}%</span>${job ? '' : `<button class="btn sm" data-act="ps-pay-add">${icon('plus')}Add payment</button>`}`));
+  if (job) secs.push(pqSec('lib', 'tag', 'Door styles, materials, inserts', 'green', `<div class="pq-wide">${jobPriceCard(ps)}</div>`));
+  // The list down the left: one category open at a time, each with how many prices it has (and this job's own).
+  const ids = secs.map(h => /data-cat="(\w+)"/.exec(h)[1]), cat = ids.includes(ui.psCat) ? ui.psCat : ids[0];
+  const nIn = h => (h.match(/class="pq-row|class="pq-srow/g) || []).length, nJob = h => (h.match(/class="pq-row[^"]*\bjov/g) || []).length;
+  const groups = [...new Set(PRICE_SECS.map(x => x[3]))];
+  const nav = `<nav class="pq-nav" aria-label="Price categories"><input type="search" class="pq-find" placeholder="Search prices" aria-label="Search prices" value="${esc(ui.psFindQ || '')}">${groups.map(g => `<div class="pq-navh">${g}</div>${PRICE_SECS.filter(x => x[3] === g && ids.includes(x[0])).map(([k, l, ic]) => { const h = secs[ids.indexOf(k)], n = nIn(h), j = nJob(h);
+    return `<button class="pq-cat-b" data-act="ps-cat" data-id="${k}" aria-current="${k === cat}">${icon(ic)}<span>${l}</span>${j ? `<b class="pq-n">${j}</b>` : n ? `<em>${n}</em>` : ''}</button>`; }).join('')}`).join('')}</nav>`;
+  return `${head}<div class="pq-layout">${nav}<div class="pq-pane">${secs.map((h, i) => h.replace('class="pq-sec"', `class="pq-sec${ids[i] === cat ? ' on' : ''}"`)).join('')}<div class="pq-none">No price matches that search.</div></div></div>`;
 }
 // What this job uses from the door, insert and material libraries, at the library's price, with a box to change it for this job.
 function libUsage(ps) {
@@ -1130,6 +1145,7 @@ function priceAction(a, id) {
   // On Libraries › Prices a new or copied level is the one shown there; the job keeps its own pick.
   const showSheet = n => { if (onLib) ui.libPs = n.id; else { S.job.priceSheet = n.id; save(); } };
   switch (a) {
+    case 'ps-cat': ui.psCat = id; ui.psFindQ = ''; renderPricing(); return;
     case 'ps-mode': ui.psMode = id === 'job' ? 'job' : 'shop'; renderPricing(); return;
     case 'ps-lib': ui.libPs = id; ui.psConfirm = false; renderPricing(); return;
     case 'ps-go': if (id === 'inserts') ui.insView = 'prices'; goTab(id); return;
@@ -1350,9 +1366,22 @@ function renderPriceLib() {
   ensureLibPrices();
   const ps = libSheet(), mine = priceSheet();
   const levels = `<div class="mlx-tabs" role="tablist" aria-label="Price levels">${PRICES.map(p => `<button role="tab" data-act="ps-lib" data-id="${esc(p.id)}" aria-selected="${p === ps}">${icon('tag')}<span>${esc(p.name)}</span>${p === mine ? '<span class="ct">this job</span>' : ''}</button>`).join('')}</div>`;
-  const jump = `<nav class="pq-jumpbar" aria-label="Jump to">${PRICE_SECS.filter(([k]) => k !== 'lib').map(([k, l, ic]) => `<a href="#ps-${k}" data-act="prx-jump" data-id="${k}">${icon(ic)}${l}</a>`).join('')}</nav>`;
   const b = (act, ic, l, x = '') => `<button class="btn${x}" data-act="${act}">${icon(ic)}${l}</button>`;
   $('#tab-prices').innerHTML = `<div class="pagehead"><div><h2>Prices</h2><p>The shop's price library. Each price level is a full set of prices; every job is priced on one of them (picked at the top of its Pricing page). A change here reaches every job on that level. To change a price for one job only, open the job's Pricing › Edit prices › This job only.</p></div>
     <div class="row-actions">${b('ps-new', 'plus', 'New level')}${b('ps-dup', 'copy', 'Copy this level')}${b('ps-export', 'download', 'Save as file')}${PRICES.length > 1 ? `<button class="btn danger" data-act="ps-del">${icon('trash')}${ui.psConfirm ? 'Click again to delete' : 'Delete this level'}</button>` : ''}</div></div>
-    ${levels}${jump}<div class="prx prx-lib"><div class="prx-body edit">${priceEditor(ps, true)}</div></div>`;
+    ${levels}<div class="prx prx-lib"><div class="prx-body edit">${priceEditor(ps, true)}</div></div>`;
+  pqRefind('prices');
 }
+
+// 0.64.102: Search prices: shows every category's rows whose name matches, without drawing the page again (the cursor stays).
+function pqFilter(box) {
+  const q = (box.value || '').trim().toLowerCase(), pane = box.closest('.pq-layout') && box.closest('.pq-layout').querySelector('.pq-pane'); ui.psFindQ = box.value;
+  if (!pane) return;
+  pane.classList.toggle('searching', !!q); let any = false;
+  pane.querySelectorAll('.pq-sec').forEach(sec => { let hit = 0;
+    sec.querySelectorAll('.pq-row, .pq-srow, .pq-cab tbody tr').forEach(r => { const t = (r.textContent + ' ' + [...r.querySelectorAll('input[type=text]')].map(x => x.value).join(' ')).toLowerCase(), m = !q || t.includes(q) || sec.querySelector('h3').textContent.toLowerCase().includes(q); r.classList.toggle('pq-hide', !m); if (m) hit++; });
+    sec.classList.toggle('pq-hit', !!q && hit > 0); if (q && hit) any = true; });
+  pane.classList.toggle('nohit', !!q && !any);
+}
+document.addEventListener('input', e => { const b = e.target.closest && e.target.closest('.pq-find'); if (b) pqFilter(b); });
+function pqRefind(tab) { const f = document.querySelector(`#tab-${tab} .pq-find`); if (f && f.value) pqFilter(f); }
