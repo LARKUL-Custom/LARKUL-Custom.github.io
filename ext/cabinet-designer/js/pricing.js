@@ -872,7 +872,11 @@ function priceJob(ps) {
     const oneLine = (name, runs, kind, amt, top) => { if (!runs.length) return []; const kinds = [...new Set(runs.map(kind))]; return [{ name: `${name} (${kinds.join(', ')})`, amount: runs.reduce((a, x) => a + amt(x), 0), ...(top ? { top: true } : {}) }]; };
     // 0.64.135: a top at $0 (stone the customer buys elsewhere) is left off, so its kind isn't named on the bid.
     const topAmt = t => (t.area ?? t.len * t.depth) / 144 * topRateOf(ps, r, t);
-    const topRuns = countertopRuns().filter(t => t.on && t.priced), tops = oneLine('Countertops', topRuns.filter(t => Math.abs(topAmt(t)) >= 0.005), t => t.tpl.name, topAmt, true);
+    const topRuns = countertopRuns().filter(t => t.on && t.priced), paid = topRuns.filter(t => Math.abs(topAmt(t)) >= 0.005), tops = oneLine('Countertops', paid, t => t.tpl.name, topAmt, true);
+    // 0.64.145 (Ayden 2026-12-01: "we need to charge like $60 i think for every sink cutout"): each sink cut into a top we sell
+    // (Edit prices › Countertops and molding › Sink cutout, $60 to start). Tops at $0 (stone bought elsewhere) get none.
+    const nSink = typeof runSinks === 'function' ? paid.reduce((a, t) => a + runSinks(t).length, 0) : 0, sinkR = sinkCutRate(ps);
+    if (nSink && sinkR) tops.push({ name: `Sink cutouts (${nSink} × ${money(sinkR)})`, amount: nSink * sinkR, top: true });
     const molds = oneLine('Molding', moldingRuns(), m => m.m.name, m => m.len / 12 * (+ps.molds[m.m.id] || 0));
     const xs = ps.extras.filter(x => x.per === 'room').map(x => ({ name: x.name, amount: +x.amount || 0 }))
       .concat(ps.extras.filter(x => x.per === 'cabinet' && cabs.length).map(x => ({ name: `${x.name} (${cabs.length} × ${money(+x.amount || 0)})`, amount: (+x.amount || 0) * cabs.length })));
@@ -1095,6 +1099,7 @@ function woodTop(tpl) {
   const m = typeof mat === 'function' && tpl.mat ? mat(tpl.mat) : null, txt = `${tpl.name || ''} ${m ? m.name || '' : ''} ${tpl.mat || ''}`;
   return !STONE_TOP_RE.test(txt) && (tpl.edge === 'live' || WOOD_TOP_RE.test(txt));
 }
+const sinkCutRate = ps => numOr(((ps || {}).topSq || {}).sink, 60);
 const woodTopRate = ps => numOr(((ps || {}).topSq || {}).wood, 70);
 const topRateOf = (ps, room, t) => numOr(t && t.rate, t && woodTop(t.tpl) ? woodTopRate(ps) : topSqFor(ps, room));
 // Quote's installer pick, down the right with the quote buttons.
@@ -1293,7 +1298,8 @@ function priceEditor(ps, lib = false) {
   const topRow = job ? `<div class="pq-row${topJob ? ' jov' : ''}"><span class="pq-l" title="${topHint}">Countertops<i class="pq-i" aria-hidden="true">i</i></span><span class="pq-in">${ctl('job', 'topSq', topJob ? S.job.topSq : '', 'num', { label: 'Countertops, this job', blank: true, ph: String(topSqRate(ps)) })}<em>$ per sq ft</em></span><span class="pq-m">${topJob ? `<button class="pq-back" data-act="pjo-reset" data-id="@topSq" title="Use the shop price again">${icon('undo')}Shop ${money(topSqRate(ps))}</button>` : '<span class="pq-shop">Shop</span>'}</span></div>`
     : pqRow({ ...cx, lib: true }, 'topSq', 'rate', 'Countertops', topSqRate(ps), '$ per sq ft', topHint).replace('<span class="pq-m"></span>', topJob && !lib ? `<span class="pq-m"><span class="pq-jobnote">This job ${money(+S.job.topSq)}</span></span>` : '<span class="pq-m"></span>');
   const woodRow = pqRow(cx, 'topSq', 'wood', 'Wood tops', woodTopRate(ps), '$ per sq ft', 'Butcher block, endgrain, live edge and wood veneer tops the shop makes. Not changed by the job or room countertop price.');
-  secs.push(pqSec('tops', 'ruler', 'Countertops and molding', 'stone', `${topRow}${woodRow}${S.moldings.map(m => pqRow(cx, 'molds', m.id, `${esc(m.name)} molding`, ps.molds[m.id] ?? 0, '$ per ft')).join('')}`));
+  const sinkRow = pqRow(cx, 'topSq', 'sink', 'Sink cutout', sinkCutRate(ps), '$ each', 'Each sink cut into a countertop we sell. Shows on the Countertops section, not in the cabinet prices.');
+  secs.push(pqSec('tops', 'ruler', 'Countertops and molding', 'stone', `${topRow}${woodRow}${sinkRow}${S.moldings.map(m => pqRow(cx, 'molds', m.id, `${esc(m.name)} molding`, ps.molds[m.id] ?? 0, '$ per ft')).join('')}`));
   const cur = jobInstaller(ps);
   secs.push(pqSec('labor', 'home', 'Labor and installers', 'teal', `${pqAdd(cx, 'scribeWall')}
     ${job ? `<div class="pq-note">Installed by <b>${cur ? esc(cur.name) : 'no installer'}</b> (pick at the top of Pricing). Installer prices are the same for every job: change them under Shop prices.</div>` : `<div class="pq-wide">${installersCard(ps)}</div>`}`));
