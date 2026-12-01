@@ -586,7 +586,7 @@ const DRAWER_BOX_TYPES = [
 const DRAWER_BOTTOM_CLEAR = 1 / 25.4;
 const MEL_BOX_MATS = [
   { id: 'm-dbx-mel34', name: '3/4 White Melamine', kind: 'sheet', thick: 0.75, sheetW: 49, sheetL: 97, grain: false, cost: 0, color: '#f4f4f2', texture: null, procedural: null, texScale: 24 },
-  { id: 'm-dbx-mel14', name: '1/4 White Melamine (drawer bottoms)', kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: false, cost: 30, color: '#f4f4f2', texture: null, procedural: null, texScale: 24 },
+  { id: 'm-dbx-mel14', name: '1/4 White Melamine', kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: false, cost: 30, color: '#f4f4f2', texture: null, procedural: null, texScale: 24 },
 ];
 const MEL_BOX_TPLS = [
   { id: 'dt-mel34', name: '3/4 melamine boxes', sides: 'm-dbx-mel34', bottom: 'm-dbx-mel14', box: 'full' },
@@ -609,7 +609,7 @@ const MEL_CAB_MAT = { id: 'm-mel34', name: '3/4 Melamine', kind: 'sheet', thick:
 // 0.64.87 (Ayden 2026-11-30: "all the backs in tracy argiles kitchen are maple 1/4 instead of white melamine 1/4", "white
 // melamine 1/4 is the default"): melamine cabinets get 1/4 White Melamine backs. The template had pointed at the shop's
 // Maple Veneer 1/4 backs sheet since 0.58.10. 0.64.98: every template's back fits its box (backFit below).
-const MEL_BACK_MAT = { id: 'm-mel14', name: '1/4 White Melamine (backs)', kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: false, cost: 30, color: '#f4f4f2', texture: null, procedural: null, texScale: 24, fin: 'pre' };
+const MEL_BACK_MAT = { id: 'm-mel14', name: '1/4 White Melamine', kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: false, cost: 30, color: '#f4f4f2', texture: null, procedural: null, texScale: 24, fin: 'pre' };
 const MEL_CAB_TPL = { id: 'mt-mel', name: 'Melamine cabinet', carcass: 'm-mel34', back: 'm-mel14', shelf: 'm-mel34', toeKick: 'm-mel34' };
 function ensureMelCab(s) {
   if (!s || !Array.isArray(s.materials) || !s.matTemplates || !Array.isArray(s.matTemplates.cabinet)) return s;
@@ -791,7 +791,7 @@ function migrate(s) {
   // 0.55.7: the 0.55.4 Mini Display Cabinet left My library for the Dollhouse set; jobs that got it lose it unless one is drawn.
   if (!s.miniGone) { const used = s.rooms.some(r => (r.cabinets || []).some(c => c.libId === 'mini-ad')), L = !s.libSet || s.libSet === 'main' ? s.library : (s.libSets || {}).main;
     if (!used && Array.isArray(L)) { const i = L.findIndex(l => l.id === 'mini-ad'); if (i >= 0) L.splice(i, 1); } s.miniGone = 1; }
-  const out = attachRoom(ensureBackFit(ensureShapeNames(ensureFinBox(ensureMatSets(ensureRusticOakFinish(ensureRusticWhiteOak(ensureMatGroups(ensureVeneerNames(ensureShakerBevel(ensureLewisDoors(ensureGoldenOak(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s))))))))))))))))))));
+  const out = attachRoom(ensureOneSheet(ensureBackFit(ensureShapeNames(ensureFinBox(ensureMatSets(ensureRusticOakFinish(ensureRusticWhiteOak(ensureMatGroups(ensureVeneerNames(ensureShakerBevel(ensureLewisDoors(ensureGoldenOak(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s)))))))))))))))))))));
   // 0.64.56: seen panels left on the box sheet follow the finish; material words come off finish panels' names.
   if (!out.finShapes && typeof ensureFinishShapes === 'function') ensureFinishShapes(out);
   // 0.57.3: bid shelves and products were placed from the wall's centerline end, half the corner wall's thickness inside it.
@@ -977,22 +977,67 @@ const DBX_BOT_OAK = 65;
 function dbxBotFit(s, sm, cur, dry) {
   if (!s || !sm || !Array.isArray(s.materials)) return cur;
   const sheets = s.materials.filter(x => (x.kind || 'sheet') === 'sheet' && !x.doorBuy && Math.abs(+x.thick - 0.25) < 0.04), n = String(sm.name || '');
-  const bare = x => String(x || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/(^|\s)(\d+\s*\/\s*\d+|\d*\.\d+|\d+)("|in|mm)?(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
   if (/melamine|\btfl\b/i.test(n)) {
-    const hit = sheets.find(x => x.id === 'm-dbx-mel14') || sheets.find(x => /white/i.test(x.name || '') && /melamine/i.test(x.name || '') && /drawer/i.test(x.name || '')) || sheets.find(x => /white/i.test(x.name || '') && /melamine/i.test(x.name || ''));
+    const hit = sheets.find(x => x.id === 'm-mel14') || sheets.find(x => x.id === 'm-dbx-mel14') || sheets.find(x => /white/i.test(x.name || '') && /melamine/i.test(x.name || ''));
     return hit ? hit.id : cur;
   }
-  const wood = sm.wood || ((sm.kind || 'sheet') === 'solid' ? bare(n) : '');
-  if (wood) {
-    const lw = String(wood).toLowerCase(), hit = sheets.find(x => String(x.name || '').toLowerCase().startsWith(lw + ' veneer 1/4'));
-    if (hit) return hit.id;
-    if (dry) return cur;
-    const sp = (typeof WOOD_SPECIES !== 'undefined' && WOOD_SPECIES.find(x => x.n.toLowerCase() === lw)) || {}, nm = String(wood).trim().replace(/^./, ch => ch.toUpperCase());
-    const m = { id: uid('m'), name: `${nm} Veneer 1/4 (drawer bottoms)`, kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: true, cost: Math.round(DBX_BOT_OAK * (sp.bf || 9) / 9), color: sm.color || sp.col || '#c9a77a', texture: sm.texture || null, procedural: sm.texture ? null : (sm.procedural || 'oak'), texScale: 24 };
-    s.materials.push(s.matGrouped && typeof matGroupGuess === 'function' ? { ...m, group: matGroupGuess(m) } : m); return m.id;
+  // 0.64.112: the 1/4 of the same material, the sheet the backs use too (Rustic Oak sides -> Rustic White Oak Veneer 1/4).
+  const k = sheetKey(sm.wood || n), hit = sheetTwin(sheets, k);
+  if (hit) return hit.id;
+  const wood = sm.wood || ((sm.kind || 'sheet') === 'solid' ? [...k].join(' ') : '');
+  if (!wood || dry) return cur;
+  const lw = String(wood).toLowerCase(), sp = (typeof WOOD_SPECIES !== 'undefined' && WOOD_SPECIES.find(x => x.n.toLowerCase() === lw)) || {}, nm = String(wood).trim().replace(/\b\w/g, ch => ch.toUpperCase());
+  const m = { id: uid('m'), name: `${nm} Veneer 1/4`, kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: true, cost: Math.round(DBX_BOT_OAK * (sp.bf || 9) / 9), color: sm.color || sp.col || '#c9a77a', texture: sm.texture || null, procedural: sm.texture ? null : (sm.procedural || 'oak'), texScale: 24 };
+  s.materials.push(s.matGrouped && typeof matGroupGuess === 'function' ? { ...m, group: matGroupGuess(m) } : m); return m.id;
+}
+// 0.64.112 (Ayden 2026-11-30: "the drawer bottoms out of rustic oak and rustic oak 1/4 are the same, that applies to
+// everything, its not a specific material for drawer bottoms just the 1/4 of the same material", "same thing with the backs",
+// "its so when i optimize there is only one of the same material, and it makes it easier to order"): a material is named by
+// what it is, never by what it's used for. sheetKey: the words that say what a sheet is (wood, grade, color), without its
+// thickness, "Veneer"/"Ply" and a use in brackets ("(backs)", "(drawer bottoms)", "(drawer boxes)"). "(prefinished)",
+// "(paint grade)" stay: they are a different sheet.
+// A material's name without what it's used for: "(backs)", "(drawer bottoms)", "(backs, bottoms)", "(door panels)", "(panels)"
+// come off; "(paint grade door panels)" keeps "(paint grade)".
+const SHEET_USE_RE = /\b(drawer\s+)?(backs?|bottoms?|boxes|door\s+panels?|panels?)\b/gi;
+const sheetClean = n => String(n || '').replace(/\(([^)]*)\)/g, (all, inner) => { const t = inner.replace(SHEET_USE_RE, ' ').replace(/\s*(,|&|\band\b)\s*/gi, ',').split(',').map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean).join(', '); return t ? `(${t})` : ''; }).replace(/\s+/g, ' ').trim();
+const sheetUse = n => sheetClean(n) !== String(n || '').replace(/\s+/g, ' ').trim();
+function sheetKey(name) {
+  return new Set(sheetClean(name).toLowerCase().replace(/[(),]/g, ' ').replace(/(^|\s)(\d+\s*\/\s*\d+|\d*\.\d+|\d+)("|in|mm)?(?=\s|$)/g, ' ')
+    .split(/\s+/).filter(w => w && !['veneer', 'ply', 'plywood', 'sheet', 'solid'].includes(w)));
+}
+// The 1/4 sheet that is the same material: the same words, or the same plus "white" (Rustic Oak = Rustic White Oak).
+function sheetTwin(sheets, k, skip) {
+  if (!k.size) return null;
+  const same = x => { const o = sheetKey(x.name); if ([...k].some(w => !o.has(w))) return -1; const extra = [...o].filter(w => !k.has(w)); return extra.every(w => w === 'white') ? extra.length : -1; };
+  let best = null, bs = 9;
+  sheets.forEach(x => { if (x === skip) return; const v = same(x); if (v >= 0 && (v < bs || (v === bs && !sheetUse(x.name)))) { best = x; bs = v; } });
+  return best;
+}
+// Every job load: 1/4 sheets named for a use ("(backs)", "(drawer bottoms)") join the sheet of the same material, or, with no
+// twin, lose the use from their name. Every place that pointed at the old one (templates, cabinets, rooms, parts) points at
+// the one kept, so the cut list, the optimizer and the order list show the material once.
+function ensureOneSheet(s) {
+  if (!s || !Array.isArray(s.materials)) return s;
+  const quarter = () => s.materials.filter(x => (x.kind || 'sheet') === 'sheet' && !x.doorBuy && Math.abs(+x.thick - 0.25) < 0.04);
+  const map = {};
+  // Two sheets (or two solid woods) with the same name and thickness (White Oak Veneer 1/4 added twice) are one: the first stays.
+  const seen = new Map();
+  s.materials.forEach(x => { if (!['sheet', 'solid'].includes(x.kind || 'sheet') || x.doorBuy) return; const k = (x.kind || 'sheet') + '|' + ((x.kind || 'sheet') === 'sheet' ? sheetClean(x.name) : String(x.name || '')).toLowerCase() + '|' + (Math.round((+x.thick || 0) * 64)); if (seen.has(k)) map[x.id] = seen.get(k); else seen.set(k, x.id); });
+  // The melamine backs sheet and the melamine drawer bottoms sheet are one.
+  if (s.materials.some(x => x.id === 'm-mel14') && s.materials.some(x => x.id === 'm-dbx-mel14')) { map['m-dbx-mel14'] = 'm-mel14'; delete map['m-mel14']; }
+  quarter().forEach(x => {
+    if (map[x.id] || !sheetUse(x.name)) return;
+    const tw = sheetTwin(quarter().filter(y => !map[y.id]), sheetKey(x.name), x);
+    if (tw && !sheetUse(tw.name)) map[x.id] = tw.id;
+  });
+  if (Object.keys(map).length) {
+    const walk = o => { if (Array.isArray(o)) { o.forEach((v, i) => { if (typeof v === 'string' && map[v]) o[i] = map[v]; else if (v && typeof v === 'object') walk(v); }); return; }
+      Object.keys(o).forEach(k => { const v = o[k]; if (typeof v === 'string' && map[v]) o[k] = map[v]; else if (v && typeof v === 'object') walk(v); }); };
+    s.materials = s.materials.filter(x => !map[x.id]);
+    Object.keys(s).forEach(k => { if (k !== 'materials' && s[k] && typeof s[k] === 'object') walk(s[k]); });
   }
-  const b = bare(n); if (!b) return cur;
-  const hit = sheets.find(x => bare(x.name) === b); return hit ? hit.id : cur;
+  s.materials.forEach(x => { const nm = String(x.name || ''); if ((x.kind || 'sheet') === 'sheet' && sheetUse(nm)) x.name = sheetClean(nm); });
+  return s;
 }
 // Once per job (flag dbxBotFit): every drawer box template starts with Bottom matches the box on, and each solid wood the job
 // already uses for drawer sides gets its 1/4 bottom sheet. Later woods add theirs when picked (woodMatFor).

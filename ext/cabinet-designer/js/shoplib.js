@@ -112,6 +112,9 @@ function shopLibOpen(s) {
       shopPut(s, k, JSON.parse(v), c.includes(':') ? null : shopOrder(L, c));
     });
   }
+  // 0.64.112: a sheet the shop copy made under its own id (White Oak Veneer 1/4 from a migration) joins the job's own, so a
+  // material is listed once.
+  if (typeof ensureOneSheet === 'function') ensureOneSheet(s);
   shopBase = shopUnits(s);
   return s;
 }
@@ -137,6 +140,7 @@ function shopLibNew(s) {
       shopDrop(s, k);
     });
   }
+  if (typeof ensureOneSheet === 'function') ensureOneSheet(s);
   return s;
 }
 
