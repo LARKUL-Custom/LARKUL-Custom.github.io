@@ -582,6 +582,23 @@ function mozMtx(R, P, D) {
     -R[1][0] * s, -R[1][1] * s, -R[1][2] * s, D - P.y * s,
     0, 0, 0, 1);
 }
+// 0.64.132 (Ayden 2026-12-01: "square custom inset door needs to have an inset door look"): a hood's face panel can carry
+// its look as CNC work. The Square Custom Inset Door's front has a window cut through it (a recessed panel shows behind)
+// and a 1/4" deep line around the door, the reveal of an inset door. On a hood part, a closed cut through the part is a
+// hole, and a closed cut part way in (not a pocket) is a reveal line, drawn dark on that face.
+function mozLook(r, q) {
+  if (!(r.def && r.def.group === 'hood') || q.group === 'metal') return null;
+  const ps = (q.ops || []).filter(o => o.type === 'path' && o.closed && !o.pocket && o.pts && o.pts.length >= 3 && o.tool !== -1);
+  const holes = ps.filter(o => o.depth >= q.T - 0.5), lines = ps.filter(o => o.depth > 0.5 && o.depth < q.T - 0.5);
+  return holes.length || lines.length ? { holes, lines } : null;
+}
+const MOZ_REVEAL = 3.175; // the reveal's width on the face, mm (an 1/8" bit)
+function mozRevealGeo(o, T) {
+  const z = o.face === 'top' ? T + 0.4 : -0.4, gs = [];
+  o.pts.forEach((a, k) => { const b = o.pts[(k + 1) % o.pts.length], L = Math.hypot(b.x - a.x, b.y - a.y); if (L < 0.5) return;
+    const g = new THREE.BoxGeometry(L + MOZ_REVEAL, MOZ_REVEAL, 0.6); g.rotateZ(Math.atan2(b.y - a.y, b.x - a.x)); g.translate((a.x + b.x) / 2, (a.y + b.y) / 2, z); gs.push(g); });
+  return gs;
+}
 // 3D: every part as its real outline, cut to its thickness, turned and placed as Mozaik places it.
 function mozMeshes(c, opts = {}) {
   const grp = new THREE.Group(), r = mozRun(c); if (!r) return grp;
@@ -602,7 +619,8 @@ function mozMeshes(c, opts = {}) {
       const mesh = new THREE.Mesh(g, Md); if (!R3) mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), edgeMat3()));
       mesh.userData.part = q.name; grp.add(mesh); return;
     }
-    const sh = new THREE.Shape(q.outline.map(p => new THREE.Vector2(p.x, p.y)));
+    const sh = new THREE.Shape(q.outline.map(p => new THREE.Vector2(p.x, p.y))), look = mozLook(r, q);
+    if (look) look.holes.forEach(o => sh.holes.push(new THREE.Path(o.pts.map(p => new THREE.Vector2(p.x, p.y)))));
     const g = new THREE.ExtrudeGeometry(sh, { depth: T, bevelEnabled: false, curveSegments: 1 });
     const k = ((M.userData && M.userData.texScale) || 24) * 25.4, uv = g.attributes.uv;
     if (uv) for (let j = 0; j < uv.count; j++) uv.setXY(j, uv.getX(j) / k, uv.getY(j) / k);
@@ -611,6 +629,8 @@ function mozMeshes(c, opts = {}) {
     const mesh = new THREE.Mesh(g, M); mesh.applyMatrix4(mtx);
     if (!R3) mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), edgeMat3()));
     mesh.userData.part = q.name; grp.add(mesh);
+    if (look && look.lines.length) { const dk = (mozLook.mat = mozLook.mat || new THREE.MeshStandardMaterial({ color: 0x3b3833, roughness: 0.9 }));
+      look.lines.forEach(o => mozRevealGeo(o, T).forEach(gg => { const rv = new THREE.Mesh(gg, dk); rv.applyMatrix4(mtx); rv.userData.part = q.name; grp.add(rv); })); }
   });
   mozVirtSkins(r, c.w * 25.4, D * 25.4).forEach(q => {
     const kf = mozKerf(r, q, c.w * 25.4, D * 25.4); if (!kf) return;
@@ -778,7 +798,10 @@ function mozFrontSVG(c, ex, by, opts = {}) {
       const pts = q.outline.map(p => f(p.x, p.y, z)), ys = pts.map(p => p.y);
       const area = pts.reduce((a, p, k) => { const n = pts[(k + 1) % pts.length]; return a + p.x * n.z - n.x * p.z; }, 0);
       if (Math.abs(area) < 0.05) return; // seen edge on
-      faces.push({ y: ys.reduce((a, b) => a + b, 0) / ys.length, pts, m, metal: q.group === 'metal' });
+      const look = mozLook(r, q), ls = [];
+      // The hood's window and reveal show on the face that looks out to the front.
+      if (look && z === (f(0, 0, 0).y < f(0, 0, T).y ? 0 : T)) [...look.holes, ...look.lines].forEach(o => { if ((o.face === 'top' ? T : 0) === z || look.holes.includes(o)) ls.push({ pts: o.pts.map(p => f(p.x, p.y, z)), hole: look.holes.includes(o) }); });
+      faces.push({ y: ys.reduce((a, b) => a + b, 0) / ys.length, pts, m, metal: q.group === 'metal', ls });
     });
   });
   mozVirtSkins(r, c.w * 25.4, c.d * 25.4).forEach(q => { const kf = mozKerf(r, q, c.w * 25.4, c.d * 25.4); if (!kf) return; const [m0, q0] = mozVirtMat(r), pts = mozKerfFace(kf); faces.push({ y: Math.min(...pts.map(p => p.y)), pts, m: texLook(m0, mozSurf(q0, c), c) }); });
@@ -788,7 +811,8 @@ function mozFrontSVG(c, ex, by, opts = {}) {
   const top = mozTopShape(c), front = top ? Math.max(...top.pts.map(p => c.d - p.y).filter(v => v < c.d / 2)) : 0;
   faces.forEach(F => {
     if (front > 0.1 && F.y < front - 0.1) { s += `<polygon class="nss" style="fill:none;stroke:#8a8f98;stroke-width:0.25;stroke-dasharray:1.5 1" points="${F.pts.map(p => `${r3(ex + p.x)},${r3(by - p.z)}`).join(' ')}"/>`; return; }
-    mats.push(F.m && F.m.id); s += `<polygon ${F.metal ? 'class="ev-box nss" style="fill:#9aa0a6"' : fillFor(F.m, 'ev-box')} points="${F.pts.map(p => `${r3(ex + p.x)},${r3(by - p.z)}`).join(' ')}"/>`
+    mats.push(F.m && F.m.id); s += `<polygon ${F.metal ? 'class="ev-box nss" style="fill:#9aa0a6"' : fillFor(F.m, 'ev-box')} points="${F.pts.map(p => `${r3(ex + p.x)},${r3(by - p.z)}`).join(' ')}"/>`;
+    (F.ls || []).forEach(L => { s += `<polygon class="nss" style="fill:${L.hole ? 'rgba(0,0,0,.12)' : 'none'};stroke:#3b3833;stroke-width:${L.hole ? 0.25 : 0.4}" points="${L.pts.map(p => `${r3(ex + p.x)},${r3(by - p.z)}`).join(' ')}"/>`; });
   });
   return opts.withDefs ? { svg: s, mats } : s;
 }
@@ -852,14 +876,22 @@ if (typeof document !== 'undefined') document.addEventListener('click', ev => {
 // (66", the shop's insert height) or as high as a 96" ceiling lets them, never under 54"; one taller than 60" (a hood wall
 // with shelves either side) stands on the counter (36"); microwave hoods stay with the uppers (54").
 const mozHoodElev = d => { const I = v => v / 25.4, h = I(d.H); if (h > 60) return 36; if (/microwave/i.test(d.name)) return 54; return r3(Math.max(54, Math.min(66, 96 - h))); };
+// 0.64.132 (Ayden 2026-12-01, going through the hoods): hoods that are not kept in the library. test delta "is wrong";
+// Square Hood is the same as Tango; Square Vaulted Hood "should be unnecessary with the hood designer" (any hood can be
+// sized up); New Sloped Hood and Range Hood - Compound Curve Step are almost the same (the Compound Curve Step stays);
+// Nielson Bead is the Nelson Hood without its bead groove, so it is the Nelson Hood's Bead groove: no (Hood tab).
+// They stay in MOZ_LIB, so a job that already has one still builds, prices and cuts it.
+const MOZ_RETIRED = new Set(['moz-hood-test-delta', 'moz-hood-square-hood', 'moz-hood-square-vaulted-hood', 'moz-hood-new-sloped-hood', 'moz-hood-nielson-bead']);
 function ensureMozLib(s) {
   if (typeof MOZ_LIB === 'undefined' || !s) return s;
   const lib = s.libSet && s.libSet !== 'main' ? ((s.libSets = s.libSets || {}).main = s.libSets.main || []) : (s.library = s.library || []);
   const had = new Set(s.mozLibKeys || []);
   // Hoods already in the library at the old 54" move to their height once (a height changed by hand stays).
   if (!s.hoodElev1201) { s.hoodElev1201 = 1; lib.forEach(l => { const d = l.moz && l.group === 'hood' && MOZ_LIB.items.find(x => x.key === l.moz); if (d && l.elev === r3(d.elev > 0 ? d.elev / 25.4 : 54)) l.elev = mozHoodElev(d); }); }
+  if (!s.hoodTidy1201) { s.hoodTidy1201 = 1; for (let i = lib.length - 1; i >= 0; i--) if (MOZ_RETIRED.has(lib[i].id) && lib[i].moz === lib[i].id) lib.splice(i, 1); else if (lib[i].id === 'moz-hood-square-custom-inset-doot' && lib[i].name === 'Square Custom Inset Doot') lib[i].name = 'Square Custom Inset Door'; }
   MOZ_LIB.items.forEach(d => {
     if (had.has(d.key)) return; had.add(d.key);
+    if (MOZ_RETIRED.has(d.key)) return;
     if (lib.some(l => l.id === d.key)) return;
     const cat = d.sub === 3 ? 'Tall' : d.sub === 2 ? 'Wall' : 'Base', I = v => r3(v / 25.4);
     lib.push({ id: d.key, name: d.name, cat, w: I(d.W), h: I(d.H), d: I(d.D), elev: d.group === 'hood' ? mozHoodElev(d) : d.elev > 0 ? I(d.elev) : cat === 'Wall' ? 54 : 0, group: d.group, folder: d.folder, moz: d.key,

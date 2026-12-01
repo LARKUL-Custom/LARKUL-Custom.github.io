@@ -2705,7 +2705,7 @@ main:has(#tab-pricing:not([hidden])){padding:0;background:var(--sunk)}
 .prx-body.edit .psec.box .f input{min-height:32px}
 .prx-order{display:contents}
 .prx-body.order > .split2,.prx-body.order > div:first-child{gap:18px}
-.prx-acts{position:sticky;top:0;height:calc(100vh - 64px);display:flex;flex-direction:column;gap:6px;padding:14px 12px;background:var(--panel);border-left:1px solid var(--line)}
+.prx-acts{position:sticky;top:0;height:calc(100vh - 64px);overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding:14px 12px;background:var(--panel);border-left:1px solid var(--line)}
 .prx-acts .btn{justify-content:flex-start;width:100%;height:34px;min-height:34px;font:500 13.5px var(--f-ui)}
 .prx-acts .btn .ic{color:var(--accent)}
 .prx-acts .btn.primary{height:44px;font:600 15px var(--f-ui);justify-content:center}

@@ -16,11 +16,11 @@
 // The library's hoods in groups. A hood not named here (a copy saved to the library) goes under Other.
 const HOOD_GROUPS = [
   ['Tapered', ['charlie-2-piece-larkul', 'charlie-2-tone', 'charlie-solid-colors', 'cnc-taper-hood', 'quagmire-1-piece', 'quagmire-2-piece', 'wallaby']],
-  ['Curved (kerfed skins)', ['new-sloped-hood', 'range-hood-compound-curve-step', 'delta', 'delta-2-piece', 'dbl-taper-hood', 'cnc-front-angle-paint-grade', 'cnc-hood-1']],
-  ['Square and box', ['square-hood', 'square-hood-new-style', 'square-vaulted-hood', 'square-custom-inset-doot', 'tango', '21rhdxb4230']],
+  ['Curved (kerfed skins)', ['range-hood-compound-curve-step', 'delta', 'delta-2-piece', 'dbl-taper-hood', 'cnc-front-angle-paint-grade', 'cnc-hood-1']],
+  ['Square and box', ['tango', 'square-hood-new-style', 'square-custom-inset-doot', '21rhdxb4230']],
   ['Microwave hoods', ['microwave-hood', 'microwave-full-angle']],
-  ['Hood walls with shelves', ['nelson-hood', 'nielson-bead']],
-  ['Older and test versions', ['range-hood-compound-curve-step-old', 'test-delta']],
+  ['Counter hoods (sit on the countertop, shelves either side)', ['nelson-hood']],
+  ['Older versions', ['range-hood-compound-curve-step-old']],
 ];
 const HOOD_FIRST = 'moz-hood-charlie-2-piece-larkul';
 // Mozaik setting names (lower case) in plain words. kind: len (inches), yes (on/off), n (a count).
@@ -42,6 +42,10 @@ const HOOD_PRM = {
   microwaved: ['Microwave depth', 'len'], insidecabh: ['Side cabinet height', 'len'], insidecabd: ['Side cabinet depth', 'len'], hoodlegw: ['Leg width', 'len'],
   inside_hoodrad: ['Arch corner radius', 'len'], insidehoodrad: ['Arch corner radius', 'len'], hoodboth: ['Arch top height', 'len'],
 };
+// One hood whose two Mozaik versions differ by one detail: a yes/no on the Hood tab switches between them (0.64.132,
+// Ayden: "the nelson hood is the nelson bead with the bead groove but they can be the same hood").
+const HOOD_VARIANT = { 'moz-hood-nelson-hood': { off: 'moz-hood-nielson-bead', label: 'Bead groove', help: 'The bead groove routed along the front' } };
+const HOOD_VAR_OF = Object.fromEntries(Object.entries(HOOD_VARIANT).flatMap(([k, v]) => [[k, [k, true]], [v.off, [k, false]]]));
 const HOOD_YES = new Set(Object.entries(HOOD_PRM).filter(([, v]) => v[1] !== 'len').map(([k]) => k));
 const hoodKeyOf = id => String(id || '').replace(/^moz-hood-/, '');
 const hoodLibs = () => S.library.filter(l => l.moz && l.group === 'hood' && mozDef(l.moz));
@@ -121,7 +125,8 @@ const HOOD_OVER = 30, COOK_TOP = 36;
 function hoodTab(c) {
   const d = mozDef(c.moz), id = c.id, R = 'cab:' + id, H = 'hoodp:' + id;
   const libs = hoodLibs(), seen = new Set(), cur = c.libId;
-  const card = l => { seen.add(l.id); const pic = hoodPic(l); return `<button class="hood-card${l.id === cur || l.moz === c.moz ? ' on' : ''}" data-act="hood-style" data-id="${id}|${esc(l.id)}" aria-pressed="${l.id === cur || l.moz === c.moz}" title="${esc(l.name)} · ${fmtLen(l.w, 1)} × ${fmtLen(l.h, 1)} × ${fmtLen(l.d, 1)}">
+  const vb = (HOOD_VAR_OF[c.moz] || [])[0], isOn = l => l.id === cur || l.moz === c.moz || (!!vb && l.moz === vb);
+  const card = l => { seen.add(l.id); const pic = hoodPic(l); return `<button class="hood-card${isOn(l) ? ' on' : ''}" data-act="hood-style" data-id="${id}|${esc(l.id)}" aria-pressed="${isOn(l)}" title="${esc(l.name)} · ${fmtLen(l.w, 1)} × ${fmtLen(l.h, 1)} × ${fmtLen(l.d, 1)}">
       <img data-hoodpic="${esc(l.id)}" alt=""${pic ? ` src="${pic}"` : ' hidden'}><span>${esc(l.name)}</span></button>`; };
   const groups = HOOD_GROUPS.map(([g, keys]) => { const ls = keys.map(k => libs.find(l => hoodKeyOf(l.moz) === k && !seen.has(l.id))).filter(Boolean); return ls.length ? `<div class="hood-g"><div class="hood-gh">${esc(g)}</div><div class="hood-cards">${ls.map(card).join('')}</div></div>` : ''; }).join('');
   const rest = libs.filter(l => !seen.has(l.id));
@@ -139,13 +144,15 @@ function hoodTab(c) {
     return `<label class="f${kind === 'yes' ? ' hood-yes' : ''}${own ? ' own' : ''}" title="${esc((help ? help + '. ' : '') + 'Mozaik: ' + k)}"><span>${esc(label)}${own ? ` <button class="lnk" data-act="hood-prm-reset" data-id="${id}|${esc(k)}" title="Back to the style's ${kind === 'len' ? fmtLen(+(d.prm[k] || 0) / 25.4, 1) : d.prm[k]}">reset</button>` : ''}</span>${ctlH}</label>`; };
   const nice = named.filter(k => { const l = HOOD_PRM[k.toLowerCase()][0]; if (shown.has(l)) return false; shown.add(l); return true; }).map(k => row(k, ...HOOD_PRM[k.toLowerCase()].filter((_, i) => i !== 1))).join('');
   const all = keys.map(k => row(k, k)).join('');
+  const vr = HOOD_VAR_OF[c.moz], vd = vr && HOOD_VARIANT[vr[0]];
+  const varRow = vd ? `<label class="f hood-yes" title="${esc(vd.help)}"><span>${esc(vd.label)}</span><input type="checkbox" data-act="hood-variant" data-id="${id}"${vr[1] ? ' checked' : ''}></label>` : '';
   const price = (() => { try { const p = priceCab(c, priceSheet()); return money(p.total); } catch (_) { return ''; } })();
   return `<div class="psec box hood-styles">${secHead('cube', 'Hood style', 'violet')}<div class="note">Your Mozaik hoods. Picking one keeps this hood's size and place.</div>${groups}${other}</div>
     <div class="psec box">${secHead('ruler', 'Size and place', 'teal')}
       <div class="grid4">${fld('Width', R, 'w', c.w, 'len')}${fld('Height', R, 'h', c.h, 'len')}${fld('Depth', R, 'd', c.d, 'len')}${fld('Bottom off the floor', R, 'elev', c.elev, 'len')}</div>
       <div class="row-actions">${rg ? `<button class="btn sm" data-act="hood-center" data-id="${id}">${icon('ends')}Center over the range</button><button class="btn sm" data-act="hood-over" data-id="${id}">${icon('ruler')}${HOOD_OVER}" over the range</button>` : ''}<button class="btn sm" data-act="hood-ceil" data-id="${id}">${icon('ruler')}Up to the ceiling</button></div>
       <div class="note">${fit.join(' ')} Top at ${fmtLen(top, 1)}; the ceiling line is ${fmtLen(ceil, 1)}.</div></div>
-    <div class="psec box">${secHead('sliders', 'Details', 'amber')}${nice ? `<div class="grid3 hood-prm">${nice}</div>` : '<div class="note">This style has no settings of its own.</div>'}
+    <div class="psec box">${secHead('sliders', 'Details', 'amber')}${nice || varRow ? `<div class="grid3 hood-prm">${varRow}${nice}</div>` : '<div class="note">This style has no settings of its own.</div>'}
       ${all ? `<details class="hood-all"><summary>All settings (${keys.length}, by their Mozaik names)</summary><div class="grid3 hood-prm">${all}</div></details>` : ''}
       ${(b => b.length ? `<div class="note warn"><b>At these settings Mozaik's ${esc(b.slice(0, 3).join(', '))}${b.length > 3 ? '…' : ''} ${b.length > 1 ? 'cross themselves' : 'crosses itself'}</b> and will not cut right. Put the last change back (reset) or try a bigger number.</div>` : '')(hoodBadParts(c))}
       <div class="note">Settings come from the Mozaik hood: its parts, kerf cuts and CNC work follow them, like in Mozaik.${price ? ` Price now <b>${price}</b> (Edit prices › Cabinets › Wood hood).` : ''}</div></div>`;
@@ -206,6 +213,8 @@ function hoodAct(a, id) {
     case 'hood-center': mutate(() => hoodCenter(c)); return true;
     case 'hood-over': mutate(() => hoodOver(c)); return true;
     case 'hood-ceil': mutate(() => hoodCeil2(c)); return true;
+    case 'hood-variant': { const v = HOOD_VAR_OF[c.moz]; if (!v) return true; const to = v[1] ? HOOD_VARIANT[v[0]].off : v[0], d1 = mozDef(to); if (!d1) return true;
+      mutate(() => { c.moz = to; delete c.mozPrm; if (typeof cabLog === 'function') cabLog(c, `${HOOD_VARIANT[v[0]].label}: ${v[1] ? 'no' : 'yes'}`); }); return true; }
     case 'hood-prm-reset': mutate(() => { const p = { ...(c.mozPrm || {}) }; delete p[arg]; c.mozPrm = p; }); return true;
   }
   return false;
