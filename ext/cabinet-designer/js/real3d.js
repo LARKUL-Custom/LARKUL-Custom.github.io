@@ -12,8 +12,9 @@ const AO_FRAG = `
 precision highp float;
 varying vec2 vUv;
 uniform sampler2D tDepth; uniform sampler2D tNormal;
-uniform mat4 invProj; uniform mat4 proj; uniform vec2 size; uniform float radius; uniform float strength;
+uniform mat4 invProj; uniform mat4 proj; uniform vec2 size; uniform float radius; uniform float strength; uniform float radius2; uniform float strength2;
 #define SAMPLES __N__
+#define SAMPLES2 __N2__
 vec3 viewPos(vec2 uv) {
   float d = texture2D(tDepth, uv).x;
   vec4 p = invProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
@@ -42,6 +43,23 @@ void main() {
     occ += f * max(vn / sqrt(vv + 0.01) - 0.08, 0.0);
   }
   occ = clamp(occ * 2.0 * strength / float(SAMPLES), 0.0, 1.0);
+  // 0.64.131: a second, wide and soft shade (about a foot and a half round): room corners, the wall under the uppers,
+  // the floor along the toe kicks and the ceiling along the walls get the gentle darkening light bounced round a real
+  // room has. The tight shade above keeps the crisp door and gap lines.
+  if (radius2 > 0.0) {
+    vec4 e2 = proj * vec4(P + vec3(radius2, 0.0, 0.0), 1.0);
+    float rp2 = clamp(abs(e2.x / e2.w - c.x / c.w) * 0.5 * size.x, 4.0, 220.0), occ2 = 0.0;
+    for (int i = 0; i < SAMPLES2; i++) {
+      float t = (float(i) + 0.5) / float(SAMPLES2), ang = 1.1 + float(i) * 2.39996;
+      vec2 uv = (floor((vUv * size) + vec2(cos(ang), sin(ang)) * max(t * rp2, 2.0)) + 0.5) / size;
+      if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) continue;
+      vec3 v = viewPos(uv) - P;
+      float vv = dot(v, v), vn = dot(v, N);
+      occ2 += max(1.0 - vv / (radius2 * radius2), 0.0) * max(vn / sqrt(vv + 0.01) - 0.15, 0.0);
+    }
+    occ2 = clamp(occ2 * 2.0 * strength2 / float(SAMPLES2), 0.0, 1.0);
+    occ = 1.0 - (1.0 - occ) * (1.0 - occ2);
+  }
   gl_FragColor = vec4(vec3(1.0 - occ), 1.0);
 }`;
 // Smooths the shade in two passes (across, then up and down), 5 taps each so door details stay crisp; taps on a surface at another depth are skipped so the shade stays sharp at edges. The second pass
@@ -76,8 +94,8 @@ function aoSetup(v) {
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const quad = m => { const s = new THREE.Scene(), me = new THREE.Mesh(tri, m); me.frustumCulled = false; s.add(me); return s; };
   const shade = new THREE.ShaderMaterial({
-    vertexShader: AO_VERT, fragmentShader: AO_FRAG.replace('__N__', aoCoarse() ? '10' : '16'), depthTest: false, depthWrite: false,
-    uniforms: { tDepth: { value: null }, tNormal: { value: null }, invProj: { value: new THREE.Matrix4() }, proj: { value: new THREE.Matrix4() }, size: { value: new THREE.Vector2() }, radius: { value: 2.5 }, strength: { value: 1.3 } },
+    vertexShader: AO_VERT, fragmentShader: AO_FRAG.replace('__N__', aoCoarse() ? '10' : '16').replace('__N2__', aoCoarse() ? '6' : '12'), depthTest: false, depthWrite: false,
+    uniforms: { tDepth: { value: null }, tNormal: { value: null }, invProj: { value: new THREE.Matrix4() }, proj: { value: new THREE.Matrix4() }, size: { value: new THREE.Vector2() }, radius: { value: 2.5 }, strength: { value: 1.3 }, radius2: { value: 18 }, strength2: { value: 0.7 } },
   });
   const blur = () => new THREE.ShaderMaterial({
     vertexShader: AO_VERT, fragmentShader: AO_BLUR, depthTest: false, depthWrite: false, toneMapped: false, blending: THREE.NoBlending,
@@ -139,6 +157,7 @@ function realAO(v) {
     S.shade.uniforms.size.value.set(w, h);
     // Radius grows a little with the room so whole-room views still read, but stays near a hand's width.
     S.shade.uniforms.radius.value = cam.isOrthographicCamera ? Math.max(4, (cam.top - cam.bottom) / cam.zoom / 60) : 2.5;
+    S.shade.uniforms.radius2.value = AO.wide === false ? 0 : cam.isOrthographicCamera ? Math.max(18, (cam.top - cam.bottom) / cam.zoom / 14) : 18;
     r.setRenderTarget(S.at); r.render(S.shadeScene, S.cam);
     const B = S.blurX.uniforms, M = S.mix.uniforms;
     B.tAO.value = S.at.texture; B.tDepth.value = S.nt.depthTexture; B.tNormal.value = S.nt.texture; B.dir.value.set(1 / w, 0); B.invProj.value.copy(cam.projectionMatrixInverse);
@@ -208,12 +227,19 @@ function realLight(v) {
   v.fill.intensity = hasLamps ? 0.05 + 0.1 * d : 0.18 + 0.12 * d; v.fill.color.set(0xfff4e8);
   v.fill.position.set(0, 1, 0.25); v.fill.target.position.set(0, 0, 0);
   v.renderer.toneMappingExposure = hasLamps ? 0.72 + 0.1 * d : 0.75 + 0.2 * d;
+  // 0.64.131 (Ayden 2026-12-01: "any way we can make the realistic graphics better?"): white paint, quartz and ceilings
+  // came out grey and every face was lit about the same. Now less of the light is the even fill from everywhere and more
+  // comes from the real sources (sun, cans), and the picture is a quarter brighter: whites read white, and the room has
+  // shape (brighter where the light falls, softer in corners and under cabinets, with the wide shade in realAO).
+  // v.bal = false gives the old balance (for comparing).
+  const bal = v.bal !== false;
+  if (bal) { v.hemi.intensity *= 0.8; v.fill.intensity *= 0.8; v.sun.intensity *= 1.2; v.renderer.toneMappingExposure *= 1.25; }
   if (typeof realCeil3 === 'function') realCeil3().emissive.copy(mixHex(0x141418, hasLamps ? 0x2a2927 : 0x5a5854, d));
   // 0.63.52 (Ayden 2026-11-25: "look at how bright and like hard to see it is"): ceiling cans on in daylight used to add
   // their full night strength on top of the sun and sky, washing the room out. Their light and bounce now ease off as
   // the daylight comes up (cans still show by day, softer), and the exposure is a little lower when cans are on.
   v.root.traverse(o => { const u = o.userData; if (!o.isLight || !u.puck || u.k0 === undefined) return;
-    const k = u.k0 * (o.isAmbientLight ? 1 - 0.75 * d : 1 - 0.5 * d); if (u.lit0 !== undefined) u.lit0 = k; if (!(typeof WALK === 'object' && WALK.darkOn)) o.intensity = k; });
+    const k = u.k0 * (o.isAmbientLight ? 1 - 0.75 * d : 1 - 0.5 * d) * (v.bal === false ? 1 : o.isAmbientLight ? 0.8 : 1.2); if (u.lit0 !== undefined) u.lit0 = k; if (!(typeof WALK === 'object' && WALK.darkOn)) o.intensity = k; });
   v.envK = 0.25 + 0.75 * d;
   // Only through windows (Lights tab): no fill from overhead, almost no sky everywhere, a dark ceiling, and the sky
   // light at each window (windowSky3 in lights.js) follows the daylight. The sun still comes in where walls let it.

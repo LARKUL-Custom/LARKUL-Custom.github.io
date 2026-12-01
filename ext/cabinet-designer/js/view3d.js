@@ -110,16 +110,20 @@ function stoneCanvas(hex) {
   return (texCache3[key] = cv);
 }
 const WOOD_STRENGTH = { oak: 0.24, maple: 0.12, birch: 0.1 };
+const WOOD_BUMP = { k: 0.1 };
 // How a material reads in the realistic look, from its texture setting and name.
 function surfaceLook(m) {
   const name = (m.name || '').toLowerCase(), proc = m.procedural;
   // Photos: stone tops get a polished finish, paint a satin one, wood a soft sheen.
-  if (m.texture) return { url: texURL(m), rough: m.kind === 'top' && !/butcher|wood|block/.test(name) ? 0.22 : /paint/.test(m.texture.toLowerCase()) ? 0.45 : 0.58, env: m.kind === 'top' ? 0.9 : 0.6, scale: m.texScale || 24 };
+  // 0.64.131: wood (a photo or a drawn grain) also gets the grain as a fine surface: the open grain sits a hair lower
+  // and catches light and shine at an angle, the way a real veneer or solid door does. Look only.
+  const woody = /walnut|cherry|alder|hickory|\bash\b|oak|maple|birch|veneer|butcher|wood|block|ply/.test(name) && !/mdf|paint|melamine|laminate|quartz|granite|stone|marble/.test(name);
+  if (m.texture) return { url: texURL(m), rough: m.kind === 'top' && !/butcher|wood|block/.test(name) ? 0.22 : /paint/.test(m.texture.toLowerCase()) ? 0.45 : 0.58, env: m.kind === 'top' ? 0.9 : 0.6, scale: m.texScale || 24, grain: woody && !/paint/.test(m.texture.toLowerCase()) };
   if (proc === 'stone') return { url: texURL(m), rough: 0.18, env: 1, scale: m.texScale || 40 };
   const named = /walnut|cherry|alder|hickory|\bash\b|oak|maple|birch|veneer|butcher|wood/.exec(name);
   if (!/mdf|paint|melamine|laminate/.test(name) && (WOOD_STRENGTH[proc] || named)) {
     const st = WOOD_STRENGTH[proc] || (/oak|ash|hickory/.test(name) ? 0.28 : /walnut|cherry|alder/.test(name) ? 0.22 : 0.12);
-    return { canvas: woodCanvas(m.color, st, m.kind === 'top'), rough: 0.55, env: 0.45, scale: m.kind === 'top' ? 36 : 30 };
+    return { canvas: woodCanvas(m.color, st, m.kind === 'top'), rough: 0.55, env: 0.45, scale: m.kind === 'top' ? 36 : 30, grain: true };
   }
   if (m.kind === 'top') return { canvas: stoneCanvas(m.color || '#eeeeee'), rough: 0.22, env: 0.9, scale: 60 };
   return { rough: /paint/.test(name) ? 0.42 : 0.5, env: 0.3 };
@@ -134,6 +138,7 @@ function realMat3(m, opts) {
     t.wrapS = t.wrapT = look.url ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping; t.anisotropy = 8;
     if ('encoding' in t && THREE.sRGBEncoding) t.encoding = THREE.sRGBEncoding;
     mm.map = t; mm.userData.texScale = look.scale;
+    if (look.grain) { mm.bumpMap = t; mm.bumpScale = WOOD_BUMP.k; }
   } else mm.color = new THREE.Color(m.color || '#cccccc');
   if (opts.ghost) { mm.transparent = true; mm.opacity = 0.35; mm.depthWrite = false; }
   if (opts.sel) { mm.emissive = new THREE.Color(opts.sel); mm.emissiveIntensity = 0.25; }
@@ -146,7 +151,7 @@ function grainAcross3(m) {
   const t = m.map.clone(); t.rotation = Math.PI / 2; t.needsUpdate = true;
   // A photo still loading: refresh the turned copy once the original has its picture.
   if (!m.map.image || (m.map.image.complete === false)) { const prev = m.map.onUpdate; m.map.onUpdate = function () { if (prev) prev.call(this); t.needsUpdate = true; viewers.forEach(v => v.requestRender()); }; }
-  const mm = m.clone(); mm.map = t; mm.userData = { ...m.userData }; c.set(m, mm);
+  const mm = m.clone(); mm.map = t; if (m.bumpMap === m.map) mm.bumpMap = t; mm.userData = { ...m.userData }; c.set(m, mm);
   return mm;
 }
 const metal3 = color => metal3[color] || (metal3[color] = new THREE.MeshStandardMaterial({ color: new THREE.Color(color), roughness: 0.32, metalness: 0.85 }));
@@ -710,6 +715,10 @@ class Viewer3D {
   setReal(on) {
     if (!this.ok || this.real === on) return;
     this.real = on; const r = this.renderer;
+    const tc = THREE.ShaderChunk;
+    // Wood grain bumps (0.64.131): a face seen exactly edge on has no slope to work with, and three.js then divides by
+    // zero (a black speck); it keeps the plain face there instead.
+    if (tc && tc.bumpmap_pars_fragment && !/nb, nb/.test(tc.bumpmap_pars_fragment)) tc.bumpmap_pars_fragment = tc.bumpmap_pars_fragment.replace('return normalize( abs( fDet ) * surf_norm - vGrad );', 'vec3 nb = abs( fDet ) * surf_norm - vGrad; return dot( nb, nb ) > 1e-20 ? normalize( nb ) : surf_norm;');
     r.shadowMap.enabled = on; r.shadowMap.type = THREE.PCFShadowMap; r.toneMapping = on ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping; r.toneMappingExposure = on ? 0.95 : 1;
     this.scene.environment = on ? this.studio() : null;
     this.hemi.intensity = on ? 0.55 : 0.85; this.sun.intensity = on ? 1.9 : 0.55;

@@ -437,9 +437,13 @@ function priceCab(c, ps) {
   const cIns = ins.reduce((a, it) => a + insertPrice(it), 0);
   // 0.59.37: what the shop's labor estimate counts: parts, sheet area by material, doors, drawers, panels, fillers.
   const bought = frontBought(c), lab = { parts: 0, area: {}, doors: 0, drawers: 0, panels: 0, fillers: fillersOf(c).length };
+  // 0.64.147: feet of banded edge, fronts the shop makes and drawer boxes it builds, for the shop time estimate (profit.js).
+  lab.ebFt = 0; lab.madeFronts = 0; lab.boxes = 0;
   b.parts.forEach(pt => { if (pt.cabId != null && pt.cabId !== c.id) return; const q = pt.qty || 1; lab.parts += q; if (pt.kind === 'applied') lab.panels += q;
+    if (!(FRONT_KINDS.includes(pt.kind) && bought)) lab.ebFt += EDGE_KEYS.reduce((a, k) => a + (pt.band && pt.band[k] ? (k[0] === 'L' ? pt.L : pt.W) : 0), 0) / 12 * q;
     const m = mat(pt.mat); if (m && (m.kind || 'sheet') === 'sheet' && !(FRONT_KINDS.includes(pt.kind) && bought)) lab.area[m.id] = (lab.area[m.id] || 0) + pt.L * pt.W * q; });
-  fr.forEach(f => { if (f.type === 'door') lab.doors++; else if (f.type === 'drawer') lab.drawers++; });
+  fr.forEach(f => { if (f.type === 'door') lab.doors++; else if (f.type === 'drawer') lab.drawers++; if (f.type === 'door' || f.type === 'drawer') { const fd = frontStyle(c, f).ds; if (!(fd && (fd.bought || fd.source === 'buyout' || (typeof boughtFrame === 'function' && boughtFrame(fd))))) lab.madeFronts++; } });
+  if (b.parts.some(pt => pt.kind === 'drawerBox')) lab.boxes = lab.drawers;
   let materials = 0;
   if (ps.materials.on && !hood) b.parts.forEach(pt => {
     // Door parts are paid for by the door's own material cost.
@@ -1388,6 +1392,10 @@ function priceAction(a, id) {
     case 'prx-copy-rooms': { const q = priceJob(ps), ai = roomsAllIn(q), m2 = v => (Math.round(v * 100) / 100).toFixed(2);
       const t = [...ai.map(x => `${x.R.name}\t${m2(x.price)}`), ...(topRooms(q).length ? [`Countertops\t${m2(q.topsTotal)}`] : []), ...(q.tax ? [`Tax ${+ps.tax || 0}%\t${m2(taxShown(q))}`] : []), `Total\t${m2(q.total)}`].join('\n');
       try { navigator.clipboard.writeText(t).then(() => flash(`Copied ${ai.length} room prices`), () => flash('Could not copy')); } catch (_) { flash('Could not copy'); } return; }
+    // 0.64.147: a finished job's actual shop hours against the estimate (before tuning), kept on the price sheet's profit settings.
+    case 'ps-pfcal': { const sh = jobSheet(ps), act = +S.job.shopHours; if (!(act > 0)) return; const P = profitOf(sh, priceJob(ps)), pf = ps.profit || (ps.profit = {}), cal = pf.cal || (pf.cal = {});
+      cal[S.job.id || S.job.name] = { name: S.job.name, est: Math.round((P.raw - P.save) * 10) / 10, act }; savePrices(); flash(`${S.job.name}: ${Math.round(act)} actual hours saved`); renderPricing(); return; }
+    case 'ps-pfcal-del': { const cal = (ps.profit || {}).cal; if (cal) { delete cal[id]; savePrices(); } renderPricing(); return; }
     case 'prx-apart': ui.prxApart = !prxApart(); try { localStorage.setItem(PRX_APART_KEY(), ui.prxApart ? '1' : '0'); } catch (_) {} renderPricing(); return;
     case 'prx-fold-all': S.rooms.forEach(r => setRoomShut(r, id === 'shut')); renderPricing(); return;
     case 'prx-jump': { if (id.startsWith('room-') && id !== 'room-paint' && id !== 'room-hw' && id !== 'room-tops') { const R = S.rooms[+id.slice(5)]; if (R && roomShut(R)) { setRoomShut(R, false); renderPricing(); } } const el = document.querySelector(`#tab-${ui.tab === 'prices' ? 'prices' : 'pricing'} #${(id.startsWith('room-') ? 'prx-' : 'ps-') + id}`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
