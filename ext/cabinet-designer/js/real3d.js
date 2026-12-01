@@ -125,6 +125,7 @@ function aoTargets(S, w, h) {
 }
 // Called by Viewer3D.draw() right after the picture is drawn, only in the realistic look.
 function realAO(v) {
+  if (v.even) return; // even light, no shade (realStudio)
   if (!AO.on) return;
   const r = v.renderer, S = aoSetup(v), sz = r.getDrawingBufferSize(new THREE.Vector2());
   // Full size on a computer; half size on phones and tablets (and very big pictures) for speed.
@@ -211,6 +212,10 @@ function sunAt(h) {
 }
 const mixHex = (a, b, k) => new THREE.Color(a).lerp(new THREE.Color(b), Math.max(0, Math.min(1, k)));
 function realLight(v) {
+  // 0.64.154 (Ayden 2026-12-01: "when quick editing a door and go into 3d view its dark, it should be globaly lit and
+  // have no shadows"): the cabinet editor's 3D view took the room's light (time of day, cans that aren't in its scene,
+  // Only through windows), so it went dark. An even-lit viewer (v.even) gets its own even light from everywhere, no shadows.
+  if (v.even) { realStudio(v); return; }
   const S0 = sunAt(SUN.hour), F0 = typeof sunFacing === 'function' ? sunFacing() : typeof WXP === 'object' ? WXP.sunFace : null;
   // 0.64.8: the sun comes from the room's facing (lights.js sunFacing; the walk file carries it per room).
   if (F0 && typeof sunTurn === 'function') S0.dir = sunTurn(S0.dir, F0); else if (F0 && typeof WXP === 'object' && WXP.sunTurn) S0.dir = WXP.sunTurn(S0.dir, F0);
@@ -263,6 +268,21 @@ function realLight(v) {
   v.setBackground('#' + mixHex(0x1c2233, 0xe4e1db, d).getHexString());
   // 0.63.48: the sky and far hills of a landscape outside follow the time of day too (landscape.js).
   if (typeof landSun === 'function') landSun(v, S0);
+}
+// Even light for one cabinet on its own (the cabinet editor's 3D view): bright sky light from all round, a soft key
+// light from the front left that casts no shadow, and the studio reflections at full strength.
+function realStudio(v) {
+  v.sunDir = new THREE.Vector3(-0.5, 1, 1).normalize();
+  v.sun.intensity = 1.2; v.sun.castShadow = false; v.sun.color.set(0xffffff);
+  v.hemi.intensity = 0.8; v.hemi.color.set(0xffffff); v.hemi.groundColor.set(0xc8c0b4);
+  v.fill.intensity = 0.35; v.fill.color.set(0xffffff); v.fill.position.set(0.4, 0.3, 1); v.fill.target.position.set(0, 0, 0);
+  v.renderer.toneMappingExposure = 0.95; v.envK = 1;
+  v.scene.traverse(o => { if (!o.isMesh) return; (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => {
+    if (!m || !m.isMeshStandardMaterial) return;
+    if (m.userData.env0 === undefined) m.userData.env0 = m.envMapIntensity;
+    m.envMapIntensity = m.userData.env0;
+  }); });
+  v.setBackground('#e4e1db');
 }
 // The small time of day slider beside Realistic.
 function sunSet(h) {

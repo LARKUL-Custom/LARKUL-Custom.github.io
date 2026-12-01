@@ -1198,7 +1198,7 @@ function view3dPreset(v, k) {
 let edViewer = null, edViewKey = '', edViewId = '';
 function edView3D(c) {
   const host = document.getElementById('ed3d'); if (!host || !c || !has3D()) return;
-  if (!edViewer) { edViewer = new Viewer3D(host); if (!edViewer.ok) return; viewers.push(edViewer); }
+  if (!edViewer) { edViewer = new Viewer3D(host); if (!edViewer.ok) return; edViewer.even = true; viewers.push(edViewer); }
   if (!edViewer.ok) return;
   edViewer.moveTo(host);
   // 0.63.28: the big 3D view (ed3dview.js) picks the look (Shaded, Wireframe, Hidden line) and which parts show.

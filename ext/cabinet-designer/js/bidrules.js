@@ -39,6 +39,7 @@ function bidRules(rooms, tk, done) {
     done.flushFill = bidFlushFillers(rooms);
     done.overlaps = bidOverlaps(rooms);
     bidCeilLights(rooms, tk, done);
+    bidJoinDoors(rooms, done);
   } finally { S.rooms = keepRooms; }
   return done;
 }
@@ -496,4 +497,23 @@ function bidOverlapNote(list) {
   if (!list || !list.length) return 'Overlap check on import: no overlaps.';
   const by = {}; list.forEach(o => { (by[o.room] = by[o.room] || []).push(o.what); });
   return `Overlap check on import: ${list.length} to fix.\n` + Object.entries(by).map(([r, v]) => `${r}: ${v.join('; ')}`).join('\n');
+}
+
+/* ---------- Rooms joined at their doorways (0.64.153) ---------- */
+// Ayden 2026-12-01: "draws rooms with elevations but still seperates out non useful walls and adds connections through the
+// joining feature". A doorway Bid Reader says leads to another room of the job is linked to that room (Leads to / Meets,
+// joined as one house), with the doorway on the other side that leads back here, else the other room's closest free one.
+function bidJoinDoors(rooms, done) {
+  if (typeof doorLink !== 'function') return;
+  const key = n => String(n || '').trim().toLowerCase(), byName = n => rooms.find(r => key(r.name) === key(n));
+  let n = 0;
+  rooms.forEach(rm => withRoom(rm, () => (rm.fixtures || []).forEach(f => {
+    const to = f.bidLeads && byName(f.bidLeads); delete f.bidLeads;
+    if (!to || to === rm || f.leadsDoor) return;
+    const back = (to.fixtures || []).find(g => (g.kind === 'door' || g.kind === 'opening') && !g.leadsDoor && g.bidLeads && byName(g.bidLeads) === rm);
+    if (back) { f.leadsTo = to.id; f.leadsDoor = back.id; back.leadsTo = rm.id; back.leadsDoor = f.id; delete back.bidLeads; }
+    else doorLink(f, to.id);
+    if (f.leadsDoor) n++;
+  })));
+  if (n) done.options.push(`${n} doorway${n === 1 ? '' : 's'} joining rooms (Leads to / Meets on the doorway)`);
 }

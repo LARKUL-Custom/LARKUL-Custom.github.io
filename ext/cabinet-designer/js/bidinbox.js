@@ -58,6 +58,15 @@ function bidFixtPreset(r) {
   return list.slice().sort((a, b) => score(b) - score(a))[0];
 }
 
+// The Cabinet Designer door, doorway or window for an opening Bid Reader read in a wall (0.64.153). Swing is the hinge
+// side as you face the wall from inside the room.
+function bidOpeningPreset(o) {
+  const k = String(o.kind || ''), R = o.swing === 'right';
+  if (k === 'window') { const w = bidFixtPreset({ category: 'window', W: +o.width, H: +o.height, notes: o.name || '' }); return w ? w.id : 'wn-1'; }
+  return { 'door': R ? 'dr-int-r' : 'dr-int-l', 'entry door': R ? 'dr-ent-r' : 'dr-ent-l', 'double door': /french/i.test(o.name || '') ? 'dr-french' : 'dr-dbl',
+    'pocket door': 'dr-pocket', 'sliding door': 'dr-bypass', 'bifold door': 'dr-bifold', 'barn door': 'dr-barn', 'cased opening': /arch/i.test(o.name || '') ? 'op-arch' : 'op-cased',
+    'pass thru': 'op-pass' }[k] || null;
+}
 // Bid Reader's walls ({ len, turn } chained clockwise, islands free-standing) as Mozaik walls in inches, the
 // same layout Bid Reader writes into the Mozaik job, so a room that only has shelves still gets its walls.
 // The 9" ADA toe only when a row asks for it (Bid Reader 0.31.0, miss #23): an ADA row is 32.5" high with a normal toe.
@@ -84,7 +93,8 @@ function bidWalls(walls) {
     const caps = bidCapsOf(walls[i]), freeS = k === 0 || walls[chain[k - 1]].turn === 'end', freeE = k === chain.length - 1 || walls[i].turn === 'end';
     const capS = freeS && caps.find(c => c.where === 'start'), capE = freeE && caps.find(c => c.where === 'end');
     if (capS) { const [ux, uy] = dir(ang); x -= ux * BID_CAP_E; y -= uy * BID_CAP_E; }
-    const len = (+walls[i].len || 0) + (capS ? BID_CAP_E : 0) + (capE ? BID_CAP_E : 0); out[i] = { len, x, y, ang };
+    // 0.64.153: an open side of the room (Bid Reader open_side) keeps the outline closed but is drawn as no wall.
+    const len = (+walls[i].len || 0) + (capS ? BID_CAP_E : 0) + (capE ? BID_CAP_E : 0); out[i] = { len, x, y, ang, ...(walls[i].open ? { hidden: true } : {}) };
     if (capS || capE || caps.some(c => c.where === 'along')) out[i].bidCaps = { shift: capS ? BID_CAP_E : 0, S: capS ? +capS.out || 26 : 0, E: capE ? +capE.out || 26 : 0,
       along: caps.filter(c => c.where === 'along' && +c.x > 0).map(c => ({ a: +c.x + (capS ? BID_CAP_E : 0), len: +c.out || 26 })) };
     const [ux, uy] = dir(ang); x += ux * len; y += uy * len; maxX = Math.max(maxX, x, out[i].x);
@@ -199,6 +209,16 @@ function bidNativeData(tk) {
       appls.push({ kind: kx, src: win ? 'fixt' : 'appl', pid: pre.id, name: (typeof bidFixtOf === 'function' && bidFixtOf(r) ? pre.name : r.product) || pre.name, type: 0, wall: wi, back: +r.side === 2,
         w: +r.W > 0 ? +r.W : pre.w, h: +r.H > 0 ? +r.H : pre.h, d: win ? 0 : +r.D > 0 ? +r.D : pre.d, x: +r.x + shift, elev: given ? +r.elev : pre.elev || 0 });
     });
+    // 0.64.153 (Ayden 2026-12-01: "have the bid reader draw out the rooms"): the doors, doorways and windows Bid Reader
+    // read into each wall (walls[].openings), as the real fixtures. A window already sent as a row at the same spot is kept once.
+    tw.forEach((w, k) => (Array.isArray(w.openings) ? w.openings : []).forEach(o => {
+      const pid = bidOpeningPreset(o), pre = pid && fixtPreset(pid);
+      if (!pre || !(+o.width > 0) || !(+o.x >= 0) || !walls[k] || walls[k].hidden && !w.open) return;
+      const shift = (walls[k].bidCaps && walls[k].bidCaps.shift) || 0, x = +o.x + shift, kind = pre.kind || pre.id;
+      if (appls.some(a => a.wall === k + 1 && !a.back && (a.kind === kind || a.kind === pre.id) && Math.abs(a.x - x) < 6)) return;
+      appls.push({ kind, src: 'fixt', pid, name: o.name || pre.name, type: 0, wall: k + 1, back: false, w: +o.width, h: +o.height > 0 ? +o.height : pre.h,
+        d: 0, x, elev: +o.elev > 0 ? +o.elev : kind === 'window' ? 42 : pre.elev || 0, ...(kind !== 'window' && o.leads_to ? { leads: String(o.leads_to) } : {}) });
+    }));
     // 0.64.151: a unit built N times (Bid Reader's unit counts) is one room with How many = N.
     return { name, walls, prods, appls, hwNames: {}, qty: Math.max(1, Math.round(+t.count || 1)) };
   });

@@ -643,6 +643,7 @@ function mozRooms(data) {
       else if (a.src === 'fixt') { f.name = a.name || f.name; f.elev = sz(a.elev); }
       // 0.61.0: an appliance up off the floor (a washer and dryer on a 31 1/2" pedestal) keeps its height.
       else { f.d = sz(a.d) || f.d; if (a.elev > 0) f.elev = sz(a.elev); if (a.name) f.name = a.name; }
+      if (a.leads) f.bidLeads = a.leads; // 0.64.153: the room a bid doorway leads to, joined in bidJoinDoors
       rm.fixtures.push(f);
     });
     rm.autoTops = true;
