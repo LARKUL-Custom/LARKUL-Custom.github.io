@@ -603,6 +603,8 @@ function frontStyle(c, f) {
   const { nR, nS, mrs, mss } = doorMids(ds, fw, fh), sum = a => a.reduce((x, y) => x + y, 0);
   const mp = +ds.minPanel > 0 ? +ds.minPanel : 2, needH = (+ds.rT || ds.rail) + (+ds.rB || ds.rail) + sum(mrs) + (nR + 1) * mp, needW = (+ds.sL || ds.stile) + (+ds.sR || ds.stile) + sum(mss) + (nS + 1) * mp;
   const framed = ds.type !== 'slab' && fh >= Math.max(needH, (f.was || f.type) === 'door' ? 0 : dt.minFrameHeight || 0) && fw >= needW;
+  // 0.64.108: a framed style's front too small for its frame is ordered as a slab, so it is priced as one (doorWoodTable).
+  if (!framed && ds.type !== 'slab') ds = { ...ds, _flat: 1 };
   return { ds, framed, dt };
 }
 // Frame members and panel openings of one front, in front-local inches (x from the left edge, z up from the bottom).

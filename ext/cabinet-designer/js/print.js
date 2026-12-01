@@ -34,8 +34,8 @@ function printElevPage(room, { w, side, name }, head) {
     const L = wg(w).L, cs = S.cabinets.filter(c => c.wall === w.id && c.side === side).sort((a, b) => (a.cat === 'Wall') - (b.cat === 'Wall') || elevX(a, L) - elevX(b, L));
     const list = cs.map(c => `<div class="mp-cab"><b>${esc(LBL[c.id] || '')}</b> ${esc(c.name)} <span>${fmtLen(c.w)} W × ${fmtLen(c.h)} H × ${fmtLen(c.d)} D${printNote(c.notes) ? ' · ' + esc(printNote(c.notes).split('\n')[0]) : ''}</span></div>`).join('')
       // The appliances on this wall too (fridge, range, dishwasher, sink), so the builders know the openings they need.
-      + fixtList().filter(f => f.wall === w.id && f.side === side && !fixtHole(f)).sort((a, b) => elevFx(a, L, side) - elevFx(b, L, side))
-        .map(f => `<div class="mp-cab mp-fx"><b>Appliance</b> ${esc(fixtName(f))} <span>${fmtLen(f.w)} W × ${fmtLen(f.h)} H${f.d ? ' × ' + fmtLen(f.d) + ' D' : ''}</span></div>`).join('');
+      + fixtList().filter(f => f.wall === w.id && f.side === side && !fixtHole(f) && f.kind !== 'stairhole').sort((a, b) => elevFx(a, L, side) - elevFx(b, L, side))
+        .map(f => `<div class="mp-cab mp-fx"><b>${f.kind === 'stair' ? 'Stairs' : 'Appliance'}</b> ${esc(fixtName(f))} <span>${fmtLen(f.w)} W × ${fmtLen(f.h)} H${f.d ? ' × ' + fmtLen(f.d) + ' D' : ''}</span></div>`).join('');
     return `<section class="mp-page land mp-draw">${head(room.name, name + ' · ' + fmtLen(L, 1))}
       <svg class="mp-svg" viewBox="${d.vb}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(name)} elevation">${d.html}</svg>
       ${list ? `<div class="mp-cabs">${list}</div>` : ''}</section>`;
@@ -236,7 +236,7 @@ function printInstallPage(room, head, pr = {}) {
       .concat(Object.entries(mTot).map(([k, n]) => `<tr class="mp-insttot"><td></td><td>Total ${esc(k)}</td><td></td><td><b>${ft(n)}</b></td></tr>`));
     // The rest: shelves, hoods and other products, appliances, countertops.
     const other = all.filter(isOther).map(c => cabRow(c));
-    const fx = fixtList().filter(f => wall(f.wall) && !fixtHole(f)).sort((a, b) => wi(a.wall) - wi(b.wall)).map(f => `<tr>${box}<td>${esc(fixtName(f))}</td><td>${esc(wn(f.wall))}</td><td>${fmtLen(f.w)} W × ${fmtLen(f.h)} H${f.d ? ' × ' + fmtLen(f.d) + ' D' : ''}</td></tr>`);
+    const fx = fixtList().filter(f => wall(f.wall) && !fixtHole(f) && f.kind !== 'stairhole').sort((a, b) => wi(a.wall) - wi(b.wall)).map(f => `<tr>${box}<td>${esc(fixtName(f))}</td><td>${esc(wn(f.wall))}</td><td>${fmtLen(f.w)} W × ${fmtLen(f.h)} H${f.d ? ' × ' + fmtLen(f.d) + ' D' : ''}</td></tr>`);
     // Countertops only when the shop makes them (Ayden 2026-11-24): the Print pick 'insttops', and never when the room's
     // tops are priced at $0 (by others).
     const topsOurs = (pr.items || []).includes('insttops') && !(ps && typeof topSqFor === 'function' && !(topSqFor(ps, room) > 0));

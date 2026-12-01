@@ -398,7 +398,7 @@ function priceCab(c, ps) {
     const { ds } = frontStyle(c, f);
     const pf = priceFront(ds, (f.x1 - f.x0) * (f.z1 - f.z0) / 144, ps, f.x1 - f.x0, f.z1 - f.z0); doors += pf.total;
     // Estimated profit: a bought front costs what the door maker charges; a shop-made one its material.
-    cDoors += ds.bought ? pf.total : pf.material;
+    cDoors += ds.bought || pf.bought ? pf.total : pf.material;
   });
   doors *= gMark(ps, 'doors');
   const ad = ps.adders, ins = c.inserts || [], p = effParams(c);
@@ -563,6 +563,77 @@ const frontBought = c => { const f0 = computeFronts(c).find(f => f.type !== 'ope
 // One door or front: its size times the style's price per sq ft (from the door library, or this job's own) plus material.
 // 0.55.34 (Ayden 2026-11-11): the style's Minimum per front ($20 by default) is a floor under that whole price, so a tiny
 // front that would cost next to nothing costs the minimum. Before, the minimum replaced the labor and material went on top.
+/* ---------- Buyout doors priced by wood (0.64.108, Ayden 2026-12-01: "the wood type changes costs dramatically",
+   "we can sync it with our finish so we know what type of wood to test the prices for"). What the door maker charges
+   for one front in each wood, read from Bywater's and Lewis's order pages on 2026-12-01 (unsaved orders, never sent):
+   Bywater Engineered Panel 3/4 with a 1/4 veneer panel (P4 flat), 2 1/2 stiles and rails, SR3 Square (shaker) or SR4 Bevel
+   (shaker bevel), no edge, no boring; Bywater Hardwood Slab (horizontal grain, no edge); Lewis solid wood Door
+   (118) Double flat top arch or (114) Square with a (P 1) Dropped scoop panel and (C) Square sticking; Lewis Drawer Front - Slab
+   (E 4) Square. Each wood is [per front, per sq ft, minimum] fitted to 9 door sizes (15x30 up to 24x60; Bywater within 3%,
+   Lewis within 7%) or 13 slab sizes; a fourth number means fronts up to that many sq ft cost the minimum (Lewis slabs).
+   The wood is the front's material, which is the finish picked for the job, room or cabinet. Markup (Insurance, Retail,
+   High-end) goes on top as for every door. ---------- */
+const DOOR_WOODS = [['red oak', 'Red oak'], ['rift red oak', 'Rift red oak'], ['white oak', 'White oak'], ['rift white oak', 'Rift white oak'], ['rustic white oak', 'Rustic white oak'],
+  ['maple', 'Maple'], ['paint grade maple', 'Maple (paint grade)'], ['alder', 'Alder'], ['rustic alder', 'Rustic alder'], ['walnut', 'Walnut'], ['cherry', 'Cherry'], ['hickory', 'Hickory']];
+const DOOR_WOOD_COST = {
+  'bw-shaker': { 'red oak': [12.53, 9.72, 42.74], 'white oak': [27.28, 11.44, 63.54], 'rift white oak': [49.44, 12.43, 89.5], 'rustic white oak': [13.17, 10.13, 44.75], 'maple': [16.18, 10.44, 48.86], 'paint grade maple': [13.54, 7.87, 37.64], 'alder': [16.59, 10.78, 50.4], 'rustic alder': [7.89, 9.22, 36.31], 'walnut': [46.15, 11.59, 83.36], 'cherry': [14.04, 10.1, 45.53], 'hickory': [13.25, 10.39, 45.67], 'rift red oak': [21.04, 11.94, 58.79] },
+  'bw-bevel': { 'red oak': [13.03, 9.72, 43.24], 'white oak': [27.78, 11.44, 64.04], 'rift white oak': [49.94, 12.43, 90], 'rustic white oak': [13.67, 10.13, 45.25], 'maple': [16.68, 10.44, 49.36], 'paint grade maple': [14.04, 7.87, 38.14], 'alder': [17.09, 10.78, 50.9], 'rustic alder': [8.39, 9.22, 36.81], 'walnut': [46.65, 11.59, 83.86], 'cherry': [14.54, 10.1, 46.03], 'hickory': [13.75, 10.39, 46.17], 'rift red oak': [21.54, 11.94, 59.29] },
+  'bw-slab': { 'red oak': [5.19, 12.94, 19.72], 'white oak': [16.85, 8.8, 28.11], 'rift white oak': [30.88, 11.09, 46.08], 'rustic white oak': [4.08, 12.77, 18.31], 'maple': [5.75, 13.04, 20.45], 'paint grade maple': [4.69, 12.87, 19.09], 'alder': [12.35, 5.04, 19.08], 'rustic alder': [0.9, 12.25, 14.23], 'walnut': [25.98, 5.46, 34.58], 'cherry': [5.23, 12.95, 19.78], 'hickory': [6.42, 8.31, 16.07], 'rift red oak': [11.96, 8, 21.85] },
+  'lw-arch': { 'red oak': [24.84, 15.2, 70.6], 'white oak': [21.69, 22.31, 90.33], 'rift white oak': [37.27, 34.32, 144.59], 'rustic white oak': [22.67, 14.82, 67.21], 'maple': [23.41, 17.47, 76.46], 'paint grade maple': [17.71, 12.94, 56.17], 'alder': [21.35, 14.2, 63.88], 'rustic alder': [23.28, 11.05, 55.68], 'walnut': [20.88, 26.77, 103.9], 'cherry': [22.28, 15.33, 68.44], 'hickory': [21.47, 13.57, 61.97], 'rift red oak': [18, 16.08, 66.59] },
+  'lw-square': { 'red oak': [17.44, 15.2, 63.2], 'white oak': [14.3, 22.31, 82.93], 'rift white oak': [29.88, 34.32, 137.19], 'rustic white oak': [15.27, 14.82, 59.81], 'maple': [16, 17.47, 69.06], 'paint grade maple': [10.31, 12.94, 48.77], 'alder': [13.96, 14.2, 56.48], 'rustic alder': [15.88, 11.05, 48.28], 'walnut': [13.48, 26.77, 96.5], 'cherry': [14.88, 15.33, 61.04], 'hickory': [14.07, 13.57, 54.57], 'rift red oak': [10.6, 16.08, 59.19] },
+  'lw-slab': { 'red oak': [19.12, 11.37, 20.04, 2], 'white oak': [33.13, 11.37, 26.76, 2], 'rift white oak': [57.95, 11.37, 44.09, 2], 'rustic white oak': [16.73, 11.37, 18.19, 2], 'maple': [23.42, 11.37, 20.96, 2], 'paint grade maple': [10.29, 11.38, 15.6, 2], 'alder': [13.49, 11.37, 18.07, 2], 'rustic alder': [10.04, 11.37, 15.97, 2], 'walnut': [37.1, 11.37, 30.83, 2], 'cherry': [17.8, 11.38, 18.81, 2], 'hickory': [13.49, 11.37, 16.65, 2], 'rift red oak': [16.53, 11.37, 19.42, 2] },
+};
+const DOOR_WOOD_TABLES = [{ v: 'bw-shaker', l: 'Bywater shaker (SR3 Square)' }, { v: 'bw-bevel', l: 'Bywater shaker bevel (SR4 Bevel)' }, { v: 'bw-slab', l: 'Bywater hardwood slab' },
+  { v: 'lw-arch', l: 'Lewis (118) double flat top arch' }, { v: 'lw-square', l: 'Lewis (114) square' }, { v: 'lw-slab', l: 'Lewis slab drawer front' }];
+// The wood of a material, by its name (or its wood for solid stock): '' for MDF, HDM, melamine and anything not on the list.
+function doorWoodKey(m) {
+  if (!m) return '';
+  const n = `${m.wood || ''} ${m.name || ''}`.toLowerCase();
+  if (/\b(mdf|hdf|hdm|melamine|laminate|thermofoil)\b/.test(n)) return '';
+  if (/walnut/.test(n)) return 'walnut';
+  if (/cherry/.test(n)) return 'cherry';
+  if (/hickory/.test(n)) return 'hickory';
+  if (/alder/.test(n)) return /rustic|knotty/.test(n) ? 'rustic alder' : 'alder';
+  if (/maple/.test(n)) return /paint|soft/.test(n) ? 'paint grade maple' : 'maple';
+  if (/oak/.test(n)) return /white/.test(n) ? (/rustic/.test(n) ? 'rustic white oak' : /rift|qtr|quarter/.test(n) ? 'rift white oak' : 'white oak') : /rift/.test(n) ? 'rift red oak' : 'red oak';
+  return '';
+}
+// Which door maker price list a front uses. Style field woodCost: '' (Auto) | 'off' (the style's own price) | a list above.
+// Auto: bought fronts only (not Bywater melamine, which has its own price). Lewis styles (vendor Lewis) use Lewis, else Bywater;
+// a slab, or a front too small for its frame (ds._flat, from frontStyle), is a slab; bevel sticking uses the bevel list.
+function doorWoodTable(ds) {
+  if (!ds || ds.woodCost === 'off' || ds.bought) return '';
+  const own = DOOR_WOOD_COST[ds.woodCost] ? ds.woodCost : '';
+  if (!own && ds.source !== 'buyout') return '';
+  const lewis = own ? own.startsWith('lw') : /lewis/i.test(ds.vendor || ''), flat = ds.type === 'slab' || !!ds._flat;
+  if (flat) return lewis ? 'lw-slab' : 'bw-slab';
+  if (own) return own;
+  if (lewis) return ds.arch ? 'lw-arch' : 'lw-square';
+  return ds.insideProfile === 'bevel' || /bevel/i.test(ds.bwSR || '') ? 'bw-bevel' : 'bw-shaker';
+}
+// One front's cost from its door maker in its wood, or null (no list, a wood not on it, or the job's own price on this style).
+function doorWoodCost(ds, sq) {
+  const table = doorWoodTable(ds); if (!table) return null;
+  if (typeof jobOver === 'function' && ovTyped(jobOver('door', ds.id).rate)) return null;
+  const wood = doorWoodKey(typeof mat === 'function' ? mat(ds.mat) : null), r = wood && DOOR_WOOD_COST[table][wood];
+  if (!r) return null;
+  const [each, rate, min, flatTo] = r, total = flatTo && sq <= flatTo ? min : Math.max(min, each + sq * rate);
+  return { table, wood, each, rate, min, total: Math.round(total * 100) / 100 };
+}
+// Door style editor: the door maker's cost of a 15 x 30 door and a 24 x 6 drawer front in each wood, the job's finishes first.
+function doorWoodNote(d) {
+  const t = doorWoodTable({ ...d, source: 'buyout', _flat: 0 }); if (!t) return '';
+  const st = doorWoodTable({ ...d, source: 'buyout', _flat: 1 }), cost = (tb, k, sq) => { const r = DOOR_WOOD_COST[tb][k]; if (!r) return null; const [e, rt, mn, ft] = r; return ft && sq <= ft ? mn : Math.max(mn, e + sq * rt); };
+  const fins = new Map(); (S.finishes || []).forEach(f => { const k = doorWoodKey(mat(f.front)); if (k && !fins.has(k)) fins.set(k, f.name); });
+  const rows = DOOR_WOODS.slice().sort((a, b) => (fins.has(b[0]) - fins.has(a[0]))).map(([k, l]) => {
+    const r = DOOR_WOOD_COST[t][k]; if (!r) return '';
+    const dr = t === st ? '' : cost(st, k, 1);
+    return `<tr${fins.has(k) ? ' class="hl"' : ''}><td>${esc(l)}${fins.has(k) ? ` <span class="muted">(${esc(fins.get(k))})</span>` : ''}</td><td class="n">${money(r[0])}</td><td class="n">${money(r[1])}</td><td class="n">${money(r[2])}</td><td class="n">${money(cost(t, k, 15 * 30 / 144))}</td>${t === st ? '' : `<td class="n">${dr == null ? '' : money(dr)}</td>`}</tr>`;
+  }).join('');
+  const lbl = v => (DOOR_WOOD_TABLES.find(x => x.v === v) || {}).l || v;
+  return `<div class="note">Bought fronts cost the door maker's price for the front's wood (the finish picked), before markup: per front + size × per sq ft, never under the minimum. Doors: ${esc(lbl(t))}${t === st ? '' : `; fronts too short for the frame: ${esc(lbl(st))}`}. Read from the door maker's order page 2026-12-01. Woods not listed, MDF and HDM use the prices above.</div>
+    <div class="tscroll"><table class="t"><thead><tr><th>Wood</th><th class="r">Per front</th><th class="r">Per sq ft</th><th class="r">Minimum</th><th class="r">15 × 30 door</th>${t === st ? '' : '<th class="r">24 × 6 slab front</th>'}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
 function priceFront(ds, sq, ps, w, h) {
   // A front bought in its material (Bywater 5 Piece Melamine): a price per piece, per sq ft and per foot around the edge,
   // plus each panel past the first. Without the size, the front is taken as square.
@@ -576,6 +647,9 @@ function priceFront(ds, sq, ps, w, h) {
     const material = bm.sheetSq != null ? sq * (+bm.sheetSq || 0) * (1 + (+((ps || {}).materials || {}).waste || 0) / 100) : bm.doorSpecial ? sq * matSqIn(bm, ps) * 144 : 0;
     return { labor, material, total: labor + material };
   }
+  // 0.64.108: a bought wood front costs what its door maker charges for that wood (doorWoodCost), all of it bought cost.
+  const wc = doorWoodCost(ds, sq);
+  if (wc) { const total = wc.total + (ds._extraMids | 0) * (+ds.midAdd || 0); return { labor: 0, material: total, total, bought: true, wood: wc }; }
   // 0.63.35: each mid stile or rail added past the style's own (split rules or the Face tab) adds the style's Each extra mid.
   // 0.64.52 (Ayden 2026-11-30: "try to get an accurate sqft cost" from Lewis): a style can also carry a charge per front
   // (Per front), like a door maker's price: each + size x rate + material, never under the minimum.

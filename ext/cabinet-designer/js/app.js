@@ -3,7 +3,7 @@
 const ui = {
   tab: 'room', sel: null, placing: null, drawWalls: false, dock: '', dockOpen: false, railShut: false, ptab: { cab: 'size', wall: 'size' }, view: { x: -30, y: -40, w: 240, h: 160 },
   drawing: null, typed: '', mouse: null, ghost: null, ghostLib: null, drag: null, edrag: null, elevWall: 'w2', libSel: 'b-2d1dr',
-  partSel: null, cutPick: null, cutPickOpen: false, exportFmt: 'cnc', exportUnits: 'in', px: 1, src: 'cabinets', viewMode: 'plan', render3d: false, hidden3d: false, wallOp: 1, cutaway: false, layers: {},
+  partSel: null, cutPick: null, cutPickOpen: false, exportFmt: 'cnc', exportUnits: 'in', px: 1, src: 'cabinets', viewMode: 'plan', render3d: false, hidden3d: false, wallOp: 1, cutaway: true, layers: {},
   hwKind: 'slide', dropCab: null, cutRoom: 'all', setRoom: null, dims: { cab: true, fronts: false },
   open: {}, des3d: false,
 };
@@ -228,10 +228,10 @@ function renderLayers3d() {
   $('#layers3d summary').innerHTML = `${icon('stack')}Layers${off ? ` <span class="ct">${off} off</span>` : ''}`;
   setHTML(el, `<div class="eyebrow">Show</div>${LAYERS3D.map(([k, l]) => `<label class="chk"><input type="checkbox" data-layer="${k}"${L[k] ? ' checked' : ''}>${l}</label>`).join('')}
     <div class="eyebrow">Walls</div><label class="wallop">Opacity <input type="range" id="wallop" min="0" max="100" step="5" value="${pct}" aria-label="Wall opacity"><b id="wallopv">${pct}%</b></label>
-    <label class="chk"><input type="checkbox" data-layer="_cutaway"${ui.cutaway ? ' checked' : ''}>Cut away walls in front of the camera</label>
+    <label class="chk"><input type="checkbox" data-layer="_cutaway"${ui.cutaway ? ' checked' : ''}>Hide walls in front of the camera (as you orbit)</label>
     <div class="row-actions"><button class="btn sm" data-act="layers-all">Show everything</button><button class="btn sm" data-act="layers-faces">Faces only</button><button class="btn sm" data-act="layers-inside">Inside only</button></div>`);
 }
-function saveLayers3d() { try { localStorage.setItem(KEY + '.layers', JSON.stringify({ layers: ui.layers, wallOp: ui.wallOp, cutaway: ui.cutaway })); } catch (_) {} if (roomViewer) buildRoom3D(); renderLayers3d(); }
+function saveLayers3d() { try { localStorage.setItem(KEY + '.layers', JSON.stringify({ layers: ui.layers, wallOp: ui.wallOp, cutaway: ui.cutaway, hideWalls: ui.cutaway })); } catch (_) {} if (roomViewer) buildRoom3D(); renderLayers3d(); }
 document.addEventListener('change', e => {
   const k = e.target.dataset && e.target.dataset.layer; if (!k) return;
   if (k === '_cutaway') ui.cutaway = e.target.checked; else ui.layers = { ...ui.layers, [k]: e.target.checked };
@@ -1728,7 +1728,7 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if
   try { ui.dockOpen = localStorage.getItem(KEY + '.dock') === '1'; } catch (_) {}
   // The Products tree opens with every group closed; folders inside keep how they were left.
   ui.libFold = Object.fromEntries([...LIB_GROUPS, FIXT_GROUP].map(([g]) => [g, true]).concat(FIXT_FOLDERS.map(f => ['fixt/' + f, true])));
-  try { const rs = localStorage.getItem(KEY + '.rail'); ui.railShut = rs === null ? matchMedia('(pointer: coarse) and (max-width: 960px)').matches : rs === '1'; ui.libFold = JSON.parse(localStorage.getItem(KEY + '.fold') || '{}'); [...LIB_GROUPS, FIXT_GROUP].forEach(([g]) => ui.libFold[g] = true); FIXT_FOLDERS.forEach(f => { if (!(('fixt/' + f) in ui.libFold)) ui.libFold['fixt/' + f] = true; }); ui.propsShut = localStorage.getItem(KEY + '.side') !== '0'; const ly = JSON.parse(localStorage.getItem(KEY + '.layers') || 'null'); if (ly) { ui.layers = ly.layers || {}; ui.wallOp = ly.wallOp ?? 1; ui.cutaway = !!ly.cutaway; } } catch (_) {}
+  try { const rs = localStorage.getItem(KEY + '.rail'); ui.railShut = rs === null ? matchMedia('(pointer: coarse) and (max-width: 960px)').matches : rs === '1'; ui.libFold = JSON.parse(localStorage.getItem(KEY + '.fold') || '{}'); [...LIB_GROUPS, FIXT_GROUP].forEach(([g]) => ui.libFold[g] = true); FIXT_FOLDERS.forEach(f => { if (!(('fixt/' + f) in ui.libFold)) ui.libFold['fixt/' + f] = true; }); ui.propsShut = localStorage.getItem(KEY + '.side') !== '0'; const ly = JSON.parse(localStorage.getItem(KEY + '.layers') || 'null'); if (ly) { ui.layers = ly.layers || {}; ui.wallOp = ly.wallOp ?? 1; ui.cutaway = ly.hideWalls ?? true; } } catch (_) {}
   try { ui.render3d = localStorage.getItem(KEY + '.render') === '1'; ui.hidden3d = localStorage.getItem(KEY + '.hidden') === '1'; } catch (_) {}
   initPlan(); initElev();
   $('#quickedit').addEventListener('pointerdown', e => { if (e.target.id === 'quickedit') closeQuick(); });

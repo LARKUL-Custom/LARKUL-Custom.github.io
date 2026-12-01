@@ -222,6 +222,8 @@ document.addEventListener('change', e => {
     if (ref.startsWith('fixt:') && field === 'w' && v > 0 && o.wall && wall(o.wall) && typeof qGrow === 'function') { const px = xProxy(o); qGrow(px, v); o.off = px.off; o.w = v; return; }
     // A sink's mount: apron front sinks also set the apron (the cabinet under it gets its apron build).
     // A doorway that leads to another room (Walk goes through it); links a door in that room back.
+    // 0.64.107: a stair's steps, size and the room it leads up to (stairs.js).
+    if (ref.startsWith('fixt:') && typeof stairSet === 'function' && stairSet(o, field, v)) return;
     if (ref.startsWith('fixt:') && field === 'leadsTo' && typeof doorLink === 'function') { doorLink(o, v); return; }
     if (ref.startsWith('fixt:') && field === 'leadsDoor' && typeof doorMeet === 'function') { doorMeet(o, v); return; }
     if (ref.startsWith('fixt:') && field === 'join' && typeof doorSetJoin === 'function') { doorSetJoin(o, !!v); return; }

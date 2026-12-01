@@ -222,12 +222,15 @@ const doorExportOf = s => DOOR_EXPORTS.some(x => x.v === s.doorExport) ? s.doorE
 const BYWATER = {
   product: ['Engineered Panel', 'Hardwood Slab', '5 Piece Melamine'],
   folder: ['Left'],
-  wood: ['Oak White', 'Oak White (Rift)', 'Oak White (Qtr Sawn)', 'Oak White (Rustic)', 'Oak Red', 'Maple', 'Maple Soft (Paint Grade)', 'Alder', 'Black Walnut', 'Cherry', 'Hickory Calico', 'Poplar', 'Sapele',
+  wood: ['Oak White', 'Oak White (Rift)', 'Oak White (Qtr Sawn)', 'Oak White (Rustic)', 'Oak Red', 'Oak Red (Rift)', 'Maple', 'Maple Soft (Paint Grade)', 'Alder', 'Alder (Rustic)', 'Black Walnut', 'Cherry', 'Hickory Calico', 'Poplar', 'Sapele',
     // Bywater's melamine colors (5 Piece Melamine), letter for letter from their order page 2026-11-18.
     'Pearl White 043', 'Polar White', 'White', 'Drift Loud G92', 'Gregio Notte G86', 'Gregio Pine W29', 'Morning Fog 596', 'Natural Elm 574', 'Natural Rustik G88', 'Takase Teak 529', 'Midnight Run L39', 'Natural Halifax Oak H1180 ST37', 'Vicenza Oak', 'Fog Grey KMD722', 'Natural Maple KMD748', 'Willow Velvet', 'Non Stocked Color (Additional charges will be added)'],
   face: ['Vertical Grain', 'Horizontal Grain', 'V-Groove 2" Apart', '1/8" Square Groove 2" Apart'],
   profile: ['P4- 1/4" Flat Panel', 'P3- 3/8" Flat Panel', 'P2- 4 Step', 'P5- Scoop', 'P27- Ogee'],
-  panel: ['1/4" Oak White Veneer', '1/4" MDF No Veneer', '3/8" MDF No Veneer', '3/4" HDM No Veneer', '1/4" Oak White (Rift) Veneer', '1/4" Maple Veneer'],
+  panel: ['1/4" Oak White Veneer', '1/4" MDF No Veneer', '3/8" MDF No Veneer', '3/4" HDM No Veneer', '1/4" Oak White (Rift) Veneer', '1/4" Maple Veneer',
+    // 0.64.108: a veneer panel to match each wood, letter for letter from Bywater's Engineered Panel form 2026-12-01.
+    '1/4" Oak White (Rustic) Veneer', '1/4" Oak White (Qtr Sawn) Veneer', '1/4" Oak Red Veneer', '1/4" Oak Red (Rift) Veneer', '1/4" Alder Veneer', '1/4" Alder (Rustic) Veneer',
+    '1/4" Black Walnut Veneer', '1/4" Cherry Veneer', '1/4" Hickory Calico Veneer', '1/4" Sapele Veneer'],
   sr: ['SR3- Square', 'SR1- 1/4" Bead', 'SR4- Bevel', 'SR6- Centered Square', 'SR22- Inverted Square'],
   edge: ['E2- None', 'E4- Eased Top', 'E5- 1/4" Bevel', 'E7- 1/4" Round', 'E18- 1/8" Radius'],
 };

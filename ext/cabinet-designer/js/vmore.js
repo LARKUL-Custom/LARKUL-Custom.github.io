@@ -236,15 +236,21 @@ function vCeilSteps3d(g, material) {
   };
   const quad = (a, b, c, d, n) => { tri(a, b, c, n); tri(a, c, d, n); };
   const { xs, ys, nx, ny, H, loop } = g;
+  // 0.64.107: stairs' openings are left out of the ceiling here too.
+  const holes = typeof stairHoles === 'function' ? stairHoles('stair').map(h => h.map(p => [p.x, p.y])) : [];
+  const inHole = (x, y) => holes.some(h => vInPoly(x, y, h));
+  const cuts = (a, b, k) => [a, ...[...new Set(holes.flat().map(p => p[k]).filter(v => v > a + 0.01 && v < b - 0.01))].sort((p, q) => p - q), b];
   for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
     const h = H[i][j]; if (!(h > 0)) continue;
     const x0 = xs[i], x1 = xs[i + 1], y0 = ys[j], y1 = ys[j + 1];
     // An area an angled wall cuts is filled in small squares inside the room only.
     const cut = loop && ![[x0, y0], [x1, y0], [x0, y1], [x1, y1]].every(([x, y]) => vInPoly(x + (x < (x0 + x1) / 2 ? 0.5 : -0.5), y + (y < (y0 + y1) / 2 ? 0.5 : -0.5), loop));
     const m = cut ? Math.max(1, Math.min(24, Math.ceil(Math.max(x1 - x0, y1 - y0) / 6))) : 1;
-    for (let a = 0; a < m; a++) for (let b = 0; b < m; b++) {
-      const ax = x0 + (x1 - x0) * a / m, bx = x0 + (x1 - x0) * (a + 1) / m, ay = y0 + (y1 - y0) * b / m, by = y0 + (y1 - y0) * (b + 1) / m;
+    const gx = cut ? Array.from({ length: m + 1 }, (_, k) => x0 + (x1 - x0) * k / m) : cuts(x0, x1, 0), gy = cut ? Array.from({ length: m + 1 }, (_, k) => y0 + (y1 - y0) * k / m) : cuts(y0, y1, 1);
+    for (let a = 0; a < gx.length - 1; a++) for (let b = 0; b < gy.length - 1; b++) {
+      const ax = gx[a], bx = gx[a + 1], ay = gy[b], by = gy[b + 1];
       if (cut && !vInPoly((ax + bx) / 2, (ay + by) / 2, loop)) continue;
+      if (holes.length && inHole((ax + bx) / 2, (ay + by) / 2)) continue;
       quad([ax, h, ay], [bx, h, ay], [bx, h, by], [ax, h, by], [0, -1, 0]);
     }
     // Drops on the right and bottom sides (each shared side once).
@@ -289,10 +295,16 @@ function vCeiling3d(v, material) {
   const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
   const loop = roomLoop(), slope = cl.slope && cl.slope !== 'none' ? cl.slope : null, low = +cl.low > 0 ? +cl.low : 48, run = +cl.run > 0 ? +cl.run : 60;
   const hAt = (x, y) => { if (!slope) return H; const d = slope === 'N' ? y - y0 : slope === 'S' ? y1 - y : slope === 'W' ? x - x0 : x1 - x; return d >= run ? H : low + (H - low) * Math.max(0, d) / run; };
-  const n = slope || loop ? 40 : 1, pos = [];
-  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-    const ax = x0 + (x1 - x0) * i / n, bx = x0 + (x1 - x0) * (i + 1) / n, ay = y0 + (y1 - y0) * j / n, by = y0 + (y1 - y0) * (j + 1) / n;
+  // 0.64.107: the openings stairs go up through are left out (the grid also runs along their edges, so they're clean).
+  const holes = typeof stairHoles === 'function' ? stairHoles('stair').map(h => h.map(p => [p.x, p.y])) : [];
+  const n = slope || loop || holes.length ? 40 : 1, pos = [];
+  const lines = (a, b, k) => [...new Set([...Array.from({ length: n + 1 }, (_, i) => a + (b - a) * i / n), ...holes.flat().map(p => p[k]).filter(v => v > a && v < b)].map(v => Math.round(v * 1000) / 1000))].sort((p, q) => p - q);
+  const gx = lines(x0, x1, 0), gy = lines(y0, y1, 1);
+  for (let i = 0; i < gx.length - 1; i++) for (let j = 0; j < gy.length - 1; j++) {
+    const ax = gx[i], bx = gx[i + 1], ay = gy[j], by = gy[j + 1];
+    if (bx - ax < 0.001 || by - ay < 0.001) continue;
     if (loop && !vInPoly((ax + bx) / 2, (ay + by) / 2, loop)) continue;
+    if (holes.some(h => vInPoly((ax + bx) / 2, (ay + by) / 2, h))) continue;
     // Two triangles facing down, so the ceiling shows from inside the room.
     [[ax, ay], [bx, ay], [ax, by], [bx, ay], [bx, by], [ax, by]].forEach(([x, y]) => pos.push(x, hAt(x, y), y));
   }

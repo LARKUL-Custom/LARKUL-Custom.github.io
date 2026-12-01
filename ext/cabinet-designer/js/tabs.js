@@ -664,7 +664,9 @@ function doorDesigner() {
         <div class="note">A door or drawer front smaller or bigger than these limits is built with the style you pick here instead, like Mozaik's minimum and maximum sizes.</div>${typeof sizeRuleUse === 'function' && d.swap ? sizeRuleUse(d) : ''}</div>
       <div class="dsec">${secHead('tag', 'Price', 'teal')}
         <div class="grid2">${fld('Price ($/sq ft)', R, 'rate', d.rate, 'num')}${fld('Per front ($)', R, 'each', d.each ?? '', 'num', { blank: true, ph: '0' })}${fld('Minimum per front', R, 'min', d.min, 'num')}${fld('Material ($/sq ft)', R, 'matCost', d.matCost, 'num', { blank: true, ph: doorMatRate({ ...d, matCost: '' }, priceSheet()).toFixed(2) })}</div>
-        <div class="note">Every door, drawer front, false front and applied end panel in this style costs its size times the price plus material, and never less than the minimum per front. Blank material uses the material's sheet price. A job can use its own price under Pricing › Edit prices.</div></div>
+        <div class="note">Every door, drawer front, false front and applied end panel in this style costs its size times the price plus material, and never less than the minimum per front. Blank material uses the material's sheet price. A job can use its own price under Pricing › Edit prices.</div>
+        ${fld('Bought fronts: price by wood', R, 'woodCost', d.woodCost || '', 'select', { options: [{ v: '', l: 'Auto (door maker list for this style)' }, { v: 'off', l: 'Off (use the price above)' }, ...DOOR_WOOD_TABLES], wide: true })}
+        ${typeof doorWoodNote === 'function' ? doorWoodNote(d) : ''}</div>
       ${!framedT || d.panelType === 'flat' || d.panelType === 'raised' ? `<div class="dsec">${secHead('palette', 'Panel design', 'rose')}
         ${fld('Design', R, 'design', d.design, 'select', { options: PANEL_DESIGNS, wide: true })}<div class="grid2">
         ${d.design !== 'none' && d.design !== 'xbrace' && !beadD ? fld('Spacing', R, 'grooveSpacing', d.grooveSpacing, 'len') : ''}
@@ -1613,15 +1615,16 @@ function buyoutOrderCSV(units) {
 // 0.63.22: with no Bywater wood on the style, the wood comes from the front's material (Painted Maple -> Maple Soft (Paint Grade)).
 function bywaterWood(m) {
   const n = String((m && m.name) || '').toLowerCase(), paint = /paint/.test(n);
-  return /maple/.test(n) ? (paint ? 'Maple Soft (Paint Grade)' : 'Maple') : /oak/.test(n) && /rift/.test(n) ? 'Oak White (Rift)' : /white oak/.test(n) ? 'Oak White' : /red oak/.test(n) ? 'Oak Red'
-    : /alder/.test(n) ? 'Alder' : /walnut/.test(n) ? 'Black Walnut' : /cherry/.test(n) ? 'Cherry' : /hickory/.test(n) ? 'Hickory Calico' : /poplar/.test(n) ? 'Poplar' : /sapele/.test(n) ? 'Sapele' : '';
+  // 0.64.108: rustic white oak and rustic alder have their own Bywater woods (and prices).
+  return /maple/.test(n) ? (paint ? 'Maple Soft (Paint Grade)' : 'Maple') : /white oak/.test(n) && /rustic/.test(n) ? 'Oak White (Rustic)' : /oak/.test(n) && /rift/.test(n) ? (/red/.test(n) ? 'Oak Red (Rift)' : 'Oak White (Rift)') : /white oak/.test(n) ? 'Oak White' : /red oak/.test(n) ? 'Oak Red'
+    : /alder/.test(n) ? (/rustic|knotty/.test(n) ? 'Alder (Rustic)' : 'Alder') : /walnut/.test(n) ? 'Black Walnut' : /cherry/.test(n) ? 'Cherry' : /hickory/.test(n) ? 'Hickory Calico' : /poplar/.test(n) ? 'Poplar' : /sapele/.test(n) ? 'Sapele' : '';
 }
 function bywaterStyle(ds, framed) {
   const slab = !framed || !!ds.bought, pick = (k, d) => String(ds['bw' + k] || '').trim() || d, wd = ds.mat && typeof mat === 'function' ? bywaterWood(mat(ds.mat)) : '';
   return { product: pick('Product', slab ? 'Hardwood Slab' : BYWATER.product[0]), folder: pick('Folder', BYWATER.folder[0]), wood: pick('Wood', wd || BYWATER.wood[0]),
     face: ds.grainH ? 'Horizontal Grain' : pick('Face', slab ? 'Horizontal Grain' : BYWATER.face[0]),
     // Hardwood Slab has no panel or stile and rail fields, so those columns stay empty.
-    profile: slab ? '' : pick('Profile', BYWATER.profile[0]), panel: slab ? '' : pick('Panel', wd === 'Maple Soft (Paint Grade)' ? '1/4" MDF No Veneer' : BYWATER.panel[0]), sr: slab ? '' : pick('SR', ds.insideProfile === 'bevel' ? 'SR4- Bevel' : BYWATER.sr[0]),
+    profile: slab ? '' : pick('Profile', BYWATER.profile[0]), panel: slab ? '' : pick('Panel', wd === 'Maple Soft (Paint Grade)' ? '1/4" MDF No Veneer' : wd ? `1/4" ${wd} Veneer` : BYWATER.panel[0]), sr: slab ? '' : pick('SR', ds.insideProfile === 'bevel' ? 'SR4- Bevel' : BYWATER.sr[0]),
     edge: pick('Edge', BYWATER.edge[0]) };
 }
 function bywaterRows() {

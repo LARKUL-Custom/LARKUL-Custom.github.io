@@ -884,13 +884,14 @@ function buildRoomScene(v) {
   const H = typeof houseOf === 'function' && houseOn() ? houseOf(houseFrame()) : null;
   if (H && H.length > 1) {
     houseBuild3(v, H, () => roomScene3(v, { house: true }));
-    if (layers3d().floor) withRoom(H[0].r, () => floor3(v, houseWallPts(H)));
+    if (layers3d().floor) withRoom(H[0].r, () => floor3(v, houseWallPts(H), houseLow(H)));
     v.houseBuilt = true;
   } else {
     if (typeof HOUSE3 === 'object') HOUSE3.M = { [S.roomId]: M2_ID };
     v.houseBuilt = false;
     roomScene3(v, {});
   }
+  wallCut3(v);
   if (!v.fitted && !v.walk) { v.fitted = true; v.look(roomViewDir(0.75)); }
   if (R3) {
     // 0.64.25: hardware (hinges, guides, shelf holes) casts no shadow: too small to see, and every shadow redraw drew it.
@@ -901,7 +902,7 @@ function buildRoomScene(v) {
   v.requestRender();
 }
 // Floor under the room (pts: its wall ends), well past the walls, so open sides and wide views never run off its edge.
-function floor3(v, pts) {
+function floor3(v, pts, y = 0) {
   if (!pts.length) return;
   const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
   const pad = Math.max(120, 0.6 * Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)));
@@ -910,17 +911,62 @@ function floor3(v, pts) {
   const fpk = texPickOf('floor');
   if (R3 && !fpk) { const uv = fg.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (x1 - x0) / 96, uv.getY(i) * (y1 - y0) / 96); }
   const fl = new THREE.Mesh(fg, floorLook3(R3 ? realFloor3() : flat3(cssVar('--floor3d')), fg, x1 - x0, y1 - y0));
-  fl.rotation.x = -Math.PI / 2; fl.position.set((x0 + x1) / 2, -0.02, (y0 + y1) / 2); fl.userData.noBounds = true; fl.receiveShadow = true; v.root.add(fl);
+  fl.rotation.x = -Math.PI / 2; fl.position.set((x0 + x1) / 2, y - 0.02, (y0 + y1) / 2); fl.userData.noBounds = true; fl.receiveShadow = true; v.root.add(fl);
+}
+// The room side of a wall with no cabinets on it: a line straight out from the middle of the wall crosses the room's
+// other walls an odd number of times on the inside (so L and U shaped rooms come out right); when both sides or neither
+// do (an open room), the side facing the middle of the room.
+function wallInSide3(w, g, mx, my, mid) {
+  const cross = sg => S.walls.reduce((n, o) => {
+    if (o === w || o.hidden) return n;
+    const ex = o.x2 - o.x1, ey = o.y2 - o.y1, dx = g.n.x * sg, dy = g.n.y * sg, den = dx * ey - dy * ex; if (Math.abs(den) < 1e-9) return n;
+    const ox = o.x1 - mx, oy = o.y1 - my, t = (ox * ey - oy * ex) / den, u = (ox * dy - oy * dx) / den;
+    return t > 1 && u >= 0 && u < 1 ? n + 1 : n;
+  }, 0) % 2;
+  const a = cross(1), b = cross(-1);
+  if (a !== b) return a ? 1 : -1;
+  return (mid.x - mx) * g.n.x + (mid.y - my) * g.n.y >= 0 ? 1 : -1;
+}
+// 0.64.109 (Ayden 2026-12-01: "have the camera autohide walls when it looks through them so i can still easily edit
+// fully drawn rooms"): every wall (with its windows, doors, stone and caps) whose room side faces away from the camera
+// hides, live as the view turns, in every joined room too (each tested in its own room's frame). Cabinets stay. In the
+// Realistic look a hidden wall still casts its shadow (it only stops drawing), so the room's light doesn't jump as you
+// orbit. Walk always shows every wall.
+const WALL_GHOST = {};
+function wallGhost3(side) { return WALL_GHOST[side] || (WALL_GHOST[side] = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, colorWrite: false, depthWrite: false, side })); }
+function wallCut3(v) {
+  const list = []; v.root.traverse(o => { if (o.userData.cut) list.push(o); });
+  if (!list.length) return;
+  const ghost = v === roomViewer, cp = new THREE.Vector3();
+  const hide = (o, h) => {
+    if (!!o.userData.hid === h) return; o.userData.hid = h;
+    if (!ghost) { o.visible = !h; return; }
+    o.traverse(m => {
+      // Edge lines and labels just hide; meshes keep casting their shadow.
+      if (!m.isMesh) { if (m.isLine || m.isPoints || m.isSprite) { if (h) { m.userData.vis0 = m.visible; m.visible = false; } else if (m.userData.vis0 != null) { m.visible = m.userData.vis0; m.userData.vis0 = null; } } return; }
+      if (h) { const m0 = Array.isArray(m.material) ? m.material[0] : m.material; m.userData.mat0 = m.material; m.material = wallGhost3(m0 && m0.side != null ? m0.side : THREE.FrontSide); }
+      else if (m.userData.mat0) { m.material = m.userData.mat0; m.userData.mat0 = null; }
+    });
+  };
+  v.beforeDraw = () => {
+    v.cam.getWorldPosition(cp);
+    list.forEach(o => {
+      if (v.walk || !o.parent) return hide(o, false);
+      const c = o.userData.cut, p = o.parent.worldToLocal(cp.clone());
+      hide(o, (p.x - c.x) * c.nx + (p.z - c.z) * c.nz <= -2);
+    });
+  };
 }
 // One room's walls, cabinets, tops, molding, appliances and lights into v.root. o.house: one room of several (no
-// cutaway and no floor of its own).
+// floor of its own).
 function roomScene3(v, o) {
   // Layers turn whole kinds of things off; walls also have an opacity from the Layers menu.
   const L = layers3d(), op = Math.max(0, Math.min(1, ui.wallOp ?? 1)), wallMode = !L.walls || op <= 0.02 ? 'hidden' : op < 0.98 ? 'faded' : 'solid';
   const pts = []; S.walls.forEach(w => pts.push([w.x1, w.y1], [w.x2, w.y2]));
   const mid = pts.length ? { x: pts.reduce((a, p) => a + p[0], 0) / pts.length, y: pts.reduce((a, p) => a + p[1], 0) / pts.length } : { x: 0, y: 0 };
-  // Cutaway (a Layers option): walls between the camera and the room hide, so you see in without lowering the opacity.
-  const cutaway = !o.house && !!ui.cutaway && wallMode !== 'hidden';
+  // Cutaway (Layers › Hide walls in front of the camera, on unless turned off): walls between the camera and the room
+  // hide as you orbit, so you see in without lowering the opacity. 0.64.109: joined rooms too (wallCut3).
+  const cutaway = !!ui.cutaway && wallMode !== 'hidden';
   S.walls.forEach(w => {
     // An island line (a see-through wall from Mozaik) only places cabinets; there's no wall to draw.
     if (wallMode === 'hidden' || w.hidden) return;
@@ -930,7 +976,7 @@ function roomScene3(v, o) {
     const wm = wallLook3(op, R3 ? realWall3(op) : flat3(cssVar('--wall3d'), op));
     fixtWall3(w, g, wm, wallMode !== 'faded').forEach(m => grp.add(m));
     // The room side of a wall is the side its cabinets are on (elevSide), else the side facing the middle of the room.
-    const hasCabs = S.cabinets.some(c => c.wall === w.id), inward = hasCabs || w.viewSide ? elevSide(w) : (mid.x - mx) * g.n.x + (mid.y - my) * g.n.y >= 0 ? 1 : -1;
+    const hasCabs = S.cabinets.some(c => c.wall === w.id), inward = hasCabs || w.viewSide ? elevSide(w) : wallInSide3(w, g, mx, my, mid);
     const cut = { x: mx, z: my, nx: g.n.x * inward, nz: g.n.y * inward, ux: g.u.x, uz: g.u.y, half: g.L / 2 + (w.thick || 4) };
     grp.userData.wall = true; if (cutaway) grp.userData.cut = cut;
     v.root.add(grp);
@@ -948,10 +994,6 @@ function roomScene3(v, o) {
   // 0.64.1: in Walk (and the walk file) the room's open sides get walls, look only (walk3d.js walkAutoWalls).
   if (wallMode !== 'hidden' && typeof walkAutoWalls === 'function' && walkWallsOn())
     WALK.autoN = (WALK.autoN || 0) + walkAutoWalls(v, wallLook3(op, R3 ? realWall3(op) : flat3(cssVar('--wall3d'), op)), L.ceiling ? ceilLook3(R3 ? realCeil3() : flat3(cssVar('--wall3d'))) : null);
-  if (cutaway) v.beforeDraw = () => {
-    const p = v.cam.position;
-    v.root.children.forEach(o => { const c = o.userData.cut; if (c) o.visible = (p.x - c.x) * c.nx + (p.z - c.z) * c.nz > -2; });
-  };
   // floor and a ceiling at the tallest wall. The ceiling faces down, so it shows from inside the room and never blocks a view from above.
   if (pts.length && L.ceiling && S.walls.length) {
     const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), hgt = Math.max(...S.walls.map(w => w.height || 96));
@@ -968,7 +1010,8 @@ function roomScene3(v, o) {
     const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), t = Math.max(4, ...S.walls.map(w => +w.thick || 4));
     landAdd(v, { x0: Math.min(...xs) - t, x1: Math.max(...xs) + t, y0: Math.min(...ys) - t, y1: Math.max(...ys) + t });
   }
-  if (pts.length && L.floor && !o.house) floor3(v, pts);
+  // 0.64.107: a room with an opening for stairs from below has it cut out of its floor.
+  if (pts.length && L.floor && !o.house) { if (typeof stairHoles === 'function' && stairHoles('stairhole').length) stairPadFloor3(v, pts); else floor3(v, pts); }
   const selId = ui.sel && ui.sel.type === 'cab' ? ui.sel.id : null, selCol = cssVar('--sel'), dropCol = cssVar('--drop');
   // Labels grow with the room so they stay readable when the whole room is in view.
   const ext = pts.length ? Math.hypot(Math.max(...pts.map(p => p[0])) - Math.min(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1])) - Math.min(...pts.map(p => p[1]))) : 120;

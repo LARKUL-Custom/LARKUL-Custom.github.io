@@ -29,11 +29,14 @@ function walkCrouchBtn() {
 // against this one with its linked door in the same opening. Walk draws every joined room at once, so walking through
 // the doorway just carries on into the next room. Each room keeps its own plan; M is where a room sits in the scene:
 // its plan point x,y is at (c*x - s*y + x, s*x + c*y + y) there (the scene's x and z).
-const M2_ID = { c: 1, s: 0, x: 0, y: 0 };
+// 0.64.107: z is how high the room's floor is (a room upstairs, joined by stairs: stairs.js).
+const M2_ID = { c: 1, s: 0, x: 0, y: 0, z: 0 };
 const m2pt = (M, x, y) => ({ x: M.c * x - M.s * y + M.x, y: M.s * x + M.c * y + M.y });
 const m2dir = (M, x, y) => ({ x: M.c * x - M.s * y, y: M.s * x + M.c * y });
-const m2inv = M => ({ c: M.c, s: -M.s, x: -(M.c * M.x + M.s * M.y), y: M.s * M.x - M.c * M.y });
-const m2mul = (A, B) => ({ c: A.c * B.c - A.s * B.s, s: A.s * B.c + A.c * B.s, x: A.c * B.x - A.s * B.y + A.x, y: A.s * B.x + A.c * B.y + A.y });
+const m2inv = M => ({ c: M.c, s: -M.s, x: -(M.c * M.x + M.s * M.y), y: M.s * M.x - M.c * M.y, z: -(M.z || 0) });
+const m2mul = (A, B) => ({ c: A.c * B.c - A.s * B.s, s: A.s * B.c + A.c * B.s, x: A.c * B.x - A.s * B.y + A.x, y: A.s * B.x + A.c * B.y + A.y, z: (A.z || 0) + (B.z || 0) });
+// Stairs and the opening upstairs they come up through are linked like doorways, but they aren't doorways.
+const walkStairF = f => !!f && (f.kind === 'stair' || f.kind === 'stairhole');
 const m2ang = M => Math.atan2(M.s, M.c);
 function doorJoined(f) { return !!(f && f.leadsTo && f.leadsDoor && f.join !== false); }
 // The other half of a joined doorway: { r, g } (its room and door), or null.
@@ -45,6 +48,7 @@ function doorPartner(f) {
 // their rooms are). A room joined through another doorway first, or one left out for overlapping a room already
 // placed (house.js houseOf), leaves this pair apart: each half is its own door and Walk jumps through it as before.
 function doorLiveAt(rA, f, MA, p, MB) {
+  if (walkStairF(f) || walkStairF(p.g)) return false;
   const a = doorWhere(rA, f), b = doorWhere(p.r, p.g); if (!a || !b || !MA || !MB) return false;
   const qa = m2pt(MA, a.cx, a.cy), qb = m2pt(MB, b.cx, b.cy);
   return Math.hypot(qa.x - qb.x, qa.y - qb.y) < 2;
@@ -79,11 +83,14 @@ function walkRooms(v) {
     planes[p.r.id] = [new THREE.Plane(new THREE.Vector3(-n.x, 0, -n.y), c.x * n.x + c.y * n.y + d.T / 2 + 0.05), ...(box || [])];
   });
   WALK.planes = planes;
+  // 0.64.107: the room up or down the stairs from this one shows whole (the ceiling or floor between hides it but at the
+  // stairs' opening).
+  const whole = walkStairRooms(r);
   v.renderer.localClippingEnabled = true; v.renderer.shadowMap.needsUpdate = true;
   v.root.children.forEach(g => {
     const id = g.userData.room; if (!id) return;
-    const pl = id === S.roomId ? null : planes[id];
-    g.visible = id === S.roomId || !!pl;
+    const pl = id === S.roomId || whole.has(id) ? null : planes[id];
+    g.visible = id === S.roomId || whole.has(id) || !!pl;
     const bx = new THREE.Box3(), ctr = new THREE.Vector3(); g.updateMatrixWorld(true);
     g.traverse(o => {
       if (!o.material || o.isLight) return;
@@ -104,6 +111,18 @@ function walkRooms(v) {
   });
   v.requestRender();
 }
+// The rooms joined to room r by stairs (up or down) that are really over or under it in the scene: { id: { f, p } }.
+function walkStairLinks(r) {
+  const out = new Map(), M = r && walkM(r.id); if (!M) return out;
+  (r.fixtures || []).forEach(f => {
+    if (!walkStairF(f)) return;
+    const p = doorPartner(f), MB = p && walkM(p.r.id); if (!MB || !walkStairF(p.g)) return;
+    if (Math.abs((MB.z || 0) - (M.z || 0)) < 1) return;
+    out.set(p.r.id, { f, p, z: MB.z || 0 });
+  });
+  return out;
+}
+function walkStairRooms(r) { return new Set(walkStairLinks(r).keys()); }
 // The open room's box in the scene as 4 planes facing out (inside the box = behind all four): its walls' ends, out
 // past their thickness.
 function walkRoomBox(r, M) {
@@ -200,7 +219,7 @@ function walkDoorways(v) {
   const r = curRoom(); if (!r) return false;
   const P = walkLocal();
   for (const f of r.fixtures || []) {
-    if (!roomById(f.leadsTo) || f.leadsTo === r.id) continue;
+    if (!roomById(f.leadsTo) || f.leadsTo === r.id || walkStairF(f)) continue;
     const d = doorWhere(r, f); if (!d) continue;
     const px = P.x - d.w.x1, pz = P.z - d.w.y1, along = px * d.g.u.x + pz * d.g.u.y, across = (px * d.g.n.x + pz * d.g.n.y) * d.inn;
     const out = across < -(d.T / 2 + 6), was = WALK.door && WALK.door[f.id];
@@ -217,6 +236,24 @@ function walkCross(f) {
   WALK.door = {}; walkRooms(WALK.v); walkSolids(WALK.v);
   walkNote(to.name);
 }
+// 0.64.107: walked up (or down) the stairs into the room over (or under) this one: it becomes the open room, as through
+// a joined doorway. Up once you stand at its floor; back down two steps below it, so the top step doesn't flicker.
+function walkLevels(v) {
+  const r = curRoom(), M = r && walkM(r.id); if (!M) return false;
+  const fy = WALK.fy || 0, mz = M.z || 0;
+  for (const [id, L] of walkStairLinks(r)) {
+    const to = roomById(id); if (!to) continue;
+    const goUp = L.z > mz && fy >= L.z - 0.5, goDown = L.z < mz && fy <= mz - 14;
+    if (!goUp && !goDown) continue;
+    // Over (or under) that room's own floor, not just anywhere at that height.
+    const MB = walkM(id), q = m2pt(m2inv(MB), WALK.x, WALK.z), ws = (to.walls || []).filter(w => !w.hidden);
+    if (ws.length) { const xs = ws.flatMap(w => [w.x1, w.x2]), ys = ws.flatMap(w => [w.y1, w.y2]); if (q.x < Math.min(...xs) - 6 || q.x > Math.max(...xs) + 6 || q.y < Math.min(...ys) - 6 || q.y > Math.max(...ys) + 6) continue; }
+    if (typeof roomQuiet === 'function') roomQuiet(id); else switchRoom(id);
+    WALK.door = {}; walkRooms(v); walkSolids(v); walkNote(to.name);
+    return true;
+  }
+  return false;
+}
 function walkGoRoom(f) {
   const from = S.roomId, to = roomById(f.leadsTo); if (!to) return;
   const v = WALK.v, keepYaw = WALK.yaw;
@@ -224,7 +261,7 @@ function walkGoRoom(f) {
   switchRoom(to.id); v.fitted = true;
   if (ui.viewMode !== '3d') return;
   if (S.roomId !== to.id) return;
-  buildRoom3D(); walkRooms(v); walkSolids(v); WALK.door = {};
+  buildRoom3D(); walkRooms(v); walkSolids(v); WALK.door = {}; WALK.fy = WALK.fyS = 0;
   // Step in through the door that leads back, a little way into the room, facing in.
   const g = (to.fixtures || []).find(x => x.id === f.leadsDoor) || (to.fixtures || []).find(x => x.leadsTo === from);
   const d = g && doorWhere(to, g);
@@ -267,7 +304,7 @@ function walkStart() {
   WALK.prW = v.renderer.getPixelRatio(); WALK.resOn = 0; WALK.resLv = 0; WALK.ft = 16;
   v.renderer.shadowMap.autoUpdate = false; v.renderer.shadowMap.needsUpdate = true;
   WALK.on = true; v.walk = true; WALK.keys = {}; WALK.stick = null; WALK.solids = null; WALK.vx = WALK.vz = WALK.turnV = 0;
-  WALK.crouch = false; WALK.eyeY = WALK.eye;
+  WALK.crouch = false; WALK.eyeY = WALK.eye; WALK.fy = WALK.fyS = 0;
   walkRooms(v);
   walkPlace(v);
   walkUI(v, true);
@@ -325,7 +362,7 @@ function walkPlace(v) {
 }
 
 function walkCam(v) {
-  v.persp.position.set(WALK.x, WALK.eyeY || WALK.eye, WALK.z);
+  v.persp.position.set(WALK.x, (WALK.fyS || 0) + (WALK.eyeY || WALK.eye), WALK.z);
   v.persp.rotation.set(WALK.pitch, WALK.yaw, 0, 'YXZ');
   v.persp.updateMatrixWorld();
   walkMoved();
@@ -340,25 +377,30 @@ function walkMoved() {
 // Every solid mesh from knee to head height, kept as its own box and placement so turned walls and cabinets
 // block exactly where they stand (not a big square around them).
 function walkSolids(v) {
-  const out = [], wb = new THREE.Box3(); v.root.updateMatrixWorld(true); WALK.doorIds = null;
+  const out = [], wb = new THREE.Box3(), floors = []; v.root.updateMatrixWorld(true); WALK.doorIds = null;
+  // 0.64.107: what you can stand on besides the ground floor (stair treads, landings, the floor of a room upstairs).
+  let lo = 0, hi = 0; v.root.children.forEach(g => { if (g.userData.room) { lo = Math.min(lo, g.position.y); hi = Math.max(hi, g.position.y); } });
+  WALK.base = lo;
   v.root.traverse(o => {
+    if (o.isMesh && o.userData.walkOn && walkSolid(o, true)) floors.push(o);
     if (!o.isMesh || o.isSprite || o.userData.noBounds || o.userData.hlEdge || !walkSolid(o)) return;
     if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
     const b = o.geometry.boundingBox; if (!b || b.isEmpty()) return;
     wb.copy(b).applyMatrix4(o.matrixWorld);
-    if (wb.max.y < 6 || wb.min.y > WALK.eye + 6) return;
+    if (wb.max.y < lo + 6 || wb.min.y > hi + WALK.eye + 6) return;
     // A joined room's piece wholly in the cut (inside this room, this side of its doorway's wall) is cut away: it doesn't block either.
     const pl = WALK.on && WALK.planes && walkRoomOf(o) !== S.roomId && WALK.planes[walkRoomOf(o)] || null;
     if (walkCutBox(pl, wb)) return;
-    out.push({ pl, box: b.clone(), m: o.matrixWorld.clone(), inv: o.matrixWorld.clone().invert(), x0: wb.min.x, x1: wb.max.x, y0: wb.min.y, y1: wb.max.y, z0: wb.min.z, z1: wb.max.z });
+    out.push({ pl, on: !!o.userData.walkOn, box: b.clone(), m: o.matrixWorld.clone(), inv: o.matrixWorld.clone().invert(), x0: wb.min.x, x1: wb.max.x, y0: wb.min.y, y1: wb.max.y, z0: wb.min.z, z1: wb.max.z });
   });
-  WALK.solids = out; WALK.first = v.root.children[0]; WALK.count = v.root.children.length; WALK.at = performance.now();
+  WALK.solids = out; WALK.floors = floors; WALK.first = v.root.children[0]; WALK.count = v.root.children.length; WALK.at = performance.now();
 }
 function walkRoomOf(o) { for (let p = o; p; p = p.parent) if (p.userData.room) return p.userData.room; return null; }
 // A mesh you can bump into: shown (walls hidden by the cutaway still count), not a light, not see-through helpers.
-function walkSolid(o) {
+function walkSolid(o, any) {
   const m0 = Array.isArray(o.material) ? o.material[0] : o.material;
   if (!m0 || m0.visible === false || m0.colorWrite === false || !o.geometry) return false;
+  if (any) { for (let p = o; p; p = p.parent) if (p.visible === false) return false; return true; }
   let leaf = false;
   for (let p = o; p; p = p.parent) { if (p.userData.layer === 'lights') return false; if (p.visible === false && !p.userData.cut) return false; if (p.userData.doorLeaf) leaf = true; if (p.userData.wallDetail) return false; }
   // Stone and panels on a wall never block (their mesh's box ran across the doorways: an invisible wall, Ayden
@@ -378,17 +420,34 @@ const WALK_TMP = { p: null, q: null };
 // True when a person standing at x,z would touch something (tested at knee, waist and head height).
 function walkHits(x, z) {
   const r = WALK.r, P = WALK_TMP.p || (WALK_TMP.p = new THREE.Vector3()), Q = WALK_TMP.q || (WALK_TMP.q = new THREE.Vector3());
+  const fy = WALK.fy || 0;
   for (const s of WALK.solids || []) {
     if (x + r < s.x0 || x - r > s.x1 || z + r < s.z0 || z - r > s.z1) continue;
-    for (const y of [14, 38, WALK.eye - 4]) {
-      if (y < s.y0 - r || y > s.y1 + r) continue;
+    // 0.64.107: a stair tread or riser no higher than a step up from where you stand is stepped onto, not into
+    // (walkFloorAt); a higher one blocks, a little closer in so the next step up never stops you.
+    if (s.on && s.y1 <= fy + WALK_STEP) continue;
+    const rr = s.on ? Math.min(r, 6) : r;
+    for (const y0 of [14, 38, WALK.eye - 4]) {
+      const y = y0 + fy;
+      if (y < s.y0 - rr || y > s.y1 + rr) continue;
       P.set(x, y, z).applyMatrix4(s.inv); s.box.clampPoint(P, Q); Q.applyMatrix4(s.m);
       // A joined room's piece only blocks outside the cut (the part inside this room is cut away).
       if (walkCutPt(s.pl, Q)) continue;
-      if ((Q.x - x) ** 2 + (Q.y - y) ** 2 + (Q.z - z) ** 2 < r * r) return true;
+      if ((Q.x - x) ** 2 + (Q.y - y) ** 2 + (Q.z - z) ** 2 < rr * rr) return true;
     }
   }
   return false;
+}
+// 0.64.107: stairs. How high a step up can be, and how far down you'll step (more is a drop: you stop at the edge).
+const WALK_STEP = 10, WALK_DROP = 12;
+// The floor under x,z for someone standing at WALK.fy: the highest tread, landing or upstairs floor no more than a step
+// up, else the ground floor of the house.
+function walkFloorAt(x, z) {
+  const fl = WALK.floors, fy = WALK.fy || 0; if (!fl || !fl.length) return WALK.base || 0;
+  const rc = WALK_TMP.rc || (WALK_TMP.rc = new THREE.Raycaster());
+  rc.set(new THREE.Vector3(x, fy + WALK_STEP + 0.5, z), new THREE.Vector3(0, -1, 0)); rc.near = 0; rc.far = 100000;
+  const h = rc.intersectObjects(fl, false)[0];
+  return h ? Math.max(h.point.y, WALK.base || 0) : WALK.base || 0;
 }
 // Moves by dx,dz, sliding along whatever is in the way. Someone already touching something (a door swung
 // into them) can always step out.
@@ -396,8 +455,8 @@ function walkMove(dx, dz) {
   // Rounding leaves tiny sideways bits (1e-16) when walking straight along an axis; they are not a move.
   if (Math.abs(dx) < 1e-6) dx = 0; if (Math.abs(dz) < 1e-6) dz = 0;
   if (!dx && !dz) return false;
-  const x = WALK.x, z = WALK.z, stuck = walkHits(x, z);
-  const ok = (nx, nz) => stuck || !walkHits(nx, nz);
+  const x = WALK.x, z = WALK.z, stuck = walkHits(x, z), fl = WALK.floors && WALK.floors.length;
+  const ok = (nx, nz) => (stuck || !walkHits(nx, nz)) && (!fl || walkFloorAt(nx, nz) >= (WALK.fy || 0) - WALK_DROP);
   if (ok(x + dx, z + dz)) { WALK.x += dx; WALK.z += dz; WALK.veer = 0; return true; }
   if (dx && ok(x + dx, z)) { WALK.x += dx; return true; }
   if (dz && ok(x, z + dz)) { WALK.z += dz; return true; }
@@ -490,11 +549,19 @@ function walkLoop() {
     // Walking into a shut door opens it, so you can go on through.
     if (want) walkBumpDoor(tx, tz);
     if (moving) {
-      const x0 = WALK.x, z0 = WALK.z; walkMove(WALK.vx * dt, WALK.vz * dt);
+      // 0.64.107: on stairs a long frame's move goes in short steps, each on the floor under it, so a slow frame never
+      // jumps a step and runs into the one after.
+      const x0 = WALK.x, z0 = WALK.z, stp = WALK.floors && WALK.floors.length ? Math.max(1, Math.ceil(Math.hypot(WALK.vx, WALK.vz) * dt / 2)) : 1;
+      for (let i = 0; i < stp; i++) { if (!walkMove(WALK.vx * dt / stp, WALK.vz * dt / stp)) break; if (stp > 1) WALK.fy = walkFloorAt(WALK.x, WALK.z); }
       if (WALK.goal) WALK.goal.stuck = Math.hypot(WALK.x - x0, WALK.z - z0) < 0.05 ? WALK.goal.stuck + 1 : 0;
       // Bumping into something takes the speed out of that direction, so you slide along it and don't stick.
       if (WALK.x === x0) WALK.vx = 0; if (WALK.z === z0) WALK.vz = 0;
     }
+    // 0.64.107: up and down stairs: you stand on what is under you, the eye follows smoothly; at the top (or bottom)
+    // the room up (or down) the stairs becomes the open room.
+    if (moving) { WALK.fy = walkFloorAt(WALK.x, WALK.z); walkLevels(v); }
+    const climb = Math.abs((WALK.fy || 0) - (WALK.fyS || 0)) > 0.05;
+    WALK.fyS = climb ? WALK.fyS + (WALK.fy - WALK.fyS) * (1 - Math.exp(-dt * 12)) : WALK.fy || 0;
     if (moving && walkDoorways(v)) { if (!WALK.on) return; }
     const doors = doorStep(v, dt);
     // Shadows follow anything that moved this frame (and once more when it stops).
@@ -512,8 +579,8 @@ function walkLoop() {
     // Doors swinging: read where they are now and then, and once more when they stop.
     if ((doors && now - WALK.at > 150) || (!doors && WALK.doorsMoving)) walkSolids(v);
     WALK.doorsMoving = doors;
-    if (moving || turning || rebuilt || ducking) { walkCam(v); v.requestRender(); }
-    if (want || turn || moving || turning || ducking || doors || (typeof openAnim !== 'undefined' && openAnim)) WALK.raf = requestAnimationFrame(step);
+    if (moving || turning || rebuilt || ducking || climb) { walkCam(v); v.requestRender(); }
+    if (want || turn || moving || turning || ducking || climb || doors || (typeof openAnim !== 'undefined' && openAnim)) WALK.raf = requestAnimationFrame(step);
   };
   WALK.raf = requestAnimationFrame(step);
 }
@@ -821,8 +888,8 @@ function walkTap(v, cx, cy, touch) {
   // 0.64.26: on a touch screen a tap on the floor walks there (stops short of whatever is in the way).
   if (touch) {
     const fl = rc.intersectObjects(v.root.children, true).find(h => h.object.isMesh && h.object.visible && !h.object.isSprite);
-    if (fl && fl.point.y < 2 && fl.distance > 12) { WALK.goal = { x: fl.point.x, z: fl.point.z, stuck: 0 }; walkLoop(); }
-    else if (!hit || hit.point.y < 2) { rc.far = 600; const far = rc.intersectObjects(v.root.children, true).find(h => h.object.isMesh && h.object.visible && h.point.y < 2); if (far) { WALK.goal = { x: far.point.x, z: far.point.z, stuck: 0 }; walkLoop(); } }
+    if (fl && fl.point.y < (WALK.fy || 0) + 2 && fl.distance > 12) { WALK.goal = { x: fl.point.x, z: fl.point.z, stuck: 0 }; walkLoop(); }
+    else if (!hit || hit.point.y < (WALK.fy || 0) + 2) { rc.far = 600; const far = rc.intersectObjects(v.root.children, true).find(h => h.object.isMesh && h.object.visible && h.point.y < (WALK.fy || 0) + 2); if (far) { WALK.goal = { x: far.point.x, z: far.point.z, stuck: 0 }; walkLoop(); } }
   }
 }
 // The nearest openable cabinet whose closed front face the ray crosses within maxD: { c, d } or null.

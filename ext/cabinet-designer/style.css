@@ -1975,6 +1975,15 @@ main.is-room{padding-bottom:max(56px,calc(env(safe-area-inset-bottom,0px) + 24px
 .fx-burner{fill:none;stroke:var(--line-strong);stroke-width:1.2}
 .fx-lbl{fill:var(--muted);font-weight:600;letter-spacing:.04em}
 .fx-ico{fill:none;stroke:var(--t-teal);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
+/* 0.64.107 stairs: treads in the plan with the walking line and its arrow; the opening upstairs dashed with its guard rails */
+.fixt.fx-stair{fill:var(--panel)}
+.fx-tread{fill:none;stroke:var(--line-strong);stroke-width:1}
+.fx-tread.land{fill:var(--sunk)}
+#plan .fixt.fx-stairhole{fill:var(--paper);fill-opacity:.6;pointer-events:all;stroke-dasharray:6 3;stroke-width:1.2}
+.fx-guard{stroke:var(--ink);stroke-width:2.2}
+.fx-walkln{fill:none;stroke:var(--muted);stroke-width:1.1}
+.fx-arrow{fill:var(--muted);stroke:none}
+.fx-stairel{fill:var(--sunk);stroke:none}
 .lg-fixt{--tone:#0d9488}
 
 /* ---------- Carve tab (V-carving) ---------- */
@@ -4278,3 +4287,4 @@ tr[data-ctrow]{cursor:pointer}
 .prx.prx-lib .prx-body{padding:12px 0 40px}
 @media (max-width: 900px){ .pq-layout{grid-template-columns:minmax(0,1fr)} .pq-nav{position:static} .pq-body{grid-template-columns:minmax(0,1fr)} }
 .pq-wide #ps-install .t td:first-child input{min-width:150px}
+table.t tr.hl td{background:var(--accent-soft)}

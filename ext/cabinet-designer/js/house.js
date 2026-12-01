@@ -41,7 +41,8 @@ function houseOf(id) {
     const h = out[i];
     (h.r.fixtures || []).forEach(f => {
       const p = doorPartner(f); if (!p || placed.has(p.r.id)) return;
-      const J = houseJoinM(h.r, f, p.r, p.g); if (!J) return;
+      // 0.64.107: stairs put the room upstairs over this one, its opening over the stairs (stairs.js).
+      const J = typeof isStair === 'function' && isStair(f) ? stairJoinM(h.r, f, p.r, p.g) : houseJoinM(h.r, f, p.r, p.g); if (!J) return;
       const e = { r: p.r, M: m2mul(h.M, J) }; placed.set(p.r.id, e); out.push(e);
     });
   }
@@ -64,7 +65,7 @@ function housePrep(list) {
   // 0.63.62 (Ayden 2026-11-25: "can still see the other side of things through the wall"): only a wall holding a joined
   // doorway leaves its line to the other room. Other walls that happen to lie on a wall of another room (rooms drawn
   // overlapping) stay; that room is cut away in Walk, and a room relying on its walls was left open.
-  const live = h => new Set((h.r.fixtures || []).filter(f => { const p = doorPartner(f); return p && at.has(p.r.id) && doorLiveAt(h.r, f, h.M, p, list[at.get(p.r.id)].M); }).map(f => f.wall));
+  const live = h => new Set((h.r.fixtures || []).filter(f => { const p = doorPartner(f); return p && !houseStair(f) && at.has(p.r.id) && doorLiveAt(h.r, f, h.M, p, list[at.get(p.r.id)].M); }).map(f => f.wall));
   list.forEach(h => {
     const mine = [], dw = live(h);
     (h.r.walls || []).forEach(w => {
@@ -72,6 +73,8 @@ function housePrep(list) {
       const a = m2pt(h.M, w.x1, w.y1), b = m2pt(h.M, w.x2, w.y2), L = Math.hypot(b.x - a.x, b.y - a.y); if (L < 1) return;
       const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L }, T = w.thick || 4, ivs = [];
       segs.forEach(s => {
+        // 0.64.107: only a wall on the same floor (a room upstairs has its own walls over this one's).
+        if (Math.abs(s.z - (h.M.z || 0)) > 1) return;
         if (Math.abs(u.x * s.u.y - u.y * s.u.x) > 0.01) return;
         if (Math.abs((s.a.x - a.x) * -u.y + (s.a.y - a.y) * u.x) > 0.75) return;
         const p0 = (s.a.x - a.x) * u.x + (s.a.y - a.y) * u.y, p1 = (s.b.x - a.x) * u.x + (s.b.y - a.y) * u.y;
@@ -79,17 +82,20 @@ function housePrep(list) {
         if (hi - lo > 1) ivs.push({ a0: lo, a1: hi });
       });
       if (ivs.length) cover.set(h.r.id + ':' + w.id, ivs);
-      if (dw.has(w.id)) mine.push({ a, b, u, t: T });
+      if (dw.has(w.id)) mine.push({ a, b, u, t: T, z: h.M.z || 0 });
     });
     segs.push(...mine);
     (h.r.fixtures || []).forEach(f => {
-      const p = doorPartner(f); if (!p || !at.has(p.r.id) || at.get(p.r.id) > at.get(h.r.id)) return;
+      const p = doorPartner(f); if (!p || houseStair(f) || !at.has(p.r.id) || at.get(p.r.id) > at.get(h.r.id)) return;
       if (!doorLiveAt(h.r, f, h.M, p, list[at.get(p.r.id)].M)) return;
       if (doorHasLeaf(f) && !doorHasLeaf(p.g)) skip.add(p.r.id + ':' + p.g.id); else skip.add(h.r.id + ':' + f.id);
     });
   });
   return { cover, skip };
 }
+const houseStair = f => typeof isStair === 'function' && isStair(f);
+// The lowest floor of the house (rooms upstairs stand higher, M.z).
+function houseLow(list) { return Math.min(0, ...list.map(h => h.M.z || 0)); }
 function houseCover(w) { return (HOUSE3.cover && HOUSE3.cover.get(S.roomId + ':' + w.id)) || null; }
 function houseSkip(f) { return !!(HOUSE3.skip && HOUSE3.skip.has(S.roomId + ':' + f.id)); }
 
@@ -102,11 +108,13 @@ function houseBuild3(v, list, draw) {
   HOUSE3.cover = prep.cover; HOUSE3.skip = prep.skip;
   LAMPS3.cap = Math.max(6, Math.floor(36 / list.length)); LAMPS3.sh = 8;
   let ceilN = 0;
+  const low = houseLow(list);
   try {
     list.forEach((h, i) => {
-      const grp = new THREE.Group(); grp.position.set(h.M.x, 0, h.M.y); grp.rotation.y = -m2ang(h.M);
+      const grp = new THREE.Group(); grp.position.set(h.M.x, h.M.z || 0, h.M.y); grp.rotation.y = -m2ang(h.M);
       v.root = grp; LAMPS3.amb = i === 0;
-      try { withRoom(h.r, () => draw(i)); } finally { v.root = root; }
+      // 0.64.107: a room upstairs stands on its own floor, with the stairs' openings in it.
+      try { withRoom(h.r, () => { draw(i); if ((h.M.z || 0) > low + 0.5 && layers3d().floor && typeof stairRoomFloor3 === 'function') stairRoomFloor3(v, houseUnder(list, h)); }); } finally { v.root = root; }
       if (i === 0) ceilN = AUTO_CEIL.n;
       grp.traverse(o => { o.userData.room = h.r.id; });
       root.add(grp);
@@ -114,6 +122,11 @@ function houseBuild3(v, list, draw) {
   } finally {
     HOUSE3.cover = HOUSE3.skip = null; LAMPS3.cap = Infinity; LAMPS3.sh = Infinity; LAMPS3.amb = true; AUTO_CEIL.n = ceilN;
   }
+}
+// How deep the floor of room h can be: down to the tops of the walls of the rooms below it.
+function houseUnder(list, h) {
+  const z = h.M.z || 0, tops = list.filter(k => (k.M.z || 0) < z - 0.5).map(k => (k.M.z || 0) + Math.max(0, ...(k.r.walls || []).map(w => +w.height || 96)));
+  return tops.length ? z - Math.max(...tops) : 0;
 }
 // Every wall end of the house, in the scene.
 function houseWallPts(list) { return list.flatMap(h => (h.r.walls || []).flatMap(w => [m2pt(h.M, w.x1, w.y1), m2pt(h.M, w.x2, w.y2)]).map(p => [p.x, p.y])); }
@@ -131,7 +144,8 @@ function roomQuiet(id) {
 function housePlanSVG(fs) {
   if (ui.printing || ui.drawWalls) return '';
   const H = houseOf(S.roomId); if (H.length < 2) return '';
-  return H.slice(1).map(h => {
+  // 0.64.107: only the rooms on this floor (rooms upstairs or down are left out of the plan).
+  return H.slice(1).filter(h => Math.abs(h.M.z || 0) < 1).map(h => {
     const M = h.M; let s = '';
     withRoom(h.r, () => {
       S.cabinets.forEach(c => { const p = cabPoly(c); if (p) s += `<polygon class="hn-cab nss" points="${polyPts(p)}"/>`; });

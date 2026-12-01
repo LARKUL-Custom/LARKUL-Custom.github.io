@@ -24,6 +24,9 @@ const FIXT_KINDS = [
   { k: 'oven', name: 'Wall oven', ab: 'OVEN', loose: true },
   // An imported model that is only there to look at (decor, lights, art): it keeps nothing out of its space.
   { k: 'model', name: '3D model', loose: true },
+  // 0.64.107: stairs up to another room (stairs.js), and the opening in that room's floor they come up through.
+  { k: 'stair', name: 'Stairs', ab: 'UP' },
+  { k: 'stairhole', name: 'Stair opening', loose: true },
 ];
 // Presets: names, folders and sizes from Mozaik's Appliances and Graphics library (inches). Doors, openings and
 // windows are their outside size with the casing (2 1/2" each side, like Mozaik's); windows start with their top at 84".
@@ -125,8 +128,12 @@ const FIXT_LIB = [
   FX('wn-farm1', 'window', 'Windows', 'Farm House 1', 36, 55, 0),
   FX('wn-farm2', 'window', 'Windows', 'Farm House 2', 66.5, 55, 0),
   FX('wn-slide', 'window', 'Windows', 'Sliding Window', 72, 54, 0),
+  // 0.64.107: stairs (stairs.js works out their size from the steps: 9' floor to floor, 36" wide, 10" treads).
+  FX('st-straight', 'stair', 'Stairs', 'Straight stairs', 130, 108, 36, { shape: 'straight' }),
+  FX('st-l', 'stair', 'Stairs', 'L-shaped stairs', 96, 108, 96, { shape: 'L' }),
+  FX('st-u', 'stair', 'Stairs', 'U-shaped stairs', 96, 108, 76, { shape: 'U' }),
 ];
-const FIXT_FOLDERS = ['Kitchen sinks', 'Cooktops', 'Dishwashers', 'Refrigerators', 'Under-counter fridges', 'Ranges', 'Range hoods', 'Microwaves', 'Laundry', 'Doors', 'Doorways and openings', 'Windows'];
+const FIXT_FOLDERS = ['Kitchen sinks', 'Cooktops', 'Dishwashers', 'Refrigerators', 'Under-counter fridges', 'Ranges', 'Range hoods', 'Microwaves', 'Laundry', 'Doors', 'Doorways and openings', 'Windows', 'Stairs'];
 // 0.62.0: the SketchUp model (built in, models/) each preset draws with. Mozaik stretches a model to the product's
 // size, and so do we.
 const STD_OF = {
@@ -188,7 +195,7 @@ const fixtFloor = f => !fixtHole(f) && !fixtSink(f);
 const fixtLoose = f => !!fixtDef(f).loose;
 const fixtUnder = f => !!fixtDef(f).under;
 const fixtHung = f => !!fixtDef(f).wallHung;
-const fixtName = f => f.name || fixtDef(f).name;
+const fixtName = f => f.name || (f.kind === 'stair' ? ({ L: 'L-shaped stairs', U: 'U-shaped stairs' })[f.shape] || 'Straight stairs' : fixtDef(f).name);
 // The hole in the wall inside the casing: [a0, a1, z0, z1].
 const fixtInner = f => { const c = f.bare ? 0 : CASE; return [f.off + c, f.off + f.w - c, f.kind === 'door' || f.kind === 'opening' && !f.elev ? f.elev : f.elev + c, f.elev + f.h - c]; };
 const fixtSel = id => !!(ui.sel && ui.sel.type === 'fixt' && ui.sel.id === id);
@@ -367,7 +374,9 @@ function fixtNew(pid) {
   const f = { id: uid('fx'), kind: d.kind, lib: d.id, name: d.name, w: d.w, h: d.h, d: d.d, elev: d.elev };
   // 0.61.3: a panel-ready appliance gets its panel fronts when placed (Panel fronts in its item bar turns them off).
   if (d.pr && PANEL_KINDS.includes(d.kind)) f.panels = true;
-  ['swing', 'dtype', 'bowls', 'apron', 'pr', 'guard', 'topLoad', 'stack', 'hung', 'bare', 'model', 'md', 'cooktop', 'mount', 'faucet', 'ovens'].forEach(k => { if (d[k] !== undefined) f[k] = d[k]; });
+  ['swing', 'dtype', 'bowls', 'apron', 'pr', 'guard', 'topLoad', 'stack', 'hung', 'bare', 'model', 'md', 'cooktop', 'mount', 'faucet', 'ovens', 'shape'].forEach(k => { if (d[k] !== undefined) f[k] = d[k]; });
+  // 0.64.107: stairs climb as high as the room's walls plus a 12" floor (9' with 8' walls); the size follows the steps.
+  if (d.kind === 'stair') { const wh = S.walls.length ? Math.max(...S.walls.map(w => +w.height || 96)) : 96; f.h = wh + 12; delete f.name; stairFit(f); }
   return f;
 }
 function fixtPlace(k, p) {
@@ -385,6 +394,7 @@ function fixtPlanOne(f, ghost) {
   const g = wg(w), poly = fixtPoly(f), px = ui.px || 0.1, sel = !ghost && fixtSel(f.id), id = ghost ? '' : ` data-fixt="${f.id}"`;
   const P = (a, b) => wallPt(w, g, f.side, a, b), h = w.thick / 2;
   const cls = `fixt fx-${f.kind}${sel ? ' sel' : ''}${ghost ? ' ghost' : ''}`;
+  if (isStair(f)) return stairPlanSVG(f, cls, id);
   let s = '';
   if (fixtHole(f)) {
     const [a0, a1] = fixtInner(f), q = (x0, x1, b0, b1) => polyPts([P(x0, b0), P(x1, b0), P(x1, b1), P(x0, b1)]);
@@ -430,9 +440,11 @@ function fixtPlanSVG(low) {
 /* ---------- Elevation ---------- */
 function fixtElevSVG(w, side, L, fs, holes) {
   const gh = ui.fixtGhost && ui.fixtGhost.wall === w.id && fixtHole(ui.fixtGhost) === !!holes && (holes || ui.fixtGhost.side === side) ? [ui.fixtGhost] : [];
-  return fixtList().concat(gh).filter(f => f.wall === w.id && fixtHole(f) === !!holes && (holes || f.side === side)).map(f => {
+  return fixtList().concat(gh).filter(f => f.wall === w.id && fixtHole(f) === !!holes && (holes || f.side === side) && f.kind !== 'stairhole').map(f => {
     const x = side === 1 ? f.off : L - f.off - f.w, ghost = f === ui.fixtGhost, sel = !ghost && fixtSel(f.id), cls = `fixt fx-${f.kind}${sel ? ' sel' : ''} nss`;
     let s = ghost ? '<g class="fx-ghost" pointer-events="none">' : `<g data-fixt="${f.id}">`;
+    // 0.64.107: stairs show their steps, seen from the room (stairs.js).
+    if (f.kind === 'stair') { s += stairElevSVG(f, x, cls); if (sel) s += `<rect class="ev-sel nss" x="${x}" y="${-f.h}" width="${f.w}" height="${f.h}"/>`; return s + '</g>'; }
     if (fixtSink(f)) {
       // Under the countertop: dashed bowl; above it the faucet.
       const t = fixtCounter(f).top + sinkLift(f), cx = x + f.w / 2;
@@ -683,6 +695,7 @@ function fixt3d(v, selCol) {
     // A joined doorway's casing and door are drawn once, by the other half (house.js).
     if (typeof houseSkip === 'function' && houseSkip(f)) return;
     const sel = fixtSel(f.id), hot = sel ? flat3(selCol) : null, tag = o => { o.traverse(m => { if (m.isMesh) m.userData.fixtId = f.id; }); return o; };
+    if (isStair(f)) { tag(stair3(v, f, w, hot)); return; }
     if (fixtHole(f)) {
       // In the wall: glass for a window, a closed slab for a door, and a thin casing on both faces.
       const grp = wallGroup(w, 1, 0, -w.thick), T = w.thick, [a0, a1, z0, z1] = fixtInner(f), iw = a1 - a0, ih = z1 - z0, c = f.bare ? 0 : CASE;
@@ -800,6 +813,7 @@ const FIXT_ICON = {
   model: '<path d="M10 2.5l6.5 3.7v7.6L10 17.5l-6.5-3.7V6.2z"/><path d="M3.5 6.2L10 10l6.5-3.8M10 10v7.5"/>',
   hood: '<path d="M8 2.5h4v6l5 5v2H3v-2l5-5z"/><path d="M3 15.5h14"/>',
   mw: '<rect x="2.5" y="5" width="15" height="10" rx="1"/><rect x="4.5" y="7" width="8.5" height="6"/><path d="M15.2 7.5v5"/>',
+  stair: '<path d="M2.5 17.5h4v-4h4v-4h4v-4h3"/><path d="M2.5 17.5V13"/>',
   dryer: '<rect x="4" y="3" width="12" height="15" rx="1"/><path d="M4 6h12"/><circle cx="10" cy="11.5" r="3.6"/><path d="M8.2 11.5h3.6"/>',
 };
 function fixtButton(d) {
@@ -813,6 +827,11 @@ const FIXT_GROUP = ['fixt', 'Appliances and Fixtures'];
 const fixtTreeItems = () => FIXT_LIB.map(d => ({ key: 'fixt:' + d.id, g: 'fixt', f: d.folder, name: d.name, html: fixtButton(d) }));
 function fixtProps(f) {
   const id = f.id, R = 'fixt:' + id, d = fixtDef(f), pre = fixtPreset(f.lib) || {}, w = wall(f.wall), L = w ? wg(w).L : 0;
+  // 0.64.107: stairs and their opening upstairs have their own boxes (stairs.js).
+  if (isStair(f)) return `<div class="psec"><div class="pshead"><div class="cabtitle"><span class="chip shape">Stairs</span> <b>${esc(fixtName(f))}</b></div></div>
+    <div class="row-actions"><button class="btn" data-act="fixt-flip" data-id="${id}">${icon('flip')}Other side of the wall</button>${f.kind === 'stair' ? `<button class="btn" data-act="fixt-dup" data-id="${id}">${icon('copy')}Duplicate</button>` : ''}<button class="btn danger" data-act="fixt-del" data-id="${id}">${icon('trash')}Delete</button></div>
+    <div class="note">${w ? esc(wallName(w)) : ''}${f.kind === 'stair' ? ' · cabinets stay out of its space' : ' · an opening in this floor'}. Not on the cut list or the price.</div></div>
+    ${stairProps(f)}<div class="psec box">${fld('Name', R, 'name', f.name || '', 'text', { ph: d.name, wide: true })}</div>`;
   const from = fixtHole(f) ? 'From the wall start' : 'Along the wall';
   return `<div class="psec"><div class="pshead"><div class="cabtitle"><span class="chip shape">${esc(String(pre.folder || d.name).split(' › ').pop())}</span> <b>${esc(fixtName(f))}</b></div></div>
     <div class="row-actions">${fixtSink(f) ? '' : `<button class="btn" data-act="fixt-flip" data-id="${id}">${icon('flip')}${doorHasLeaf(f) && !['pocket', 'bypass'].includes(doorType(f)) ? (doorType(f) === 'barn' ? 'Hang on the other side' : 'Swing to the other side') : fixtHole(f) ? 'Other side' : 'Flip'}</button>`}${PANEL_KINDS.includes(f.kind) ? `<button class="btn${f.panels ? ' on' : ''}" data-act="fixt-panels" data-id="${id}" aria-pressed="${!!f.panels}" title="Panel fronts in the room's door style, cut from the Finish">${icon('door')}Panel fronts${f.panels ? ' on' : ''}</button>` : ''}<button class="btn" data-act="fixt-dup" data-id="${id}">${icon('copy')}Duplicate</button><button class="btn danger" data-act="fixt-del" data-id="${id}">${icon('trash')}Delete</button></div>${f.model && modelItem(f.lib) ? `<div class="row-actions"><button class="btn sm" data-act="fixt-unlib" data-id="${id}" title="Takes this model out of the Imported models list. Ones already in jobs stay.">${icon('trash')}Remove from Imported models</button></div>` : ''}
@@ -846,12 +865,13 @@ function fixtAct(a, id) {
   switch (a) {
     case 'fixt-pick': ui.libOpen = false; placeMode(ui.placing === 'fixt:' + id ? null : 'fixt:' + id); return true;
     case 'fixt-unlib': if (f && f.lib) removeModels([f.lib]); return true;
-    case 'fixt-del': ui.sel = null; mutate(() => { S.fixtures = fixtList().filter(x => x.id !== id); }); return true;
+    case 'fixt-del': ui.sel = null; mutate(() => { if (isStair(f)) stairDel(f); S.fixtures = fixtList().filter(x => x.id !== id); }); return true;
     case 'fixt-flip': if (f) mutate(() => { f.side = -f.side; }); return true;
     case 'fixt-panels': if (f) mutate(() => { f.panels = !f.panels; if (f.panels) f.pr = true; }); return true;
     case 'fixt-dup': {
       if (!f) return true;
       const n = { ...clone(f), id: uid('fx') }, off = fixtFree(n, f.wall, f.side, f.off + f.w, 0);
+      if (isStair(n)) { delete n.leadsTo; delete n.leadsDoor; }
       if (off === null || (fixtFloor(f) && Math.abs(off - f.off) < 0.01)) { flash('There is no room for another one on this wall.'); return true; }
       n.off = r3(off); mutate(() => { S.fixtures.push(n); }); ui.sel = { type: 'fixt', id: n.id }; renderRoom(); return true;
     }

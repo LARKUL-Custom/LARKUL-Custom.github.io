@@ -180,7 +180,7 @@ function wxUserData(o) {
   const u = o.userData || {}, out = {};
   // 0.64.57: ceiling cans (puck, k0: they ease off as daylight comes up, and Lights off reaches them) and the window sky
   // lights (winSky, winBounce) keep their notes, as in the app.
-  ['noBounds', 'cut', 'layer', 'fixtId', 'wall', 'land', 'noAO', 'wallDetail', 'room', 'hw', 'hwHide', 'puck', 'k0', 'winSky', 'winBounce'].forEach(k => { if (u[k] !== undefined && typeof u[k] !== 'object') out[k] = u[k]; });
+  ['noBounds', 'cut', 'layer', 'fixtId', 'wall', 'land', 'noAO', 'wallDetail', 'room', 'hw', 'hwHide', 'puck', 'k0', 'winSky', 'winBounce', 'walkOn'].forEach(k => { if (u[k] !== undefined && typeof u[k] !== 'object') out[k] = u[k]; });
   // 0.64.21: hinge links and guide middle members follow their door or drawer (hwFollow) in the file too.
   if (u.hwLink) out.hwLink = u.hwLink; if (u.hwP) out.hwP = u.hwP; if (u.hwHalf) out.hwHalf = true;
   if (u.cabId) out.cabId = u.cabId;
@@ -248,7 +248,7 @@ function wxRoom(r, k, M, cam) {
     lamps: L.some(l => l.kind === 'ceiling') || (typeof AUTO_CEIL === 'object' && AUTO_CEIL.n > 0),
     sunFace: typeof sunFacing === 'function' ? sunFacing() : null,
     walls: S.walls.map(w => ({ id: w.id, x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2, thick: w.thick, height: w.height, hidden: !!w.hidden })),
-    fixtures: (S.fixtures || []).filter(f => /door|opening|window|arch|pass/i.test(f.kind || f.type || '')).map(f => wxFixt(f)),
+    fixtures: (S.fixtures || []).filter(f => /door|opening|window|arch|pass|stair/i.test(f.kind || f.type || '')).map(f => wxFixt(f)),
     cabs: (S.cabinets || []).map(c => ({ wall: c.wall, side: c.side, w: c.w })),
   };
 }
