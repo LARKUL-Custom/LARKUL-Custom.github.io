@@ -87,11 +87,14 @@ function vFasteners3d(c, grp) {
 function roomCeiling(rm) { return (rm || curRoom()).ceiling || {}; }
 function ceilingBox(rm) {
   const cl = roomCeiling(rm), slope = cl.slope && cl.slope !== 'none';
+  const mixed = new Set(S.walls.filter(w => !w.hidden && !w.island && (+w.height || 96) >= CEIL_WALL_MIN).map(w => Math.round((+w.height || 96) * 8))).size > 1;
   return `<div class="psec box">${secHead('home', 'Ceiling', 'slate')}
-    <div class="autogrid">${fld('Height', 'rceil', 'h', cl.h || '', 'len', { blank: true, ph: 'Tallest wall' })}
+    <div class="autogrid">${fld('Height', 'rceil', 'h', cl.h || '', 'len', { blank: true, ph: mixed && cl.steps !== 'flat' && !slope ? 'Walls' : 'Tallest wall' })}
+    ${mixed && !slope && !(+cl.h > 0) ? `<label class="f"><span>Mixed wall heights</span>${ctl('rceil', 'steps', cl.steps === 'flat' ? 'flat' : 'steps', 'select', { label: 'Ceiling over walls of different heights', options: [{ v: 'steps', l: 'Ceiling steps' }, { v: 'flat', l: 'Flat at the tallest' }] })}</label>` : ''}
     <label class="f"><span>Sloped</span>${ctl('rceil', 'slope', cl.slope || 'none', 'select', { label: 'Sloped ceiling', options: [{ v: 'none', l: 'Flat' }, { v: 'N', l: 'Low side at the top of the plan' }, { v: 'S', l: 'Low side at the bottom' }, { v: 'W', l: 'Low side at the left' }, { v: 'E', l: 'Low side at the right' }] })}</label>
     ${slope ? fld('Height at the low side', 'rceil', 'low', cl.low ?? 48, 'len') + fld('Slope runs this far in', 'rceil', 'run', cl.run ?? 60, 'len') : ''}
     ${fld('Cabinets off the ceiling', 'rceil', 'gap', cl.gap ?? 3, 'len')}</div>
+    ${ceilAreasHtml(cl)}
     <div class="note show">Uppers and talls always stay at least this far below the ceiling, also under a slope (room for crown molding). Shift up (the up arrow next to Off ceiling under a cabinet) moves a cabinet up to this line.</div>
     <div class="note">Shows in the 3D view (Layers › Ceiling).</div></div>`;
 }
@@ -106,8 +109,182 @@ function roomLoop() {
   return k(pts[0]) === k(pts[pts.length - 1]) ? pts.slice(0, -1) : null;
 }
 function vInPoly(x, y, P) { let a = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const [xi, yi] = P[i], [xj, yj] = P[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) a = !a; } return a; }
+/* ----- 0.64.105: stepped ceiling (Ayden 2026-12-01: "when i raised the ceiling height on some portions but not others it
+   didnt do the drop down idea i was imagining", "the upper walls are that tall but there is a dropdown to go into the
+   kitchen"). With no ceiling Height typed and walls of different heights, the ceiling steps with the walls: the room is
+   cut into areas along the wall lines, each area is as high as the lowest wall round it (an area with no wall takes
+   its neighbours' height), and where two areas meet at different heights a drop face closes the step.
+   Half walls and island backs (under 78", or marked island) don't set a ceiling. Room tab › Ceiling lists the areas
+   and each one's height can be changed there (kept as a spot in cl.zones, so it stays with that area as walls move).
+   Ceiling › Steps: Flat puts one ceiling at the tallest wall, like before. ----- */
+const CEIL_WALL_MIN = 78;
+const CEIL_GRID = { key: null, val: null };
+function ceilTallest() { return S.walls.length ? Math.max(...S.walls.map(w => +w.height || 96)) : 96; }
+function ceilStepsOn(cl) { cl = cl || roomCeiling(); return !(+cl.h > 0) && cl.steps !== 'flat' && !(cl.slope && cl.slope !== 'none'); }
+function ceilGrid() {
+  const cl = roomCeiling(), rm = curRoom() || {};
+  const key = JSON.stringify([rm.id, S.walls.map(w => [w.x1, w.y1, w.x2, w.y2, w.height, w.thick, w.hidden, w.island]), cl.h, cl.steps, cl.slope, cl.zones]);
+  if (CEIL_GRID.key === key) return CEIL_GRID.val;
+  CEIL_GRID.key = key; CEIL_GRID.val = null;
+  if (!S.walls.length || !ceilStepsOn(cl)) return null;
+  const ws = S.walls.filter(w => !w.hidden && !w.island && (+w.height || 96) >= CEIL_WALL_MIN);
+  if (new Set(ws.map(w => Math.round((+w.height || 96) * 8))).size < 2) return null;
+  const all = S.walls.flatMap(w => [[w.x1, w.y1], [w.x2, w.y2]]);
+  // Area lines: the room's edges and every ceiling wall's ends, lines closer than 6" taken as one.
+  const lines = (vals, a0, a1) => { const out = [a0];
+    [...new Set(vals)].filter(v => v > a0 && v < a1).sort((p, q) => p - q).forEach(v => { if (v - out[out.length - 1] >= 6) out.push(v); });
+    if (a1 - out[out.length - 1] < 6 && out.length > 1) out[out.length - 1] = a1; else out.push(a1); return out; };
+  const X0 = Math.min(...all.map(p => p[0])), X1 = Math.max(...all.map(p => p[0])), Y0 = Math.min(...all.map(p => p[1])), Y1 = Math.max(...all.map(p => p[1]));
+  if (X1 - X0 < 12 || Y1 - Y0 < 12) return null;
+  const xs = lines(ws.flatMap(w => [w.x1, w.x2]), X0, X1), ys = lines(ws.flatMap(w => [w.y1, w.y2]), Y0, Y1), nx = xs.length - 1, ny = ys.length - 1;
+  const loop = roomLoop();
+  const inside = (i, j) => { if (!loop) return true; const x0 = xs[i], x1 = xs[i + 1], y0 = ys[j], y1 = ys[j + 1];
+    // Inside if any of a few spots in the area is in the room (an angled wall can cut an area).
+    return [[0.5, 0.5], [0.15, 0.15], [0.85, 0.15], [0.15, 0.85], [0.85, 0.85]].some(([a, b]) => vInPoly(x0 + (x1 - x0) * a, y0 + (y1 - y0) * b, loop)); };
+  const H = [], acc = [];
+  for (let i = 0; i < nx; i++) { H.push([]); acc.push([]); for (let j = 0; j < ny; j++) { H[i].push(inside(i, j) ? 0 : null); acc[i].push({}); } }
+  // Each wall's length along an area's sides, by wall height. Points past an area's corners don't count, so a wall
+  // that only touches a corner gives that area nothing.
+  ws.forEach(w => {
+    const L = Math.hypot(w.x2 - w.x1, w.y2 - w.y1); if (L < 1) return;
+    const n = Math.max(1, Math.ceil(L / 2)), e = (+w.thick || 4) + 1, h = +w.height || 96;
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n, px = w.x1 + (w.x2 - w.x1) * t, py = w.y1 + (w.y2 - w.y1) * t;
+      for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+        if (H[i][j] === null) continue;
+        const x0 = xs[i], x1 = xs[i + 1], y0 = ys[j], y1 = ys[j + 1];
+        const on = (px >= x0 - e && px <= x1 + e && py > y0 + 1 && py < y1 - 1) || (py >= y0 - e && py <= y1 + e && px > x0 + 1 && px < x1 - 1);
+        if (on) acc[i][j][h] = (acc[i][j][h] || 0) + L / n;
+      }
+    }
+  });
+  const best = o => { let b = 0, bw = 0; Object.keys(o).forEach(k => { const v = o[k], h = +k; if (v > bw + 0.01 || (Math.abs(v - bw) <= 0.01 && h > b)) { b = h; bw = v; } }); return b; };
+  // An area is as high as its lowest wall (at least 6" of it along a side), so the ceiling always closes on its walls:
+  // a taller wall just carries on up past a lower ceiling, a lower wall would leave a gap over it.
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) if (H[i][j] !== null) { const hs = Object.keys(acc[i][j]).filter(k => acc[i][j][k] >= 6).map(Number); H[i][j] = hs.length ? Math.min(...hs) : 0; }
+  // Areas with no wall take the height their neighbours share the most edge with.
+  for (let pass = 0; pass < nx + ny + 2; pass++) {
+    let changed = false; const next = H.map(r => r.slice());
+    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+      if (H[i][j] !== 0) continue; const o = {};
+      [[i - 1, j, ys[j + 1] - ys[j]], [i + 1, j, ys[j + 1] - ys[j]], [i, j - 1, xs[i + 1] - xs[i]], [i, j + 1, xs[i + 1] - xs[i]]].forEach(([a, b, len]) => {
+        const h = H[a] && H[a][b]; if (h) o[h] = (o[h] || 0) + len; });
+      const h = best(o); if (h) { next[i][j] = h; changed = true; }
+    }
+    for (let i = 0; i < nx; i++) H[i] = next[i];
+    if (!changed) break;
+  }
+  const Hmax = ceilTallest();
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) if (H[i][j] === 0) H[i][j] = Hmax;
+  // Areas: the joined spots of one height. A height typed for an area (cl.zones, a plan spot) changes all of it.
+  const areaOf = H.map(r => r.map(() => -1)), areas = [];
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+    if (H[i][j] === null || areaOf[i][j] >= 0) continue;
+    const a = { h: H[i][j], auto: H[i][j], cells: [] }, st = [[i, j]]; areaOf[i][j] = areas.length;
+    while (st.length) { const [p, q] = st.pop(); a.cells.push([p, q]);
+      [[p - 1, q], [p + 1, q], [p, q - 1], [p, q + 1]].forEach(([u, v]) => { if (u >= 0 && v >= 0 && u < nx && v < ny && areaOf[u][v] < 0 && H[u][v] === a.h) { areaOf[u][v] = areas.length; st.push([u, v]); } }); }
+    // The area's spot: the middle of its biggest part.
+    const big = a.cells.reduce((m, c) => { const s = (xs[c[0] + 1] - xs[c[0]]) * (ys[c[1] + 1] - ys[c[1]]); return s > m.s ? { s, c } : m; }, { s: -1, c: null }).c;
+    a.x = (xs[big[0]] + xs[big[0] + 1]) / 2; a.y = (ys[big[1]] + ys[big[1] + 1]) / 2;
+    a.bx = (Math.min(...a.cells.map(c => xs[c[0]])) + Math.max(...a.cells.map(c => xs[c[0] + 1]))) / 2;
+    a.by = (Math.min(...a.cells.map(c => ys[c[1]])) + Math.max(...a.cells.map(c => ys[c[1] + 1]))) / 2;
+    a.area = a.cells.reduce((s, c) => s + (xs[c[0] + 1] - xs[c[0]]) * (ys[c[1] + 1] - ys[c[1]]), 0);
+    areas.push(a);
+  }
+  const cellAt = (x, y) => { let i = xs.findIndex((v, k) => k < nx && x <= xs[k + 1]); if (i < 0) i = nx - 1; let j = ys.findIndex((v, k) => k < ny && y <= ys[k + 1]); if (j < 0) j = ny - 1; return [i, j]; };
+  (cl.zones || []).forEach(z => { if (!(+z.h > 0)) return; const [i, j] = cellAt(+z.x, +z.y), k = areaOf[i] && areaOf[i][j]; if (k >= 0) { areas[k].h = +z.h; areas[k].zone = z; } });
+  areas.forEach(a => a.cells.forEach(([i, j]) => { H[i][j] = a.h; }));
+  CEIL_GRID.val = { xs, ys, nx, ny, H, areas, areaOf, cellAt, loop };
+  return CEIL_GRID.val;
+}
+// The ceiling height over a plan spot: the typed Height, else the stepped ceiling's area there, else the tallest wall.
+function ceilAt(x, y) {
+  const cl = roomCeiling(); if (+cl.h > 0) return +cl.h;
+  const g = ceilGrid(); if (!g) return ceilTallest();
+  const [i, j] = g.cellAt(x, y), h = g.H[i][j]; return h > 0 ? h : ceilTallest();
+}
+// Ceiling areas for the Room tab: biggest first, with a name from where they sit in the plan.
+function ceilAreas() {
+  const g = ceilGrid(); if (!g) return [];
+  const X0 = g.xs[0], X1 = g.xs[g.nx], Y0 = g.ys[0], Y1 = g.ys[g.ny];
+  const where = a => { const fx = (a.bx - X0) / (X1 - X0 || 1), fy = (a.by - Y0) / (Y1 - Y0 || 1);
+    const v = fy < 0.34 ? 'top' : fy > 0.66 ? 'bottom' : '', hz = fx < 0.34 ? 'left' : fx > 0.66 ? 'right' : '';
+    return v && hz ? `${v} ${hz}` : v || hz || 'middle'; };
+  return g.areas.map((a, k) => ({ ...a, k, name: where(a) }));
+}
+function ceilAreasHtml(cl) {
+  const A = ceilAreas(); if (A.length < 2) return '';
+  return `<div class="eyebrow">Ceiling areas</div><div class="autogrid">${A.map(a => fld(`At the ${a.name} (${Math.round(a.area / 144)} sq ft)${a.zone ? ', yours' : ''}`, 'rczone:' + a.k, 'h', a.h, 'len')).join('')}</div>
+    <div class="note show">The ceiling steps with the walls: each area is as high as the walls round it, with a drop where two areas meet. Change an area's height here.${(cl.zones || []).length ? ' <button class="btn sm" data-act="v-ceil-zones-reset">Follow the walls again</button>' : ''}</div>`;
+}
+// rczone:<area number> in forms.js: the area's height, typed in, kept as a spot inside that area.
+function ceilZoneRef(id) {
+  return { get h() { const a = ceilAreas()[+id]; return a ? a.h : ''; },
+    set h(v) { const a = ceilAreas()[+id], cl = roomCeiling(), r = curRoom(); if (!a || !r) return; r.ceiling = cl;
+      cl.zones = (cl.zones || []).filter(z => { const g = ceilGrid(), [i, j] = g.cellAt(+z.x, +z.y); return g.areaOf[i][j] !== a.k; });
+      if (v > 0 && Math.abs(v - a.auto) > 0.01) cl.zones.push({ x: Math.round(a.x * 100) / 100, y: Math.round(a.y * 100) / 100, h: v });
+      if (!cl.zones.length) delete cl.zones; } };
+}
+// The stepped ceiling in 3D: each area's ceiling facing down, and a drop face where a higher area meets a lower one,
+// facing the higher side (from the tall part of the room you see the drop down to the low ceiling).
+function vCeilSteps3d(g, material) {
+  const pos = [], tri = (a, b, c, n) => {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+    if (cx * n[0] + cy * n[1] + cz * n[2] < 0) [b, c] = [c, b];
+    pos.push(...a, ...b, ...c);
+  };
+  const quad = (a, b, c, d, n) => { tri(a, b, c, n); tri(a, c, d, n); };
+  const { xs, ys, nx, ny, H, loop } = g;
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+    const h = H[i][j]; if (!(h > 0)) continue;
+    const x0 = xs[i], x1 = xs[i + 1], y0 = ys[j], y1 = ys[j + 1];
+    // An area an angled wall cuts is filled in small squares inside the room only.
+    const cut = loop && ![[x0, y0], [x1, y0], [x0, y1], [x1, y1]].every(([x, y]) => vInPoly(x + (x < (x0 + x1) / 2 ? 0.5 : -0.5), y + (y < (y0 + y1) / 2 ? 0.5 : -0.5), loop));
+    const m = cut ? Math.max(1, Math.min(24, Math.ceil(Math.max(x1 - x0, y1 - y0) / 6))) : 1;
+    for (let a = 0; a < m; a++) for (let b = 0; b < m; b++) {
+      const ax = x0 + (x1 - x0) * a / m, bx = x0 + (x1 - x0) * (a + 1) / m, ay = y0 + (y1 - y0) * b / m, by = y0 + (y1 - y0) * (b + 1) / m;
+      if (cut && !vInPoly((ax + bx) / 2, (ay + by) / 2, loop)) continue;
+      quad([ax, h, ay], [bx, h, ay], [bx, h, by], [ax, h, by], [0, -1, 0]);
+    }
+    // Drops on the right and bottom sides (each shared side once).
+    const r = i + 1 < nx ? H[i + 1][j] : null, d = j + 1 < ny ? H[i][j + 1] : null;
+    if (r > 0 && Math.abs(r - h) > 0.01) { const lo = Math.min(h, r), hi = Math.max(h, r); quad([x1, lo, y0], [x1, lo, y1], [x1, hi, y1], [x1, hi, y0], [h > r ? -1 : 1, 0, 0]); }
+    if (d > 0 && Math.abs(d - h) > 0.01) { const lo = Math.min(h, d), hi = Math.max(h, d); quad([x0, lo, y1], [x1, lo, y1], [x1, hi, y1], [x0, hi, y1], [0, 0, h > d ? -1 : 1]); }
+  }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, material); mesh.userData.noBounds = true; mesh.userData.wall = true; mesh.userData.ceilSteps = true; return mesh;
+}
+// The plan's ceiling drop lines: each side where two areas meet at different heights, labelled "120 | 96" across it.
+function ceilDropsSVG(fs) {
+  const g = ceilGrid(); if (!g) return '';
+  const { xs, ys, nx, ny, H } = g, segs = [];
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+    const h = H[i][j]; if (!(h > 0)) continue;
+    const r = i + 1 < nx ? H[i + 1][j] : null, d = j + 1 < ny ? H[i][j + 1] : null;
+    if (r > 0 && Math.abs(r - h) > 0.01) segs.push({ x0: xs[i + 1], y0: ys[j], x1: xs[i + 1], y1: ys[j + 1], a: h, b: r, v: 1 });
+    if (d > 0 && Math.abs(d - h) > 0.01) segs.push({ x0: xs[i], y0: ys[j + 1], x1: xs[i + 1], y1: ys[j + 1], a: h, b: d, v: 0 });
+  }
+  // Skip the part of a drop that runs along a wall (the wall already shows there).
+  const onWall = (x, y) => S.walls.some(w => { const dx = w.x2 - w.x1, dy = w.y2 - w.y1, L2 = dx * dx + dy * dy || 1, t = ((x - w.x1) * dx + (y - w.y1) * dy) / L2; return t >= -0.01 && t <= 1.01 && Math.hypot(w.x1 + t * dx - x, w.y1 + t * dy - y) <= (w.thick || 4) / 2 + 1.5; });
+  let out = '';
+  segs.forEach(sg => {
+    const L = Math.hypot(sg.x1 - sg.x0, sg.y1 - sg.y0), n = Math.max(1, Math.ceil(L / 2)); let run = null; const parts = [];
+    for (let k = 0; k <= n; k++) { const t = k / n, x = sg.x0 + (sg.x1 - sg.x0) * t, y = sg.y0 + (sg.y1 - sg.y0) * t, free = k < n && !onWall(x + (sg.x1 - sg.x0) / n / 2, y + (sg.y1 - sg.y0) / n / 2);
+      if (free && run === null) run = t; if (!free && run !== null) { parts.push([run, t]); run = null; } }
+    parts.forEach(([a, b]) => {
+      const ax = sg.x0 + (sg.x1 - sg.x0) * a, ay = sg.y0 + (sg.y1 - sg.y0) * a, bx = sg.x0 + (sg.x1 - sg.x0) * b, by = sg.y0 + (sg.y1 - sg.y0) * b;
+      out += `<line class="p-ceildrop nss" x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}"><title>Ceiling drop: ${fmtLen(Math.max(sg.a, sg.b))} to ${fmtLen(Math.min(sg.a, sg.b))}</title></line>`;
+      if (Math.hypot(bx - ax, by - ay) > 18) { const mx = (ax + bx) / 2, my = (ay + by) / 2, o = fs * 0.9;
+        out += sg.v ? `<text class="p-ceildrop-t" x="${mx - o}" y="${my}" font-size="${fs * 0.75}" text-anchor="end" dominant-baseline="middle">${fmtLen(sg.a)}</text><text class="p-ceildrop-t" x="${mx + o}" y="${my}" font-size="${fs * 0.75}" dominant-baseline="middle">${fmtLen(sg.b)}</text>`
+          : `<text class="p-ceildrop-t" x="${mx}" y="${my - o}" font-size="${fs * 0.75}" text-anchor="middle">${fmtLen(sg.a)}</text><text class="p-ceildrop-t" x="${mx}" y="${my + o}" font-size="${fs * 0.75}" text-anchor="middle" dominant-baseline="hanging">${fmtLen(sg.b)}</text>`; }
+    });
+  });
+  return out ? `<g class="p-ceildrops" pointer-events="none">${out}</g>` : '';
+}
 function vCeiling3d(v, material) {
   const pts = []; S.walls.forEach(w => pts.push([w.x1, w.y1], [w.x2, w.y2])); if (!pts.length) return null;
+  const sg = ceilGrid(); if (sg) return vCeilSteps3d(sg, material);
   const cl = roomCeiling(), H = +cl.h > 0 ? +cl.h : Math.max(...S.walls.map(w => w.height || 96));
   const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
   const loop = roomLoop(), slope = cl.slope && cl.slope !== 'none' ? cl.slope : null, low = +cl.low > 0 ? +cl.low : 48, run = +cl.run > 0 ? +cl.run : 60;
@@ -165,6 +342,7 @@ applyDrawStyle();
 
 let vAct = function (a, id) {
   switch (a) {
+    case 'v-ceil-zones-reset': mutate(() => { delete roomCeiling().zones; }); return true;
     case 'ds-reset': DRAW_STYLE = {}; try { localStorage.removeItem(KEY + '.drawStyle'); } catch (_) {} applyDrawStyle(); render(); return true;
     case 'ds-nocolor': if (DRAW_STYLE[id]) delete DRAW_STYLE[id].color; try { localStorage.setItem(KEY + '.drawStyle', JSON.stringify(DRAW_STYLE)); } catch (_) {} applyDrawStyle(); render(); return true;
     case 'dt-save': { const n = (($('.dt-name') || {}).value || '').trim(); if (!n) { flash('Type a name first'); return true; } const tp = { id: uid('dt'), name: n, style: JSON.parse(JSON.stringify(DRAW_STYLE)), dims: JSON.parse(JSON.stringify(ui.dims || {})), layers: JSON.parse(JSON.stringify(ui.layers || {})) }; DRAW_TPLS.push(tp); ui.drawTpl = tp.id; shopSave('drawTpls', DRAW_TPLS, 'drawing templates'); render(); flash(`Saved ${n}`); return true; }

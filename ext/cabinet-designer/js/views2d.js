@@ -20,6 +20,8 @@ function renderPlan(pr) {
   const fs = (pr ? 9 : 13) * px;
   // 0.63.53: the rooms joined to this one at its doorways, in light grey round it (house.js).
   if (!pr && typeof housePlanSVG === 'function') s += housePlanSVG(fs);
+  // 0.64.105: where a stepped ceiling drops (vmore.js ceilGrid), a dashed line with both heights.
+  if (typeof ceilDropsSVG === 'function') s += ceilDropsSVG(fs);
   // Base and tall first, uppers over them; the selected cabinet last so its outline is never hidden.
   const hot = c => (ui.sel && ui.sel.id === c.id) || ui.dropCab === c.id;
   const order = [...S.cabinets].sort((a, b) => ((a.cat === 'Wall') - (b.cat === 'Wall')) || (hot(a) - hot(b)));
@@ -1291,7 +1293,14 @@ function renderElev(pr) {
   body += shapesElevSVG(w, side, L, mats);
   body += fixtElevSVG(w, side, L, fs, false);
   // The room standard gap under the ceiling: a dashed line that uppers and talls stay below.
-  if (typeof ceilGap === 'function' && ceilGap() > 0 && !(roomCeiling().slope && roomCeiling().slope !== 'none')) { const cy = (+roomCeiling().h > 0 ? +roomCeiling().h : (Math.max(0, ...S.walls.map(x => +x.height || 0)) || w.height || 96)) - ceilGap(); if (cy < w.height) body += `<line class="ev-ceilgap nss" x1="0" x2="${L}" y1="${-cy}" y2="${-cy}"><title>Cabinets stay ${fmtLen(ceilGap())} off the ceiling (Room tab below)</title></line>`; }
+  // 0.64.105: under a stepped ceiling the line follows the ceiling areas in front of this wall.
+  const stepG = typeof ceilGrid === 'function' && ceilGap() > 0 ? ceilGrid() : null;
+  if (stepG) { const g = wg(w), off = (w.thick || 4) / 2 + 12, n = Math.max(1, Math.ceil(L / 2)), segs = [];
+    for (let k = 0; k < n; k++) { const a = (k + 0.5) * L / n, q = wallPt(w, g, side, a, off), cy = ceilAt(q.x, q.y) - ceilGap(), x0 = k * L / n, x1 = (k + 1) * L / n;
+      const ex = side === 1 ? [x0, x1] : [L - x1, L - x0], last = segs[segs.length - 1];
+      if (last && Math.abs(last.cy - cy) < 0.01 && (Math.abs(last.x1 - ex[0]) < 0.01 || Math.abs(last.x0 - ex[1]) < 0.01)) { last.x0 = Math.min(last.x0, ex[0]); last.x1 = Math.max(last.x1, ex[1]); } else segs.push({ x0: ex[0], x1: ex[1], cy }); }
+    segs.filter(sg => sg.cy < w.height).forEach(sg => { body += `<line class="ev-ceilgap nss" x1="${sg.x0}" x2="${sg.x1}" y1="${-sg.cy}" y2="${-sg.cy}"><title>Cabinets stay ${fmtLen(ceilGap())} off the ceiling (Room tab below)</title></line>`; });
+  } else if (typeof ceilGap === 'function' && ceilGap() > 0 && !(roomCeiling().slope && roomCeiling().slope !== 'none')) { const cy = (+roomCeiling().h > 0 ? +roomCeiling().h : (Math.max(0, ...S.walls.map(x => +x.height || 0)) || w.height || 96)) - ceilGap(); if (cy < w.height) body += `<line class="ev-ceilgap nss" x1="0" x2="${L}" y1="${-cy}" y2="${-cy}"><title>Cabinets stay ${fmtLen(ceilGap())} off the ceiling (Room tab below)</title></line>`; }
   // end caps that stick out toward the viewer
   capsOf(w).filter(cp => cp.side === side).forEach(cp => {
     const a = side === 1 ? cp.a0 : L - cp.a1;

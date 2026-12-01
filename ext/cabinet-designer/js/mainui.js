@@ -312,7 +312,14 @@ function ceilOver(c) {
   // With no ceiling height set, the ceiling is the tallest wall in the room (as the Ceiling box says), never the wall
   // the cabinet stands on: an island's back or a half wall is short, and its cabinets must not be cut down to it.
   const cl = roomCeiling(), H = +cl.h > 0 ? +cl.h : (Math.max(0, ...S.walls.map(x => +x.height || 0)) || w.height || 96), slope = cl.slope && cl.slope !== 'none' ? cl.slope : null;
-  const poly = cabPoly(c); if (!slope || !poly) return H;
+  const poly = cabPoly(c);
+  // 0.64.105: a stepped ceiling (vmore.js): the lowest area over the cabinet, a little in from its edges so an area
+  // that only touches its side doesn't count.
+  if (!slope && typeof ceilGrid === 'function' && ceilGrid() && poly) {
+    const mx = poly.reduce((a, q) => a + q.x, 0) / poly.length, my = poly.reduce((a, q) => a + q.y, 0) / poly.length;
+    return Math.min(...poly.map(q => { const d = Math.hypot(mx - q.x, my - q.y) || 1, k = Math.min(1, 1 / d); return ceilAt(q.x + (mx - q.x) * k, q.y + (my - q.y) * k); }), ceilAt(mx, my));
+  }
+  if (!slope || !poly) return H;
   const pts = []; S.walls.forEach(x => pts.push([x.x1, x.y1], [x.x2, x.y2]));
   const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
   const low = +cl.low > 0 ? +cl.low : 48, run = +cl.run > 0 ? +cl.run : 60;

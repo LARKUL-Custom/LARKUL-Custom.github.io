@@ -1921,6 +1921,8 @@ main.is-room{padding-bottom:max(56px,calc(env(safe-area-inset-bottom,0px) + 24px
   .hint #walllen{width:96px;min-height:34px;font-size:16px;padding:4px 8px;border:1.5px solid var(--line-strong);border-radius:6px;background:var(--panel);color:var(--ink)}
   .hint .wdir{min-width:36px;min-height:34px;justify-content:center;font-size:17px}
 }
+.p-ceildrop{stroke:var(--accent);stroke-width:1.4px;stroke-dasharray:8 5;opacity:.75;fill:none}
+.p-ceildrop-t{fill:var(--accent);opacity:.85;font-weight:600}
 .ev-ceilgap{stroke:var(--accent);stroke-width:1.2px;stroke-dasharray:6 5;opacity:.7}
 
 /* ---------- Touch bar (phones and tablets): what is picked or being drawn, with Done, Edit and Delete ---------- */

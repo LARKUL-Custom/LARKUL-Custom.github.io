@@ -112,6 +112,8 @@ function resolve(ref) {
     case 'ptpl': return S.partTemplates.find(t => t.id === id);
     // A group inside a hardware item, e.g. hwx:jt-dowel:female
     case 'hwx': { const [hid, sub] = id.split(':'), h = hw(hid); if (!h) return null; return (h[sub] = h[sub] && typeof h[sub] === 'object' ? h[sub] : sub === 'top' && h.ends ? { ...h.ends } : {}); }
+    // 0.64.105: a stepped ceiling area's height (vmore.js ceilZoneRef): rczone:<area number>
+    case 'rczone': return typeof ceilZoneRef === 'function' ? ceilZoneRef(id) : null;
     case 'rceil': { const r = curRoom(); return r && (r.ceiling = r.ceiling || {}); }
     // 0.63.18 (Ayden 2026-11-24): Room tab › Walls › Wall height sets every wall in the room at once (and new walls drawn in it).
     // 0.63.48: Room tab › Floor is the room's Textures › Floor pick ('fl:<key>' for the painted floors in landscape.js).

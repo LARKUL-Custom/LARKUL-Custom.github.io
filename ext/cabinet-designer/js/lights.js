@@ -186,7 +186,7 @@ function puckSpots(force, sp, max) {
     const x = at(x0, W, fx, i), y = at(y0, D, fy, j);
     if (loop && !vInPoly(x, y, loop)) continue;
     if (slope) { const d = slope === 'N' ? y - y0 : slope === 'S' ? y1 - y : slope === 'W' ? x - x0 : x1 - x; if (d < run) continue; }
-    out.push({ x, y, h: H });
+    out.push({ x, y, h: typeof ceilAt === 'function' && !slope ? ceilAt(x, y) : H });
   }
   return out;
 }
@@ -346,12 +346,14 @@ function addLights3d(v, R3, layerOn, ceilOn) {
     for (let i = 0; i < n; i++) lamp(grp, col, c.w * (i + 1) / (n + 1), c.elev + y + ly, z + 2, l.where === 'top' ? 1.2 : 1.8, 40);
     grp.userData.noBounds = true; v.root.add(grp);
   });
-  const hgt = ceilHeight();
+  const hgt0 = ceilHeight();
   // Regenerated cans light the room like the automatic pucks (a few real lights for many glowing discs), so the
   // look stays the same and a big room doesn't add a light per can.
   const isPuck = l => R3 && l.kind === 'ceiling' && l.auto && (l.style || 'can') === 'can';
   roomLights().forEach(l => {
     if (l.kind !== 'ceiling' || isPuck(l)) return;
+    // 0.64.105: hung from the ceiling over its spot (a stepped ceiling has more than one height).
+    const hgt = typeof ceilAt === 'function' ? ceilAt(+l.x || 0, +l.y || 0) : hgt0;
     const col = lightColor(l.temp), g = new THREE.Group(); g.position.set(+l.x || 0, 0, +l.y || 0); g.userData.noBounds = true;
     if (l.style === 'pendant') {
       const drop = Math.max(6, +l.drop || 30), bottom = hgt - drop;
@@ -372,8 +374,9 @@ function addLights3d(v, R3, layerOn, ceilOn) {
   // ceiling sat between cans and the rest stayed dark. Now each can (up to CAN_LAMPS) shines a spot light straight
   // down from its trim, so the light falls under it, and every can gets a soft glow on the ceiling round it.
   if (!R3) return;
-  const saved = roomLights().filter(isPuck), H = (() => { const cl = typeof roomCeiling === 'function' ? roomCeiling() : {}; return +cl.h > 0 ? +cl.h : hgt; })();
-  const P = saved.length ? saved.map(l => ({ x: +l.x || 0, y: +l.y || 0, h: H, col: lightColor(l.temp) })) : ceilOn ? autoPucks() : [];
+  const saved = roomLights().filter(isPuck), H = (() => { const cl = typeof roomCeiling === 'function' ? roomCeiling() : {}; return +cl.h > 0 ? +cl.h : hgt0; })();
+  const hAt = l => typeof ceilAt === 'function' ? ceilAt(+l.x || 0, +l.y || 0) : H;
+  const P = saved.length ? saved.map(l => ({ x: +l.x || 0, y: +l.y || 0, h: hAt(l), col: lightColor(l.temp) })) : ceilOn ? autoPucks() : [];
   if (!P.length) return;
   AUTO_CEIL.n = P.length;
   const col = lightColor('warm'), g = new THREE.Group(); g.userData.noBounds = true;
