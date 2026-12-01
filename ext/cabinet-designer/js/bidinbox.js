@@ -199,7 +199,8 @@ function bidNativeData(tk) {
       appls.push({ kind: kx, src: win ? 'fixt' : 'appl', pid: pre.id, name: (typeof bidFixtOf === 'function' && bidFixtOf(r) ? pre.name : r.product) || pre.name, type: 0, wall: wi, back: +r.side === 2,
         w: +r.W > 0 ? +r.W : pre.w, h: +r.H > 0 ? +r.H : pre.h, d: win ? 0 : +r.D > 0 ? +r.D : pre.d, x: +r.x + shift, elev: given ? +r.elev : pre.elev || 0 });
     });
-    return { name, walls, prods, appls, hwNames: {} };
+    // 0.64.151: a unit built N times (Bid Reader's unit counts) is one room with How many = N.
+    return { name, walls, prods, appls, hwNames: {}, qty: Math.max(1, Math.round(+t.count || 1)) };
   });
   return { rooms, jobName: tk.job || '', inches: true };
 }
@@ -255,7 +256,7 @@ function bidTakeoffRows(rooms, tk, items, done) {
     let rm = rooms.find(r => bidRoomKey(r.name) === bidRoomKey(name));
     if (rm) return rm;
     const t = tkRoom(name) || { walls: [] };
-    rm = mozRooms({ rooms: [{ name, walls: bidWalls(t.walls || []), prods: [], appls: [], hwNames: {} }], inches: true })[0];
+    rm = mozRooms({ rooms: [{ name, walls: bidWalls(t.walls || []), prods: [], appls: [], hwNames: {}, qty: +t.count || 1 }], inches: true })[0];
     if (+t.height > 0) { rm.wallHeight = +t.height; rm.walls.forEach(w => { w.height = +t.height; }); }
     rm.block = rooms.length + 1; rooms.push(rm); done.rooms++;
     return rm;

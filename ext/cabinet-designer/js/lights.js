@@ -159,12 +159,14 @@ function autoPucks() {
   return puckSpots(false, 0, 16);
 }
 /* Where recessed cans go (0.63.42, Ayden 2026-11-25: "have them be more spread out than this, more realistic"). Even
-   rows and columns like a real can layout, no nudges. Spacing from the ceiling height (3/4 of it: 6 ft under an 8 ft
-   ceiling, never under 4 ft); the outer cans half a spacing in from the walls (24" to 36"), so they sit over the
+   rows and columns like a real can layout, no nudges. Spacing 120" (canSpacing, 0.64.151); the outer cans half a spacing in from the walls (24" to 36"), so they sit over the
    counter's front edge, not over the wall cabinets. sp > 0 sets the spacing (Regenerate ceiling lights).
    force: any walls, open rooms too. max = most cans. */
-// Can spacing from the ceiling height: 3/4 of it, to the nearest 6" (72" under a 96" ceiling), never under 48".
-function canSpacing(H) { if (!(H > 0)) { const cl = typeof roomCeiling === 'function' ? roomCeiling() : {}; H = +cl.h > 0 ? +cl.h : ceilHeight(); } return Math.max(48, Math.round(H * 0.75 / 6) * 6); }
+// Can spacing: 120" (0.64.151, Ayden 2026-12-01: "change the light distance to 120 i think it looks better"; was 3/4 of
+// the ceiling height, 72" under a 96" ceiling). The Spacing box in the Lights tab still sets it per job. H is kept so
+// callers don't change.
+const CAN_SPACING = 120;
+function canSpacing(H) { return CAN_SPACING; }
 function puckSpots(force, sp, max) {
   const ws = S.walls; if (!ws.length) return [];
   const xs = ws.flatMap(w => [w.x1, w.x2]), ys = ws.flatMap(w => [w.y1, w.y2]);

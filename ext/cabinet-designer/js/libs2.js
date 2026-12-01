@@ -165,10 +165,20 @@ function showMultiPrint() {
   let el = $('#multiprint'); if (!el) { el = document.createElement('div'); el.id = 'multiprint'; el.className = 'labelsheet mpsheet'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Print'); document.body.appendChild(el); }
   const pr = mpPreset(), pg = mpPaper(pr);
   // The bar stays at the top while the pages scroll, so Back to the job and Print are always in reach.
+  // 0.64.150 (Ayden 2026-12-01: "the top of this print, it takes up so much space almost half of the screen"): one row
+  // with the preset, the rooms and the buttons; the page picks and settings fold into Pages and options, and the
+  // warnings into one line, each opened with a click (remembered while the app is open), so the pages get the screen.
+  const warnHTML = typeof overlapsNote === 'function' ? overlapsNote() : '';
+  // One line: each box's heading in bold ("3 overlaps to fix…", "Drawing helper: 8 things to check"); Show lists them.
+  const warnSum = (() => { if (!warnHTML) return ''; const t = document.createElement('div'); t.innerHTML = warnHTML; return [...t.querySelectorAll('.ovl-note')].map(n => { const h = n.querySelector('b'), ht = h ? h.textContent.trim() : '', rest = n.textContent.replace(/\s+/g, ' ').trim().slice(ht.length).trim(); return /\d/.test(ht) ? `<b>${esc(ht.replace(/:$/, ''))}</b>` : `<b>${esc(ht)}</b> ${esc(rest)}`; }).join(' <span class="mp-warnsep">·</span> '); })();
+  const picked = MP_ITEMS.filter(([k]) => pr.items.includes(k)), optSum = `${picked.length} of ${MP_ITEMS.length} picked: ${picked.slice(0, 4).map(([, l]) => l.replace(/ \(.*\)$/, '')).join(', ')}${picked.length > 4 ? ', …' : ''} · ${(MP_PAPERS.find(([k]) => k === pg.id) || [, ''])[1]} ${pg.port ? 'upright' : 'sideways'}`;
   el.innerHTML = `<div class="lbbar mp-bar"><div class="mp-barrow"><button class="btn mp-back" data-act="mp-close" title="Close Print and go back to the job (Esc)">${icon('back')}Back to the job</button><b class="mp-bt">Print</b>
+    <label class="f"><span>Preset</span><select class="mp-pick" aria-label="Print preset">${PRINT_PRESETS.map(p => `<option value="${p.id}"${p.id === pr.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+    ${S.rooms.length > 1 ? `<label class="f"><span>Rooms</span><select class="mp-room" aria-label="Rooms to print"><option value="all">Whole job (${S.rooms.length} rooms)</option>${S.rooms.map(r => `<option value="${r.id}"${ui.cutRoom === r.id ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>` : ''}
+    <button class="btn sm mp-optbtn" data-act="mp-opts" aria-expanded="${!!ui.mpOpts}" title="${esc(optSum)}">${icon('edit')}Pages and options <span class="mp-optsum">${esc(optSum)}</span></button>
     <div class="row-actions"><button class="btn sm" data-act="mp-new">${icon('plus')}New preset</button>${PRINT_PRESETS.length > 1 ? `<button class="btn sm" data-act="mp-del">${icon('trash')}Delete preset</button>` : ''}<button class="btn sm mp-putback" data-act="mp-putback" hidden title="Bring back the pages you took out">${icon('undo')}Put back pages</button><button class="btn" data-act="mp-pdf" title="Save these pages as a PDF that opens the right way up (sideways pages stay sideways) and open it, ready to print from Acrobat">${icon('download')}Save PDF</button><button class="btn primary" data-act="mp-print">${icon('print')}Print</button></div></div>
-    <div class="mp-barrow"><label class="f"><span>Preset</span><select class="mp-pick" aria-label="Print preset">${PRINT_PRESETS.map(p => `<option value="${p.id}"${p.id === pr.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
-    <label class="f"><span>Preset name</span><input type="text" class="mp-name" value="${esc(pr.name)}" aria-label="Preset name"></label>${S.rooms.length > 1 ? `<label class="f"><span>Rooms</span><select class="mp-room" aria-label="Rooms to print"><option value="all">Whole job (${S.rooms.length} rooms)</option>${S.rooms.map(r => `<option value="${r.id}"${ui.cutRoom === r.id ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>` : ''}
+    ${warnHTML ? `<button type="button" class="mp-warnline" data-act="mp-warns" aria-expanded="${!!ui.mpWarns}"><span class="mp-warntxt">${warnSum}</span><span class="mp-warnshow">${ui.mpWarns ? 'Hide' : 'Show'}</span></button><div class="mp-warns"${ui.mpWarns ? '' : ' hidden'}>${warnHTML}</div>` : ''}
+    <div class="mp-opts"${ui.mpOpts ? '' : ' hidden'}><div class="mp-barrow"><label class="f"><span>Preset name</span><input type="text" class="mp-name" value="${esc(pr.name)}" aria-label="Preset name"></label>
     <label class="f"><span>Title</span><input type="text" class="mp-title" value="${esc(pr.title || '')}" aria-label="Title (variables allowed)" placeholder="{JOB}"></label>
     <label class="f"><span>Paper</span><select class="mp-paper" aria-label="Paper size">${MP_PAPERS.map(([k, l]) => `<option value="${k}"${k === pg.id ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     <div class="f"><span>Pages</span><div class="seg mp-orient" role="group" aria-label="Page direction"><button data-act="mp-orient" data-id="land" aria-pressed="${!pg.port}">Sideways</button><button data-act="mp-orient" data-id="port" aria-pressed="${pg.port}">Upright</button></div></div></div>
@@ -176,7 +186,7 @@ function showMultiPrint() {
     ${pr.items.includes('scope') ? `<label class="f mp-scopef"><span>Scope of work notes (printed under the list; saved with the job)</span><textarea class="mp-scope" rows="2" placeholder="Anything else included or not included, e.g. Removal of old cabinets by others. Plumbing and electrical by others.">${esc(S.job.scope || '')}</textarea></label>` : ''}
     ${typeof PRINT_LAYOUTS !== 'undefined' ? `<div class="mp-lay"><label class="f"><span>Cover</span><select class="mp-lpick" data-k="cover" aria-label="Cover layout">${PRINT_LAYOUTS.filter(l => l.kind === 'cover').map(l => `<option value="${l.id}"${plFor(pr, 'cover') === l ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
       <label class="f"><span>Title block</span><select class="mp-lpick" data-k="block" aria-label="Title block layout"><option value="none"${pr.block === 'none' ? ' selected' : ''}>Plain strip</option>${PRINT_LAYOUTS.filter(l => l.kind === 'block').map(l => `<option value="${l.id}"${plFor(pr, 'block') === l ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
-      <button class="btn sm" data-act="pl-open" data-id="${(plFor(pr, 'cover') || {}).id || ''}">${icon('edit')}Edit layouts</button></div>` : ''}${typeof overlapsNote === 'function' ? overlapsNote() : ''}</div>
+      <button class="btn sm" data-act="pl-open" data-id="${(plFor(pr, 'cover') || {}).id || ''}">${icon('edit')}Edit layouts</button></div>` : ''}</div></div>
     <style id="mp-pagecss">${mpPageCSS(pg)}</style>
     <div class="mp-pages${pr.color ? '' : ' mp-line'}${pg.port ? ' mp-port' : ''}">${mpPages(pr)}</div>`;
   el.hidden = false;
@@ -372,6 +382,12 @@ function libs2Act(a, id) {
     case 'mp-priceby': { const pr = mpPreset(); pr.priceBy = id === 'room' ? 'room' : 'job'; if (!pr.items.includes('price')) pr.items.push('price'); mpSave(); showMultiPrint(); return true; }
     case 'mp-orient': { const pr = mpPreset(); pr.orient = id === 'port' ? 'port' : 'land'; if (typeof printPicsClear === 'function') printPicsClear(); mpSave(); showMultiPrint(); return true; }
     case 'mp-putback': showMultiPrint(); return true;
+    // 0.64.150: open or fold Pages and options / the warnings without drawing the pages again.
+    case 'mp-opts': case 'mp-warns': {
+      const k = a === 'mp-opts' ? 'mpOpts' : 'mpWarns', box = $('#multiprint .' + a), btn = $(`#multiprint [data-act="${a}"]`); ui[k] = !ui[k];
+      if (box) box.hidden = !ui[k]; if (btn) btn.setAttribute('aria-expanded', String(ui[k]));
+      const sh = btn && btn.querySelector('.mp-warnshow'); if (sh) sh.textContent = ui[k] ? 'Hide' : 'Show';
+      return true; }
     case 'mp-close': { const el = $('#multiprint'); if (el) el.hidden = true; document.body.classList.remove('printing-multi'); return true; }
     case 'mp-print': {
       const st = document.createElement('style'); st.id = 'mp-atpage'; st.textContent = mpAtPage(mpPaper()); document.head.appendChild(st);

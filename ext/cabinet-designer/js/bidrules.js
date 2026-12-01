@@ -38,8 +38,35 @@ function bidRules(rooms, tk, done) {
     }
     done.flushFill = bidFlushFillers(rooms);
     done.overlaps = bidOverlaps(rooms);
+    bidCeilLights(rooms, tk, done);
   } finally { S.rooms = keepRooms; }
   return done;
+}
+
+/* ---------- Ceiling lights by the shop's rules (0.64.151) ---------- */
+// Ayden 2026-12-01: "have the bid reader generate the lights following our rules". Bid Reader 0.49.0 sends lights:
+// 'larkul'; every room with walls round it gets recessed cans laid out the way Regenerate ceiling lights does (LARKUL
+// rule 23): an even grid 120" apart (canSpacing), the outer cans 24" to 36" off the walls so they sit over the counter
+// front and not over the uppers, at most 60 a room, saved as automatic cans (Regenerate replaces them, hand-placed
+// lights stay). Lights the bid draws are not read; a room that already has ceiling lights is left alone. The see-through
+// line Bid Reader adds for cabinets with no wall doesn't count as a wall here.
+function bidCeilLights(rooms, tk, done) {
+  if (!tk || tk.lights !== 'larkul' || typeof puckSpots !== 'function') return;
+  let n = 0, nr = 0;
+  rooms.forEach(rm => withRoom(rm, () => {
+    if ((rm.lights || []).some(l => l.kind === 'ceiling')) return;
+    const real = (rm.walls || []).filter(w => !w.island && !w.hidden);
+    if (real.length < 2) return;
+    const keep = rm.walls; rm.walls = real;
+    let P;
+    try { P = puckSpots(true, canSpacing(), 60); } finally { rm.walls = keep; }
+    if (!P.length) return;
+    rm.lights = rm.lights || [];
+    P.forEach(p => rm.lights.push({ id: uid('lt'), kind: 'ceiling', style: 'can', temp: 'warm', x: Math.round(p.x), y: Math.round(p.y), auto: true }));
+    n += P.length; nr++;
+  }));
+  done.lights = n;
+  if (n) done.options.push(`${n} ceiling light${n === 1 ? '' : 's'} laid out ${CAN_SPACING}" apart in ${nr} room${nr === 1 ? '' : 's'} (Lights tab › Regenerate to redo)`);
 }
 
 /* ---------- Countertops by others, and island seating overhangs ---------- */

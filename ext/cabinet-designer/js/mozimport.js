@@ -663,12 +663,12 @@ function mozRooms(data) {
     try { withRoom(rm, () => mozCornerFit(rm)); } finally { S.rooms = keepR; }
     return rm;
   }).flatMap((rm, i) => {
-    // 0.61.0 (Ayden 2026-11-23: "Laundry Room Bath" set to 6 in Mozaik came in once): a room with a quantity comes in that
-    // many times, so the cut list, CNC file and price count every one.
-    const n = data.rooms[i].qty || 1; if (n < 2 || typeof duplicateRoom !== 'function') return [rm];
-    const base = rm.name, out = [rm]; rm.name = `${base} (1 of ${n})`;
-    for (let j = 2; j <= n; j++) { const r = duplicateRoom(rm); r.name = `${base} (${j} of ${n})`; out.push(r); }
-    return out;
+    // 0.61.0 (Ayden 2026-11-23: "Laundry Room Bath" set to 6 in Mozaik came in once): a room with a quantity counts that
+    // many times in the cut list, CNC file and price.
+    // 0.64.151 (Ayden 2026-12-01: "have the bid reader understand room amounts so we can have like 14 of room one"): one
+    // room with How many = N (repeat rooms, 0.64.138), priced, cut and ordered N times, shown "Unit 1A (13)".
+    const n = Math.max(1, Math.round(+data.rooms[i].qty || 1)); if (n > 1) rm.count = Math.min(n, 999);
+    return [rm];
   }).map((rm, i) => { rm.block = i + 1; return rm; });
 }
 // 0.61.0 (Ayden 2026-11-23: the laundry Wall 90 Corner ran 3/4" into the tall beside it on the next wall): Mozaik
