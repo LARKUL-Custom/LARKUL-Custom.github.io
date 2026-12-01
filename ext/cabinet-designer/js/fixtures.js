@@ -614,11 +614,35 @@ function fixtElevMove(d, p) {
 }
 
 /* ---------- 3D ---------- */
+// The openings cut in a wall: its own doors and windows, and (0.64.111, Ayden 2026-12-01: "i have to have multiple
+// seperate walls because of the stepped ceiling but windows only work on the active wall", "i need them to work on every
+// wall") any door or window on another wall in line with it that runs onto this one. An opening that runs past the
+// wall's end is cut to the end of the wall's thickness, so no sliver is left at the joint.
+function fixtWallHoles(w, g, only = fixtHole) {
+  const L = g.L, H = w.height, t = w.thick || 4, out = [];
+  const add = (a0, a1, z0, z1) => { const o = { a0: a0 < 0.01 ? Math.max(-t / 2, a0) : a0, a1: a1 > L - 0.01 ? Math.min(L + t / 2, a1) : a1, z0: Math.max(0, z0), z1: Math.min(H, z1) };
+    o.a0 = Math.max(-t / 2, o.a0); o.a1 = Math.min(L + t / 2, o.a1); if (o.a1 - o.a0 > 0.1 && o.z1 - o.z0 > 0.1) out.push(o); };
+  fixtList().forEach(f => {
+    if (!fixtHole(f) || !only(f)) return;
+    const [a0, a1, z0, z1] = fixtInner(f);
+    if (f.wall === w.id) { add(a0, a1, z0, z1); return; }
+    const w2 = wall(f.wall); if (!w2 || w2.hidden) return;
+    const g2 = wg(w2);
+    // In line: parallel, and the other wall's line within half a thickness of this one's.
+    if (Math.abs(g2.u.x * g.u.y - g2.u.y * g.u.x) > 0.01) return;
+    if (Math.abs((w2.x1 - w.x1) * g.n.x + (w2.y1 - w.y1) * g.n.y) > Math.max(t, w2.thick || 4) / 2 + 0.5) return;
+    const at = a => (w2.x1 + g2.u.x * a - w.x1) * g.u.x + (w2.y1 + g2.u.y * a - w.y1) * g.u.y;
+    const b0 = Math.min(at(a0), at(a1)), b1 = Math.max(at(a0), at(a1));
+    if (b1 <= 0.01 || b0 >= L - 0.01) return;
+    add(b0, b1, z0, z1);
+  });
+  return out;
+}
+
 // The wall cut into pieces around its doors and windows (local x runs along the wall, centered on its middle).
 function fixtWall3(w, g, wm, edges, only = fixtHole) {
   const L = g.L, H = w.height, t = w.thick;
-  const holes = fixtList().filter(f => f.wall === w.id && fixtHole(f) && only(f)).map(f => { const [a0, a1, z0, z1] = fixtInner(f); return { a0: Math.max(0, a0), a1: Math.min(L, a1), z0: Math.max(0, z0), z1: Math.min(H, z1) }; })
-    .filter(o => o.a1 - o.a0 > 0.1 && o.z1 - o.z0 > 0.1);
+  const holes = fixtWallHoles(w, g, only);
   // 0.63.53: where a joined room drawn earlier already has its wall on this line, that stretch is left to it (house.js).
   if (typeof houseCover === 'function') (houseCover(w) || []).forEach(c => holes.push({ a0: c.a0, a1: c.a1, z0: 0, z1: H }));
   holes.sort((a, b) => a.a0 - b.a0);
