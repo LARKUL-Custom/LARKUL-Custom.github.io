@@ -174,7 +174,10 @@ function printWallCam(v, ws, aspect) {
   while (need(fov) > depth - 8 && fov < 75) fov += 5;
   const D = need(fov);
   v.setMode('persp'); p.fov = fov; p.updateProjectionMatrix();
-  const eye = Math.max(c.y, 54);
+  // 0.64.126 (Ayden 2026-12-01: "i want the elevation view renders to look down on those cabinets at an angle to avoid
+  // only seeing the countertop"): a run of base cabinets (an island, a counter run) is seen from well above its top,
+  // looking down onto it; taller runs keep the eye-height view.
+  const low = box.max.y < 54, eye = low ? box.max.y + Math.max(36, D * 0.45) : Math.max(c.y, 54);
   v.cam = p; v.controls.object = p;
   v.controls.target.set(c.x, c.y + 3, c.z);
   p.position.set(c.x + nx * D, eye, c.z + nz * D);
@@ -185,8 +188,9 @@ function printWallCam(v, ws, aspect) {
     if (o.userData.cut || o.userData.noBounds || o.isLight || !o.visible || mine(o)) return;
     ob.setFromObject(o); if (ob.isEmpty()) return;
     const s3 = ob.getSize(new THREE.Vector3()); if (s3.y < 1 && ob.min.y < 0.3) return; // the floor
-    const far = Math.max(...[ob.min.x, ob.max.x].flatMap(x => [ob.min.z, ob.max.z].map(z => (x - c.x) * nx + (z - c.z) * nz)));
-    if (far > D - 30) o.visible = false;
+    const ps = [ob.min.x, ob.max.x].flatMap(x => [ob.min.z, ob.max.z].map(z => (x - c.x) * nx + (z - c.z) * nz)), far = Math.max(...ps), near = Math.min(...ps);
+    // 0.64.126: and anything standing clear in front of the run (another island between the camera and it).
+    if (far > D - 30 || near > front + 12) o.visible = false;
   });
   printCutaway(v, ids.size ? ids : null);
   v.afterShot = () => { p.fov = keepFov; p.updateProjectionMatrix(); };

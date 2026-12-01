@@ -149,12 +149,14 @@ function houseLand3(v) {
   if (!v || !v.root || !v.real || typeof landAdd !== 'function') return;
   const H = (HOUSE3.list || []).filter(h => !h.see); if (!H.length) return;
   const old = v.root.children.find(o => o.userData.houseLand), P = houseWallPts(H);
+  // Walking into a room with the same outside changes nothing (no rebuild, no hitch).
+  if (old && old.userData.kind === landOf()) return;
   if (!P.length) return;
   const xs = P.map(p => p[0]), ys = P.map(p => p[1]), t = 6, n = v.root.children.length;
   if (old) v.root.remove(old);
   landAdd(v, { x0: Math.min(...xs) - t, x1: Math.max(...xs) + t, y0: Math.min(...ys) - t, y1: Math.max(...ys) + t });
   const g = v.root.children.length > n - (old ? 1 : 0) ? v.root.children[v.root.children.length - 1] : null;
-  if (g) g.userData.houseLand = true;
+  if (g) { g.userData.houseLand = true; g.userData.kind = landOf(); }
   if (g !== old && typeof sunSet === 'function' && typeof SUN === 'object') sunSet(SUN.hour);
 }
 function houseWallPts(list) { return list.flatMap(h => (h.r.walls || []).flatMap(w => [m2pt(h.M, w.x1, w.y1), m2pt(h.M, w.x2, w.y2)]).map(p => [p.x, p.y])); }

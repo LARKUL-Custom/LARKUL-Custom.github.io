@@ -283,19 +283,28 @@ function walkLevels(v) {
   }
   return false;
 }
-function walkFade() {
-  const box = WALK.ui; if (!box) return;
-  let el = box.querySelector('.walkfade'); if (!el) { el = document.createElement('div'); el.className = 'walkfade'; box.appendChild(el); }
-  el.style.transition = 'none'; el.style.opacity = '0.85'; void el.offsetWidth;
-  requestAnimationFrame(() => requestAnimationFrame(() => { el.style.transition = 'opacity .38s ease-out'; el.style.opacity = '0'; }));
-}
+// 0.64.127 (Ayden 2026-12-01: "add a quick loading screen"): stepping through a doorway into a room that isn't joined
+// builds that room, which takes a moment; a short "Loading <room>…" screen covers it instead of a frozen frame, then
+// fades away once the room is there.
 function walkGoRoom(f) {
+  const to = roomById(f.leadsTo), box = WALK.ui; if (!to) return;
+  if (!box) return walkGoRoomNow(f);
+  if (WALK.going) return;
+  WALK.going = true; WALK.vx = WALK.vz = 0;
+  let el = box.querySelector('.walkload'); if (!el) { el = document.createElement('div'); el.className = 'walkload'; box.appendChild(el); }
+  el.innerHTML = `<div><i></i><span>Loading ${esc(to.name)}…</span></div>`;
+  el.style.transition = 'none'; el.style.opacity = '1'; el.style.display = 'flex';
+  // Two frames so the screen is drawn before the room is built.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    try { walkGoRoomNow(f); } finally {
+      WALK.going = false;
+      requestAnimationFrame(() => { el.style.transition = 'opacity .25s ease-out'; el.style.opacity = '0'; setTimeout(() => { if (el.style.opacity === '0') el.style.display = 'none'; }, 280); });
+    }
+  }));
+}
+function walkGoRoomNow(f) {
   const from = S.roomId, to = roomById(f.leadsTo); if (!to) return;
   const v = WALK.v, keepYaw = WALK.yaw;
-  // 0.64.125 (Ayden 2026-12-01: "make transitions between rooms smoother"): you keep looking the same way relative to
-  // the doorway (not turned square to it), and the jump is a quick dip of the picture instead of a hard cut.
-  const fr = roomById(from), od = fr && doorWhere(fr, f), rel = od ? keepYaw - Math.atan2(od.g.n.x * od.inn, od.g.n.y * od.inn) : 0;
-  walkFade();
   WALK.frame = to.id;
   switchRoom(to.id); v.fitted = true;
   if (ui.viewMode !== '3d') return;
@@ -306,7 +315,7 @@ function walkGoRoom(f) {
   const d = g && doorWhere(to, g);
   if (d) {
     const nx = d.g.n.x * d.inn, ny = d.g.n.y * d.inn, k = d.T / 2 + WALK.r + 14;
-    walkSetLocal(d.cx + nx * k, d.cy + ny * k, Math.atan2(-nx, -ny) + Math.max(-1.2, Math.min(1.2, Math.atan2(Math.sin(rel), Math.cos(rel)))));
+    walkSetLocal(d.cx + nx * k, d.cy + ny * k, Math.atan2(-nx, -ny));
     // Its door is open, the way you came through.
     const lg = walkLeafDoor(g);
     if (lg) { const key = leafKey(lg); DOORS.goal[key] = 1; DOORS.t[key] = 1; buildRoom3D(); walkRooms(v); walkSolids(v); }

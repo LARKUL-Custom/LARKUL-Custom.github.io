@@ -1249,7 +1249,12 @@ function renderElev(pr) {
   body += sideCabsElevSVG(w, side, L, cs);
   // Doors and windows sit in the wall, behind the cabinets.
   body += fixtElevSVG(w, side, L, fs, true);
-  cs.forEach(c => {
+  // 0.64.126 (Ayden 2026-12-01: "floating shelf still comes through the pocket doors"): a piece standing in front of
+  // others (pocket doors, a panel pulled out) is drawn after them, and a piece it covers over its whole face, with
+  // its front behind that piece, isn't drawn at all (as the appliances behind it, fixtCovered).
+  const hidBy = c => cs.some(o => o !== c && (o.outset || 0) >= (c.outset || 0) + c.d - 1 && o.h > 12 &&
+    o.off <= c.off + 0.5 && o.off + o.w >= c.off + c.w - 0.5 && (o.elev || 0) <= (c.elev || 0) + 0.5 && (o.elev || 0) + o.h >= (c.elev || 0) + c.h - 0.5);
+  cs.filter(c => !hidBy(c)).sort((a, b) => (a.outset || 0) - (b.outset || 0)).forEach(c => {
     const ex = elevX(c, L), by = -c.elev, f = frontsSVG(c, ex, by, { withDefs: true, dims: ui.dims.fronts ? fs * 0.95 : 0, open: !!ui.open[c.id] });
     mats.push(...f.mats);
     body += `<g data-cab="${c.id}">` + f.svg;
