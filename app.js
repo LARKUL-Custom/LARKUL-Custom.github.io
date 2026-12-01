@@ -76,7 +76,11 @@ function route() {
   setTitle();
   if (view.id === 'view-home') loadHome();
   if (view.id === 'view-files') {
-    state.folder = decodeURIComponent(rest.join('/'));
+    state.folder = rest.map(decodeURIComponent).join('/');
+    if (inTeam(state.folder)) {
+      $('.nav-item[data-tab="files"]')?.classList.remove('active');
+      $('.nav-item[data-tab="team"]')?.classList.add('active');
+    }
     loadFiles();
   }
   if (view.id === 'view-manage') loadManage();
@@ -321,6 +325,8 @@ $('#reminder-form').onsubmit = async (e) => {
 // ---- files ------------------------------------------------------------------
 
 const ARCHIVE = 'Archive';
+const TEAM = 'Team Files';
+const inTeam = (p) => p === TEAM || p.startsWith(`${TEAM}/`);
 const inArchive = (p) => p === ARCHIVE || p.startsWith(`${ARCHIVE}/`);
 
 async function loadFiles() {
@@ -329,12 +335,19 @@ async function loadFiles() {
   $('#crumbs').innerHTML = [`<a href="#/files">All files</a>`]
     .concat(parts.map((p, i) => `<span>/</span><a href="#/files/${parts.slice(0, i + 1).map(encodeURIComponent).join('/')}">${esc(p)}</a>`))
     .join('');
-  const [items, schedules, archived] = await Promise.all([
+  const [items, schedules, archived, rules] = await Promise.all([
     api(`/api/files?folder=${encodeURIComponent(folder)}`),
     api('/api/archive/schedules'),
     inArchive(folder) ? api('/api/archive') : [],
+    api('/api/archive/rules').catch(() => ({})),
   ]);
+  state.rules = rules;
+  const rule = rules[folder];
+  $('#auto-archive').hidden = inArchive(folder);
+  $('#auto-archive-note').hidden = !rule;
+  if (rule) $('#auto-archive-note').innerHTML = `🗓️ Anything in this folder that nobody changes for <strong>${rule.days} day${rule.days === 1 ? '' : 's'}</strong> is zipped into <a href="#/files/Archive${folder ? `/${folder.split('/').map(encodeURIComponent).join('/')}` : ''}">Archive</a> by itself. Restore brings it back.${inTeam(folder) ? ' Only this computer does this, and the archive is kept here, so the shared cloud folder stays small.' : ''}`;
   state.schedules = schedules;
+  renderTeamBanner(folder);
   const zips = new Map(archived.map((z) => [z.path, z]));
   $('#archive-intro').hidden = folder !== ARCHIVE;
   $('#file-list').innerHTML = items.length ? `
@@ -365,6 +378,140 @@ async function loadFiles() {
       }).join('')}
       </tbody>
     </table>` : `<div class="empty">${folder === ARCHIVE ? 'Nothing archived yet. Use Archive… on any file or folder.' : 'This folder is empty.'}</div>`;
+}
+
+// Team files: one folder in Files that the whole work group uploads to and downloads from.
+async function renderTeamBanner(folder) {
+  const el = $('#team-banner');
+  if (!inTeam(folder)) {
+    el.hidden = true;
+    return;
+  }
+  if (folder === TEAM) await api('/api/files/folder', { method: 'POST', json: { path: TEAM } }).catch(() => {});
+  const g = state.group || {};
+  el.hidden = false;
+  if (!g.joined) {
+    el.innerHTML = `<div><strong>🤝 Team files</strong><p class="muted">A folder your whole team can upload to and download from. To share it, first start or join a work group (for people working from home, a shared OneDrive or Google Drive folder works best).</p></div>
+      <a class="btn primary" href="#/group">Set up a work group</a>`;
+    return;
+  }
+  if (!g.teamFolder) {
+    el.innerHTML = `<div><strong>🤝 Team files</strong><p class="muted">Share this folder with ${esc(g.group.name)} so everyone can upload and download here.</p></div>
+      <button class="btn primary" id="team-share">Share with ${esc(g.group.name)}</button>`;
+    $('#team-share').onclick = async (e) => {
+      e.target.disabled = true;
+      try {
+        await api('/api/group/team-folder', { method: 'POST' });
+        await pollGroup();
+        toast(`Team files are shared with ${g.group.name}.`);
+        loadFiles();
+      } catch (err) {
+        toast(err.message, 'error');
+        e.target.disabled = false;
+      }
+    };
+    return;
+  }
+  const online = (g.members || []).filter((m) => m.online && m.id !== g.me.id).length;
+  el.innerHTML = `<div><strong>🤝 Team files · shared with ${esc(g.group.name)}</strong><p class="muted">Anything you upload here copies to everyone in the group, and what they upload shows up here. ${g.connected ? `<span class="sync-ok">● Connected</span>` : '<span class="sync-bad">● Not connected</span>, your changes will copy over when it\'s back'}${online ? ` · ${online} other${online === 1 ? '' : 's'} online` : ''}${g.pending ? ` · ${g.pending} waiting to copy` : ''}.<br>${g.backup?.on ? '🛟 This computer keeps a backup of every version, so nothing deleted here is gone for good.' : "🛟 The group's main computer keeps a backup of every version and every deleted file."}</p></div>
+    <button class="btn" id="team-backup">🛟 Backup &amp; deleted files</button>`;
+  $('#team-backup').onclick = () => backupDialog();
+}
+
+// Everything the team backup has kept: deleted files first, then older versions, each restorable.
+async function backupDialog() {
+  let b;
+  try {
+    b = await api('/api/group/backup?files=1');
+  } catch (err) {
+    toast(err.message, 'error');
+    return;
+  }
+  if (!b.on) {
+    openDialog(`
+      <form method="dialog" class="backup-dialog">
+        <h2>🛟 Backup</h2>
+        <p>The backup isn't kept on this computer. It's normally kept on the group's main computer (the one that started the group), so open <strong>Backup &amp; deleted files</strong> there to bring something back.</p>
+        <p class="muted">You can turn it on here too, under <strong>Work group › Backup</strong>.</p>
+        <div class="dialog-actions"><button class="btn primary" value="ok">OK</button></div>
+      </form>`);
+    return;
+  }
+  const show = { deleted: false, q: '' };
+  const where = (f) => `${f.scope === 'library' ? 'Files/' : `${appName({ extId: f.scope.slice(4) })}/`}${f.base ? `${f.base}/` : ''}${f.key}`;
+  const d = openDialog(`
+    <form method="dialog" class="backup-dialog">
+      <h2>🛟 Backup &amp; deleted files</h2>
+      <p class="muted small">${b.versions} version${b.versions === 1 ? '' : 's'} · ${formatSize(b.bytes)} · kept in <code>${esc(b.dir)}</code>. The hub never removes anything from the backup.</p>
+      ${b.error ? `<p class="err">${esc(b.error)}</p>` : ''}
+      <div class="backup-tools">
+        <input type="search" id="bk-q" placeholder="Search files…">
+        <label class="toggle"><input type="checkbox" id="bk-deleted"> Only deleted files</label>
+      </div>
+      <div id="bk-list" class="backup-list"></div>
+      <div class="dialog-actions"><button class="btn" value="close">Close</button></div>
+    </form>`);
+  const render = () => {
+    const q = show.q.toLowerCase();
+    const files = b.files.filter((f) => (!show.deleted || f.deleted) && (!q || where(f).toLowerCase().includes(q)));
+    files.sort((a, z) => (a.deleted === z.deleted ? z.at.localeCompare(a.at) : a.deleted ? -1 : 1));
+    $('#bk-list', d).innerHTML = files.length ? files.slice(0, 300).map((f) => `
+      <details class="bk-file">
+        <summary><span>${fileIcon({ type: 'file', name: f.name })}</span> <strong>${esc(f.name)}</strong>
+          ${f.deleted ? `<span class="tag danger">Deleted${f.deletedBy ? ` by ${esc(f.deletedBy)}` : ''} ${ago(f.at)}</span>` : ''}
+          <span class="muted small">${f.versions.length} version${f.versions.length === 1 ? '' : 's'} · ${esc(where(f))}</span></summary>
+        ${f.versions.map((v, i) => `
+          <div class="bk-version" data-id="${esc(v.id)}">
+            <span class="grow">${i === 0 ? '<strong>Latest</strong> · ' : ''}${formatDate(v.at)} · ${esc(v.byName || 'someone')} · ${formatSize(v.size)}</span>
+            <a class="btn ghost small" href="/api/group/backup/download?id=${encodeURIComponent(v.id)}">Download</a>
+            <button class="btn small" type="button" data-act="bk-restore">Restore</button>
+          </div>`).join('')}
+      </details>`).join('') : `<div class="empty">${b.files.length ? 'Nothing matches.' : 'Nothing backed up yet. Every file shared with the group is copied here as soon as it changes.'}</div>`;
+  };
+  render();
+  $('#bk-q', d).oninput = (e) => { show.q = e.target.value; render(); };
+  $('#bk-deleted', d).onchange = (e) => { show.deleted = e.target.checked; render(); };
+  $('#bk-list', d).onclick = async (e) => {
+    if (e.target.dataset.act !== 'bk-restore') return;
+    const id = e.target.closest('[data-id]').dataset.id;
+    e.target.disabled = true;
+    e.target.textContent = 'Restoring…';
+    try {
+      const r = await api('/api/group/backup/restore', { method: 'POST', json: { id } });
+      toast(r.already ? 'That version is already there.' : `Restored to ${r.scope === 'library' ? 'Files/' : ''}${r.path}. It copies to the others too.`);
+      e.target.textContent = 'Restored';
+      if (!$('#view-files').hidden) loadFiles();
+    } catch (err) {
+      toast(err.message, 'error');
+      e.target.disabled = false;
+      e.target.textContent = 'Restore';
+    }
+  };
+}
+
+// Work group › Backup: on or off, and where it's kept (this computer, or a cloud folder).
+async function backupSettingsDialog() {
+  const b = await api('/api/group/backup');
+  const cloud = (b.cloud || []).filter((x) => x.app !== 'Google Drive' || x.kind === 'My Drive').map((x) => `${x.path}${x.path.includes('\\') ? '\\' : '/'}Extension Hub backup`);
+  openDialog(`
+    <form method="dialog" class="backup-dialog">
+      <h2>🛟 Backup</h2>
+      <p>When the backup is on, this computer keeps a copy of every version of every shared file, including files someone deletes. Nothing in it is ever removed by the hub, so anything can be restored. Keep it on at least on your main computer.</p>
+      <label class="toggle"><input type="checkbox" name="on" ${b.on ? 'checked' : ''}> Keep a backup on this computer</label>
+      <label class="field"><span>Backup folder</span><input name="dir" value="${esc(b.custom ? b.dir : '')}" placeholder="${esc(b.defaultDir)}"></label>
+      <p class="muted small">Leave it empty to keep it in the hub's own folder on this computer. To also keep it online, put a folder inside OneDrive, Google Drive or your own Dropbox here${cloud.length ? `, for example <code>${esc(cloud[0])}</code>` : ''}. Use a different folder from the work group's shared folder.</p>
+      <div class="dialog-actions"><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="save">Save</button></div>
+    </form>`, async (d) => {
+    if (d.returnValue !== 'save') return;
+    const f = new FormData($('form', d));
+    try {
+      const r = await api('/api/group/backup', { method: 'PUT', json: { on: f.get('on') === 'on', dir: String(f.get('dir') || '') } });
+      toast(r.on ? `Backup is on. It's kept in ${r.dir}` : 'Backup is off on this computer.');
+      await pollGroup();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
 }
 
 // Archive now, or pick when the hub should do it by itself.
@@ -427,7 +574,11 @@ $('#file-list').onclick = async (e) => {
     loadFiles();
   }
   if (act === 'delete') {
-    if (!(await confirmDialog(`Delete "${name}"${type === 'folder' ? ' and everything in it' : ''}? This can't be undone.`))) return;
+    const shared = state.group?.joined && groupItemFor('library', path);
+    const text = shared
+      ? `Delete "${name}"${type === 'folder' ? ' and everything in it' : ''}? It's shared, so it's deleted on everyone's computer.${state.group.backup?.on ? ' The backup keeps a copy you can restore from Backup.' : " The group's main computer keeps a copy if its backup is on."}`
+      : `Delete "${name}"${type === 'folder' ? ' and everything in it' : ''}? This can't be undone.`;
+    if (!(await confirmDialog(text))) return;
     await api(`/api/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' });
     loadFiles();
   }
@@ -463,6 +614,37 @@ $('#file-list').onclick = async (e) => {
     } catch (err) { toast(err.message, 'error'); }
     loadFiles();
   }
+};
+
+// Auto-archive: anything in this folder not changed in N days is archived by itself.
+$('#auto-archive').onclick = () => {
+  const folder = state.folder;
+  const rule = state.rules?.[folder];
+  openDialog(`
+    <form method="dialog">
+      <h2>🗓️ Auto-archive</h2>
+      <p>Zip anything in <strong>${esc(folder || 'All files')}</strong> that nobody has changed for a while into the Archive folder, by itself. Each file or folder inside is checked on its own, and the hub checks every half hour. <strong>Restore</strong> in Archive puts it back.</p>
+      ${inTeam(folder) ? '<p class="muted small">This is a shared folder: archived items leave everyone\'s Team files and are kept in this computer\'s Archive (and in the backup), which keeps the shared cloud folder small. Set it up on one computer only, normally the main one.</p>' : ''}
+      <label class="field"><span>Archive after this many days without changes</span><input name="days" type="number" min="1" max="3650" value="${rule?.days || 90}" required></label>
+      <div class="dialog-actions">
+        ${rule ? '<button class="btn danger" value="off" formnovalidate>Turn off</button><span class="grow"></span>' : ''}
+        <button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="save">Save</button>
+      </div>
+    </form>`, async (d) => {
+    try {
+      if (d.returnValue === 'off') {
+        await api(`/api/archive/rules?folder=${encodeURIComponent(folder)}`, { method: 'DELETE' });
+        toast('Auto-archive is off for this folder.');
+      } else if (d.returnValue === 'save') {
+        const days = Number($('input[name=days]', d).value);
+        await api('/api/archive/rules', { method: 'PUT', json: { folder, days } });
+        toast(`Anything here unchanged for ${days} day${days === 1 ? '' : 's'} will be archived.`);
+      } else return;
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+    loadFiles();
+  });
 };
 
 $('#open-explorer').onclick = () => api('/api/files/reveal', { method: 'POST', json: { path: state.folder } });
@@ -1145,11 +1327,11 @@ function renderGroup() {
     body.innerHTML = state.remote ? '<div class="empty">Set up a work group on the PC.</div>' : `
       <div class="home-grid group-start">
         <form class="card span-2" id="group-folder-form">
-          <h2>☁️ Use a shared Dropbox folder</h2>
-          <p class="muted">Best when people work from home. Make a folder in Dropbox (for example "Extension Hub Group") and share it with your team in Dropbox. Then, on each computer, pick that folder here. The hub keeps only the shared jobs and the group's activity in it, never anything else, and Dropbox copies it between everyone. No computer has to stay on.</p>
+          <h2>☁️ Use a shared cloud folder</h2>
+          <p class="muted">Best when people work from home. Works with OneDrive (built into Windows), Google Drive or Dropbox. Pick a folder here and the hub starts the group in it. Then share that folder with your team in OneDrive or Google Drive, and on each of their computers make it sync (in OneDrive: <strong>Add shortcut to My files</strong>; in Google Drive: <strong>Add shortcut to Drive</strong>) and pick it here too. The hub keeps only the shared files and the group's activity in it, and the cloud app copies it between everyone. No computer has to stay on.</p>
           <label class="field"><span>Your name</span><input name="name" placeholder="Your name" required autocomplete="name"></label>
-          <button class="btn primary" type="submit">Choose the Dropbox folder…</button>
-          ${s.dropbox?.length ? `<p class="muted small">Found Dropbox at <code>${esc(s.dropbox[0].path)}</code></p>` : '<p class="muted small">Dropbox doesn\'t seem to be installed on this computer yet. Install it and sign in first, or pick any other folder that a sync app shares.</p>'}
+          <button class="btn primary" type="submit">Choose the shared folder…</button>
+          ${s.cloud?.length ? `<p class="muted small">Found ${[...new Set(s.cloud.map((c) => c.app))].map(esc).join(', ')} on this computer.</p>` : '<p class="muted small">No OneDrive, Google Drive or Dropbox folder found on this computer yet. Sign in to OneDrive (it comes with Windows) or install Google Drive for desktop first, or pick any other folder that a sync app shares.</p>'}
         </form>
         <form class="card" id="group-host-form">
           <h2>Or: host on this computer</h2>
@@ -1192,7 +1374,7 @@ function renderGroup() {
         if (!pick) return;
         try {
           state.group = await api('/api/group/use-folder', { method: 'POST', json: { ...pick, name } });
-          toast(pick.groupName ? `Your group is ready. Share the "${pick.groupName}" folder with your team in Dropbox.` : `You joined ${state.group.group.name}.`);
+          toast(pick.groupName ? `Your group is ready. Now share the "${pick.groupName}" folder with your team in your cloud app (OneDrive, Google Drive or Dropbox).` : `You joined ${state.group.group.name}.`);
           body.innerHTML = '';
           await loadGroup();
           groupPresence(true);
@@ -1268,11 +1450,21 @@ function renderGroup() {
         }).join('') : '<div class="empty">Nothing yet.</div>'}</div>
       </div>
 
+      <div class="card span-2">
+        <div class="card-head"><h2>🛟 Backup</h2>
+          <div><button class="btn ghost small" id="group-backup-settings">Settings…</button> <button class="btn small" id="group-backup-open">Backup &amp; deleted files</button></div></div>
+        ${s.backup?.on
+          ? `<p><span class="sync-ok">● On</span> · this computer keeps a copy of every version of every shared file, including deleted ones. Nothing in it is ever removed, so anything deleted or saved over by mistake can be brought back.</p>`
+          : `<p><span class="muted">● Off on this computer.</span> The group's main computer keeps the backup. Turn it on here too with <strong>Settings…</strong> if you'd like a second copy.</p>`}
+        ${s.backup?.error ? `<p class="err">${esc(s.backup.error)}</p>` : ''}
+        <p class="muted small">Team files: <a href="#/files/Team%20Files">open the shared Team Files folder</a> to upload and download with everyone.</p>
+      </div>
+
       ${s.mode === 'folder' ? `
       <div class="card span-2">
         <div class="card-head"><h2>Add a computer</h2></div>
-        <p>In Dropbox, share the folder <code>${esc(s.folder.split(/[\\/]/).pop())}</code> with the person. On their computer, install Dropbox and sign in, then in the hub open <strong>Work group › Use a shared Dropbox folder</strong> and pick that folder.</p>
-        <p class="muted small">Changes copy between computers as fast as Dropbox does, usually within half a minute. Anyone the folder is shared with is in the group, so to take someone out, stop sharing the folder with them in Dropbox.</p>
+        <p>In your cloud app (OneDrive, Google Drive or Dropbox), share the folder <code>${esc(s.folder.split(/[\\/]/).pop())}</code> with the person. On their computer, make it sync (OneDrive: open the share and click <strong>Add shortcut to My files</strong>; Google Drive: <strong>Add shortcut to Drive</strong>), then in the hub open <strong>Work group › Use a shared cloud folder</strong> and pick that folder.</p>
+        <p class="muted small">Changes copy between computers as fast as the cloud app does, usually within half a minute. Anyone the folder is shared with is in the group, so to take someone out, stop sharing the folder with them in the cloud app.</p>
       </div>` : ''}
       ${s.hosting ? `
       <div class="card span-2">
@@ -1307,12 +1499,14 @@ function renderGroup() {
         if (!(await confirmDialog(`Remove ${m.name} from the group? Their computer stops syncing. They keep the files they have.`, 'Remove'))) return;
         await api(`/api/group/members/${encodeURIComponent(id)}`, { method: 'DELETE' });
       }
+      if (e.target.id === 'group-backup-open') return backupDialog();
+      if (e.target.id === 'group-backup-settings') return backupSettingsDialog();
       if (e.target.id === 'group-code') {
         if (!(await confirmDialog('Make a new join code? The old one stops working for anyone new.', 'New code'))) return;
         await api('/api/group/new-code', { method: 'POST' });
       }
       if (e.target.id === 'group-leave') {
-        if (!(await confirmDialog(`Leave ${s.group.name}? Shared jobs stay on this computer, but stop syncing.${s.mode === 'folder' ? ' The Dropbox folder stays as it is for the others.' : ''}`, 'Leave'))) return;
+        if (!(await confirmDialog(`Leave ${s.group.name}? Shared jobs stay on this computer, but stop syncing.${s.mode === 'folder' ? ' The shared folder stays as it is for the others.' : ''}`, 'Leave'))) return;
         await api('/api/group/leave', { method: 'POST' });
       }
       if (e.target.id === 'group-stop') {
@@ -1330,7 +1524,7 @@ function renderGroup() {
   $('#show-presence').onchange = (e) => api('/api/group/show-presence', { method: 'PUT', json: { on: e.target.checked } }).then(() => groupPresence(true));
 }
 
-// Pick the shared Dropbox folder. Resolves to { folder } to join a group already there,
+// Pick the shared cloud folder (OneDrive, Google Drive, Dropbox). Resolves to { folder } to join a group already there,
 // { folder, groupName } to start one, or null.
 async function groupFolderPicker(dir = '') {
   let r;
@@ -1345,7 +1539,7 @@ async function groupFolderPicker(dir = '') {
     openDialog(`
       <form method="dialog" class="folder-picker">
         <h2>Choose the shared folder</h2>
-        ${r.dropbox.length > 1 ? `<p class="muted small">Dropbox: ${r.dropbox.map((d) => `<button class="linkish" value="open:${esc(d.path)}">${esc(d.kind)}</button>`).join(' · ')}</p>` : ''}
+        ${r.cloud.length ? `<p class="muted small">Go to: ${r.cloud.map((d) => `<button class="linkish" value="open:${esc(d.path)}">${esc(d.app)}${r.cloud.filter((x) => x.app === d.app).length > 1 ? ` (${esc(d.kind)})` : ''}</button>`).join(' · ')}</p>` : ''}
         <p class="muted small"><code>${esc(r.at)}</code></p>
         ${r.isGroup ? '<p><strong>👥 This folder has a group in it.</strong></p>' : ''}
         <div class="picker-list">

@@ -26,6 +26,7 @@
       <div class="nav-section">
         <a class="nav-item" href="#/home" data-tab="home"><span class="nav-icon">🏠</span><span>Home</span></a>
         <a class="nav-item" href="#/files" data-tab="files"><span class="nav-icon">📁</span><span>Files</span></a>
+        <a class="nav-item" href="#/files/Team%20Files" data-tab="team"><span class="nav-icon">🤝</span><span>Team files</span></a>
         <a class="nav-item" href="#/group" data-tab="group"><span class="nav-icon">👥</span><span>Work group</span><span class="dot" id="group-dot" hidden></span></a>
       </div>
       <div class="nav-label">Extensions</div>
@@ -94,11 +95,14 @@
           <div class="actions">
             <a class="btn" href="#/files/Archive">🗄️ Archive</a>
             <button class="btn" id="open-explorer" title="Open this folder in Windows Explorer">📂 Open in Explorer</button>
+            <button class="btn" id="auto-archive" title="Archive what nobody has changed in a while, by itself">🗓️ Auto-archive…</button>
             <button class="btn" id="new-folder">New folder</button>
             <label class="btn primary">Upload<input type="file" id="file-input" multiple hidden></label>
           </div>
         </header>
         <p class="muted" id="archive-intro" hidden>Everything you archive is zipped and kept here, in the same folders it came from. Restore puts it back where it was.</p>
+        <p class="muted" id="auto-archive-note" hidden></p>
+        <div id="team-banner" class="team-banner" hidden></div>
         <div id="uploads"></div>
         <div class="dropzone" id="dropzone">
           <div id="file-list"></div>
