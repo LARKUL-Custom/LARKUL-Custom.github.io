@@ -33,22 +33,29 @@ function houseJoinM(rA, f, rB, g) {
 function houseOf(id) {
   const r0 = roomById(id); if (!r0) return [];
   const comp = [r0], seen = new Set([r0.id]);
-  for (let i = 0; i < comp.length; i++) (comp[i].fixtures || []).forEach(f => { const p = doorPartner(f); if (p && !seen.has(p.r.id)) { seen.add(p.r.id); comp.push(p.r); } });
-  if (comp.length < 2) return [{ r: r0, M: M2_ID }];
+  for (let i = 0; i < comp.length; i++) (comp[i].fixtures || []).forEach(f => { const p = doorPartner(f); if (p && !doorSee(f) && !doorSee(p.g) && !seen.has(p.r.id)) { seen.add(p.r.id); comp.push(p.r); } });
+  if (comp.length < 2 && !(r0.fixtures || []).some(f => doorSee(f) && doorPartner(f))) return [{ r: r0, M: M2_ID }];
   const root = comp.reduce((a, b) => (S.rooms.indexOf(b) < S.rooms.indexOf(a) ? b : a));
   const out = [{ r: root, M: M2_ID }], placed = new Map([[root.id, out[0]]]);
   for (let i = 0; i < out.length; i++) {
     const h = out[i];
     (h.r.fixtures || []).forEach(f => {
-      const p = doorPartner(f); if (!p || placed.has(p.r.id)) return;
+      const p = doorPartner(f); if (!p || placed.has(p.r.id) || doorSee(f) || doorSee(p.g)) return;
       // 0.64.107: stairs put the room upstairs over this one, its opening over the stairs (stairs.js).
       const J = typeof isStair === 'function' && isStair(f) ? stairJoinM(h.r, f, p.r, p.g) : houseJoinM(h.r, f, p.r, p.g); if (!J) return;
       const e = { r: p.r, M: m2mul(h.M, J) }; placed.set(p.r.id, e); out.push(e);
     });
   }
+  // 0.64.119: a room seen through a See through doorway of any room here stands behind it too, but only to look into
+  // (see): it isn't part of the house (its walls, floor and doorway stay its own) and nothing goes on past it.
+  out.slice().forEach(h => (h.r.fixtures || []).forEach(f => {
+    const p = doorSee(f) && doorPartner(f); if (!p || placed.has(p.r.id)) return;
+    const J = houseJoinM(h.r, f, p.r, p.g); if (!J) return;
+    const e = { r: p.r, M: m2mul(h.M, J), see: true }; placed.set(p.r.id, e); out.push(e);
+  }));
   const me = placed.get(r0.id); if (!me) return [{ r: r0, M: M2_ID }];
   const I = m2inv(me.M);
-  return [me, ...out.filter(o => o !== me)].map(o => ({ r: o.r, M: m2mul(I, o.M) }));
+  return [me, ...out.filter(o => o !== me)].map(o => ({ r: o.r, M: m2mul(I, o.M), ...(o.see && o !== me ? { see: true } : {}) }));
 }
 // The joined rooms are drawn while walking, and in the 3D view with House on.
 // 0.64.106 (Ayden 2026-11-30: "i dont want a house option i just want that on"): rooms joined at doorways always show
@@ -61,6 +68,7 @@ function houseSize(id = S.roomId) { return houseOf(id).length; }
 // stretch to it, so the two never fight over the same faces; and a joined doorway is drawn once (casing, door), by the
 // half with a door to open, else by the earlier room.
 function housePrep(list) {
+  list = list.filter(h => !h.see);
   const cover = new Map(), skip = new Set(), segs = [], at = new Map(list.map((h, i) => [h.r.id, i]));
   // 0.63.62 (Ayden 2026-11-25: "can still see the other side of things through the wall"): only a wall holding a joined
   // doorway leaves its line to the other room. Other walls that happen to lie on a wall of another room (rooms drawn
@@ -116,7 +124,10 @@ function houseBuild3(v, list, draw) {
       // 0.64.107: a room upstairs stands on its own floor, with the stairs' openings in it.
       try { withRoom(h.r, () => { draw(i); if ((h.M.z || 0) > low + 0.5 && layers3d().floor && typeof stairRoomFloor3 === 'function') stairRoomFloor3(v, houseUnder(list, h)); }); } finally { v.root = root; }
       if (i === 0) ceilN = AUTO_CEIL.n;
+      // 0.64.119: a See through room has its own floor and shows only through the doorway (walk3d.js seeRooms3).
+      if (h.see && layers3d().floor) withRoom(h.r, () => { const r0 = v.root; v.root = grp; try { floor3(v, (h.r.walls || []).flatMap(w => [[w.x1, w.y1], [w.x2, w.y2]])); } finally { v.root = r0; } });
       grp.traverse(o => { o.userData.room = h.r.id; });
+      if (h.see && typeof seeRoomPrep === 'function') seeRoomPrep(grp);
       root.add(grp);
     });
   } finally {
@@ -143,7 +154,7 @@ function roomQuiet(id) {
 // The plan: the joined rooms round the open one, in light grey; a click on a room's name opens it.
 function housePlanSVG(fs) {
   if (ui.printing || ui.drawWalls) return '';
-  const H = houseOf(S.roomId); if (H.length < 2) return '';
+  const H = houseOf(S.roomId).filter(h => !h.see); if (H.length < 2) return '';
   // 0.64.107: only the rooms on this floor (rooms upstairs or down are left out of the plan).
   return H.slice(1).filter(h => Math.abs(h.M.z || 0) < 1).map(h => {
     const M = h.M; let s = '';
@@ -161,9 +172,11 @@ function housePlanSVG(fs) {
   }).join('');
 }
 // Joined on a doorway is one setting for both halves.
+// 0.64.119: 'join' (one house), 'see' (See through: lined up, apart) or 'off' (Walk jumps); true/false as before.
 function doorSetJoin(f, on) {
   const p = doorPartner(f) || (() => { const r = roomById(f.leadsTo), g = r && (r.fixtures || []).find(x => x.id === f.leadsDoor); return g ? { r, g } : null; })();
-  if (on) { delete f.join; if (p) delete p.g.join; } else { f.join = false; if (p) p.g.join = false; }
+  const set = o => { if (on === 'see') o.join = 'see'; else if (on === true || on === 'join') delete o.join; else o.join = false; };
+  set(f); if (p) set(p.g);
 }
 // 0.64.100 (Ayden 2026-12-01: "some doorways dont have the option to join rooms"): Leads to links the other room's first
 // free doorway, so a doorway whose room had none free (or picked the wrong one of two) never joined: no Joined box, and

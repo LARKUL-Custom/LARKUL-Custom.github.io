@@ -124,7 +124,8 @@ function realAO(v) {
     if (o.isSprite || o.isLine || o.isLineSegments || o.isPoints || o.isLight) { if (!o.isLight) { hide.push(o); o.visible = false; } return; }
     if (o.isMesh) {
       const m = Array.isArray(o.material) ? o.material[0] : o.material;
-      if (!m || o.userData.noAO || m.transparent || m.depthWrite === false || m.colorWrite === false || m.visible === false) { hide.push(o); o.visible = false; }
+      // 0.64.119: a piece cut by clipping planes (a room seen through a doorway) stays out too: the shade picture can't cut it.
+      if (!m || o.userData.noAO || o.userData.see || (m.clippingPlanes && m.clippingPlanes.length) || m.transparent || m.depthWrite === false || m.colorWrite === false || m.visible === false) { hide.push(o); o.visible = false; }
       else { swap.push([o, o.material]); o.material = S.normal[m.side === THREE.DoubleSide ? 2 : m.side === THREE.BackSide ? 1 : 0]; }
     }
   });

@@ -696,7 +696,7 @@ class Viewer3D {
     this.requestRender();
   }
   requestRender() { if (!this.ok || this.raf) return; this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw(); }); }
-  draw() { if (this.walk && typeof walkHwCull === 'function') { walkHwCull(this); if (typeof walkRes === 'function') walkRes(this); } if (this.beforeDraw) this.beforeDraw(); this.renderer.render(this.scene, this.cam); if (this.real && typeof realAO === 'function') realAO(this); }
+  draw() { if (this.walk && typeof walkHwCull === 'function') { walkHwCull(this); if (typeof walkRes === 'function') walkRes(this); } if (typeof seeRooms3 === 'function') seeRooms3(this); if (this.beforeDraw) this.beforeDraw(); this.renderer.render(this.scene, this.cam); if (this.real && typeof realAO === 'function') realAO(this); }
   // Realistic look: tone mapping, soft shadows from one sun and reflections from a soft studio around the room.
   setReal(on) {
     if (!this.ok || this.real === on) return;
@@ -881,10 +881,11 @@ function buildRoomScene(v) {
   if (typeof WALK === 'object') WALK.autoN = 0;
   // 0.63.53: in Walk (and with House on) every room joined to this one through its doorways is drawn round it
   // (house.js); each room in its own group at its place, and one floor under them all.
-  const H = typeof houseOf === 'function' && houseOn() ? houseOf(houseFrame()) : null;
+  // 0.64.119: a walk file leaves out the rooms seen through See through doorways (it steps into them instead).
+  const H = typeof houseOf === 'function' && houseOn() ? houseOf(houseFrame()).filter(h => !(h.see && typeof WX === 'object' && WX.busy)) : null;
   if (H && H.length > 1) {
     houseBuild3(v, H, () => roomScene3(v, { house: true }));
-    if (layers3d().floor) withRoom(H[0].r, () => floor3(v, houseWallPts(H), houseLow(H)));
+    if (layers3d().floor) withRoom(H[0].r, () => floor3(v, houseWallPts(H.filter(h => !h.see)), houseLow(H)));
     v.houseBuilt = true;
   } else {
     if (typeof HOUSE3 === 'object') HOUSE3.M = { [S.roomId]: M2_ID };

@@ -39,6 +39,10 @@ const m2mul = (A, B) => ({ c: A.c * B.c - A.s * B.s, s: A.s * B.c + A.c * B.s, x
 const walkStairF = f => !!f && (f.kind === 'stair' || f.kind === 'stairhole');
 const m2ang = M => Math.atan2(M.s, M.c);
 function doorJoined(f) { return !!(f && f.leadsTo && f.leadsDoor && f.join !== false); }
+// 0.64.119 (Ayden 2026-11-30: "have the doorways match and not join the rooms but the doorways can see through into the
+// next room"): a doorway set to See through lines the next room up behind it, but the rooms stay apart: each keeps its
+// own walls, floor and doorway, and the next room only shows through the opening (seeRooms3).
+function doorSee(f) { return doorJoined(f) && f.join === 'see'; }
 // The other half of a joined doorway: { r, g } (its room and door), or null.
 function doorPartner(f) {
   const r = doorJoined(f) && roomById(f.leadsTo), g = r && (r.fixtures || []).find(x => x.id === f.leadsDoor);
@@ -48,6 +52,7 @@ function doorPartner(f) {
 // their rooms are). A room joined through another doorway first, or one left out for overlapping a room already
 // placed (house.js houseOf), leaves this pair apart: each half is its own door and Walk jumps through it as before.
 function doorLiveAt(rA, f, MA, p, MB) {
+  if (doorSee(f) || doorSee(p.g)) return false;
   if (walkStairF(f) || walkStairF(p.g)) return false;
   const a = doorWhere(rA, f), b = doorWhere(p.r, p.g); if (!a || !b || !MA || !MB) return false;
   const qa = m2pt(MA, a.cx, a.cy), qb = m2pt(MB, b.cx, b.cy);
@@ -88,7 +93,7 @@ function walkRooms(v) {
   const whole = walkStairRooms(r);
   v.renderer.localClippingEnabled = true; v.renderer.shadowMap.needsUpdate = true;
   v.root.children.forEach(g => {
-    const id = g.userData.room; if (!id) return;
+    const id = g.userData.room; if (!id || g.userData.see) return;
     const pl = id === S.roomId || whole.has(id) ? null : planes[id];
     g.visible = id === S.roomId || whole.has(id) || !!pl;
     const bx = new THREE.Box3(), ctr = new THREE.Vector3(); g.updateMatrixWorld(true);
@@ -140,7 +145,7 @@ function walkCutBox(pls, b) { return !!pls && pls.every(pl => pl.normal.x * (pl.
 // Puts each joined room's pieces back on their own looks (leaving Walk, or before the room is drawn again).
 function walkRoomsOff(v) {
   if (!v || !v.root) return; WALK.planes = null;
-  v.root.traverse(o => { const u = o.userData; if (u.cutHide) { o.visible = true; delete u.cutHide; } if (u.mat0) { [].concat(o.material).forEach(m => m.dispose && m.dispose()); o.material = u.mat0; delete u.mat0; } if (u.room && o.parent === v.root) o.visible = true; });
+  v.root.traverse(o => { const u = o.userData; if (u.cutHide) { o.visible = true; delete u.cutHide; } if (u.mat0) { [].concat(o.material).forEach(m => m.dispose && m.dispose()); o.material = u.mat0; delete u.mat0; } if (u.room && o.parent === v.root && !u.see) o.visible = true; });
 }
 // The walker in the open room's own plan: x, z and the way they face.
 function walkLocal() {
@@ -402,6 +407,7 @@ function walkSolid(o, any) {
   if (!m0 || m0.visible === false || m0.colorWrite === false || !o.geometry) return false;
   if (any) { for (let p = o; p; p = p.parent) if (p.visible === false) return false; return true; }
   let leaf = false;
+  for (let p = o; p; p = p.parent) if (p.userData.see) return false;
   for (let p = o; p; p = p.parent) { if (p.userData.layer === 'lights') return false; if (p.visible === false && !p.userData.cut) return false; if (p.userData.doorLeaf) leaf = true; if (p.userData.wallDetail) return false; }
   // Stone and panels on a wall never block (their mesh's box ran across the doorways: an invisible wall, Ayden
   // 2026-11-24); the wall behind them does. A doorway's casing, jambs or imported model never blocks it (an imported Mozaik door or opening is one mesh whose
@@ -1034,4 +1040,53 @@ function walkAutoWalls(v, wm, ceilMat) {
     });
   }
   return segs.length;
+}
+
+// 0.64.119: the rooms seen through a See through doorway (built in their own groups, userData.see, by house.js). Each
+// shows only inside the opening as seen from the camera: its pieces carry clipping planes (the far face of the doorway's
+// wall, and one through the camera and each side of the opening), moved every frame. From the far side of that wall, or
+// with no See through doorway into it from the open room, it hides. Nothing in it lights, shadows or blocks this room.
+function seeRooms3(v) {
+  if (!v || !v.root || !v.cam) return;
+  const groups = v.root.children.filter(g => g.userData.see); if (!groups.length) return;
+  const r = curRoom(), M = r && walkM(r.id), C = v.cam.position;
+  groups.forEach(g => {
+    const pl = g.userData.seePl; let on = false;
+    const f = r && M && (r.fixtures || []).find(x => doorSee(x) && x.leadsTo === g.userData.room);
+    const d = f && doorWhere(r, f);
+    if (d) {
+      const [a0, a1, z0, z1] = fixtInner(f), y = M.z || 0, n = m2dir(M, -d.g.n.x * d.inn, -d.g.n.y * d.inn), c = m2pt(M, d.cx, d.cy);
+      const at = a => { const p = m2pt(M, d.w.x1 + d.g.u.x * a, d.w.y1 + d.g.u.y * a); return p; };
+      const A = at(a0), B = at(a1), N = new THREE.Vector3(n.x, 0, n.y);
+      const Q = [new THREE.Vector3(A.x, y + z0, A.y), new THREE.Vector3(B.x, y + z0, B.y), new THREE.Vector3(B.x, y + z1, B.y), new THREE.Vector3(A.x, y + z1, A.y)];
+      // The camera has to be on this room's side of the doorway's wall.
+      if ((C.x - c.x) * n.x + (C.z - c.y) * n.y < d.T / 2 - 0.5) {
+        on = true;
+        pl[0].setFromNormalAndCoplanarPoint(N, new THREE.Vector3(c.x + n.x * (d.T / 2 + 0.05), 0, c.y + n.y * (d.T / 2 + 0.05)));
+        const mid = new THREE.Vector3(c.x + n.x * 12, y + (z0 + z1) / 2, c.y + n.y * 12);
+        for (let i = 0; i < 4; i++) {
+          const e1 = Q[i].clone().sub(C), e2 = Q[(i + 1) % 4].clone().sub(C), nn = e1.cross(e2);
+          if (nn.lengthSq() < 1e-9) { on = false; break; }
+          pl[i + 1].setFromNormalAndCoplanarPoint(nn.normalize(), C);
+          if (pl[i + 1].distanceToPoint(mid) < 0) pl[i + 1].negate();
+        }
+      }
+    }
+    g.visible = on;
+  });
+  v.renderer.localClippingEnabled = true;
+}
+// Gives every piece of a See through room its own copy of its look with the moving clipping planes (once, as it's built),
+// and keeps it from lighting or shadowing anything.
+function seeRoomPrep(g) {
+  const pl = g.userData.seePl = [0, 1, 2, 3, 4].map(() => new THREE.Plane(new THREE.Vector3(0, 1, 0), 1e6));
+  g.userData.see = true;
+  g.traverse(o => {
+    o.userData.see = true;
+    if (o.isLight) { o.visible = false; return; }
+    o.castShadow = false;
+    if (!o.material) return;
+    const cl = m => { const k = m.clone(); k.clippingPlanes = pl; k.clipIntersection = false; return k; };
+    o.material = Array.isArray(o.material) ? o.material.map(cl) : cl(o.material);
+  });
 }

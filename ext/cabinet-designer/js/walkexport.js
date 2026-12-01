@@ -33,7 +33,7 @@ async function walkExport(opt = {}) {
     const done = new Set();
     for (const r of list) {
       if (done.has(r.id)) continue;
-      const H = (typeof houseOf === 'function' ? houseOf(r.id) : [{ r, M: { c: 1, s: 0, x: 0, y: 0 } }]).filter(h => !done.has(h.r.id));
+      const H = (typeof houseOf === 'function' ? houseOf(r.id) : [{ r, M: { c: 1, s: 0, x: 0, y: 0 } }]).filter(h => !h.see && !done.has(h.r.id));
       H.forEach(h => done.add(h.r.id));
       if (S.roomId !== r.id) { S.roomId = r.id; if (v) v.fitted = false; }
       // 0.64.57: the room goes in with daylight as usual, plus what Only through windows adds (the invisible shell that
