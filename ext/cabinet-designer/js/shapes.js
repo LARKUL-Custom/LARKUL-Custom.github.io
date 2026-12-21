@@ -136,10 +136,13 @@ function ensureFinishShapes(s) {
   s.rooms.forEach(r => (r.shapes || []).forEach(fix)); (s.shapeLib || []).forEach(fix);
   s.finShapes = 1; return s;
 }
-const shapeT = s => { const m = s && shapeMat(s); return m && +m.thick > 0 ? +m.thick : (+(s && s.thick) || 0.75); };
+const shapeT = s => { const m = s && shapeMat(s); if (shapeBeam(s)) return +s.thick || +m.thick || 6; return m && +m.thick > 0 ? +m.thick : (+(s && s.thick) || 0.75); };
 const shapeToLib = (d, id) => ({ id, name: d.name, plane: d.plane, pts: clone(d.pts), thick: d.thick, mat: d.mat });
 // 0.63.34: the shop's standard leg, 6 x 6 and base height, miter-folded from the room's finish.
 const LEG_SHAPE = () => ({ id: 'sh-leg', name: 'Leg', plane: 'upright', leg: true, pts: rect4(6, 34.5), thick: 6, mat: SHAPE_FIN });
+// 0.64.342: a straight reclaimed leg, two 3x5 boards glued = 6" wide x 5" deep, base height (it holds up a top, so no
+// rails or stretchers).
+const BEAM_LEG_SHAPE = () => ({ id: 'sh-beam-leg', name: 'Reclaimed beam leg', plane: 'upright', leg: true, pts: rect4(6, 34.5), thick: 5, mat: 'm-reclaim-beam' });
 function defaultShapeLib(S) {
   const top = (S.materials.find(m => /butcher/i.test(m.name)) || S.materials[0]).id, sheet = (S.materials.find(m => (m.kind || 'sheet') === 'sheet') || S.materials[0]).id;
   const p1 = rect4(60, 26); p1[2].r = 3; p1[3].r = 3;
@@ -148,6 +151,7 @@ function defaultShapeLib(S) {
     { id: 'sh-wtop', name: 'Wood top, rounded front', plane: 'flat', pts: p1, thick: 1.5, mat: top },
     { id: 'sh-shelf', name: 'Floating shelf, bow front', plane: 'flat', pts: p2, thick: 1.5, mat: top },
     LEG_SHAPE(),
+    BEAM_LEG_SHAPE(),
     { id: 'sh-arch', name: 'Arched end panel', plane: 'upright', pts: (() => { const p = rect4(24, 34.5); p[2].b = 4; return p; })(), thick: 0.75, mat: SHAPE_FIN },
   ];
 }
@@ -205,6 +209,11 @@ function shapesElevSVG(w, side, L, mats) {
 // shape that is a leg (s.leg, or named column / leg / post, like Mozaik's "MF (O) Column") is always a post its Thickness
 // deep. With no door style it is miter-folded from flat faces; before, it was drawn as one 3/4" board.
 const shapeLeg = s => !!s && s.plane === 'upright' && (!!s.leg || /\b(column|leg|post)s?\b/i.test(s.name || ''));
+// 0.64.342 (Ayden 2026-12-11: "reclaimed lumber beams for her island legs", "we will just do straight beams", "no horizontal
+// parts all vertical"): a leg cut from a beam material (m.beam, like Reclaimed beam 6x6) with no door style is one solid
+// timber (or boards glued up, m.ply) its Width x Depth x Height,
+// not four mitered faces. Priced by its board feet (priceShapes).
+const shapeBeam = s => shapeLeg(s) && !s.postDoor && !!(shapeMat(s) || {}).beam;
 function shapeLegSize(s, field, v) {
   if (!(v > 0)) return;
   const b = shapeBox(s.pts), k = field === 'legW' ? v / (b.w || 1) : v / (b.h || 1);
@@ -212,7 +221,7 @@ function shapeLegSize(s, field, v) {
 }
 function shapePost(s) {
   const pd = s && (s.postDoor || (shapeLeg(s) ? 'slab' : ''));
-  if (!s || s.plane !== 'upright' || !pd || typeof panelDoorPick !== 'function') return null;
+  if (!s || s.plane !== 'upright' || !pd || typeof panelDoorPick !== 'function' || shapeBeam(s)) return null;
   const b = shapeBox(s.pts), D = +s.thick || 0, m = shapeMat(s); if (!(D > 1) || !m || !(b.w > 1) || !(b.h > 1)) return null;
   let ds = withFinish(doorStyle(panelDoorPick(pd === 'slab' ? '' : pd, doorTpl(roomSet('doorT')), 'Base')), null);
   const buy = typeof panelBuys === 'function' && panelBuys(ds, m.id); if (buy) ds = buyStyle(ds);
@@ -262,6 +271,15 @@ function shapeMesh3(s, opts = {}) {
   const w = wall(s.wall); if (!w) return null;
   const P = shapePost(s);
   if (P) { const grp = wallGroup(w, s.side, s.side === 1 ? s.off : s.off + P.W, s.outset || 0); postMeshes(s, P, mat3(shapeLook(s), opts), grp); grp.traverse(o => { o.userData.shapeId = s.id; }); return grp; }
+  // 0.64.342: a beam leg is one solid timber with its grain up every side (an extruded outline ran the grain of its two
+  // ends across the beam).
+  if (shapeBeam(s)) {
+    const b = shapeBox(s.pts), D = shapeT(s), grp = wallGroup(w, s.side, s.side === 1 ? s.off : s.off + b.w, s.outset || 0);
+    // A glued-up leg (m.ply = each board's thickness) is drawn as its boards side by side, so the glue line shows.
+    const m = shapeMat(s), n = m && +m.ply > 0 ? Math.max(1, Math.round(b.w / +m.ply)) : 1, mm = mat3(shapeLook(s), opts), bw = b.w / n;
+    for (let i = 0; i < n; i++) grp.add(box3(bw, b.h, D, mm, bw * (i + 0.5), (s.elev || 0) + b.h / 2, D / 2));
+    grp.traverse(o => { o.userData.shapeId = s.id; }); return grp;
+  }
   const { box, out } = shapeLocal(s), sh = new THREE.Shape(out.map(p => new THREE.Vector2(p.x, p.y)));
   const g = new THREE.ExtrudeGeometry(sh, { depth: shapeT(s), bevelEnabled: false, curveSegments: 1 });
   const mm = mat3(shapeLook(s), opts), k = (mm.userData && mm.userData.texScale) || 24, uv = g.attributes.uv;
@@ -313,6 +331,7 @@ function shapeProps(s) {
     <div class="note">Along the wall is measured from the wall's start to the shape's end nearest it.</div></div>
   <div class="psec box">${secHead('palette', 'Finish', 'amber')}${fld('Name', R, 'name', s.name, 'text', { wide: true })}${fld('Material', R, 'mat', s.mat, 'select', { options: shapeMatOpts() })}${fld('Grain', R, 'grain', s.grain || '', 'select', { options: SHAPE_GRAIN })}
     <div class="f"><span>Look</span>${typeof txqBtn === 'function' ? txqBtn('shape', s.id) : ''}</div>
+    ${shapeLeg(s) ? fld('Base molding (wraps the leg)', R, 'baseMold', s.baseMold || '', 'select', { options: [{ v: '', l: 'None' }, ...opts(S.moldings)], wide: true }) : ''}
     ${s.plane === 'upright' ? fld('Leg door style (miter-folded)', R, 'postDoor', s.postDoor || '', 'select', { options: postDoorOpts(s), wide: true }) + (s.postDoor ? `<div class="psdrow"><span>Sides in the door style</span>${postSidesCtl(s)}</div>` : '') + (shapePost(s) ? `<div class="note">A ${fmtLen(+s.thick, 1)} deep post: four faces mitered and folded${s.postDoor ? `, ${esc(postSidesText(s))} in ${esc(shapePost(s).ds.name)}${postSides(s).length < 4 ? ', the rest flat' : ''}` : ''}.${shapePost(s).buy ? ' The styled faces are bought from the door maker (only HDM/MDF is made here).' : ''} Right-click it for its sides and splits.</div>` : '') : ''}
     <div class="note">${s.mat === SHAPE_FIN ? `Cut, priced and listed as <b>${esc((shapeMat(s) || {}).name || 'the finish material')}</b>, from the room's finish (${esc((finishOf(null) || {}).name || '')}). It changes when the finish does. It wears the Finished ends look unless you pick one here.` : `Cut and priced as <b>${esc((shapeMat(s) || {}).name || '')}</b>, its own pick: it does not follow the finish.${SHAPE_SEEN.test(s.name || '') ? ' Pick Finish material if this panel is seen.' : ''} Look only changes how it looks; the cut list and price stay the same.`}</div>
     <div class="row-actions"><button class="btn sm" data-act="shape-to-lib" data-id="${id}">Save to shape library</button></div></div>${typeof vFitBox === 'function' ? vFitBox(s) : ''}`;

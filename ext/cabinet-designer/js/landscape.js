@@ -10,9 +10,18 @@
 const LAND_KINDS = [
   { v: 'plain', l: 'Plain' }, { v: 'yard', l: 'Fenced backyard' }, { v: 'forest', l: 'Forest' },
   { v: 'street', l: 'Suburban street' }, { v: 'mountains', l: 'Mountains' }, { v: 'desert', l: 'Desert' },
+  // 0.64.504: the real ground round the house, from the job's Site (site.js).
+  { v: 'site', l: 'Real site (Site address)' },
+  // 0.64.540 (Ayden 2026-12-17): nothing at all past the walls, and real 360° photos (pano.js).
+  { v: 'black', l: 'Pure black' },
+  ...(typeof PANOS === 'object' ? PANOS.map(p => ({ v: p.k, l: p.l })) : []),
 ];
 const LAND = { R: 9000, cache: {}, tex: {} };
-const landOf = rm => { const k = (rm || (typeof curRoom === 'function' ? curRoom() : null) || {}).land; return LAND_KINDS.some(o => o.v === k) ? k : 'plain'; };
+// 0.64.504: a room with no Outside of its own looks out at the real site once the job has one (site.js).
+const landDefault = () => (typeof siteOf === 'function' && siteOf() ? 'site' : 'plain');
+const landOf = rm => { const k = (rm || (typeof curRoom === 'function' ? curRoom() : null) || {}).land; return LAND_KINDS.some(o => o.v === k) ? k : landDefault(); };
+// What a built landscape is for: the kind, and for the real site which site and whether its ground had arrived.
+const landKey = kind => (kind === 'site' && typeof siteLandKey === 'function' ? siteLandKey() : typeof isPano === 'function' && isPano(kind) ? panoKey(kind) : kind);
 
 // Same numbers every time for the same room (rule: same job, same picture).
 function landRand(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -266,20 +275,34 @@ function landBox(w, h, d, x, y, z, ry = 0) { const g = new THREE.BoxGeometry(w, 
 /* ---------- One landscape around the room ---------- */
 // ext: the room's floor box in plan inches. Pieces stay out of a clear zone round the room so nothing stands in a window.
 function landBuild(kind, ext) {
-  const key = kind + ':' + [ext.x0, ext.x1, ext.y0, ext.y1].map(n => Math.round(n / 12)).join(',');
+  const key = landKey(kind) + ':' + [ext.x0, ext.x1, ext.y0, ext.y1].map(n => Math.round(n / 12)).join(',');
   if (LAND.cache[key]) return LAND.cache[key];
   const ks = Object.keys(LAND.cache); if (ks.length > 4) delete LAND.cache[ks[0]];
   const grp = new THREE.Group(); grp.userData.noBounds = true; grp.userData.land = 'root';
   const R = LAND.R, cx = (ext.x0 + ext.x1) / 2, cz = (ext.y0 + ext.y1) / 2, r = landRand(4242 + kind.length * 7);
   const clear = 216, out = (x, z, m = clear) => x < ext.x0 - m || x > ext.x1 + m || z < ext.y0 - m || z > ext.y1 + m;
+  // 0.64.540: Pure black is a black dome and no ground (realLight makes the backdrop black too); a photo background is
+  // the photo all round (pano.js), or, until it has come in, the plain sky and meadow below.
+  if (kind === 'black') {
+    const bg0 = new THREE.SphereGeometry(R * 1.6, 32, 16); bg0.translate(cx, 0, cz);
+    grp.add(landMesh(bg0, new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide, depthWrite: false, toneMapped: false, fog: false }), { land: 'black', noAO: true, shadow: false, order: -20 }));
+    return (LAND.cache[key] = grp);
+  }
+  const pano = typeof isPano === 'function' && isPano(kind);
+  if (pano && panoBuild(kind, ext, grp)) return (LAND.cache[key] = grp);
 
   // Sky: a dome with a colour at every point (landSun sets them for the time of day).
   const sg = new THREE.SphereGeometry(R * 1.6, 48, 24, 0, Math.PI * 2, 0, Math.PI * 0.62); sg.translate(cx, 0, cz);
   sg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(sg.attributes.position.count * 3).fill(1), 3));
   grp.add(landMesh(sg, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false, toneMapped: false, fog: false }), { land: 'sky', noAO: true, shadow: false, order: -20 }));
 
+  // 0.64.504: the real site is its own ground, hills and skyline (site.js); until it has loaded, a plain meadow.
+  if (kind === 'site') {
+    const sg2 = typeof siteGround === 'function' ? siteGround(ext) : null;
+    if (sg2) { grp.add(sg2); return (LAND.cache[key] = grp); }
+  }
   // Ground: a big square with its picture repeating every 12', plus faint large patches so the repeat doesn't show.
-  const gk = { yard: 'lawn', street: 'lawn', forest: 'duff', mountains: 'meadow', desert: 'sand' }[kind];
+  const gk = { yard: 'lawn', street: 'lawn', forest: 'duff', mountains: 'meadow', desert: 'sand', site: 'meadow' }[kind] || 'meadow';
   const gg = new THREE.PlaneGeometry(R * 2.2, R * 2.2, 96, 96); gg.rotateX(-Math.PI / 2); gg.translate(cx, -0.6, cz);
   const uv = gg.attributes.uv, gp = gg.attributes.position, gc = new Float32Array(gp.count * 3), nz = landRidge(landRand(77), 4, 0.6), nz2 = landRidge(landRand(78), 4, 0.6);
   for (let i = 0; i < uv.count; i++) {
@@ -290,6 +313,7 @@ function landBuild(kind, ext) {
   gg.setAttribute('color', new THREE.BufferAttribute(gc, 3));
   grp.add(landMesh(gg, landStd('g-' + gk, { map: landTexture('g-' + gk, () => landGroundCanvas(gk), { repeat: true }), vertexColors: true, color: gk === 'sand' ? 0xc4c4c4 : 0x9a9a9a })));
 
+  if (kind === 'site' || pano) return (LAND.cache[key] = grp);
   // Far band all the way round, standing on the ground at the edge.
   const bandH = { mountains: 1700, desert: 1100, forest: 700, yard: 560, street: 560 }[kind];
   const bg = new THREE.CylinderGeometry(R, R, bandH, 128, 1, true); bg.translate(cx, bandH / 2 - 8, cz);
@@ -390,11 +414,18 @@ function landBuild(kind, ext) {
 }
 
 // Called from buildRoomScene: adds the room's landscape (Realistic only, the room's 3D view only, not in prints).
-function landAdd(v, ext) {
-  const kind = landOf(); if (kind === 'plain' || !ext) return false;
+function landAdd(v, ext, kind) {
+  kind = kind || landOf(); if (kind === 'plain' || !ext) return false;
   if (typeof roomViewer !== 'undefined' && v !== roomViewer) return false;
   if (typeof BEVEL3 === 'object' && BEVEL3.off) return false;
-  try { v.root.add(landBuild(kind, ext)); return true; } catch (e) { console.error('landscape', e); return false; }
+  try {
+    if (kind === 'site' && typeof siteEnsure === 'function') siteEnsure();
+    if (typeof isPano === 'function' && isPano(kind)) panoEnsure(kind);
+    const g = landBuild(kind, ext); v.root.add(g);
+    // The real ground turns to the house's North (the sun's compass).
+    if (kind === 'site' && typeof siteTurn === 'function') g.children.forEach(o => { if (o.userData.siteGround) siteTurn(o); });
+    return true;
+  } catch (e) { console.error('landscape', e); return false; }
 }
 
 /* ---------- Time of day (runs in Cabinet Designer and in the walk file) ---------- */
@@ -406,7 +437,13 @@ function landSun(v, S0) {
   const far = mixHex(0x1e2433, 0xffffff, Math.pow(d, 0.8)).lerp(new THREE.Color(0xffd2b0), low * d * 0.35);
   v.root.traverse(o => {
     const L = o.userData && o.userData.land; if (!L || !o.isMesh) return;
-    if (L === 'far') { o.material.color.copy(far); return; }
+    if (L === 'far' || L === 'site') { o.material.color.copy(far); return; }
+    // 0.64.540: a photo background dims with the hour too, and is turned so its sun is where the app's sun is.
+    if (L === 'pano') {
+      o.material.color.copy(far);
+      if (o.userData.panoSun != null && d > 0.05) o.rotation.y = o.userData.panoSun - Math.atan2(sd.z, sd.x);
+      return;
+    }
     if (L !== 'sky') return;
     const p = o.geometry.attributes.position, c = o.geometry.attributes.color, sp = o.geometry.boundingSphere || (o.geometry.computeBoundingSphere(), o.geometry.boundingSphere);
     const R = sp.radius, cx = sp.center.x, cz = sp.center.z, q = new THREE.Color(), n = new THREE.Vector3();
@@ -441,30 +478,69 @@ const FLOORS = [
   { k: 'slate', n: 'Slate 16×16', g: 'Stone', t: 'tile', col: '#5c6163', tw: 16, th: 16, grout: '#47494a', stone: 1 },
   { k: 'travertine', n: 'Travertine 18×18', g: 'Stone', t: 'tile', col: '#d4c3a4', tw: 18, th: 18, grout: '#c2b398', stone: 0.6 },
   { k: 'concrete', n: 'Polished concrete', g: 'Other', t: 'concrete', col: '#a8a59f' },
+  // 0.64.463 (Ayden 2026-12-16, Covered Bridge: "the floors ... dont match whats specified"): the finish schedule's floors.
+  // rep = inches one picture covers (default 96), so a pattern that doesn't fit 96" (7.48" boards, a 45° layout) repeats
+  // without a seam. herring = 90° herringbone of tw × th bricks with gw grout, laid at 45° (diag); diag = tiles turned 45°.
+  // 0.64.465 (Ayden 2026-12-16: the painted one had wavy grain, short blotchy boards, orange): real boards from a scan,
+  // 7.48" wide, 24-84" long (tools/floor-planks.py), toned to the Covered Bridge designer's reference: warm light-mid brown,
+  // even boards, soft grain, matte (0.64.499). photo: textures/<path>, rep inches; rough: the photo floor's roughness.
+  { k: 'hickory-wide', n: 'Hickory planks 7½", wire brushed', g: 'Wood', t: 'wood', col: '#b18a68', pw: 7.48, con: 1.6, rep: 7.48 * 16, photo: 'Floors/Hickory planks.jpg', rough: 0.88 },
+  { k: 'brick-herring', n: 'Reclaimed brick herringbone 2¼×7½', g: 'Tile', t: 'herring', col: '#8a4a3c', pal: ['#8a4a3c', '#965a48', '#7a4236', '#a06a55', '#6f3d33', '#8f6655', '#85503f'], tw: 7.5, th: 2.25, gw: 0.375, grout: '#8f877c', stone: 0.6, diag: true },
+  { k: 'checker-diag', n: 'Marble and limestone 12×12, diagonal checkerboard', g: 'Stone', t: 'tile', col: '#c4baa9', alt: '#e8e2d6', tw: 12, th: 12, grout: '#ddd6ca', stone: 0.45, diag: true },
+  { k: 'microcement', n: 'Microcement', g: 'Other', t: 'concrete', col: '#ddd6c8' },
   { k: 'carpet-beige', n: 'Carpet beige', g: 'Carpet', t: 'carpet', col: '#bcae96' },
   { k: 'carpet-grey', n: 'Carpet grey', g: 'Carpet', t: 'carpet', col: '#8d8b87' },
 ];
 const floorOf = k => FLOORS.find(f => f.k === k);
+// Inches one floor picture covers. A 45° pattern repeats only every √2 × its module, so the picture is a whole number of those.
+function floorRep(f) {
+  if (f.rep) return f.rep;
+  if (!f.diag) return 96;
+  const m = Math.SQRT2 * (f.t === 'herring' ? f.th + f.gw : f.tw), per = f.t === 'herring' ? Math.round((f.tw + f.gw) / (f.th + f.gw)) : 1;
+  return m * per * Math.max(1, Math.round(96 / (m * per)));
+}
 function floorPaint(f) {
   const key = 'fl-' + f.k; if (texCache3[key]) return texCache3[key];
   if (f.k === 'oak' && typeof floorCanvas === 'function') return (texCache3[key] = floorCanvas());
-  const N = f.t === 'carpet' ? 1024 : 2048, IN = N / 96, cv = document.createElement('canvas'); cv.width = cv.height = N;
+  const RP = floorRep(f), N = f.t === 'carpet' ? 1024 : 2048, IN = N / RP, cv = document.createElement('canvas'); cv.width = cv.height = N;
   const g = cv.getContext('2d'), img = g.createImageData(N, N), d = img.data, base = hexRGB(f.col), alt = f.alt ? hexRGB(f.alt) : null, n1 = noise2(5 + f.k.length), n2 = noise2(9 + f.k.length), n3 = noise2(17 + f.k.length);
   let seed = 7 + f.k.length * 13; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   if (f.t === 'wood') {
-    const P = Math.ceil(96 / f.pw), rows = [];
-    for (let r = 0; r < P; r++) { const cuts = []; let at = rnd() * 60; while (at < 96 + 72) { cuts.push(at % 96); at += (f.lvp ? 36 : 24) + rnd() * 48; } rows.push({ cuts: cuts.sort((x, y) => x - y), tone: [] }); for (let i = 0; i <= cuts.length; i++) rows[r].tone.push((rnd() - 0.5) * 0.14 * f.con); }
+    const P = Math.round(RP / f.pw), rows = [];
+    for (let r = 0; r < P; r++) { const cuts = []; let at = rnd() * 60; while (at < RP + 72) { cuts.push(at % RP); at += (f.lvp ? 36 : 24) + rnd() * 48; } rows.push({ cuts: cuts.sort((x, y) => x - y), tone: [] }); for (let i = 0; i <= cuts.length; i++) rows[r].tone.push((rnd() - 0.5) * 0.14 * f.con); }
     for (let y = 0; y < N; y++) {
       const yi = y / IN, r = Math.min(rows.length - 1, Math.floor(yi / f.pw)), row = rows[r], inRow = yi - r * f.pw;
       for (let x = 0; x < N; x++) {
         const xi = x / IN; let k = 0; while (k < row.cuts.length && row.cuts[k] <= xi) k++;
-        let near = 99; for (const c of row.cuts) near = Math.min(near, Math.abs(c - xi), 96 - Math.abs(c - xi));
+        let near = 99; for (const c of row.cuts) near = Math.min(near, Math.abs(c - xi), RP - Math.abs(c - xi));
         const seam = inRow < 0.05 || inRow > f.pw - 0.05 || near < 0.04, u = x / N, w = y / N, off = r * 0.37 + k * 0.61;
         // LVP repeats a printed board every few planks, so it gets calmer grain than real wood.
-        const t = (w * 96 * 0.9 + off * 7) + n1(u * 12 + off, w * 24, 12, 24) * 1.4, ring = Math.pow(Math.abs(Math.sin(t * Math.PI)), 6);
+        const t = (w * RP * 0.9 + off * 7) + n1(u * 12 + off, w * 24, 12, 24) * 1.4, ring = Math.pow(Math.abs(Math.sin(t * Math.PI)), 6);
         const pore = n3(u * 64, w * 400, 64, 400), drift = n2(u * 6 + off, w * 20, 6, 20) - 0.5;
         const v = seam ? 0.36 : (0.1 * ring + 0.05 * (pore - 0.5) + 0.08 * drift) * f.con - row.tone[k];
         const i = (y * N + x) * 4; for (let c = 0; c < 3; c++) d[i + c] = Math.max(0, Math.min(255, base[c] * (1 - v))); d[i + 3] = 255;
+      }
+    }
+  } else if (f.t === 'herring' || (f.t === 'tile' && f.diag)) {
+    // Turned 45°: (a, b) run along the tiles. One cell = a brick's width + grout; a brick is per cells long.
+    const H = f.t === 'herring', gw = H ? f.gw : 0.18, u = H ? f.th + gw : f.tw, per = H ? Math.round((f.tw + gw) / u) : 1, M = Math.max(1, Math.round(RP / Math.SQRT2 / u));
+    const gc = hexRGB(f.grout), pal = (f.pal || [f.col]).map(hexRGB), md = (a, p) => ((a % p) + p) % p;
+    const hsh = (i, j) => { let n = Math.imul(md(i, M) * 73856093 ^ md(j, M) * 19349663, 2654435761) >>> 0; n ^= n >>> 15; return (n >>> 0) / 4294967295; };
+    for (let y = 0; y < N; y++) {
+      const yi = y / IN;
+      for (let x = 0; x < N; x++) {
+        const xi = x / IN, a = (xi + yi) / Math.SQRT2 / u, b = (yi - xi) / Math.SQRT2 / u, cx = Math.floor(a), cy = Math.floor(b), fx = (a - cx) * u, fy = (b - cy) * u;
+        let id0, id1, grout, b0 = base;
+        if (H) {
+          // 90° herringbone: diagonal bands of per cells, lying bricks then standing bricks (pattern repeats along (1,1)).
+          const s = md(cx - cy, 2 * per);
+          if (s < per) { id0 = cx - s; id1 = cy; grout = fy < gw / 2 || fy > u - gw / 2 || (s === 0 && fx < gw / 2) || (s === per - 1 && fx > u - gw / 2); }
+          else { const k = 2 * per - 1 - s; id0 = cx; id1 = cy - k + 0.5; grout = fx < gw / 2 || fx > u - gw / 2 || (k === 0 && fy < gw / 2) || (k === per - 1 && fy > u - gw / 2); }
+          b0 = pal[Math.floor(hsh(id0 * 2, id1 * 2) * pal.length) % pal.length];
+        } else { id0 = cx; id1 = cy; grout = fx < gw / 2 || fx > u - gw / 2 || fy < gw / 2 || fy > u - gw / 2; if (alt && md(cx + cy, 2)) b0 = alt; }
+        const tn = (hsh(id0 * 2 + 1, id1 * 2 + 1) - 0.5) * (f.stone ? 0.22 : 0.05), uu = x / N, w = y / N;
+        const v = grout ? 0 : tn + (n1(uu * 10, w * 10, 10, 10) - 0.5) * 0.3 * (f.stone || 0.2) + (n3(uu * 300, w * 300, 300, 300) - 0.5) * 0.12 * (f.stone || 0.2) + (n2(uu * 40, w * 40, 40, 40) > 0.8 ? -0.06 : 0);
+        const i = (y * N + x) * 4; for (let c = 0; c < 3; c++) d[i + c] = grout ? gc[c] : Math.max(0, Math.min(255, b0[c] * (1 - v))); d[i + 3] = 255;
       }
     }
   } else if (f.t === 'tile') {
@@ -497,8 +573,10 @@ function floorPaint(f) {
 function floorMat3(f) {
   floorMat3.c = floorMat3.c || {}; if (floorMat3.c[f.k]) return floorMat3.c[f.k];
   if (f.k === 'oak' && typeof realFloor3 === 'function') return (floorMat3.c[f.k] = realFloor3());
+  // A floor from a picture (photo): the boards picture, one per rep inches, like a veneer scan.
+  if (f.photo && typeof veneerMap3 === 'function' && typeof texLibURL === 'function') return (floorMat3.c[f.k] = new THREE.MeshStandardMaterial({ map: veneerMap3(texLibURL(f.photo), true), roughness: f.rough ?? 0.7, envMapIntensity: f.rough > 0.8 ? 0.25 : 0.4 }));
   const t = new THREE.CanvasTexture(floorPaint(f)); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.userData.floor = true;
   if ('encoding' in t && THREE.sRGBEncoding) t.encoding = THREE.sRGBEncoding;
-  const rough = { wood: f.lvp ? 0.5 : 0.6, tile: f.stone ? 0.7 : 0.3, concrete: 0.45, carpet: 1 }[f.t];
+  const rough = { wood: f.lvp ? 0.5 : 0.6, tile: f.stone ? 0.7 : 0.3, herring: 0.85, concrete: 0.45, carpet: 1 }[f.t];
   return (floorMat3.c[f.k] = new THREE.MeshStandardMaterial({ map: t, roughness: rough, envMapIntensity: f.t === 'carpet' ? 0 : f.t === 'tile' && !f.stone ? 0.7 : 0.4 }));
 }

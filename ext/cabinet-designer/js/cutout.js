@@ -417,7 +417,7 @@ function cutoutAct(a, id) {
     case 'co-print': coPrint(); return true;
     // 0.64.89: in the hub the picture goes into the job's Renderings folder.
     case 'co-png': if (co && co.res) co.res.canvas.toBlob(b => inHub() ? saveToJob(new File([b], coName('.png'), { type: 'image/png' }), 'render').then(w => flash('Saved to ' + w), e => flash('Could not save: ' + e.message)) : saveFile(b, coName('.png'), 'Cabinet Designer')); return true;
-    case 'co-svg': if (co && co.res) saveFile(new Blob([co.res.svg], { type: 'image/svg+xml' }), coName(' cut.svg'), 'Cabinet Designer'); return true;
+    case 'co-svg': if (co && co.res) saveFile(new Blob([co.res.svg], { type: 'image/svg+xml' }), coName(' cut.svg'), 'Cabinet Designer', 'render'); return true;
   }
   return false;
 }

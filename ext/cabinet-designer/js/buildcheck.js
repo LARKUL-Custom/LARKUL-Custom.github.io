@@ -26,7 +26,15 @@
   const local = (pl, w) => { const d = sub(w, pl.o); return [dot(d, pl.u), dot(d, pl.v), dot(d, pl.n)]; };
 
   // Part outline in the designer frame (x along L, y down from L1). p.outline is in the CNC frame (y up from L2).
-  const outlineOf = pt => pt.outline && pt.outline.length >= 3 ? pt.outline.map(q => [q.x, pt.W - q.y]) : null;
+  // 0.64.569 (Ayden 2026-12-18: "it doesnt startup nice"): the overlap check asks for a part's outline at every 1/32" point
+  // it samples (millions on a job), and each ask made the list again. Made once per part (same numbers), kept while the
+  // part's outline and width are the same.
+  const olKept = new WeakMap();
+  const outlineOf = pt => {
+    if (!(pt.outline && pt.outline.length >= 3)) return null;
+    const k = olKept.get(pt); if (k && k.src === pt.outline && k.W === pt.W && k.n === pt.outline.length) return k.ol;
+    const ol = pt.outline.map(q => [q.x, pt.W - q.y]); olKept.set(pt, { src: pt.outline, W: pt.W, n: pt.outline.length, ol }); return ol;
+  };
   const inPoly = (x, y, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, yi] = poly[i], [xj, yj] = poly[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
   const segDist = (x, y, x1, y1, x2, y2) => { const dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy; let t = l2 ? ((x - x1) * dx + (y - y1) * dy) / l2 : 0; const inside = t >= -1e-9 && t <= 1 + 1e-9; t = Math.max(0, Math.min(1, t)); return { d: Math.hypot(x - x1 - t * dx, y - y1 - t * dy), inside }; };
   // Whether a local point is solid material of the part (outline, notches, grooves, pockets and rabbets cut away).
@@ -44,6 +52,41 @@
     }
     return true;
   }
+  // 0.64.569 (Ayden 2026-12-18: "it doesnt startup nice"): the overlap check below asks solidAt at every 1/32" point two
+  // parts share (most of the build check's time). solidTest(pl, e) answers exactly what solidAt(pl, x, y, z, e) does,
+  // with the same sums in the same order, but works out once per part what solidAt worked out at every point (the
+  // outline, which face each cut is on, the cut boxes and groove lines) and makes no lists or objects per point.
+  function solidTest(pl, e) {
+    const pt = pl.pt, T = pl.T, ol = outlineOf(pt), Lx = pl.L - e, Wy = pl.W - e, Tz = pl.T - e, cuts = [];
+    for (const o of pt.ops) {
+      if (o.type === 'notch') { cuts.push({ k: 0, x0: o.x - e, x1: o.x + o.w + e, y0: o.y - e, y1: o.y + o.h + e }); continue; }
+      const s = o.face ? faceSide(pl, o.face) : null; if (s === null) continue;
+      if (o.type === 'groove') { const dx = o.x2 - o.x1, dy = o.y2 - o.y1; cuts.push({ k: 1, s, dm: o.depth + e, ax: o.x1, ay: o.y1, dx, dy, l2: dx * dx + dy * dy, hw: o.width / 2 + e }); continue; }
+      if (o.type === 'pocket' || o.type === 'rabbet' || o.type === 'cutout') {
+        const r = o.width;
+        cuts.push({ k: 2, s, dm: (o.type === 'cutout' ? 99 : o.depth) + e, x0: o.x - e, x1: o.x + o.w + e, y0: o.y - e, y1: o.y + o.h + e, rab: o.type === 'rabbet', rx0: o.x + r, rx1: o.x + o.w - r, ry0: o.y + r, ry1: o.y + o.h - r });
+      }
+    }
+    const n = cuts.length;
+    return (x, y, z) => {
+      if (z < e || z > Tz) return false;
+      if (ol) { if (!inPoly(x, y, ol)) return false; } else if (x < e || x > Lx || y < e || y > Wy) return false;
+      for (let i = 0; i < n; i++) {
+        const o = cuts[i];
+        if (o.k === 0) { if (x > o.x0 && x < o.x1 && y > o.y0 && y < o.y1) return false; continue; }
+        const dz = o.s === 0 ? z : T - z;
+        if (o.k === 1) {
+          if (dz < o.dm) {
+            let t = o.l2 ? ((x - o.ax) * o.dx + (y - o.ay) * o.dy) / o.l2 : 0;
+            if (t >= -1e-9 && t <= 1 + 1e-9) { t = Math.max(0, Math.min(1, t)); if (Math.hypot(x - o.ax - t * o.dx, y - o.ay - t * o.dy) < o.hw) return false; }
+          }
+          continue;
+        }
+        if (dz < o.dm && x > o.x0 && x < o.x1 && y > o.y0 && y < o.y1) { if (!o.rab) return false; if (x < o.rx0 || x > o.rx1 || y < o.ry0 || y > o.ry1) return false; }
+      }
+      return true;
+    };
+  }
   function aabb(pl) {
     const ol = outlineOf(pl.pt), xs = ol ? ol.map(q => q[0]) : [0, pl.L], ys = ol ? ol.map(q => q[1]) : [0, pl.W];
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
@@ -56,15 +99,17 @@
     const prob = s => { if (!out.problems.includes(s)) out.problems.push(s); }, info = s => { if (!out.info.includes(s)) out.info.push(s); };
     if ((c.moz && typeof isMoz === 'function' && isMoz(c)) || (c.made && typeof madeDef === 'function' && madeDef(c))) { out.skip = 'Mozaik/made product'; return out; }
     const b = buildParts(c), parts = b.parts.filter(q => q.cabId === c.id);
-    const p = effParams(c), mt = cabMatT(cabSet(c, 'cabMatT')), cm = mat(mt.carcass) || S.materials[0], t = cm.thick;
+    // 0.64.569: the build's own warnings ride along, so the helper doesn't build the cabinet a second time for them.
+    Object.defineProperty(out, 'warn', { value: b.warn || [], enumerable: false });
+    const p = effParams(c), mt = cabMatTOf(c), cm = mat(mt.carcass) || S.materials[0], t = cm.thick;
     const bm = mat(mt.back) || cm, bt = bm.thick;
     const ffr = faceFrame(c), W = c.w, H = c.h, D = c.d - (ffr ? ffr.thick : 0), tk = hasToe(c) ? p.toeKickHeight : 0;
     const feet = onFeet(c, p), sh = feet ? tk : 0;
-    const zIn0 = tk + t, zIn1 = H - t, inW = W - 2 * t, backY = D - p.backInset - bt, inD = backY;
+    const zIn0 = tk + t, zIn1 = H - t, inW = W - 2 * t, backY = D - p.backInset - bt, iT = insetT(c), inD = backY - iT;
     const gc = Math.max(0, +(p.grooveClear ?? 0.03125) || 0), gReach = Math.max(0, p.dadoDepth - gc);
     const fronts = b.fronts || computeFronts(c, p), rails = caseRails(c, p, fronts, t), dParts = drawerPartitions(c, p, fronts, t, rails);
     const lay = interiorLayout(c, p, fronts), bp = blindPart(c, p, t), corner = isCorner(c), shaped = hasCabShape(c) || !!(cabTopShape(c) || {}).edges;
-    const sl = hwPick(cabSet(c, 'slide'), 'slide'), hg = hwPick(cabSet(c, 'hinge'), 'hinge'), pin = hwPick(roomSet('shelfpin'), 'shelfpin');
+    const sl = hwPick(cabSet(c, 'slide'), 'slide'), hg = cabHinge(c), pin = hwPick(roomSet('shelfpin'), 'shelfpin');
     out.stats = { W, H, D, t, parts: parts.length, joint: [cabSet(c, 'jointU'), cabSet(c, 'jointF')].join('/'), base: p.baseType, feet };
     if (corner || shaped) info('corner or shaped cabinet: box parts placed as a square box, corner pieces left out');
     const pls = [], used = new Set();
@@ -88,16 +133,17 @@
       else if (nm === 'Right side') put(P(q, [W, D - q.W, sh], Z, Y, nX, 'outside', 'inside'));
       else if (nm === 'Bottom') put(P(q, [between(q), 0, zIn0 - t], X, Y, Z, 'outside', 'inside'));
       else if (nm === 'Top') put(P(q, [between(q), 0, zIn1 + t - q.T], X, Y, Z, 'inside', 'outside'));
-      else if (nm === 'Front stretcher') put(P(q, [between(q), 0, zIn1 + t - q.T], X, Y, Z, 'inside', 'outside'));
+      // 0.64.202: under an apron sink the front stretcher comes down under the sink (build.js apronStretcherZ, its middle).
+      else if (nm === 'Front stretcher') { const az = apronStretcherZ(c, p, t); put(P(q, [between(q), az !== null ? iT : 0, az !== null ? az - q.T / 2 : zIn1 + t - q.T], X, Y, Z, 'inside', 'outside')); }
       else if (nm === 'Rear stretcher') { const ra = rearStretcherAt(p, D, backY, bt); put(P(q, [between(q), ra ? ra.y0 : backY - p.stretcherWidth, zIn1 + t - q.T], X, Y, Z, 'inside', 'outside')); }
-      else if (/^Drawer stretcher/.test(nm)) { const k = rails.stretchers.find(s => s.pt === q) || rails.stretchers[(+(nm.match(/\d+$/) || [1])[0]) - 1] || rails.stretchers[0]; if (k) put(P(q, [between(q), 0, k.z - q.T / 2], X, Y, Z, ['bottom', 'inside'], 'top')); }
-      else if (nm === 'Sink apron') put(P(q, [between(q), 0, H], X, nZ, Y, 'front', 'back'));
-      else if (/^Fixed shelf \d+$/.test(nm) && q.jx !== undefined) put(P(q, [bp ? bp.o0 : between(q), 0, q.jx - q.T / 2], X, Y, Z, 'bottom', 'top'));
+      else if (/^Drawer stretcher/.test(nm)) { const k = rails.stretchers.find(s => s.pt === q) || rails.stretchers[(+(nm.match(/\d+$/) || [1])[0]) - 1] || rails.stretchers[0]; if (k) put(P(q, [between(q), iT, k.z - q.T / 2], X, Y, Z, ['bottom', 'inside'], 'top')); }
+      else if (nm === 'Sink apron') put(P(q, [between(q), iT, H], X, nZ, Y, 'front', 'back'));
+      else if (/^Fixed shelf \d+$/.test(nm) && q.jx !== undefined) put(P(q, [bp ? bp.o0 : between(q), iT, q.jx - q.T / 2], X, Y, Z, 'bottom', 'top'));
       else if (/nailer$/.test(nm) && q.jz) { const y0 = q.jy - t / 2; put(P(q, [between(q), y0, q.jz[1]], X, nZ, Y, 'front', 'back')); }
-      else if (nm === 'Back' && !angledCorner(c)) put(P(q, [lt + (iW - q.W) / 2, backY, zIn0 + dBot - (q.L - (zIn1 - zIn0 - dBot - dRear)) / 2], Z, X, Y, 'inside', 'outside'));
-      else if (/^Blind corner inside panel/.test(nm) && bp) { const pcs = blindPieces(c, p, t, rails), d = /\(upper\)$/.test(nm) ? pcs[pcs.length - 1] : pcs[0]; if (d) put(P(q, [d.x, 0, midZ(d.z0, d.z1, q.L)], Z, Y, X, 'left', 'right')); }
-      else if (/^Drawer partition/.test(nm)) { const k = +(nm.match(/(\d+)$/) || [0, 1])[1] - 1, d = dParts[k] || dParts[0]; if (d) put(P(q, [d.x, 0, midZ(d.z0, d.z1, q.L)], Z, Y, X, 'left', 'right')); }
-      else if (nm === 'Vertical divider' && lay.divX !== null) put(P(q, [lay.divX - t / 2, 0, midZ(lay.zIn0, lay.zIn1, q.L)], Z, Y, X, 'left', 'right'));
+      else if (nm === 'Back' && !angledCorner(c)) put(P(q, [lt + (iW - q.W) / 2, backY, backFullHeight(c, p) ? H - grooveClear(p) - q.L : zIn0 + dBot - (q.L - (zIn1 - zIn0 - dBot - dRear)) / 2], Z, X, Y, 'inside', 'outside'));
+      else if (/^Blind corner inside panel/.test(nm) && bp) { const pcs = blindPieces(c, p, t, rails), d = /\(upper\)$/.test(nm) ? pcs[pcs.length - 1] : pcs[0]; if (d) put(P(q, [d.x, iT, midZ(d.z0, d.z1, q.L)], Z, Y, X, 'left', 'right')); }
+      else if (/^Drawer partition/.test(nm)) { const k = +(nm.match(/(\d+)$/) || [0, 1])[1] - 1, d = dParts[k] || dParts[0]; if (d) put(P(q, [d.x, iT, midZ(d.z0, d.z1, q.L)], Z, Y, X, 'left', 'right')); }
+      else if (nm === 'Vertical divider' && lay.divX !== null) put(P(q, [lay.divX - t / 2, iT, midZ(lay.zIn0, lay.zIn1, q.L)], Z, Y, X, 'left', 'right'));
     });
     // Fronts in the order buildParts makes them; drawer boxes follow their drawer front.
     const fq = parts.filter(q => !used.has(q)), frontsOrd = fronts.filter(f => ['door', 'drawer', 'false'].includes(f.type));
@@ -105,7 +151,11 @@
     const boxes = [], buyHinge = [];
     for (; fi < frontsOrd.length; fi++) {
       const f = frontsOrd[fi]; if (f.face) { info('angled corner fronts not placed'); continue; } const lbl = f.type === 'door' ? 'Door' : f.type === 'false' ? 'False front' : 'Drawer front';
-      const { ds } = frontStyle(c, f); if (ds.source === 'buyout') { info('buyout fronts (not cut)'); if (f.type === 'door') { const hg = hwPick(cabSet(c, 'hinge'), 'hinge'); if (hg) hingeHeights(p, f.z1 - f.z0, hg).forEach(h => buyHinge.push(f.z0 + h, f.z0 + h + sh)); } continue; }
+      // 0.64.202: a bought drawer front isn't cut, but its drawer box is (Covered Bridge vanity: every runner hole read
+      // as having no drawer).
+      const { ds } = frontStyle(c, f), buy = ds.source === 'buyout';
+      if (buy) { info('buyout fronts (not cut)'); if (f.type === 'door') { const hg = cabHinge(c); if (hg) hingeHeights(p, f.z1 - f.z0, hg).forEach(h => buyHinge.push(f.z0 + h, f.z0 + h + sh)); } if (f.type !== 'drawer') continue; }
+      if (!buy) {
       while (k < fq.length && !(fq[k].name.startsWith(lbl) && ['door', 'drawerFront', 'frame'].includes(fq[k].kind))) k++;
       if (k >= fq.length) break;
       // This front's parts: one slab (and the insert panels after it), or a stile (left) and everything up to the next one.
@@ -122,6 +172,7 @@
           else if (/stile \(right\)$/.test(q.name)) put(P(q, [f.x1, -q.T, f.z0], Z, nX, Y, 'front', 'back', { front: f }));
           else used.add(q);
         }
+      }
       }
       if (f.type === 'drawer' && !f.face && sl) {
         const bx = drawerBoxAt(c, p, f); if (!bx) continue;
@@ -146,7 +197,7 @@
         }
         // Face frame: spacers on the sides bring the runners out to the frame's opening.
         const sps = fq.filter((q, j) => j >= k && q.name === 'Drawer slide spacer' && !used.has(q));
-        if (sps[0] && ffr) { const q = sps[0], zc = bx.z + (sl.cabHoles[0] || { z: 0 }).z / IN; used.add(q);
+        if (sps[0] && ffr) { const q = sps[0], zc = bx.z + ((sl.cabHoles || [])[0] || { z: 0 }).z / IN; used.add(q);
           pls.push(P(q, [t, 0, zc - q.W / 2], Y, Z, X, 'outside', 'inside', { box })); pls.push(P(q, [W - t, 0, zc + q.W / 2], Y, nZ, nX, 'outside', 'inside', { box })); }
         boxes.push(box);
       }
@@ -168,12 +219,14 @@
     if (!corner && !shaped) ['Bottom', 'Top'].forEach(n => { const q = sizeOf(n); if (q && !q.outline && q.L > iW + 2 * Math.max(p.dadoDepth || 0, 0.25) + 0.005) prob(`${n} is ${f3(q.L)} long, more than the ${f3(iW)} between the sides`); });
     // Fronts: sizes and gaps.
     pls.filter(pl => pl.front && (pl.pt.kind === 'door' || pl.pt.kind === 'drawerFront')).forEach(pl => { const f = pl.front; if (Math.abs(pl.L - (f.z1 - f.z0)) > 0.005 || Math.abs(pl.W - (f.x1 - f.x0)) > 0.005) prob(`${pl.pt.name} is ${f3(pl.W)} x ${f3(pl.L)}, its opening ${f3(f.x1 - f.x0)} x ${f3(f.z1 - f.z0)}`); });
+    const fGap = iT ? Math.max(0, +(p.insetReveal ?? 0.09375) || 0) : p.frontGap;   // 0.64.185: inset fronts keep the inset reveal between them
     for (let i = 0; i < fronts.length; i++) for (let j = i + 1; j < fronts.length; j++) {
-      const a = fronts[i], q = fronts[j]; if (a.face || q.face) continue;
+      // 0.64.413: the wood round an apron sink (apronFill: stiles and the rail under the sink) butts together like a face frame.
+      const a = fronts[i], q = fronts[j]; if (a.face || q.face || (a.fill && q.fill)) continue;
       const ox = Math.min(a.x1, q.x1) - Math.max(a.x0, q.x0), oz = Math.min(a.z1, q.z1) - Math.max(a.z0, q.z0);
       if (ox > 0.001 && oz > 0.001) prob(`Fronts ${i + 1} and ${j + 1} overlap`);
-      else if (ox > 0.001 && oz > -p.frontGap + 0.001 && oz <= 0.001) prob(`Fronts ${i + 1} and ${j + 1} are ${f3(-oz)}" apart, gap is ${f3(p.frontGap)}"`);
-      else if (oz > 0.001 && ox > -p.frontGap + 0.001 && ox <= 0.001) prob(`Fronts ${i + 1} and ${j + 1} are ${f3(-ox)}" apart side to side, gap is ${f3(p.frontGap)}"`);
+      else if (ox > 0.001 && oz > -fGap + 0.001 && oz <= 0.001) prob(`Fronts ${i + 1} and ${j + 1} are ${f3(-oz)}" apart, gap is ${f3(fGap)}"`);
+      else if (oz > 0.001 && ox > -fGap + 0.001 && ox <= 0.001) prob(`Fronts ${i + 1} and ${j + 1} are ${f3(-ox)}" apart side to side, gap is ${f3(fGap)}"`);
     }
 
     // ---- 2. Holes ----
@@ -262,7 +315,7 @@
       const pl = xs.sort((a, q) => Math.abs(near.find(h => h.pl === a).E[0] - cu.E[0]) - Math.abs(near.find(h => h.pl === q).E[0] - cu.E[0]))[0];
       const ph = near.filter(h => h.pl === pl), zc = ph.reduce((s, h) => s + h.E[2], 0) / ph.length;
       if (Math.abs(zc - z) > 0.3 / IN) prob(`${cu.pl.pt.name}: hinge cup at ${f3(z)} but its plate is centred at ${f3(zc)} (${mm(zc - z)} off)`);
-      const want = hg && hg.plateHoles && hg.plateHoles.length ? hg.plateHoles[0].y / IN : null, py = ph[0].E[1];
+      const want = hg && hg.plateHoles && hg.plateHoles.length ? hg.plateHoles[0].y / IN + iT : null, py = ph[0].E[1];
       if (want !== null && Math.abs(py - want) > 0.3 / IN && !corner) prob(`${pl.pt.name}: plate holes ${mm(py)} from the front, the hinge wants ${mm(want)}`);
       // Overlay: how far the door edge sits over the face it hinges on.
       const f = cu.pl.front, hinR = f && f.hinge === 'R', edgeX = hinR ? f.x1 : f.x0, faceX = ph[0].E[0];
@@ -283,7 +336,7 @@
       const key = h => f3(h.E[1]) + '/' + f3(h.E[2]);
       const ls = left.map(key).sort().join(' '), rs = right.map(key).sort().join(' ');
       if (ls !== rs) prob(`Drawer at ${f3(f.z0)}: runner holes don't match left (${ls}) to right (${rs})`);
-      const zs = sl.cabHoles.map(hh => bx.z + hh.z / IN);
+      const zs = (sl.cabHoles || []).map(hh => bx.z + hh.z / IN);
       left.forEach(h => { if (!zs.some(z => Math.abs(z - h.E[2]) < 0.2 / IN)) prob(`Drawer at ${f3(f.z0)}: runner hole at ${f3(h.E[2])}, box bottom ${f3(bx.z)} wants ${zs.map(f3).join('/')}`); if (h.E[1] > backY - h.r) prob(`Drawer at ${f3(f.z0)}: runner hole ${f3(h.E[1])} from the front is behind the back`); });
       // The box clears the opening and the slide fits the depth.
       const [z0, z1] = drawerSpan(c, p, f, Math.max(f.z0, zIn0), Math.min(f.z1, zIn1), t, rails);
@@ -316,9 +369,9 @@
 
     // ---- 6. Nothing overlaps ----
     const solids = pls.filter(pl => !pl.oFix || true);
-    const step = 1 / 32, e = 0.003, hits = [];
+    const step = 1 / 32, e = 0.003, hits = [], solidBox = solids.map(aabb), solidIn = solids.map(pl => solidTest(pl, e)); // 0.64.569: once per part, not once per pair or point
     for (let i = 0; i < solids.length; i++) for (let j = i + 1; j < solids.length; j++) {
-      const a = solids[i], q = solids[j], A = aabb(a), B = aabb(q);
+      const a = solids[i], q = solids[j], A = solidBox[i], B = solidBox[j];
       if (a.box && a.box === q.box && a.box.dove && [a, q].some(z => z.pt.name === 'Drawer side') && [a, q].some(z => /^Drawer box (front|back)$/.test(z.pt.name))) continue;
       const r = [0, 1, 2].map(k => [Math.max(A[k][0], B[k][0]), Math.min(A[k][1], B[k][1])]);
       if (r.some(([lo, hi]) => hi - lo <= e * 2)) continue;
@@ -328,10 +381,16 @@
       const n = r.map(([lo, hi]) => Math.max(1, Math.ceil((hi - lo) / step)));
       if (n[0] * n[1] * n[2] > 4e6) { info(`overlap box ${a.pt.name}/${q.pt.name} too big to sample`); continue; }
       let cnt = 0, first = null;
-      for (let ix = 0; ix < n[0]; ix++) for (let iy = 0; iy < n[1]; iy++) for (let iz = 0; iz < n[2]; iz++) {
-        const w = [r[0][0] + (ix + 0.5) * (r[0][1] - r[0][0]) / n[0], r[1][0] + (iy + 0.5) * (r[1][1] - r[1][0]) / n[1], r[2][0] + (iz + 0.5) * (r[2][1] - r[2][0]) / n[2]];
-        const la = local(a, w), lq = local(q, w);
-        if (solidAt(a, la[0], la[1], la[2], e) && solidAt(q, lq[0], lq[1], lq[2], e)) { cnt++; if (!first) first = w; }
+      // Same points and the same sums as local(a, w) / solidAt, without a list made per point (0.64.569).
+      const inA = solidIn[i], inQ = solidIn[j], ao = a.o, au = a.u, av = a.v, an = a.n, qo = q.o, qu = q.u, qv = q.v, qn = q.n;
+      for (let ix = 0; ix < n[0]; ix++) { const wx = r[0][0] + (ix + 0.5) * (r[0][1] - r[0][0]) / n[0], ax = wx - ao[0], qx = wx - qo[0];
+        for (let iy = 0; iy < n[1]; iy++) { const wy = r[1][0] + (iy + 0.5) * (r[1][1] - r[1][0]) / n[1], ay = wy - ao[1], qy = wy - qo[1];
+          for (let iz = 0; iz < n[2]; iz++) {
+            const wz = r[2][0] + (iz + 0.5) * (r[2][1] - r[2][0]) / n[2], az = wz - ao[2], qz = wz - qo[2];
+            if (inA(ax * au[0] + ay * au[1] + az * au[2], ax * av[0] + ay * av[1] + az * av[2], ax * an[0] + ay * an[1] + az * an[2]) &&
+              inQ(qx * qu[0] + qy * qu[1] + qz * qu[2], qx * qv[0] + qy * qv[1] + qz * qv[2], qx * qn[0] + qy * qn[1] + qz * qn[2])) { cnt++; if (!first) first = [wx, wy, wz]; }
+          }
+        }
       }
       if (cnt) { const vol = cnt * (r[0][1] - r[0][0]) / n[0] * (r[1][1] - r[1][0]) / n[1] * (r[2][1] - r[2][0]) / n[2]; hits.push(`${a.pt.name} and ${q.pt.name} overlap ${f3(vol)} cu in near ${fp(first)}`); }
     }

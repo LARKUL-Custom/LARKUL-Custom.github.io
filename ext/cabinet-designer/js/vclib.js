@@ -454,8 +454,8 @@ function vcTraceAct(a) {
   }
   if (a === 'vc-trace-lib') { const e = { id: uid('vs'), name: t.name, group: 'My designs', loops: vcRound4(r.loops), open: [], bw: r3(r.bw), h: r3(+t.h || 6), mode: 'carve' }; VC_LIB.items.push(e); vcLibSave(); flash(`Saved “${t.name}” to Libraries › V-carve shapes`); return true; }
   const v = vcTraceInches();
-  if (a === 'vc-trace-svg') { saveFile(new Blob([vcSvgFile(v.loops, v.w, v.h, t.name)], { type: 'image/svg+xml' }), `${fileSafe(t.name) || 'traced'}.svg`, 'Cabinet Designer/Vectors'); return true; }
-  if (a === 'vc-trace-dxf') { saveFile(new Blob([vcDxfFile(v.loops)], { type: 'application/dxf' }), `${fileSafe(t.name) || 'traced'}.dxf`, 'Cabinet Designer/Vectors'); return true; }
+  if (a === 'vc-trace-svg') { saveFile(new Blob([vcSvgFile(v.loops, v.w, v.h, t.name)], { type: 'image/svg+xml' }), `${fileSafe(t.name) || 'traced'}.svg`, 'Cabinet Designer/Vectors', 'files'); return true; }
+  if (a === 'vc-trace-dxf') { saveFile(new Blob([vcDxfFile(v.loops)], { type: 'application/dxf' }), `${fileSafe(t.name) || 'traced'}.dxf`, 'Cabinet Designer/Vectors', 'files'); return true; }
   return false;
 }
 document.addEventListener('change', ev => {

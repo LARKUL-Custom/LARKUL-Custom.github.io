@@ -39,7 +39,7 @@ async function mozTexts(files) {
   const add = async (name, u8, depth) => {
     if (isZip(u8)) { if (depth < 3) for (const f of await unzipTexts(u8.slice().buffer)) await add(f.name, f.data, depth + 1); return; }
     const t = bytesText(u8);
-    if (t.indexOf('<') >= 0 && !/\.(png|jpe?g|gif|bmp|pdf|dll|exe)$/i.test(name)) out.push({ name, text: t });
+    if (t.indexOf('<') >= 0 && !/\.(png|jpe?g|gif|bmp|pdf|dll|exe|json)$/i.test(name)) out.push({ name, text: t });
   };
   for (const f of files) await add(f.name, new Uint8Array(await f.arrayBuffer()), 0);
   // A Mozaik job folder keeps each room in RoomN.des, with .bak and .sbk backups beside it.
@@ -99,11 +99,28 @@ function readMozRoom(el, fallbackName) {
       // out to the door faces, 21.8 mm on Argil). The part stands on edge (A1 -90): A2 0 runs from Y back, A2 180 ends at Y.
       fwd: [...x.getElementsByTagName('CabProdPart')].filter(q => /^(Un)?Fin End \(/i.test(q.getAttribute('Name') || '') && Math.abs(mzNum(q, 'A1') + 90) < 1).reduce((m, q) => { const y = mzNum(q, 'Y'), w = mzNum(q, 'W'); if (!isFinite(y) || !isFinite(w)) return m; const f = Math.abs(mzNum(q, 'A2') - 180) < 1 ? y - w : y; return Math.max(m, -f); }, 0),
       ends: [...x.getElementsByTagName('CabProdPart')].reduce((o, q) => { const m = /^(Un)?Fin End \(([LR])\)/i.exec(q.getAttribute('Name') || ''); if (m) o[m[2].toUpperCase()] = m[1] ? 'unfin' : 'fin'; return o; }, {}),
+      // 0.64.357: how many adjustable shelves Mozaik built in it (parts named Shelf; F.Shelf is a fixed one).
+      shelves: [...x.getElementsByTagName('CabProdPart')].filter(q => /^shelf$/i.test((q.getAttribute('Name') || '').trim())).length,
+      // 0.64.357: Mozaik's finished panels standing on the face (FinExterior, in the front plane), where it drew one leaf of a
+      // pair of doors as a panel (mozPairPanel). x from the cabinet's left, z up from its bottom, mm.
+      facePanels: [...x.getElementsByTagName('CabProdPart')].filter(q => /^finexterior$/i.test(q.getAttribute('Type') || '') && Math.abs(mzNum(q, 'Y') || 0) < 5 && Math.abs(mzNum(q, 'A1') + 90) < 1 && Math.abs(mzNum(q, 'A2') - 90) < 1)
+        .map(q => ({ x: mzNum(q, 'X') - mzNum(q, 'W'), w: mzNum(q, 'W'), z: mzNum(q, 'Z') || 0, h: mzNum(q, 'L') })).filter(q => q.w > 0 && q.h > 0),
       inserts: [...x.getElementsByTagName('*')].filter(e => /^Insert[ABC]$/.test(e.tagName) && e.getAttribute('GraphicOnly') !== 'True').map(e => e.getAttribute('Name') || ''),
+      // 0.64.343 (Ayden 2026-12-11, Argil: "it didnt follow the plumbing drawers"): Mozaik's U-shaped drawer boxes
+      // ("Ushape 1 563H") with the notch for the drain, read off their parts (mozPlumb).
+      plumbs: [...x.getElementsByTagName('ProductDrawer')].filter(d => /u ?shape/i.test(d.getAttribute('DrawerBoxStyle') || '')).map(mozPlumb).filter(Boolean),
+      // 0.64.343 (Ayden 2026-12-11, Argil open base #204): roll-out trays (a ProductDrawer that IsTray, no front) and roll-out
+      // shelves Mozaik built in the openings, each where Mozaik put it (BottomZ up from the cabinet bottom, mm).
+      rollouts: [...[...x.getElementsByTagName('ProductDrawer')].filter(d => d.getAttribute('IsTray') === 'True').map(d => ({ type: 'rotray', z: mzNum(d, 'BottomZ'), h: mzNum(d, 'H') })),
+        ...[...x.getElementsByTagName('ProductRolloutShelf')].map(d => ({ type: 'roshelf', z: mzNum(d, 'BottomZ'), h: mzNum(d, 'H') }))].filter(r => isFinite(r.z)),
       // Every door and drawer front with its spot on the cabinet face (Z up from the cabinet bottom).
       fronts: [...x.getElementsByTagName('ProductDoor'), ...x.getElementsByTagName('DrawerFront')].map(f => ({
         type: f.tagName === 'DrawerFront' || f.getAttribute('IsDrawerFront') === 'True' ? 'drawer' : 'door',
         ...(q => { const ac = f.getAttribute('SectAC'); return q && /^[AC]$/.test(ac || '') && q.getAttribute(ac + 'oType') === 'F' ? { fals: true, noPull: q.getAttribute('PullDel' + ac) === '1' } : {}; })(secs[f.getAttribute('SectIdx')]),
+        // 0.64.339: a drawer front on "No Guide" has no runners of its own (it rides an insert's frame, a trash pull-out).
+        ...(q => { const ac = f.getAttribute('SectAC'); return q && /^[AC]$/.test(ac || '') && /no guide/i.test(q.getAttribute('Guide' + ac) || '') ? { noGuide: true } : {}; })(secs[f.getAttribute('SectIdx')]),
+        // 0.64.503: a door with its hinges taken off (HngDel) is Mozaik's trash base front: fastened to the pull-out (mozRide).
+        ...(q => { const ac = f.getAttribute('SectAC'); return q && /^[AC]$/.test(ac || '') && q.getAttribute('HngDel' + ac) === '1' ? { noHinge: true } : {}; })(secs[f.getAttribute('SectIdx')]),
         w: mzNum(f, 'W'), h: mzNum(f, 'H'), x: mzNum(f, 'X') || 0, y: mzNum(f, 'Y') || 0, z: mzNum(f, 'Z') || 0, face: f.getAttribute('FaceIdx') || '', hinge: (f.getAttribute('HingeEdge') || '')[0] || '', style: f.getAttribute('DoorStyle') || '',
       })).filter(f => f.w > 0 && f.h > 0),
     };
@@ -128,7 +145,13 @@ function readMozRoom(el, fallbackName) {
   const qty = Math.max(1, Math.round(+el.getAttribute('Quan') || +el.getAttribute('Quantity') || 1));
   // Mozaik's room countertop settings (mm): thickness, front and end overlay, backsplash height.
   const rp = el.querySelector(':scope > RoomParms'), ct = rp ? { thick: mzNum(rp, 'CT_Thick'), front: mzNum(rp, 'CT_FrOLay'), end: mzNum(rp, 'CT_FEOlay'), splash: mzNum(rp, 'CT_Splash') } : null;
-  return { name: el.getAttribute('Name') || fallbackName, walls, prods, appls, hwNames, mats, qty, ct };
+  // 0.64.337: Mozaik's molding runs (Type 2 = crown/top molding, Type 5 = baseboard). Elev is the molding's bottom,
+  // ShapeW its height, ShapeThick its projection; two at different heights over the same cabinets are tiers.
+  const molds = kids(el.querySelector(':scope > Moldings'), 'Molding').map(x => {
+    const sh = x.querySelector(':scope > MoldShapeXml'), pts = sh ? kids(sh, 'ShapePoint') : [], name = (sh && sh.getAttribute('Name')) || '';
+    return { type: +x.getAttribute('Type') || 0, elev: mzNum(x, 'Elev') || 0, h: mzNum(x, 'ShapeW'), d: mzNum(x, 'ShapeThick'), shape: name, flat: /flat/i.test(name) || (pts.length === 4 && pts.every(q => !+q.getAttribute('PtType'))) };
+  }).filter(m => m.h > 0 && m.d > 0);
+  return { name: el.getAttribute('Name') || fallbackName, walls, prods, appls, hwNames, mats, qty, ct, molds };
 }
 function readMozaik(texts) {
   const rooms = []; let jobName = '';
@@ -163,6 +186,34 @@ function epName(n) {
 // they lined up with the doors"): a standalone end panel comes in that much deeper, to the nearest 1/16".
 const panelFwd = p => { const f = (p.fwd || 0) * (p.d0 > 0 && p.d > 0 ? p.d / p.d0 : 1); return f > 0.05 && f < 3 ? Math.round(f * 16) / 16 : 0; };
 const isEndPanel = p => /end panel/i.test(p.name + ' ' + p.desc) || EP_RE.test(String(p.name || '').trim()) || p.sub === 9;
+// How deep a Mozaik end panel stands, front to back: its depth plus the part of its end Mozaik brought out to the
+// doors (panelFwd), or its width when it was drawn turned (a panel product laid along the wall).
+const mozPanelDepth = p => p.d > 3 ? r3(p.d + panelFwd(p)) : p.w > 3 ? p.w : 0;
+// 0.64.333 (Ayden 2026-12-11, Argil laundry: "make that pocket door system work again"): Mozaik has no pocket doors, so
+// Ayden draws each pocket as a narrow box with no fronts carrying the door system as an insert ("Hawa Door System").
+const POCKET_SYS_RE = /hawa|pocket|revego|concepta|door system/i;
+const mozPocketHousing = p => !p.fronts.length && p.type === 3 && p.inserts.some(n => POCKET_SYS_RE.test(n));
+// Two pocket housings on the same wall, at the same height, with the opening between them: one pair of Pocket Doors
+// (made product, madeprod.js) across the housings and the opening, each door sliding back into its housing. The housings
+// themselves are only the space the doors slide into (Mozaik builds no parts for them), so they are not drawn; each
+// door's pocket is its housing's width and reaches back to the housing's back. A housing with no partner is listed.
+function mozPocketDoors(rm, housings, put, flag) {
+  const lib = typeof libItem === 'function' && libItem('made-pocketdoors');
+  const left = [...housings].sort((a, b) => a.at.off - b.at.off);
+  while (left.length) {
+    const A = left.shift(), i = left.findIndex(B => B.at.wall === A.at.wall && B.at.side === A.at.side && Math.abs(B.p.elev - A.p.elev) < 1 && Math.abs(B.p.h - A.p.h) < 1 && B.at.off - (A.at.off + A.p.w) >= 12);
+    if (i < 0 || !lib) { flag(A.p, 'pocket door box with no partner; add Pocket Doors by hand'); continue; }
+    const B = left.splice(i, 1)[0], at = A.at, off0 = at.off, off1 = B.at.off + B.p.w, h = A.p.h, elev = A.p.elev;
+    // The system the housings carry (Hawa, REVEGO...) becomes the doors' system, priced on its own hardware line.
+    const sysN = [A, B].flatMap(q => q.p.inserts).find(n => POCKET_SYS_RE.test(n)) || '', sys = /hawa/i.test(sysN) ? 'hawa' : 'revego';
+    // The doors stand in front of everything they cover (the panels and shelves between the housings), as pocketDoorsSync does.
+    const front = Math.max(0, ...rm.cabinets.filter(k => k.wall === at.wall && k.side === at.side && Math.min(k.off + k.w, off1) - Math.max(k.off, off0) > 0.01 && (k.elev || 0) < elev + h - 0.01 && (k.elev || 0) + k.h > elev + 0.01).map(k => r3((k.outset || 0) + k.d)));
+    const back = r3(front - Math.min(A.p.outset || 0, B.p.outset || 0));
+    // When the housings stand in front of everything, the doors stand at their front.
+    const out = front || r3(Math.max((A.p.outset || 0) + A.p.d, (B.p.outset || 0) + B.p.d));
+    put(lib, { name: 'Pocket Doors', w: r3(off1 - off0), h, d: lib.d, elev, outset: out }, at, { outset: out, mp: { ...clone(lib.mp || {}), n: 2, slotL: A.p.w, slotR: B.p.w, sys, back: front ? back : r3(out - Math.min(A.p.outset || 0, B.p.outset || 0)), front: 'auto' } });
+  }
+}
 function mozCat(p) {
   const known = Object.keys(MOZ_LIB_CATS).find(k => MOZ_LIB_CATS[k].includes(p.name.trim()));
   if (known) return known;
@@ -261,6 +312,18 @@ function mozWalls(src, cv, rm) {
 // 0.64.3 (copy Mozaik exactly): a band of Mozaik false fronts (section type F) comes in as false fronts, not drawers, with
 // Mozaik's pull: on unless Mozaik deleted it (Ayden 2026-11-26: the sink top drawer always gets a pull).
 const mozFrontType = fs => fs.some(f => f.type === 'door') ? 'door' : fs.length && fs.every(f => f.fals) ? 'false' : 'drawer';
+// A Mozaik U-shaped drawer box: the inner back is the back part furthest forward (its length is the notch's clear width),
+// the inner sides the short sides (their length the notch depth), the notch centre against the box centre (the outer
+// sides' middle), all in mm. Parts lie along X from their X (A2 0) like the box backs. null when the parts don't say.
+function mozPlumb(d) {
+  const ps = [...d.getElementsByTagName('DrawerProdPart')], of = t => ps.filter(q => q.getAttribute('Type') === t);
+  const backs = of('DrawerBack').sort((a, b) => mzNum(a, 'Y') - mzNum(b, 'Y')), sides = of('DrawerSide');
+  if (backs.length < 3 || sides.length < 4) return null;
+  const maxL = Math.max(...sides.map(q => mzNum(q, 'L'))), outer = sides.filter(q => mzNum(q, 'L') > maxL - 1), inner = sides.filter(q => mzNum(q, 'L') <= maxL - 1);
+  if (outer.length !== 2 || !inner.length) return null;
+  const ib = backs[0], w = mzNum(ib, 'L'), cx = mzNum(ib, 'X') + w / 2, bc = (mzNum(outer[0], 'X') + mzNum(outer[1], 'X')) / 2;
+  return isFinite(w) && w > 0 ? { z: mzNum(d, 'BottomZ'), w, d: mzNum(inner[0], 'L'), x: cx - bc } : null;
+}
 function mozRows(p, sz) {
   if (!p.fronts.length) return null;
   const bands = [];
@@ -292,7 +355,30 @@ function mozRows(p, sz) {
   function row(b) {
     const fs = b.fs.sort((x, y) => x.x - y.x), type = mozFrontType(fs);
     const r = { type, h: b === tall ? '*' : sz(b.h), count: fs.length };
+    // 0.64.333 (Ayden 2026-12-11, Argil butler's pantry: "the one cabinet did not cross over from mozaik correctly"): a
+    // band of fronts that aren't all alike (a 7 3/4" drawer, the 20" false front under the apron sink, a 7 3/4" drawer)
+    // comes in as columns, each front its own kind at Mozaik's width, not as three equal drawers. On a sink cabinet a
+    // false front with fronts each side of it is where the sink's apron stands (col.apron, computeFronts in build.js).
+    const kinds = fs.map(f => mozFrontType([f]));
+    if (fs.length > 1 && (new Set(kinds).size > 1 || Math.max(...fs.map(f => f.w)) - Math.min(...fs.map(f => f.w)) > 12.7)) {
+      const sink = /sink/i.test(p.name + ' ' + p.desc), fg = (S.job && S.job.params && S.job.params.frontGap) ?? SHOP_PARAMS.frontGap;
+      const cols = fs.map((f, i) => {
+        const k = kinds[i], q = { w: sz(f.w), type: k, count: 1 };
+        if (k === 'false') { q.pull = !f.noPull; if (sink && i > 0 && i < fs.length - 1) q.apron = true; }
+        if (k === 'door' && /[LR]/.test(f.hinge)) q.hinge = f.hinge;
+        const st = style(f.style); if (st) q.style = st;
+        return q;
+      });
+      cols.reduce((a, q) => (+q.w > +a.w ? q : a)).w = '*';
+      const cgs = fs.slice(1).map((f, i) => sz(f.x - (fs[i].x + fs[i].w))), cg = cgs.length ? Math.min(...cgs) : fg;
+      return { type: 'door', h: r.h, count: 1, cols, ...(Math.abs(cg - fg) > 0.001 ? { colGap: cg } : {}) };
+    }
     if (type === 'false') r.pull = !fs.every(f => f.noPull);
+    // A U-shaped drawer box behind these fronts: a plumbing drawer (plumbNotch in build.js) with Mozaik's notch.
+    const pl = type === 'drawer' && (p.plumbs || []).find(q => q.z > b.z - 60 && q.z < b.z + b.h);
+    if (pl) { r.plumbW = sz(pl.w); r.plumbD = sz(pl.d); if (Math.abs(pl.x) > 1) r.plumbX = sz(pl.x); }
+    // Fronts with no runners of their own (No Guide drawers, false fronts): what a trash pull-out's fronts are (mozRide).
+    if ((type === 'drawer' && fs.every(f => f.noGuide)) || (type === 'door' && fs.every(f => f.noHinge)) || type === 'false') r._ride = true;
     if (type === 'door' && fs.length === 1 && /[LR]/.test(fs[0].hinge)) r.hinge = fs[0].hinge;
     const st = style(fs[0].style); if (st) r.style = st;
     return r;
@@ -340,6 +426,19 @@ function mozCols(p, sz) {
   out.reduce((a, b) => (+b.w > +a.w ? b : a)).w = '*';
   return [{ type: 'door', h: '*', count: 1, cols: out, ...(Math.abs(colGap - fg) > 0.001 ? { colGap } : {}) }];
 }
+// 0.64.357 (Ayden 2026-12-11, Argil laundry #213 "Tall Pair Doors": "the doors are supposed to both open from the center,
+// the left opens first then the right"): Mozaik draws a pair of doors with one leaf as its finished front panel, the
+// doors over one end and the panel over the rest. That panel is the pair's other door: { side, front } (the end it is
+// on, and the door in Mozaik's front form, hinged on that end), or null.
+function mozPairPanel(p) {
+  if (!/pair/i.test(p.name || '') || !p.fronts.length || !p.fronts.every(f => f.type === 'door' && !f.fals)) return null;
+  const x0 = Math.min(...p.fronts.map(f => f.x)), x1 = Math.max(...p.fronts.map(f => f.x + f.w));
+  const z0 = Math.min(...p.fronts.map(f => f.z)), z1 = Math.max(...p.fronts.map(f => f.z + f.h));
+  const pn = (p.facePanels || []).find(q => q.z < z0 + 25 && q.z + q.h > z1 - 25 && (q.x >= x1 - 2 || q.x + q.w <= x0 + 2));
+  if (!pn) return null;
+  const side = pn.x >= x1 - 2 ? 'R' : 'L', f0 = p.fronts[0];
+  return { side, front: { type: 'door', x: pn.x, w: pn.w, z: pn.z, h: pn.h, y: f0.y, face: f0.face, hinge: side, style: f0.style, pairPanel: true } };
+}
 // The room's Mozaik drawer guide, hinge and pull, when the job has the same product: it must share a model word
 // like "563H", "TANDEM" or "CLIP", not just a maker's name.
 function mozHardware(rm, src) {
@@ -353,14 +452,36 @@ function mozHardware(rm, src) {
 // goes on the hardware list as an Other insert with its Mozaik name.
 function mozInsert(name) {
   // The same name in the interior library (it came from the same Mozaik library) links the product and its price.
-  const lib = typeof ensureInteriorLib === 'function' && (ensureInteriorLib(S).interiorLib || []).find(x => x.name.trim().toLowerCase() === name.trim().toLowerCase() && !['divider', 'finint', 'shelf', 'fixed'].includes(x.kind));
-  if (lib) { const t = INSERT_TYPES.find(y => y.id === lib.kind) || INSERT_TYPES[INSERT_TYPES.length - 1], o = { type: t.id, ...clone(t.def || {}), item: lib.id }; if (t.fields.includes('name')) o.name = lib.name; if (+lib.h > 0 && t.fields.includes('h')) o.h = +lib.h; return o; }
+  // 0.64.387 (Argil (2) "Upper Trey Dividers-2@1_4 mat" came in as an Accessory at $60): or the library product whose name
+  // words it has, Mozaik's count and material suffix aside (intByName).
+  // 0.64.395: the same match the price uses (insLibByName, intlib.js).
+  if (typeof ensureInteriorLib === 'function') ensureInteriorLib(S);
+  const lib = insLibByName(name);
+  if (lib) return insFromLib(lib);
   const n = name.toLowerCase(), def = id => ({ type: id, ...clone((INSERT_TYPES.find(t => t.id === id) || {}).def || {}) });
   if (/trash|waste|recycl/.test(n)) return { ...def('trash'), name };
-  if (/tray div/.test(n)) return def('traydiv');
+  if (/tr[ae]y\s*div/.test(n)) return def('traydiv');
   if (/susan/.test(n)) return { ...def('lazy'), name };
   if (/roll ?out|rollout|pull ?out shel/.test(n)) return def('rollout');
   return { ...def('other'), name };
+}
+// 0.64.339 (Ayden 2026-12-11, Argil: "it didnt copy the trash can cabinet either"): Mozaik puts a trash pull-out in a drawer
+// bank behind the bottom fronts, which have no runners of their own (No Guide), or are drawn as false fronts. Those rows
+// ride the bin: linked to it (0.64.341, one tag on the rows and the bin, linkFronts in build.js), they pull out with it,
+// the biggest on the bin's frame and the rest fastened to it, no drawer boxes. A cabinet with doors
+// or no such fronts keeps its bin behind the doors as before.
+function mozRide(c) {
+  const rows = c.rows || [], rs = rows.map((r, i) => r._ride ? i : -1).filter(i => i >= 0);
+  rows.forEach(r => { delete r._ride; });
+  const it = (c.inserts || []).find(q => q.type === 'trash' || q.type === 'pullout');
+  // 0.64.503: a door with no hinges (Mozaik's "Base trash can") rides too, as a door-look front on the bin (linkFronts).
+  if (!it || !rs.length || rows.some((r, i) => (r.type === 'door' && !rs.includes(i)) || r.type === 'open')) return;
+  // Only the run of such rows at the bottom of the face: a false front up top (a sink's tip-out) is not on the bin.
+  const run = []; for (let i = rows.length - 1; i >= 0 && rs.includes(i); i--) run.unshift(i);
+  if (!run.length) return;
+  run.forEach(i => { const r = rows[i]; if (r.type === 'false') { r.type = 'drawer'; if (r.pull !== false) delete r.pull; } });
+  const tag = 'L' + (1 + rows.reduce((m, r) => Math.max(m, +String(r.link || '').replace(/\D/g, '') || 0), 0));
+  run.forEach(i => { rows[i].link = tag; }); it.link = tag;
 }
 // The library product with the same name as the Mozaik one (e.g. the Sheppard Bracket shelf), if there is one.
 const mozSameName = p => S.library.find(l => l.cat !== 'Shape' && (l.name || '').trim().toLowerCase() === (p.name || '').trim().toLowerCase());
@@ -399,7 +520,9 @@ function mozThing(rm, p, at, put, flag, sz) {
   }
   // A standing panel (a closet's floor mount panel): a Support Panel at its size.
   if (/\bpanel\b/.test(n) && !p.fronts.length && p.w <= 3 && !/applied|door|back|valance|end panel/.test(n) && !isEndPanel(p) && libItem('made-panel')) {
-    put(libItem('made-panel'), p, at, { d: p.d });
+    // 0.64.160: from a bid, the end panel of its size unless it holds something up.
+    const ep = p.fromBid && typeof bidSupportSaid === 'function' && !bidSupportSaid({ code: p.name, product: p.desc, notes: p.notes }) && bidEndPanelLib({ H: p.h, elev: p.elev });
+    put(ep || libItem('made-panel'), p, at, { d: p.d });
     return true;
   }
   // Floating shelves: the library's floating shelf product at the Mozaik size.
@@ -426,14 +549,17 @@ function mozFixtPreset(a) {
   const n = a.name.toLowerCase();
   // 0.61.0: a faucet is a picture on the sink, never a second sink (it cut a second hole in the top).
   if (/faucet|tap\b/.test(n)) return 'quiet';
-  const same = a.src !== 'fixt' && FIXT_LIB.find(x => x.name.toLowerCase() === n.trim()); if (same) return same.id;
+  // 0.64.462: by name, ours or Mozaik's own (moz: its Plumbing & Fixtures product names, e.g. "Vessel 3", "Undermount Oval").
+  const same = a.src !== 'fixt' && FIXT_LIB.find(x => x.name.toLowerCase() === n.trim() || (x.moz || []).some(m => m.toLowerCase() === n.trim())); if (same) return same.id;
   if (/cooktop|cook top|hob\b/.test(n)) return (/induc|electric/.test(n) ? 'ck-ind' : 'ck-gas') + (a.w > 33 * 25.4 || (a.w > 33 && a.w < 80) ? '36' : '30');
   if (a.src === 'fixt') return /window/.test(n) || a.type === 6 ? 'wn-1' : /door/.test(n) && !/opening/.test(n) ? 'dr-int-l' : 'op-cased';
   if (a.type === 1 || /fridge|refrig/.test(n)) return 'fr-std';
   if (a.type === 2 || /dish ?washer/.test(n)) return 'dw';
   if (a.type === 5 || /sink/.test(n)) return /farm/.test(n) ? 'sk-farm' : /apron/.test(n) ? 'sk-apron' : /bar/.test(n) ? 'sk-bar' : /bath|vanity|oval/.test(n) ? 'sk-bath'
     : /drop/.test(n) ? (/double/.test(n) ? 'sk-di2' : 'sk-di1') : /triple/.test(n) ? 'sk-um3' : /double/.test(n) ? 'sk-um2' : 'sk-um1';
-  if (/range|stove|cooktop/.test(n)) return 'rg-slide';
+  // 0.64.255 (Ayden 2026-12-07, Connole: "look at what he did to the oven"): a Mozaik range is drawn with its back guard
+  // (45" tall), so one over 40" is a freestanding range; under it, a slide-in. See mozRangeFit for its height.
+  if (/range|stove|cooktop/.test(n)) return (+a.h > (a.h > 200 ? 40 * 25.4 : 40)) ? 'rg-free' : 'rg-slide';
   if (/washer/.test(n)) return 'ld-fw';
   if (/dryer/.test(n)) return 'ld-fd';
   return null;
@@ -450,6 +576,19 @@ function mozIsland(rm, p) {
   const w = { id: uid('w'), x1: r3(x), y1: r3(y), x2: r3(x + u.x * p.w), y2: r3(y + u.y * p.w), thick: 0.75, height: r3(p.h + p.elev), island: true };
   rm.walls.push(w);
   return { wall: w.id, side: 1, off: 0 };
+}
+// A range keeps its model's own height: its cooktop sits at the counter (36"), and the model stretched to Mozaik's 45"
+// stood 8" proud of the tops. The width and depth stay Mozaik's. A 36" wide standard fridge is the French door one
+// (the 30" standard fridge model stretched wide looked warped).
+function mozRangeFit(f) {
+  if (!f) return f;
+  if (f.kind === 'range' && /^rg-(slide|free)$/.test(f.lib || '')) {
+    if (f.lib === 'rg-slide' && +f.h > 40) f.lib = 'rg-free';
+    const d = typeof fixtPreset === 'function' && fixtPreset(f.lib); if (d && d.h) f.h = d.h;
+    if (f.lib === 'rg-free') f.guard = true;
+  }
+  if (f.kind === 'fridge' && f.lib === 'fr-std' && +f.w >= 35) f.lib = 'fr-fdice';
+  return f;
 }
 function mozRooms(data) {
   // Bid Reader's rooms are always inches; a long wall there must not be read as millimetres.
@@ -473,7 +612,7 @@ function mozRooms(data) {
       if (bc.along.length) w.caps = bc.along.map(c => ({ id: uid('cap'), a: r3(c.a), len: c.len, side: 1 }));
     });
     const ps = src.prods.map(p0 => ({ ...p0, w0: p0.w, h0: p0.h, d0: p0.d, w: sz(p0.w), h: sz(p0.h), d: sz(p0.d), x: cv(p0.x), y: isFinite(p0.y) ? cv(p0.y) : NaN, elev: sz(p0.elev), outset: sz(p0.outset) }));
-    const cabs = [], extras = [], flag = (p, why) => (data.flagged = data.flagged || []).push(why ? `${p.name} (${why})` : p.name);
+    const cabs = [], extras = [], housings = [], flag = (p, why) => (data.flagged = data.flagged || []).push(why ? `${p.name} (${why})` : p.name);
     // A library product placed where the Mozaik one is, at its size.
     const put = (lib, p, at, o = {}) => {
       const c = newCab(S, lib, at.wall, at.side, at.off);
@@ -492,17 +631,29 @@ function mozRooms(data) {
       const wl = walls[p.wall - 1];
       // On the back of a wall Mozaik measures X from the wall's far end, the viewer's left from that side.
       const at = !wl ? mozIsland(rm, p) : p.back ? { wall: wl.id, side: -1, off: r3(wl.a0 + wl.L - p.x - p.w) } : { wall: wl.id, side: 1, off: r3(p.x + wl.a0) };
+      // 0.64.333: a pocket door housing (a box carrying a Hawa / pocket door system) becomes Pocket Doors below.
+      if (!p.fromBid && wl && mozPocketHousing(p)) { housings.push({ p, at }); return; }
       // Pieces that aren't cabinets: panel-ready appliances, tops, legs, shelves, trim, standing panels (0.61.0).
       if (!p.fromBid && mozThing(rm, p, at, put, flag, sz)) return;
       if (p.fromBid && /shelf|trim|molding|crown/i.test(p.name) && !p.fronts.length && !mozSameName(p)) { (data.skipped = data.skipped || []).push(p.name); return; }
       // 0.63.90: a bid row named for a library filler, Support Panel or appliance panel front is placed as that product, at its
       // spot and size. A named Base/Wall/Tall End Panel still goes on the cabinet beside it below (or stands as itself).
       const named = p.fromBid && p.lib && libItem(p.lib);
-      if (named && (libGroup(named) === 'filler' || ['made-panel', 'made-apfront', 'made-pocketdoors'].includes(named.id))) { put(named, p, at); return; }
+      if (named && (libGroup(named) === 'filler' || ['made-panel', 'made-apfront', 'made-pocketdoors'].includes(named.id))) {
+        // 0.64.160 (Ayden 2026-12-01: "keeps saying support panel"): a bid row named Support Panel that doesn't hold anything up
+        // is the end panel of its size.
+        const ep = named.id === 'made-panel' && p.fromBid && typeof bidSupportSaid === 'function' && !bidSupportSaid({ code: p.name, product: p.desc, notes: p.notes }) && bidEndPanelLib({ H: p.h, elev: p.elev });
+        put(ep || named, p, at); return;
+      }
       if (isFiller(p) || isEndPanel(p)) {
         // A filler the library has by name (BTH, TTH, BTF, TTF, Wall fillers) is placed as itself, as in Mozaik.
         const fl = isFiller(p) && !p.fromBid && mozSameName(p);
-        if (fl) put(fl, p, at); else extras.push({ p, at });
+        // 0.64.390 (Ayden 2026-12-14, Argil (2) laundry "BTH Left/Right" drawn 1 x 100 x 36: "BTH are base toe height panels,
+        // thats a tall panel and its different"): a filler Mozaik drew tall and cabinet deep (fillerTallPanel, pricing.js) is
+        // placed as the Tall End Panel it is (one panel to the floor, Tall class), named for its side.
+        const tp = fl && typeof fillerTallPanel === 'function' && fillerTallPanel(p) && !/ceiling|corner/i.test(fl.id) && bidEndPanelLib({ H: p.h, elev: p.elev });
+        if (tp) { const sd = /right|\(r\)/i.test(p.name) ? ' Right' : /left|\(l\)/i.test(p.name) ? ' Left' : ''; const c = put(tp, { ...p, name: tp.name + sd }, at); if (sd === ' Left') c.off = r3(c.off + Math.max(0, p.w - c.w)); }   // a Left one's panel is at its right edge, as Mozaik drew it
+        else if (fl) put(fl, p, at); else extras.push({ p, at });
         return;
       }
       const cat = mozCat(p), lib = mozLib(p, cat);
@@ -510,7 +661,7 @@ function mozRooms(data) {
       const c = newCab(S, lib, at.wall, at.side, at.off);
       Object.assign(c, { name: p.name || lib.name, w: p.w, h: p.h, d: p.d, elev: p.elev, fromMozaik: true });
       // From a Bid Reader row: its notes, and ADA (9" toe) when the row says so.
-      if (p.fromBid) { if (p.notes) c.notes = p.notes; if (p.ada && c.cat !== 'Wall') c.params = { ...(c.params || {}), ada: 'on' }; if (p.ends && !c.made && !c.moz) Object.assign(c, p.ends); }
+      if (p.fromBid) { if (p.notes) c.notes = p.notes; if (p.bidMat) c.bidMat = p.bidMat; if (p.ada && c.cat !== 'Wall') c.params = { ...(c.params || {}), ada: 'on' }; if (p.ends && !c.made && !c.moz) Object.assign(c, p.ends); }
       // A base or tall cabinet hung off the floor (a floating vanity drawer) has no toe kick, legs or toe skin.
       if (p.elev > 0.5 && c.cat !== 'Wall' && c.construction && c.construction.toeKick) c.construction.toeKick = false;
       // Corner products keep their own fronts; Mozaik's name says which end goes in the corner.
@@ -521,6 +672,8 @@ function mozRooms(data) {
       // depth from Mozaik (how far out its doors stand from the back, 15" on the laundry talls, not the library's 12") and its
       // rows of doors from one face (Mozaik's 90° corner has a tall door with a short one over it on each leg).
       let rows = null;
+      const pairP = !angledCorner(c) && !faceFrame(c) && !c.corner && !c.moz ? mozPairPanel(p) : null;
+      if (pairP) p.fronts.push(pairP.front);
       if (angledCorner(c)) {
         const ys = p.fronts.map(f => sz(f.y)).filter(y => y > 3 && y < Math.min(p.w, p.d) - 3);
         // A 45° corner's door starts where the angled face leaves the leg, so there the leg is the depth less that y
@@ -543,6 +696,16 @@ function mozRooms(data) {
         const l = sz(Math.min(...p.fronts.map(f => f.x))), r = sz(p.w0 - Math.max(...p.fronts.map(f => f.x + f.w)));
         if (l >= 0 && l < 0.5) c.revL = l; if (r >= 0 && r < 0.5) c.revR = r;
       }
+      // 0.64.357: a pair of doors Mozaik drew with one leaf as its finished panel (mozPairPanel): its doors hinge on the
+      // outside ends and meet in the middle, the panel's door opening after the doors beside it (leaf.after), with no
+      // partition between them (colPaired in build.js).
+      if (pairP && rows && rows.length === 1 && rowCols(c, rows[0])) {
+        const cols = rows[0].cols, pj = pairP.side === 'R' ? cols.length - 1 : 0, oj = pairP.side === 'R' ? pj - 1 : 1;
+        cols.forEach((col, j) => (Array.isArray(col.rows) && col.rows.length > 1 ? col.rows : [col]).forEach(l => { if ((l.type || 'door') === 'door') l.hinge = j === pj ? pairP.side : pairP.side === 'R' ? 'L' : 'R'; }));
+        cols[pj].after = `0.${oj}`;
+      } else if (pairP) flag(p, 'pair of doors with a panel leaf not copied');
+      // 0.64.357: a Mozaik cabinet built with no adjustable shelves gets none in any opening (the library's own count was used).
+      if (rows && p.shelves === 0 && p.fronts.length && !/oven/i.test(p.name)) rows.forEach(q => [q, ...(q.cols || []).flatMap(k => [k, ...(k.rows || [])])].forEach(l => { if (l.type === 'door') l.shelves = 0; }));
       if (rows) {
         const z0 = sz(Math.min(...p.fronts.map(f => f.z))), t = sz(p.h0 - Math.max(...p.fronts.map(f => f.z + f.h)));
         const lowOpen = rows.length && rows[rows.length - 1].type === 'open' && rows[rows.length - 1].h === '*';
@@ -570,6 +733,19 @@ function mozRooms(data) {
       // Finished and unfinished ends as Mozaik built them (Mozaik's L/R are the viewer's, as here).
       if (!p.fromBid && p.ends) { if (p.ends.L) c.endL = p.ends.L; if (p.ends.R) c.endR = p.ends.R; }
       if (p.inserts.length) c.inserts = p.inserts.map(mozInsert);
+      // Each Mozaik roll-out tray or shelf becomes one roll-out insert at Mozaik's height (it.z); a tray keeps its box
+      // height, a shelf the roll-out shelf's own lip. Not where an insert (a Blum inner drawer...) is already the roll-out.
+      // A tray Mozaik keeps behind drawer fronts (a trash pull-out's bank) is not a roll-out in an opening: listed, left out.
+      const behindDr = r => p.fronts.some(f => f.type === 'drawer' && r.z > f.z - 25 && r.z < f.z + f.h);
+      if ((p.rollouts || []).some(behindDr)) flag(p, 'roll-out tray behind drawer fronts left out');
+      const ros = (p.rollouts || []).filter(r => !behindDr(r));
+      if (ros.length && !(c.inserts || []).some(q => ['rollout', 'rotray', 'roshelf'].includes(q.type)))
+        c.inserts = [...(c.inserts || []), ...ros.sort((a, b) => a.z - b.z).map(r => {
+          const t = INSERT_TYPES.find(y => y.id === r.type) || {}, o = { type: r.type, ...clone(t.def || {}), n: 1, z: sz(r.z) };
+          if (r.type === 'rotray' && r.h > 0) o.h = sz(r.h); return o; })];
+      mozRide(c);
+      // 0.64.524: a bin from Bid Reader (a trash base) pulls out with its door.
+      if (p.fromBid && typeof binRide === 'function') (c.inserts || []).forEach(it => binRide(c, it));
       rm.cabinets.push(c); cabs.push(c);
     });
     if (rm._skip) { (data.skipped = data.skipped || []).push(...rm._skip); delete rm._skip; }
@@ -592,13 +768,24 @@ function mozRooms(data) {
       // A panel standing well above the cabinet beside it (a 105" panel beside a fridge, next to a base or under an upper) is
       // its own full-height panel, not that cabinet's end (0.60.0 for bids, 0.61.0 for every import).
       if (c && isEndPanel(p) && p.h > c.h + 6) c = null;
+      // 0.64.333 (Ayden 2026-12-11, Argil: "im fixing a lot of things mostly end panels"): the cabinet's own end panel is
+      // its depth plus the door (flush with the doors) and stands where the cabinet does. A Mozaik panel that is deeper or
+      // shallower than that, or stands out or back from it (the laundry's 35 1/8" panels beside 24" pocket boxes, the
+      // kitchen island's 49 3/4" panels across both sides), stands on its own at Mozaik's size instead.
+      if (c && isEndPanel(p) && !p.fromBid && (Math.abs(mozPanelDepth(p) - (c.d + PANEL_FLUSH)) > 0.5 || Math.abs((p.outset || 0) - (c.outset || 0)) > 0.5)) c = null;
+      // 0.64.367 (Covered Bridge island posts, 5" wide and 39 5/8" deep, came in as the base's own 3/4" end panel): a bid
+      // panel row that is not just the cabinet's side (thicker than a panel, or 2" or more off the cabinet's flush depth)
+      // stands on its own at its own size, like Mozaik's (LARKUL rule 9.2/9.3: the cabinet's side is "finished end" words).
+      if (c && isEndPanel(p) && p.fromBid && (p.w > 1.6 || Math.abs((mozPanelDepth(p) || c.d + PANEL_FLUSH) - (c.d + PANEL_FLUSH)) >= 2)) c = null;
       // 0.59.27: an end panel with no cabinet beside it (a fridge panel, a panel at the end of open shelves) stands on its own
       // as a Support Panel instead of being left out.
       // 0.64.55: a bid panel with no library name is the end panel of its size unless it says it holds something up.
-      const bidEp = p.fromBid && !p.lib && typeof bidSupportSaid === 'function' && !bidSupportSaid({ code: p.name, product: p.desc, notes: p.notes }) && bidEndPanelLib({ H: p.h, elev: p.elev });
+      const bidEp = p.fromBid && (!p.lib || p.lib === 'made-panel') && typeof bidSupportSaid === 'function' && !bidSupportSaid({ code: p.name, product: p.desc, notes: p.notes }) && bidEndPanelLib({ H: p.h, elev: p.elev });
       const sp = !c && isEndPanel(p) && typeof libItem === 'function' && ((p.lib && /^made-panel-/.test(p.lib) && libItem(p.lib)) || bidEp || libItem('made-panel'));
       if (sp) {
-        const k = put(sp, p, at, { name: p.name && !/^finished panel$/i.test(p.name) && !bidEp ? epName(p.name) : sp.name, h: p.h > 0 ? p.h : sp.h, d: p.d > 3 ? p.d + panelFwd(p) : p.w > 3 ? p.w : sp.d, elev: p.elev || 0, outset: p.outset || 0 });
+        // 0.64.367: a bid row is already the right way round (bidNativeData turns a panel sent wide), so its D is kept:
+        // a back panel along its wall (110 x 3/4) was turned again here into a panel 110" deep.
+        const k = put(sp, p, at, { name: p.name && !/^finished panel$/i.test(p.name) && !bidEp ? epName(p.name) : sp.name, h: p.h > 0 ? p.h : sp.h, d: (p.fromBid && p.d > 0 ? p.d : mozPanelDepth(p)) || sp.d, elev: p.elev || 0, outset: p.outset || 0 });
         return;
       }
       // 0.61.0: a filler with no cabinet beside it (in a washer niche, beside a bench) is placed as the library's filler.
@@ -612,6 +799,7 @@ function mozRooms(data) {
       const toWall = ref && !ref.hidden && (hi ? at.off + p.w > L - 0.5 : at.off < 0.5 + ref.a0) && rm.walls.length > 1;
       if (isFiller(p) && toWall) c['fill' + end] = 'on'; else c['panel' + end] = 'on';
     });
+    mozPocketDoors(rm, housings, put, flag);
     // 0.63.19 (Ayden 2026-11-24: "when importing from mozaik i want to follow the exact drawing 100% exact copy"): Mozaik
     // draws every end panel and filler as a product, so the shop's automatic ones stay off on an imported cabinet's ends
     // (set to Never; an end Mozaik panelled or filled stays Always). Cabinets added later still follow the shop's rules.
@@ -639,13 +827,19 @@ function mozRooms(data) {
       if (!pid || !wl) { if (a.type !== 20) (data.skipped = data.skipped || []).push(a.name); return; }
       const f = fixtNew(pid), w = sz(a.w), x = cv(a.x);
       Object.assign(f, { w, h: sz(a.h), wall: wl.id, side: a.back ? -1 : 1, off: r3(a.back ? wl.a0 + wl.L - x - w : x + wl.a0), fromMozaik: true });
-      if (fixtDef(f).top) { f.name = a.name || f.name; if (f.cooktop) f.d = sz(a.d) || f.d; }
+      // 0.64.413 (Ayden 2026-12-14, Argil butler's pantry: "the sink cutout ... is not set right, its too deep in"): every
+      // sink keeps Mozaik's own depth, like the cooktops did. A sink took the library's 22" whatever Mozaik drew (the butler's
+      // pantry farm sink is 15 7/8"), so its notch in the top and its bowl ran 6" further back than the real sink.
+      if (fixtDef(f).top) { f.name = a.name || f.name; f.d = sz(a.d) || f.d; }
       else if (a.src === 'fixt') { f.name = a.name || f.name; f.elev = sz(a.elev); }
       // 0.61.0: an appliance up off the floor (a washer and dryer on a 31 1/2" pedestal) keeps its height.
       else { f.d = sz(a.d) || f.d; if (a.elev > 0) f.elev = sz(a.elev); if (a.name) f.name = a.name; }
+      mozRangeFit(f);
       if (a.leads) f.bidLeads = a.leads; // 0.64.153: the room a bid doorway leads to, joined in bidJoinDoors
+      if (a.dstyle) f.dstyle = a.dstyle; // 0.64.367: a walk-through door faced like the cabinets (roomdoors.js 'cabinet')
       rm.fixtures.push(f);
     });
+    if (!data.inches) mozMoldings(rm, src, sz);
     rm.autoTops = true;
     // 0.63.17 (Ayden 2026-11-24: "in the mozaik drawing the cabinets go to ceiling height, but in this one they dont"):
     // the room's "Cabinets off the ceiling" gap (3" by default) used to cut imported cabinets that Mozaik ran closer to
@@ -672,6 +866,46 @@ function mozRooms(data) {
     return [rm];
   }).map((rm, i) => { rm.block = i + 1; return rm; });
 }
+/* 0.64.337 (Ayden 2026-12-11, Argil: "there are two moldings one above the other"): Mozaik's crown moldings come in
+   on the cabinets they sit on, stacked as tiers. Argil's pantry and laundry have a 5" flat at 100" (the cabinet tops)
+   and a TCR 507 crown at 104", lapped 1" down over the flat's face. Mozaik's molding paths don't name the cabinets
+   (their wall numbers don't match the products'), so they are matched by height: an upper or tall whose top is at a
+   molding's bottom (within 1 1/2") takes it as its molding, then each molding starting at (or up to 2" down from) the
+   top of the one under it is the next tier, with its lap. A cabinet with another standing on it (a ceiling trim
+   product) is left to the one on top. Each molding is found in the job's Molding library by shape and size, or added. */
+function mozMoldings(rm, src, sz) {
+  const list = [];
+  (src.molds || []).filter(m => m.type === 2).forEach(m => {
+    const x = { elev: sz(m.elev), h: sz(m.h), d: sz(m.d), name: m.shape, flat: m.flat };
+    if (!list.some(q => Math.abs(q.elev - x.elev) < 0.1 && Math.abs(q.h - x.h) < 0.05 && Math.abs(q.d - x.d) < 0.05)) list.push(x);
+  });
+  if (!list.length) return;
+  list.sort((a, b) => a.elev - b.elev);
+  const ids = new Map(), idOf = x => {
+    if (ids.has(x)) return ids.get(x);
+    const prof = x.flat ? 'flat' : 'crown', near = (a, b) => Math.abs(a - b) < 1 / 16;
+    let m = S.moldings.find(q => !q.base && !q.bottom && !q.fill && q.profile === prof && near(q.h, x.h) && near(q.d, x.d));
+    if (!m) {
+      m = { id: uid('mo'), name: x.flat ? `${fmtLen(x.h)}" flat` : x.name && !/^(new molding|crown)?$/i.test(x.name.trim()) ? `${x.name.trim()} crown` : `${fmtLen(x.h)}" crown`, profile: prof, h: x.h, d: x.d, fill: false, mat: (S.moldings.find(q => !q.base) || {}).mat || 'm-mdf' };
+      S.moldings.push(m);
+    }
+    ids.set(x, m.id); return m.id;
+  };
+  const onTop = c => rm.cabinets.some(k => k !== c && !k.autoOf && k.wall === c.wall && (k.side || 1) === (c.side || 1) && Math.abs(k.elev - (c.elev + c.h)) <= 0.5 && Math.min(k.off + k.w, c.off + c.w) - Math.max(k.off, c.off) > 1);
+  rm.cabinets.forEach(c => {
+    if (c.autoOf || c.cat === 'Base' || onTop(c)) return;
+    const top = c.elev + c.h, t0 = list.filter(x => x.elev >= top - 1.5 && x.elev <= top + 0.5).sort((a, b) => Math.abs(a.elev - top) - Math.abs(b.elev - top))[0];
+    if (!t0) return;
+    const chain = [t0];
+    for (let i = 0; i < 4; i++) {
+      const p = chain[chain.length - 1], pt = p.elev + p.h;
+      const nx = list.filter(x => !chain.includes(x) && x.elev > p.elev + 0.25 && x.elev >= pt - 2 && x.elev <= pt + 0.5).sort((a, b) => a.elev - b.elev)[0];
+      if (!nx) break; chain.push(nx);
+    }
+    c.molding = idOf(t0); c.moldPick = true;
+    if (chain.length > 1) c.moldTiers = chain.slice(1).map((x, i) => { const lap = r3(Math.max(0, chain[i].elev + chain[i].h - x.elev)); return lap ? { mold: idOf(x), lap } : { mold: idOf(x) }; });
+  });
+}
 // 0.61.0 (Ayden 2026-11-23: the laundry Wall 90 Corner ran 3/4" into the tall beside it on the next wall): Mozaik
 // butts the cabinet on the next wall against the corner's return a little inside the corner's depth, so the corner's
 // return leg is cut back to meet it (up to 2"; more than that is a real overlap and is left to see).
@@ -692,6 +926,12 @@ function mozOwnProduct(rm, p, at, put) {
   if (!p.el || typeof mozParseProduct !== 'function' || typeof XMLSerializer === 'undefined') return false;
   let d; try { d = mozParseProduct(new XMLSerializer().serializeToString(p.el)); } catch (e) { d = null; }
   if (!d || !d.parts || !d.parts.length) return false;
+  // 0.64.352 (Ayden 2026-12-11, Argil island die walls: "i cant edit the island back panel part of the die wall like a regular
+  // face, it needs to be an applied door"): a Mozaik product with a door planted on its front (door frame and panel parts in
+  // front of the box, and no doors or drawers that open) comes in as its box plus an Applied Door panel on that face, with
+  // Mozaik's mid stiles and stile/rail widths, so the Face tab edits it like any applied door.
+  const plant = mozPlantOn(d);
+  if (plant) d.parts = d.parts.filter(q => !plant.parts.includes(q));
   const sig = JSON.stringify([d.n, d.lib, d.parts.length, d.parts.map(q => q.n).join(',')]);
   S.mozJob = S.mozJob || [];
   let def = S.mozJob.find(x => x.sig === sig);
@@ -699,7 +939,25 @@ function mozOwnProduct(rm, p, at, put) {
   const cat = d.sub === 3 ? 'Tall' : d.sub === 2 ? 'Wall' : 'Base';
   const lib = { id: def.key, name: d.n, cat, w: p.w, h: p.h, d: p.d, elev: p.elev, moz: def.key, rows: [], params: {}, construction: { toeKick: false, top: 'full' } };
   put(lib, p, at, { moz: def.key, cat, rows: [] });
+  const pl = plant && typeof libItem === 'function' && libItem('made-panel');
+  if (pl) {
+    const k = put(pl, { ...p, num: null }, at, { name: 'Applied Door', w: p.w, h: p.h, d: plant.t, elev: p.elev, outset: r3((+p.outset || 0) + p.d) });
+    k.pSplit = plant.split; k.panelDoor = 'same'; k.plantOf = p.num != null ? p.num : null;
+  }
   return true;
+}
+// The door planted on a Mozaik product's front: its frame and panel parts (in front of the box, Y below 0), as long as
+// the product has no door or drawer that opens. { parts, t (thickness, in), split (mid stiles and frame widths, in) } or null.
+function mozPlantOn(d) {
+  const v = x => Array.isArray(x) ? +x[0] : +x;
+  if (d.parts.some(q => /^(DOOR|DRAWER\w*)$/.test(q.t))) return null;
+  const parts = d.parts.filter(q => /^(DOORFRAME|DOORPANEL)$/.test(q.t) && v(q.y) < 0);
+  if (!parts.some(q => q.t === 'DOORFRAME') || !parts.some(q => q.t === 'DOORPANEL')) return null;
+  const nm = re => parts.filter(q => q.t === 'DOORFRAME' && re.test(q.n || '')), wOf = re => { const q = nm(re)[0]; return q ? r3(v(q.w) / 25.4) : ''; };
+  const split = { S: nm(/\bCS\b|center stile|mid stile/i).length, R: nm(/\bCR\b|center rail|mid rail/i).length };
+  [['sL', /L Stile|left stile/i], ['sR', /R Stile|right stile/i], ['rT', /\bTR\b|top rail/i], ['rB', /\bBR\b|bottom rail/i]].forEach(([k, re]) => { const x = wOf(re); if (x > 0) split[k] = String(x); });
+  const t = r3(Math.max(...parts.map(q => MOZ_TYPE_THICK[q.t] || 19.05)) / 25.4) || 0.75;
+  return { parts, t, split };
 }
 function mozCornerFit(rm) {
   rm.cabinets.filter(c => c.corner && c.corner.type === 'l' && angledCorner(c)).forEach(c => {
@@ -715,7 +973,15 @@ function mozCornerFit(rm) {
 // on MDF): the room's Mozaik materials picked by name. A name with nothing like it here is listed in the job notes.
 function mozMaterials(rm, src, data) {
   const m = src.mats || {}, miss = [], words = t => String(t || '').toLowerCase();
-  const pick = (k, list, name, test, alt) => { const hit = list.find(x => test(words(name), words(x.name), x)) || (alt && list.find(x => alt(words(name), words(x.name)))); if (hit) rm.settings[k] = hit.id; else miss.push(name); };
+  // 0.64.375 (Ayden 2026-12-12, Argil (2): "everything should already be rustic white oak"): several picks can be the same
+  // wood (Rift White Oak, Rustic White Oak). The first one listed used to win, so every room came in as Rift over the job's
+  // Rustic. Now: the one whose cut the Mozaik name says (rift, rustic...), else the job's own pick when it is one of them.
+  const CUT = /rustic|rift|quarter ?sawn|plain ?sawn|flat ?sawn|character|knotty|select/g;
+  const pick = (k, list, name, test, alt) => {
+    const n = words(name), hits = list.filter(x => test(n, words(x.name), x)), cut = n.match(CUT) || [], jd = ((S.job || {}).defaults || {})[k];
+    const hit = hits.find(x => cut.some(w => words(x.name).includes(w))) || hits.find(x => x.id === jd) || hits[0] || (alt && list.find(x => alt(n, words(x.name))));
+    if (hit) rm.settings[k] = hit.id; else miss.push(name);
+  };
   const wood = n => /white ?oak|rift/.test(n) ? 'oak' : /alder/.test(n) ? 'alder' : /maple|\bply\b|rubberwood/.test(n) ? 'maple' : /walnut/.test(n) ? 'walnut' : /cherry/.test(n) ? 'cherry'
     : /melamine|\bmel\b|thermofoil|laminate/.test(n) ? 'melamine' : /mdf|hdm|paint/.test(n) ? 'paint' : '';
   const same = (a, b) => { const x = wood(a); return !!x && (x === wood(b) || (x === 'paint' && /mdf|paint/.test(b)) || (x === 'melamine' && /melamine|laminate/.test(b))); };
@@ -728,23 +994,24 @@ function mozMaterials(rm, src, data) {
     const hit = dl.find(x => same(words(dn), words(x.name))) || (/baltic|birch|ply/.test(words(dn)) && dl.find(x => /birch/.test(words(x.name)))) || dl.find(x => words(x.name) === words(dn));
     if (hit) rm.settings.drawerMatT = hit.id;
     else {
-      // 0.63.25 (Ayden's Argil list: "the 15mm Rubberwood drawers get no match"): a drawer box material with nothing like
-      // it here is added as its own sheet (thickness from the name, "15mm" = 0.59") with a drawer template named after it,
-      // the bottom kept from the job's drawer template. Its price starts at $0, noted in the job notes.
-      const mm = /(\d+(?:\.\d+)?)\s*mm/i.exec(dn), fr = /(\d+)\s*\/\s*(\d+)\s*"?/.exec(dn), th = mm ? r3(+mm[1] / 25.4) : fr ? r3(+fr[1] / +fr[2]) : 0.5;
-      const base = drawerMatT(S.job.defaults.drawerMatT) || dl[0] || {}, bm = mat(base.sides) || {};
-      let sm = S.materials.find(x => words(x.name) === words(dn));
-      if (!sm) { sm = { ...clone(bm), id: uid('m'), name: dn, kind: 'sheet', thick: th, cost: 0, group: bm.group || '' }; S.materials.push(sm); }
-      let t = dl.find(x => words(x.name) === words(dn));
-      if (!t) { t = { ...clone(base), id: uid('dt'), name: dn, sides: sm.id }; dl.push(t); }
-      rm.settings.drawerMatT = t.id;
-      (data.matNotes = data.matNotes || []).push(`${rm.name}: added ${dn} (${fmtLen(th)}") for the drawer boxes; set its price in Materials`);
+      // 0.64.343 (Ayden 2026-12-11: "you made your own materials" / "we use solid wood boxes then choose the material"):
+      // a Mozaik drawer box with no template like it here ("Dovetail_White Oak", "15mm Rubberwood") never adds a material or
+      // a template (0.63.25 did). It goes on the job's Solid wood boxes template, with the Drawer wood set to the job's own
+      // solid wood of that species when it has one; else the room keeps the job's wood pick and the name is listed.
+      const wt = dl.find(woodTpl), sp = words(dn).replace(/\d+(?:\.\d+)?\s*mm|\d+\s*\/\s*\d+\s*"?|dovetail(?:ed)?|drawers?|box(?:es)?|solid|[_\-]/g, ' ').replace(/\s+/g, ' ').trim();
+      const wm = sp && S.materials.filter(x => x.kind === 'solid' && (words(x.wood) === sp || words(x.name).includes(sp)))
+        .sort((x, y) => Math.abs(+x.thick - ((wt && wt.woodT) || 0.625)) - Math.abs(+y.thick - ((wt && wt.woodT) || 0.625)))[0];
+      if (wt) { rm.settings.drawerMatT = wt.id; if (wm) rm.settings.drawerWood = wm.id; }
+      if (!wt || !wm) miss.push(m.drawer);
     }
   }
   // Doors and finished parts: the finish by wood, the door template by shape (style = shape only; the finish decides material).
   const fin = m.finish || m.door, fw = wood(words(fin));
   if (fin && fw && fw !== 'melamine') pick('finish', S.finishes || [], fin, (n, l) => same(n, l));
   else if (fin && fw === 'melamine') pick('finish', S.finishes || [], fin, (n, l) => /laminate|melamine/.test(l));
+  // 0.64.255 (Ayden 2026-12-07): a paint color or stain named on the finish ("SW 0032 Needlepoint Navy") is a look on the
+  // shop finish picked above, never a finish of its own.
+  if (fin && rm.settings.finish && typeof bidFinishPick === 'function') { const p = bidFinishPick(fin); if (p) rm.tex = { ...(rm.tex || {}), doors: p, drawers: p, finished: p }; }
   const shape = words(m.door || m.finish);
   if (shape) {
     const want = /shaker/.test(shape) ? /shaker/ : /slab|flat/.test(shape) ? /^slab/ : /5 ?piece|raised/.test(shape) ? /5-piece|raised/ : null;
@@ -762,26 +1029,70 @@ function mozMaterials(rm, src, data) {
 // Builds a new job from the Mozaik files and saves it next to the other jobs.
 // opts.folder: the Jobs folder to save it in; opts.from: where it came from, for the job notes. Resolves to the
 // new job's path, or null when nothing was imported.
+/* 0.64.380 (Ayden 2026-12-13: "there must be an easier way to have it understand that we want just the textures and to not
+   add any doors"). Every import (Mozaik, Bid Reader, a chat Claude's takeoff) comes through importMozaik, and none of them
+   may add a door style, door template or finish: they pick from the shop's, and a color or stain is a Textures pick. This
+   is the one place that holds them to it: anything new is replaced by the shop's own (a color copy of a shop finish by
+   that finish wearing the color, a door style by the shop's style of the same kind, a template by the shop's with the same
+   styles, else the job's), every pick moves with it, and the job notes say so. It replaces the folds that ran on every
+   open (0.64.230 door styles, 0.64.255 finishes). shop = the ids the new job started with. Returns lines for the notes. */
+function importShopOnly(s, shop) {
+  const out = [], remap = {}, d = s.job.defaults = s.job.defaults || {};
+  const walk = o => { if (!o || typeof o !== 'object') return; Object.keys(o).forEach(k => { const v = o[k]; if (typeof v === 'string' && remap[v]) o[k] = remap[v]; else walk(v); }); };
+  const swap = (list, keep) => { const gone = s[list].filter(x => !keep(x)); s[list] = s[list].filter(keep); if (gone.length) Object.keys(s).forEach(k => { if (k !== list) walk(s[k]); }); };
+  // Finishes: a color copy of a shop finish folds into it with the color on the Textures picks (ensureFinishFold), the rest
+  // become the shop finish cut from the same sheet, else the job's finish.
+  const fin0 = (s.finishes || []).filter(f => !shop.fin.has(f.id)).map(f => f.name);
+  if (fin0.length && typeof ensureFinishFold === 'function') ensureFinishFold(s);
+  const finTo = shop.fin.has(d.finish) ? d.finish : [...shop.fin][0];
+  (s.finishes || []).forEach(f => { if (shop.fin.has(f.id)) return; const same = s.finishes.find(g => shop.fin.has(g.id) && g.front === f.front); if (same || finTo) remap[f.id] = same ? same.id : finTo; });
+  if (Object.keys(remap).length) swap('finishes', f => !remap[f.id]);
+  fin0.forEach(n => out.push(`Finish "${n}": the shop's finish`));
+  Object.keys(remap).forEach(k => delete remap[k]);
+  // Door styles: the shop's of the same kind (slab, routed, five piece...) and design, else of the same kind.
+  const shopDs = s.doorStyles.filter(x => shop.ds.has(x.id));
+  s.doorStyles.forEach(x => { if (shop.ds.has(x.id)) return;
+    const to = shopDs.find(y => y.type === x.type && (y.design || 'none') === (x.design || 'none')) || shopDs.find(y => y.type === x.type) || shopDs[0];
+    if (to) { remap[x.id] = to.id; out.push(`Door style "${x.name}": ${to.name}`); } });
+  if (Object.keys(remap).length) swap('doorStyles', x => !remap[x.id]);
+  Object.keys(remap).forEach(k => delete remap[k]);
+  // Door templates: the shop's with the same door, drawer and false front styles, else the job's.
+  const key = t => ['door', 'drawer', 'falseFront'].map(k => t[k] || '').join('|');
+  const shopDt = s.doorTemplates.filter(t => shop.dt.has(t.id)), dtJob = shop.dt.has(d.doorT) ? d.doorT : (shopDt[0] || {}).id;
+  s.doorTemplates.forEach(t => { if (shop.dt.has(t.id)) return;
+    const to = shopDt.find(y => key(y) === key(t)) || shopDt.find(y => y.id === dtJob);
+    if (to) { remap[t.id] = to.id; out.push(`Door template "${t.name}": ${to.name}`); } });
+  if (Object.keys(remap).length) swap('doorTemplates', t => !remap[t.id]);
+  return out;
+}
 async function importMozaik(files, opts = {}) {
   let data = readMozaik(await mozTexts(files));
   // A job sent from Bid Reader carries its takeoff (bid-reader-takeoff.json) for what a Mozaik job can't hold.
   const tk = typeof bidTakeoffOf === 'function' ? await bidTakeoffOf(files) : null;
   // A native takeoff (no Mozaik files at all): the rooms, walls and cabinets are built straight from it.
-  if (!data.rooms.length && tk && tk.native && typeof bidNativeData === 'function') data = bidNativeData(tk);
+  if (!data.rooms.length && tk && (tk.native || (Array.isArray(tk.rooms) && tk.rooms.length)) && typeof bidNativeData === 'function') data = bidNativeData(tk);
   if (!data.rooms.length && !(tk && bidTakeoffItems(tk).length)) { flash('No rooms, walls or cabinets found in that Mozaik file. Send it to Claude so the import can learn it.'); return null; }
   await flushJob();
   const first = files[0].name.replace(/\.[^.]+$/, '').replace(/ - Cabinet Designer$/, '');
   const s = blankJob(safeName(data.jobName || (tk && tk.job) || first) || 'Mozaik job', '');
+  if (tk && typeof bidJobStart === 'function') bidJobStart(s);
   // 0.59.34 (Ayden 2026-11-20: "unless we import a bid, i want him to follow the bid exactly"): Bid Reader says how to
   // draw it (takeoff "draw"). 'exact' = only what the bid shows: no automatic end panels, fillers, fridge panels or shelf
   // supports (the switches stay in the item bar to turn on). 'larkul' (and older Bid Reader) = the shop's rules.
   if (tk) {
     s.job.bidDraw = tk.draw === 'exact' ? 'exact' : 'larkul';
+    // 0.64.214: which Bid Reader bid it is, so its bid result and marked misses go back to that bid.
+    if (tk.bid) { s.job.bidId = String(tk.bid); s.job.bidName = String(tk.bidName || tk.job || ''); }
     if (s.job.bidDraw === 'exact') s.job.layout = { ...(s.job.layout || {}), autoPanels: false, autoFillers: false, fridgePanels: false };
     s.bidSupp = 1; s.fridgeP = 1;
+    // 0.64.212: the plan sheets Bid Reader saved for each room, for the Plan sheet button (js/plansheet.js).
+    if (Array.isArray(tk.sheets)) s.job.bidSheets = tk.sheets.filter(x => x && typeof x.path === 'string' && x.path).slice(0, 60)
+      .map(x => ({ label: String(x.label || '').slice(0, 80), path: x.path, rooms: Array.isArray(x.rooms) ? x.rooms.map(String) : [], w: +x.w || 0, h: +x.h || 0 }));
   }
   // The texture list, for showing the bid's finish (bidFinishLook).
   if (tk && typeof loadTexLib === 'function') await loadTexLib().catch(() => {});
+  if (typeof loadPaints === 'function') await loadPaints().catch(() => {});
+  const shop = { ds: new Set(s.doorStyles.map(d => d.id)), dt: new Set(s.doorTemplates.map(t => t.id)), fin: new Set((s.finishes || []).map(f => f.id)) };
   const prev = S; S = s; attachRoom(S);
   let rooms, added = null;
   try {
@@ -798,7 +1109,10 @@ async function importMozaik(files, opts = {}) {
   } finally { S = prev; }
   if (!rooms.length) { flash('Nothing in that job to bring in.'); return null; }
   s.rooms = rooms; s.roomId = rooms[0].id; s.job.notes = `Imported from ${opts.from || 'Mozaik'} ${new Date().toLocaleDateString()}`;
+  const kept = importShopOnly(s, shop); if (kept.length) s.job.notes += '\nUsed the shop\'s own in place of ones the import would have added:\n' + kept.join('\n');
   if (added && added.overlaps && typeof bidOverlapNote === 'function') s.job.notes += '\n' + bidOverlapNote(added.overlaps);
+  if (added && added.fitNotes && added.fitNotes.length) s.job.notes += '\nSize priority on import (rule 3.14):\n' + added.fitNotes.join('\n');
+  if (added && added.blindNotes && added.blindNotes.length) s.job.notes += '\nBlind corners in dead corners:\n' + added.blindNotes.join('\n');
   if (added && added.cornerChecks && added.cornerChecks.length) s.job.notes += '\nCorners to check:\n' + added.cornerChecks.join('\n');
   if (added && added.brief && typeof bidBriefNote === 'function') s.job.notes += '\n' + bidBriefNote(added.brief);
   if (data.rows && data.rows.length) s.job.notes += '\nCabinet rows from the bid that did not come in as cabinets (check these rooms against the bid):\n' + data.rows.join('\n');
@@ -807,10 +1121,14 @@ async function importMozaik(files, opts = {}) {
   const flagged = tally(data.flagged);
   if (flagged.length) s.job.notes += '\nNot matched, check these (not drawn):\n' + flagged.join('\n');
   if (data.matNotes && data.matNotes.length) s.job.notes += '\nMozaik materials:\n' + data.matNotes.join('\n');
-  const folder = opts.folder || jobs.view || 'My jobs', p = freePath(folder, s.job.name);
+  const folder = opts.folder || viewFolder(jobs.view), p = freePath(folder, s.job.name);
   s.job.name = jobNameOf(p);
   ['status', 'stageAt', 'was', 'tag'].forEach(k => delete s.job[k]);
   await jobStore().mkdir(folder).catch(() => {}); await jobStore().write(p, JSON.stringify(s));
+  // 0.64.323: Bid Reader 0.58.0's review PDF (every sheet it used, with its suspected issues) goes into the job's
+  // Plans & Job folder, and the Plan sheet bar links it (js/plansheet.js).
+  if (tk && tk.review && typeof tk.review.path === 'string' && typeof bidReviewCopy === 'function' && await bidReviewCopy(s, p, tk.review))
+    await jobStore().write(p, JSON.stringify(s)).catch(() => {});
   await refreshJobs();
   loadJobState(attachRoom(s), p);
   const nc = rooms.reduce((t, r) => t + r.cabinets.length, 0), nw = rooms.reduce((t, r) => t + r.walls.filter(w => !w.island && !w.hidden).length, 0);
@@ -821,3 +1139,19 @@ async function importMozaik(files, opts = {}) {
 }
 // Anything that is not a Cabinet Designer job file is read as Mozaik.
 const isMozaikPick = files => files.length > 1 || !/\.json$/i.test(files[0].name);
+// Copies Bid Reader's review PDF (hub Files › Bids/<job>/Takeoff/...) into the new job's Plans & Job folder and notes it
+// on the job (s.job.bidReview). True when it was copied.
+async function bidReviewCopy(s, p, review) {
+  try {
+    if (!inHub() || !isJobDirPath(p) || /(^|\/)\.\.(\/|$)/.test(review.path)) return false;
+    const dir = jobSubDir(p, 'plans');
+    const res = await fetch(Hub.files.url(review.path), { cache: 'no-store' });
+    if (!res.ok) return false;
+    const name = safeName(String(review.name || 'Bid review').replace(/\.pdf$/i, '')) + '.pdf';
+    await cdFiles.mkdir(dir).catch(() => {});
+    await hubSaveOver(new File([await res.blob()], name, { type: 'application/pdf' }), dir, cdFiles);
+    s.job.bidReview = { name, path: dir + '/' + name };
+    s.job.notes += `\nBid Reader review PDF (every sheet it used, with its suspected issues): Plans & Job › ${name}`;
+    return true;
+  } catch (e) { console.warn('cabinet-designer: bid review PDF', e); return false; }
+}

@@ -17,11 +17,14 @@ function defaultFaceFrames() {
 // Older jobs get the library and stay frameless.
 function ensureFaceFrames(s) {
   if (!s) return s;
+  // Frameless inset (0.64.185) needs an inset hinge in the hardware library.
+  if (Array.isArray(s.hardware) && !s.hardware.some(h => h.kind === 'hinge' && h.inset)) s.hardware.push({ id: 'hw-cliptop-inset', ...clone(CLIPTOP_INSET) });
+  if (s.job && s.job.params && s.job.params.insetReveal === undefined) s.job.params.insetReveal = 0.09375;   // 3/32" all round
   if (!Array.isArray(s.faceFrames) || !s.faceFrames.length) s.faceFrames = defaultFaceFrames();
   if (s.job && s.job.defaults && !s.job.defaults.faceFrame) s.job.defaults.faceFrame = 'none';
   return s;
 }
-const ffOpts = () => [{ v: 'none', l: 'Frameless' }, ...opts(S.faceFrames || [])];
+const ffOpts = () => [{ v: 'none', l: 'Frameless' }, { v: INSET_ID, l: 'Frameless inset' }, ...opts(S.faceFrames || [])];
 const ffNum = (v, d) => v === '' || v === null || v === undefined || !isFinite(+v) ? d : Math.max(0, +v);
 // The frame a cabinet gets, with its own sizes applied, or null when it is frameless.
 // 45° and 90° corners and shaped fronts stay frameless for now.
@@ -37,8 +40,35 @@ function faceFrame(c) {
   if (blindCorner(c)) { const bw = blindWidth(c); f.blind = cornerSide(c); if (f.blind === 'L') f.ls = Math.max(f.ls, bw); else f.rs = Math.max(f.rs, bw); }
   return f;
 }
+/* ---------- Frameless inset (0.64.185) ----------
+   Ayden 2026-12-03: "i need a construction option for framless inset that adjusts the door style to be frameless inset
+   as well". The same Construction pick (setting key faceFrame) takes 'inset': no face frame, and every door and drawer
+   front sits inside the box, between the sides, the top (or front stretcher) and the bottom, its face flush with the
+   box's front edges. The same reveal (insetReveal) goes all round each front and between fronts. Everything inside the
+   box (shelves, drawer boxes and runners, stretchers, partitions, hinge plates) moves back by the fronts' thickness.
+   Doors hang on an inset hinge (CLIPTOP_INSET in core.js), its plates drilled 37 mm + the door's thickness back.
+   45° and 90° corners and shaped fronts stay overlay. Blind corners are inset too (0.64.196): the blind panel and the
+   door sit inside the box either side of the blind partition. */
+const INSET_ID = 'inset';
+function insetOn(c) {
+  if (!c || !c.rows || (c.moz && typeof isMoz === 'function' && isMoz(c)) || (c.made && typeof madeDef === 'function' && madeDef(c))) return false;
+  if (angledCorner(c) || (c.shape || {}).front) return false;  // blind corners inset too since 0.64.196
+  return cabSet(c, 'faceFrame') === INSET_ID;
+}
+// How far back the inside of an inset cabinet starts: the thickness of its fronts (0 when the fronts overlay the box).
+function insetT(c) {
+  if (!insetOn(c)) return 0;
+  try { const f = { type: 'door', row: 0, idx: 0, n: 1, x0: 0, x1: c.w, z0: 0, z1: Math.max(1, c.h - 1), style: ((c.rows || []).find(r => r.type === 'door') || {}).style || '' };
+    const th = (mat(frontStyle(c, f).ds.mat) || {}).thick; return th > 0 ? th : 0.75; } catch (_) { return 0.75; }
+}
+// The cabinet's hinge: an inset cabinet swaps an overlay hinge for the library's inset one.
+function cabHinge(c) {
+  const h = hwPick(cabSet(c, 'hinge'), 'hinge');
+  if (!insetOn(c) || !h || h.inset) return h;
+  return (S.hardware || []).find(x => x.kind === 'hinge' && x.inset) || h;
+}
 const ffThick = c => { const f = faceFrame(c); return f ? f.thick : 0; };
-const ffMat = (c, f) => mat(finishRole(c, 'solid')) || mat(cabMatT(cabSet(c, 'cabMatT')).carcass) || S.materials[0];
+const ffMat = (c, f) => mat(finishRole(c, 'solid')) || mat(cabMatTOf(c).carcass) || S.materials[0];
 
 // Frame members and fronts of a face frame cabinet, in cabinet coordinates (x from the left, z up from the floor).
 // Members: stiles run full height, rails run between the stiles, center stiles sit between the rails of their row.
@@ -58,7 +88,7 @@ function ffLayout(c, p, f) {
   rows.forEach((r, ri) => {
     const h = oh(r) === null ? starH : oh(r), z1 = z, z0 = z - h, n = Math.max(1, r.count | 0);
     if (ri) members.push({ kind: 'mr', x0: xl, x1: xr, z0: z1, z1: z1 + f.mr });
-    const hingeOf = i => r.type !== 'door' ? null : n === 1 ? (r.hinge === 'L' || r.hinge === 'R' ? r.hinge : p.hingeSide) : n === 2 ? (i === 0 ? 'L' : 'R') : (i % 2 ? 'R' : 'L');
+    const hingeOf = i => r.type !== 'door' ? null : n === 1 ? (r.hinge === 'L' || r.hinge === 'R' || r.hinge === 'T' ? r.hinge : p.hingeSide) : n === 2 ? (i === 0 ? 'L' : 'R') : (i % 2 ? 'R' : 'L');
     const push = (i, x0, x1, op) => fronts.push({ type: r.type, row: ri, idx: i, n, x0, x1, z0: r.type === 'open' ? z0 : z0 - o, z1: r.type === 'open' ? z1 : z1 + o, hinge: hingeOf(i), style: r.style || '', open: op });
     if (r.type === 'door' || r.type === 'open' || n === 1) {
       // Doors side by side share one opening, with the pair gap between them.

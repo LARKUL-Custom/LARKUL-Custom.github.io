@@ -30,7 +30,7 @@ const labH = (P, k) => numOr(((P.h2 || {})[k]), LAB_ITEMS.find(x => x[0] === k)[
 // One cabinet's counts (all its copies), for the labor estimate.
 function cabLab(k) {
   const L = (k.cost && k.cost.lab) || {}, n = { sort: L.parts || 0, eb: L.ebFt || 0, hang: L.doors || 0, fit: L.drawers || 0, mfront: L.madeFronts || 0, box: L.boxes || 0, panel: (L.panels || 0) + (L.fillers || 0), paint: (k.sq && k.sq.total) || 0, Base: 0, Wall: 0, Tall: 0 };
-  if (n[k.c.cat] != null && !k.c.noCount && k.c.cat in { Base: 1, Wall: 1, Tall: 1 }) n[k.c.cat] = k.n || 1;
+  if (n[k.c.cat] != null && !k.c.noCount && !(typeof isMozFiller === 'function' && isMozFiller(k.c)) && k.c.cat in { Base: 1, Wall: 1, Tall: 1 }) n[k.c.cat] = k.n || 1;
   return n;
 }
 // What one room has, for the labor estimate (counts as drawn, before repeats).
@@ -39,7 +39,8 @@ function labCounts(R, ps) {
   R.cabs.forEach(k => { const L = k.cost && k.cost.lab; if (!L) return; const c = cabLab(k); Object.keys(c).forEach(x => { n[x] += c[x]; });
     Object.entries(L.area).forEach(([id, a]) => { area[id] = (area[id] || 0) + a; }); });
   const waste = 1 + (+((ps.materials || {}).waste) || 0) / 100;
-  n.cnc = Object.entries(area).reduce((a, [id, sq]) => { const m = mat(id); return a + sq * waste / (((m && m.sheetW) || 49) * ((m && m.sheetL) || 97)); }, 0);
+  // 0.64.335: area kept by sheet (id@i for a material's other sheet sizes), each over its own sheet.
+  n.cnc = Object.entries(area).reduce((a, [id, sq]) => { const { m, s } = sheetOfKey(id); return a + sq * waste / (s && s.i ? s.w * s.l : ((m && m.sheetW) || 49) * ((m && m.sheetL) || 97)); }, 0);
   n.own = R.lines.filter(l => l.own).length * (R.n || 1);
   return n;
 }
@@ -70,7 +71,7 @@ function profitOf(ps, q) {
   const rooms = q.rooms.map((R, ri) => {
     const c = { mat: 0, doors: 0, hw: 0, ins: 0 };
     R.cabs.forEach(k => { if (k.cost) Object.keys(c).forEach(x => { c[x] += +k.cost[x] || 0; }); });
-    const inst = sum(R.lines.filter(l => l.inst)), topsC = sum((R.tops || []).filter(l => !l.inst)) * topsPct / 100, moldC = sum(R.lines.filter(l => /^Molding\b/.test(l.name))) * moldPct / 100, bought = topsC + moldC, topInst = sum((R.tops || []).filter(l => l.inst)), lam = sum(R.lines, l => +l.cost || 0);
+    const inst = sum(R.lines.filter(l => l.inst)), topsC = sum((R.tops || []).filter(l => !l.inst)) * topsPct / 100, moldC = sum(R.lines.filter(l => /^Molding\b/.test(l.name) || l.grp === 'wtops')) * moldPct / 100, bought = topsC + moldC, topInst = sum((R.tops || []).filter(l => l.inst)), lam = sum(R.lines, l => +l.cost || 0);
     const { n, raw, save, hours } = LH[ri];
     const price = R.total * f + (R.topsTotal || 0), labor = hours * rate, over = R.total * f * overPct / 100; // 0.64.145 (Ayden 2026-12-01: "no overhead on tops since we just pay the countertop guy")
     const cost = c.mat + c.doors + c.hw + c.ins + inst + topInst + bought + lam + labor + over;
@@ -86,7 +87,7 @@ function profitOf(ps, q) {
   const hours = tot('hours') + extraH;
   return { rooms, topsPct, moldPct, overPct, rate, hours, raw: tot('raw'), save: tot('save'), extraH, scale: labScale(P), rep: numOr(P.rep, LAB_REP), P, jobInst, pct, jobOther, jobPrice: jl * f, price, cost, profit: price - cost,
     lines: [['Sheet goods and edge banding', tot(r => r.c.mat)], ['Doors and fronts (material, or the door maker\'s price)', tot(r => r.c.doors)], ['Hardware', tot(r => r.c.hw)], ['Inserts', tot(r => r.c.ins)],
-      ['Laminate (laminated bottoms)', tot('lam')], ['Installation (paid to the installer)', tot('inst') + jobInst], [`Countertops (${topsPct}% of what we charge)`, tot('topsC')], [`Molding (${moldPct}% of what we charge)`, tot('moldC')],
+      ['Laminate (laminated bottoms)', tot('lam')], ['Installation (paid to the installer)', tot('inst') + jobInst], [`Countertops (${topsPct}% of what we charge)`, tot('topsC')], [`Molding and wood tops (${moldPct}% of what we charge)`, tot('moldC')],
       [`Shop labor (${Math.round(hours * 10) / 10} hours × ${money(rate)}/hour${extraH ? `, ${NF0.format(extraH)} of them extra` : ''})`, tot('labor') + extraC], ['Percent charges (fuel and delivery, marketing, commission)', pct], [`Overhead (${overPct}% of the price, not countertops)`, tot('over')]] };
 }
 const pctOf = (a, b) => b ? `${Math.round(a / b * 1000) / 10}%` : '–';
@@ -101,7 +102,7 @@ function profitCard(ps, q) {
       ${P.lines.filter(([, v]) => Math.abs(v) > 0.005).map(([l, v]) => `<tr><td>${esc(l)}</td><td class="n">−${money(v)}</td></tr>`).join('')}
       <tr class="grand"><td>Estimated profit</td><td class="n">${money(P.profit)} <span class="prx-pfm">${pctOf(P.profit, P.price)}</span></td></tr></tbody></table>
       <div class="prx-pfin"><label>Countertops cost ${inp('topsPct', P.topsPct, 'Countertops cost percent of what we charge')} of what we charge</label>
-        <label>Molding cost ${inp('moldPct', P.moldPct, 'Molding cost percent of what we charge')} of what we charge</label>
+        <label>Molding and wood tops cost ${inp('moldPct', P.moldPct, 'Molding cost percent of what we charge')} of what we charge</label>
         <label>Shop rate <span class="prx-pct">$${ctl(ref, 'rate', P.rate ?? LAB_RATE, 'num', { label: 'Shop labor dollars per hour' })}</span> per hour</label>
         <label>Extra shop hours for this job <span class="prx-pct">${ctl('job', 'extraHours', S.job.extraHours ?? '', 'num', { label: 'Extra shop hours for this job', blank: true, ph: '0' })}</span> h</label>
         <label>Overhead (rent, power, tools) ${inp('overPct', P.overPct, 'Overhead percent of the price, not countertops')} of the price, not countertops</label></div>

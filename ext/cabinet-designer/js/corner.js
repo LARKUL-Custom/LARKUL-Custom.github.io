@@ -58,7 +58,10 @@ function cornerTop(c) {
   // panel across it. corner.clip sets it; 0 is square.
   const k = cornerClip(c);
   let pts = L ? [[k, 0], [W, 0], [W, a], [b, a], [b, D], [0, D]] : [[k, 0], [W, 0], [W, a], [b, D], [0, D]];
-  const edges = L ? ['', '', '', '', 'unfin', ''] : ['', '', '', 'unfin', ''];
+  // 0.64.302 (Ayden 2026-12-08, "that's how both sides should work"): the end of the return leg follows the same rule as
+  // every end: finished when it shows, plain when a cabinet on the other wall covers it (cornerReturnFinished).
+  const re = cornerReturnFinished(c) ? 'fin' : 'unfin';
+  const edges = L ? ['', '', '', '', re, ''] : ['', '', '', re, ''];
   if (k > 0) { pts.push([0, k]); edges.push('back'); }
   if (cornerSide(c) === 'R') pts = pts.map(([x, y]) => [W - x, y]);
   return { pts: pts.map(([x, y]) => ({ x: r3(x), y: r3(y) })), w: W, h: D, edges, corner: true };
@@ -96,10 +99,12 @@ function cornerFronts(c, p, rows, zs) {
       const one = faces.length === 1, rvL = one && isFinite(c.revL) ? +c.revL : rv, rvR = one && isFinite(c.revR) ? +c.revR : rv; // Mozaik's reveals (0.63.19)
       const x0 = faces.length > 1 && i === 1 && !cornerPair(c) ? ft + gap : rvL, x1 = r3(fc.len - rvR);
       let hinge = null;
-      // A 90° corner set to two separate doors (0.62.6) hinges like the bi-fold too (Ayden 2026-11-24, 0.63.2: "the
-      // continuing door should be seen as a continuation"): the hinge-side door on its outside end, the other on the
-      // inside corner, so its pull sits out at its own outside end. Swapping the hinge side swaps both.
-      if (r.type === 'door') hinge = faces.length > 1 ? cornerSide(c) : (r.hinge === 'L' || r.hinge === 'R' ? r.hinge : p.hingeSide);
+      // A 90° bi-fold: the hinge-side door on its outside end, the other on the inside corner, so its pull sits out at its
+      // own outside end. Swapping the hinge side swaps both.
+      // 0.64.366 (Ayden 2026-12-11, Tracy Argyle laundry corner: "they both need to swing and have the handles on the
+      // center"): two separate doors are two doors, each hung on its own outside end (the first face's left, the last
+      // face's right), their pulls meeting at the inside corner. They open on their own, not as a bi-fold.
+      if (r.type === 'door') hinge = faces.length > 1 ? (cornerPair(c) ? (i === 0 ? 'L' : 'R') : cornerSide(c)) : (r.hinge === 'L' || r.hinge === 'R' ? r.hinge : p.hingeSide);
       out.push({ type: r.type, row: ri, idx: i, n: faces.length, x0, x1, z0, z1, hinge, style: r.style || '', face: fc });
     });
   });
@@ -126,7 +131,8 @@ function cornerHingeHw(c, f) {
 const cornerPair = c => !!(c && c.corner && c.corner.type === 'l' && c.corner.doors === 'pair');
 function cornerHinge(c, f, hg) {
   if (!f.face) return { name: hg.name, plate: true };
-  // Two separate doors: each hangs on the cabinet (plates on its end), the second on its own pick or the cabinet hinge.
+  // Two separate doors (0.64.366): each on the cabinet's own hinges, the Corner box's door-on-the-cabinet pick if set.
+  if (cornerPair(c)) { const h = hw(c.corner.hingeMain); return { name: h && h.kind === 'hinge' ? h.name : hg.name, plate: true }; }
   const own = cornerHingeHw(c, f); if (own) return { name: own.name, plate: cornerMainDoor(c, f) };
   const blum = /blum/i.test(hg.name || '');
   if (c.corner.type === 'diag') return { name: blum ? 'Blum CLIP top BLUMOTION 110° diagonal 45°' : `${hg.name} (45° diagonal)`, plate: true };
@@ -148,7 +154,8 @@ const cornerMainDoor = (c, f) => f.idx === (cornerSide(c) === 'R' ? 1 : 0);
 // one pull, out at the free end of the other door. cornerFoldDoor is the door that straightens; cornerFoldOf finds it
 // for the cabinet's door.
 // Both door widths open as a bi-fold (Mozaik imports set 'pair'; Ayden 2026-11-25: "only opens one door not both in one action").
-const cornerBifold = c => !!(c && c.corner && c.corner.type === 'l');
+// 0.64.366: not two separate doors (cornerPair): each of those swings on its own.
+const cornerBifold = c => !!(c && c.corner && c.corner.type === 'l' && !cornerPair(c));
 const cornerFoldDoor = (c, f) => !!(f && f.face && f.type === 'door' && cornerBifold(c) && !cornerMainDoor(c, f));
 const cornerFoldOf = (c, f, fr) => f && f.face && f.type === 'door' && cornerBifold(c) && cornerMainDoor(c, f) ? (fr || computeFronts(c)).find(d => d.type === 'door' && d.face && d.row === f.row && d.idx !== f.idx) || null : null;
 // How far the second door has straightened when the pair is share k of the way open. It straightens late: the L
@@ -210,6 +217,13 @@ const cornerLegSpots = (c, p) => { const tp = cornerTop(c); return insetPoly(tp.
 // Where a blind corner's blind panel sits on the front: x0..x1 across, z0..z1 up (the fronts' reveals and gap).
 function blindPanelAt(c, p) {
   p = p || effParams(c); const bw = blindWidth(c), sr = p.frontSideReveal, tk = hasToe(c) ? p.toeKickHeight : 0;
+  // 0.64.196 (Ayden 2026-12-03, Covered Bridge: "dead corner make it a blind corner cab"): frameless inset, the blind panel
+  // sits inside the box like the doors, from the side to the blind partition, the inset reveal all round.
+  if (typeof insetOn === 'function' && insetOn(c)) {
+    const t = (mat(cabMatTOf(c).carcass) || S.materials[0]).thick, rv = Math.max(0, +(p.insetReveal ?? 0.09375) || 0), bp = blindPart(c, p, t);
+    const z0 = r3(tk + t + rv), z1 = r3(c.h - t - rv);
+    return bp.side === 'L' ? { x0: r3(t + rv), x1: r3(bp.x0 - rv), z0, z1 } : { x0: r3(bp.x1 + rv), x1: r3(c.w - t - rv), z0, z1 };
+  }
   const z0 = tk + p.frontBottomReveal, z1 = c.h - p.frontTopReveal;
   return cornerSide(c) === 'L' ? { x0: sr, x1: bw, z0, z1 } : { x0: c.w - bw, x1: c.w - sr, z0, z1 };
 }
@@ -245,7 +259,7 @@ function cornerParts(c, parts, k) {
 function cornerShelf3d(c, p, t, bt, z, m, setback) {
   const poly = cornerInside(c, p, t, bt, setback === undefined ? p.shelfFrontSetback : setback);
   const g = new THREE.ExtrudeGeometry(new THREE.Shape(poly.map(q => new THREE.Vector2(q.x, q.y))), { depth: t, bevelEnabled: false });
-  const me = new THREE.Mesh(g, m); me.rotation.x = Math.PI / 2; me.position.set(0, z + t, 0);
+  const me = new THREE.Mesh(extrudeUV3(g, m), m); me.rotation.x = Math.PI / 2; me.position.set(0, z + t, 0);
   if (!R3) me.add(new THREE.LineSegments(new THREE.EdgesGeometry(g), edgeMat3()));
   return me;
 }
@@ -281,12 +295,12 @@ function cornerBox(c) {
   const seg = `<div class="seg" role="group" aria-label="Corner side">${[['L', 'Left'], ['R', 'Right']].map(([v, l]) => `<button data-act="corner-side" data-id="${c.id}:${v}" aria-pressed="${side === v}">${l}</button>`).join('')}</div>`;
   return `<div class="psec box">${secHead('plan', CORNER_KINDS[c.corner.type], 'violet')}
     <div class="grid4"><label class="f"><span>${blind ? 'Blind side' : 'Corner on the'}</span>${seg}</label>
-    ${blind ? fld('Blind width', K, 'blind', blindWidth(c), 'len') : fld('Depth on this wall', K, 'leg', cornerLeg(c), 'len') + fld('Depth on the other wall', K, 'leg2', cornerLeg2(c), 'len') + fld('Angled back', K, 'clip', cornerClip(c), 'len')}
-    ${c.corner.type === 'l' ? fld('Door widths', K, 'doors', c.corner.doors || '', 'select', { options: [{ v: '', l: 'Second door past the first' }, { v: 'pair', l: 'Each as wide as its face (Mozaik)' }] })
-      + fld('Door on the cabinet', K, 'hingeMain', c.corner.hingeMain || '', 'select', { options: [{ v: '', l: 'Cabinet hinge' }, ...opts(hwOf('hinge'))] })
-      + fld('Between the doors', K, 'hingeFold', c.corner.hingeFold || '', 'select', { options: [{ v: '', l: '110° hinge' }, ...opts(hwOf('hinge'))] }) : ''}</div>
+    ${blind ? fld('Blind width', K, 'blind', blindWidth(c), 'len') : fld('Depth on this wall', K, 'leg', cornerLeg(c), 'len') + fld('Depth on the other wall', K, 'leg2', cornerLeg2(c), 'len') + fld('Angled back', K, 'clip', cornerClip(c), 'len') + fld('End of the other wall\'s leg', K, 'retEnd', c.corner.retEnd || '', 'select', { options: [{ v: '', l: `Auto · ${cornerReturnShows(c) ? 'finished' : 'unfinished'}` }, { v: 'fin', l: 'Finished (exposed)' }, { v: 'unfin', l: 'Unfinished' }] })}
+    ${c.corner.type === 'l' ? fld('Doors', K, 'doors', c.corner.doors || '', 'select', { options: [{ v: '', l: 'Bi-fold (second door past the first)' }, { v: 'pair', l: 'Two doors, pulls at the inside corner (Mozaik)' }] })
+      + fld(cornerPair(c) ? 'Hinges' : 'Door on the cabinet', K, 'hingeMain', c.corner.hingeMain || '', 'select', { options: [{ v: '', l: 'Cabinet hinge' }, ...opts(hwOf('hinge'))] })
+      + (cornerPair(c) ? '' : fld('Between the doors', K, 'hingeFold', c.corner.hingeFold || '', 'select', { options: [{ v: '', l: '110° hinge' }, ...opts(hwOf('hinge'))] })) : ''}</div>
     ${blind ? '' : `<div class="note">${c.fromMozaik || c.moz ? 'Depths as drawn in Mozaik.' : cornerHand(c) ? 'Depth set by hand: it no longer follows the cabinets beside it. ' + cornerFollowBtn(c) : 'Depth on each wall matches the cabinet beside it there, until you change it.'}</div>`}
-    <div class="note">${blind ? 'The blind side goes into the corner, behind the cabinet on the other wall. A blind panel covers it; the doors and drawers fill the rest.' : 'Width runs along this wall and depth runs out along the other wall. Depth on each wall is how deep the cabinet is there; Angled back cuts off the back corner where the walls meet (0 is square).'}${c.corner.type === 'l' ? ' The two doors are a bi-fold: one hangs on the cabinet, the other hangs on it and they straighten out as they open. One pull, on the second door.' : ''}</div></div>`;
+    <div class="note">${blind ? 'The blind side goes into the corner, behind the cabinet on the other wall. A blind panel covers it; the doors and drawers fill the rest.' : 'Width runs along this wall and depth runs out along the other wall. Depth on each wall is how deep the cabinet is there; Angled back cuts off the back corner where the walls meet (0 is square).'}${c.corner.type === 'l' ? (cornerPair(c) ? ' Two doors, each hung on its own outside end: they swing open on their own and their pulls meet at the inside corner.' : ' The two doors are a bi-fold: one hangs on the cabinet, the other hangs on it and they straighten out as they open. One pull, on the second door.') : ''}</div></div>`;
 }
 // The Left/Right switch on the bar under the drawing.
 const cornerBtn = c => isCorner(c) ? `<button data-act="corner-flip" data-id="${c.id}" title="Corner: put the ${blindCorner(c) ? 'blind side' : 'corner'} on the ${cornerSide(c) === 'L' ? 'right' : 'left'} end">${icon('flip')}Corner ${cornerSide(c) === 'L' ? 'left' : 'right'}</button>` : '';
@@ -389,6 +403,38 @@ function cornerFollowOne(o, auto, hand, cur, libV, want, set) {
   if (want === null || !(want >= 3)) return;
   if (Math.abs(cur - want) > 1e-3) set(want);
   o[auto] = want;
+}
+// Is the end of a 45° or 90° corner's return leg a finished end? Set by hand (corner.retEnd 'fin' or 'unfin'), else
+// finished when it shows: the corner stands on a wall and no cabinet, filler or panel on the return wall sits against
+// the leg's end (within CORNER_REACH). Like endFinished, a cabinet on no wall (a library product) is unfinished.
+function cornerReturnFinished(c) {
+  const o = (c && c.corner && c.corner.retEnd) || ''; if (o === 'fin') return true; if (o === 'unfin') return false;
+  return cornerReturnShows(c);
+}
+function cornerReturnShows(c) {
+  if (!angledCorner(c) || !c.wall || typeof inRoomOf !== 'function') return false;
+  return inRoomOf(c, () => {
+    if (!wall(c.wall)) return false;
+    const memo = typeof nearSlot === 'function' && nearSlot(c), mk = ['ret', c.wall, c.side, c.off, c.w, c.d, c.h, c.elev, c.outset, cornerSide(c), cornerLeg(c), cornerLeg2(c)].join('|');
+    if (memo && memo.has(mk)) return memo.get(mk);
+    const ce = cornerSide(c), n = nearestAt(c, (ce === 'L') === (c.side === 1) ? -1 : 1);
+    let shows = true;
+    // The leg's end only shows into the room when its side runs into a wall (the return wall); with no wall there the
+    // corner is the end of an open run and the leg's end stands in the room too.
+    const R = n && n.kind === 'wall' && n.gap <= CORNER_REACH ? wall(n.id) : null;
+    if (R) {
+      const xs = v => ce === 'L' ? v : c.w - v, at = (x, y) => cabPt(c, c.side === 1 ? x : c.w - x, y);
+      const face = at(xs(cornerLeg2(c) / 2), c.d);
+      shows = !S.cabinets.some(k => {
+        if (k === c || k.wall !== R.id || !vOverlap(k, c)) return false;
+        const F = wallFrame(R, k.side), p = F(face), back = R.thick / 2 + (k.outset || 0);
+        if (p.b < back - 0.5 || p.b > back + k.d + 0.5) return false; // not in front of this cabinet's depth
+        return Math.min(Math.abs(p.a - k.off), Math.abs(p.a - (k.off + k.w))) <= CORNER_REACH;
+      });
+    }
+    if (memo) memo.set(mk, shows);
+    return shows;
+  });
 }
 function cornerDepthSync() {
   (S.rooms || []).forEach(r => withRoom(r, () => r.cabinets.forEach(c => {

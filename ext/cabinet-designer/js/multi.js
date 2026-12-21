@@ -24,7 +24,8 @@ function boxSVG() {
   return `<rect class="selbox nss" x="${Math.min(d.p0.x, d.p1.x)}" y="${Math.min(d.p0.y, d.p1.y)}" width="${Math.abs(d.p1.x - d.p0.x)}" height="${Math.abs(d.p1.y - d.p0.y)}"/>`;
 }
 function finishBox(d) {
-  if (!d.p1) return;
+  // A plain click on empty floor (no box drawn) picks nothing, as it did before the box (0.64.429).
+  if (!d.p1 || (d.clear && Math.hypot(d.p1.x - d.p0.x, d.p1.y - d.p0.y) < 4 * (ui.px || 1))) { if (d.clear && (ui.sel || multiIds().length || (ui.multiW || []).length)) { ui.multiW = []; select(null); } return; }
   const ids = cabsInBox(d.p0, d.p1), keep = d.add ? multiIds().length ? multiIds() : ui.sel && ui.sel.type === 'cab' ? [ui.sel.id] : [] : [];
   setMulti([...keep, ...ids]);
   if (ids.length) flash(`${multiIds().length} cabinets selected`);
@@ -76,7 +77,7 @@ document.addEventListener('change', e => {
 });
 function showMultiCtx(x, y) {
   const m = $('#ctxmenu'), n = multiIds().length, item = (act, label, extra = '') => `<button role="menuitem" data-act="${act}"${extra}>${label}</button>`;
-  m.innerHTML = `<div class="ctxhead">${n} cabinets</div>` + item('multi-edit', `Change all ${n}…`) + item('multi-faces', 'Faces…') + item('multi-doors', 'Door style…') + (() => { const t = multiIds().map(cab).filter(toeSkinable); return t.length ? item('multi-toe', t.every(toeSkinIsOn) ? 'Toe skin off' : 'Add toe skin') : ''; })() + item('q-equal', 'Equalize widths') + item('multi-cut', `Cut only these ${n}`) + item('q-copyset', 'Copy settings from the first') + (typeof setClip !== 'undefined' && setClip ? item('q-pasteset', `Paste settings on all ${n}`) : '') + item('multi-none', 'Select none') + (lightClip && lightClip.length ? item('light-paste-multi', `Paste lights on all ${n}`) : '') + item('multi-del', `Delete ${n}`, ' class="danger"');
+  m.innerHTML = `<div class="ctxhead">${n} cabinets</div>` + item('multi-edit', `Change all ${n}…`) + item('multi-faces', 'Faces…') + item('multi-doors', 'Door style…') + item('multi-panels', 'Door panels (glass…)…') + (() => { const t = multiIds().map(cab).filter(toeSkinable); return t.length ? item('multi-toe', t.every(toeSkinIsOn) ? 'Toe skin off' : 'Add toe skin') : ''; })() + (curRoom().add ? '' : item('multi-add', multiIds().map(cab).every(c => c && c.add) ? `Put all ${n} back in the bid` : `Mark all ${n} as additions`)) + (typeof gplCtxItems === 'function' ? gplCtxItems(multiIds()) : '') + item('cg-tex', `Textures for all ${n}…`) + (typeof cgActive === 'function' && cgActive() ? '' : item('cg-save', `Save these ${n} as a group`)) + (typeof cgCtxItems === 'function' ? cgCtxItems(ctxCabAt()) : '') + item('q-equal', 'Equalize widths') + item('multi-cut', `Cut only these ${n}`) + item('q-copyset', 'Copy settings from the first') + (typeof setClip !== 'undefined' && setClip ? item('q-pasteset', `Paste settings on all ${n}`) : '') + item('multi-none', 'Select none') + (lightClip && lightClip.length ? item('light-paste-multi', `Paste lights on all ${n}`) : '') + item('multi-del', `Delete ${n}`, ' class="danger"');
   placeCtx(m, x, y);
 }
 function multiAct(act) {
@@ -84,8 +85,10 @@ function multiAct(act) {
   if (act === 'multi-none') { ui.multi = []; ui.multiW = []; select(null); return true; }
   if (act === 'multi-faces') { showFaceMenu(faceTargets(), ctxAt.x, ctxAt.y); return true; }
   if (act === 'multi-doors') { showDoorMenu(faceTargets(), ctxAt.x, ctxAt.y); return true; }
+  if (act === 'multi-panels') { showPanelMenu(faceTargets(), ctxAt.x, ctxAt.y); return true; }
   if (act === 'multi-wedit') { renderProps(); const el = $('#props'); if (el) el.scrollTop = 0; return true; }
   if (act === 'multi-wdel') { deleteWalls(multiWIds()); return true; }
+  if (act === 'multi-add') { const ids = multiIds(); setAddition(ids, !ids.map(cab).every(c => c && c.add)); return true; }
   if (act === 'multi-toe') { const ids = multiIds(), t = ids.map(cab).filter(toeSkinable); setToeSkin(ids, !t.every(toeSkinIsOn)); return true; }
   if (act === 'multi-cut') { cutPickOnly(multiIds()); return true; }
   if (act === 'multi-edit') { ui.propsShut = false; renderProps(); const el = $('#props'); if (el) el.scrollTop = 0; return true; }
@@ -105,10 +108,14 @@ function multiBar() {
   };
   const b = (act, ic, l, t, cls = '') => `<button class="${cls}" data-act="${act}" data-id="" title="${t}">${icon(ic)}${l}</button>`;
   const over = cs.filter(c => c.wall && conflicts(c)).length;
+  // 0.64.429: the place-on-the-wall tools move the picked group as one block (groupmove.js), when they share a wall side.
+  const pc = ui.sel && ui.sel.type === 'cab' && cs.find(c => c.id === ui.sel.id) || cs.find(c => c.wall);
+  const pos = posBlock(pc, groupSplit() ? 'They are on different walls. Pick cabinets on one wall to move them together.' : '');
   return `<div class="itembar mbar">
+    ${pos}
     <div class="ib-size">${box('Width', 'w')}${box('Height', 'h')}${box('Depth', 'd')}${box('Elevation', 'elev')}${box('Outset', 'outset')}</div>
     <div class="ib-acts"><div class="ib-name"><b>${n} cabinets picked</b> <span class="muted">${esc(cs.map(c => LBL[c.id] || '').filter(Boolean).join(', '))}</span></div>
-      <div class="ib-small">${b('multi-faces', 'door', 'Faces', 'Swap the face layout (doors and drawers) on all of them')}${b('multi-doors', 'palette', 'Door style', 'Pick the door style for all of them')}${b('q-equal', 'ends', 'Equalize', 'Make them all the same width, side by side on one wall')}${b('cab-shift-up', 'chevu', 'Shift up', `Move them up to the ceiling line, ${fmtLen(ceilGap())}" below the ceiling`)}${b('multi-edit', 'edit', 'More', 'Materials, hardware and joints for all of them, in the side panel')}${b('multi-none', 'close', 'Unpick', 'Select none (Esc)')}${b('multi-del', 'trash', 'Delete', `Delete all ${n}`, 'danger')}</div>
+      <div class="ib-small">${b('multi-faces', 'door', 'Faces', 'Swap the face layout (doors and drawers) on all of them')}${b('multi-doors', 'palette', 'Door style', 'Pick the door style for all of them')}${b('multi-panels', 'door', 'Panels', 'Swap the doors to glass, mesh, open or solid on all of them')}${b('cg-tex', 'palette', 'Textures', 'Change the look (colors, wood, stain) of all of them at once')}${typeof cgActive === 'function' && cgActive() ? '' : b('cg-save', 'plus', 'Group', 'Save these as a named group you can pick again')}${b('q-equal', 'ends', 'Equalize', 'Make them all the same width, side by side on one wall')}${b('cab-shift-up', 'chevu', 'Shift up', `Move them up to the ceiling line, ${fmtLen(ceilGap())}" below the ceiling`)}${b('multi-edit', 'edit', 'More', 'Materials, hardware and joints for all of them, in the side panel')}${b('multi-none', 'close', 'Unpick', 'Select none (Esc)')}${b('multi-del', 'trash', 'Delete', `Delete all ${n}`, 'danger')}</div>
       ${over ? `<div class="ib-ovl" title="Shown red in the plan and listed on Print, the CNC card and the quote until fixed.">${icon('hint')}${over} overlap.<span class="ib-ovl2"> Fix before sending.</span></div>` : ''}</div>
   </div>`;
 }
@@ -156,6 +163,24 @@ function showDoorMenu(ids, x, y) {
     + doorPickList(S.doorTemplates, cur).map(t => `<button role="menuitemradio" data-act="multi-door" data-id="${esc(t.id)}"${on(t.id)}>${esc(t.name)}</button>`).join('');
   placeCtx(m, x, y);
 }
+/* 0.64.280 (Ayden 2026-12-07: "i want to be able to swap doors to glass when i want or whatever i want"): right-click ›
+   Door panels… swaps what is in the doors' openings (glass, mesh, open, solid...) and their shape on the picked cabinets,
+   without a new door style (c.pnl, c.pshape). An opening's own pick (cabinet editor) still wins over it. */
+function showPanelMenu(ids, x, y) {
+  faceFor = ids.filter(id => hasFace(cab(id))); const m = $('#ctxmenu'), n = faceFor.length; if (!n) { flash('No doors here.'); return; }
+  const cur = k => [...new Set(faceFor.map(id => cab(id)[k] || ''))], on = (k, v) => { const c = cur(k); return c.length === 1 && c[0] === v ? ' aria-checked="true"' : ''; };
+  m.innerHTML = `<div class="ctxhead">Door panels for ${n === 1 ? esc(LBL[faceFor[0]] || '') : `${n} cabinets`}</div>`
+    + PANEL_SWAPS.map(p => `<button role="menuitemradio" data-act="multi-pnl" data-id="${esc(p.v)}"${on('pnl', p.v)}>${esc(p.l)}</button>`).join('')
+    + `<div class="ctxhead">Opening shape</div><button role="menuitemradio" data-act="multi-pshape" data-id=""${on('pshape', '')}>As the style</button>`
+    + CUT_SHAPES.filter(p => p.v !== 'custom').map(p => `<button role="menuitemradio" data-act="multi-pshape" data-id="${esc(p.v || 'square')}"${on('pshape', p.v || 'square')}>${esc(p.l)}</button>`).join('');
+  placeCtx(m, x, y);
+}
+function applyPanel(k, v) {
+  if (!faceFor.length) return;
+  const l = k === 'pnl' ? (PANEL_SWAPS.find(p => p.v === v) || {}).l : v === 'square' ? 'Square' : (CUT_SHAPES.find(p => p.v === v) || {}).l || 'As the style';
+  mutate(() => faceFor.forEach(id => { const c = cab(id); if (!c) return; if (v) c[k] = v; else delete c[k]; cabLog(c, `Door ${k === 'pnl' ? 'panels' : 'opening shape'}: ${l}`); }));
+  flash(`${l} on the doors of ${faceFor.length} cabinet${faceFor.length === 1 ? '' : 's'}`);
+}
 function applyDoor(tid) {
   if (!faceFor.length) return; const t = S.doorTemplates.find(x => x.id === tid);
   mutate(() => faceFor.forEach(id => { const c = cab(id); if (!c) return; if (tid) c.doorT = tid; else delete c.doorT; cabLog(c, `Door style: ${t ? t.name : 'follows the room'}`); }));
@@ -201,6 +226,6 @@ function deleteWalls(ids) {
 // Where the last right-click or click was, so the Faces and Door style lists open right there.
 ['contextmenu', 'pointerdown'].forEach(t => document.addEventListener(t, e => { if (!e.target.closest || !e.target.closest('#ctxmenu')) ctxAt = { x: e.clientX, y: e.clientY }; }, true));
 document.addEventListener('click', e => {
-  const el = e.target.closest && e.target.closest('#ctxmenu [data-act="multi-face"], #ctxmenu [data-act="multi-door"]'); if (!el) return;
-  if (el.dataset.act === 'multi-face') applyFace(el.dataset.id); else applyDoor(el.dataset.id);
+  const el = e.target.closest && e.target.closest('#ctxmenu [data-act="multi-face"], #ctxmenu [data-act="multi-door"], #ctxmenu [data-act="multi-pnl"], #ctxmenu [data-act="multi-pshape"]'); if (!el) return;
+  if (el.dataset.act === 'multi-face') applyFace(el.dataset.id); else if (el.dataset.act === 'multi-pnl') applyPanel('pnl', el.dataset.id); else if (el.dataset.act === 'multi-pshape') applyPanel('pshape', el.dataset.id); else applyDoor(el.dataset.id);
 }, true);

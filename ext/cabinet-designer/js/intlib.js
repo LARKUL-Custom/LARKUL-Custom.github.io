@@ -4,8 +4,8 @@
    opening is listed under it, and the × on a line takes one out. Inserts that fill an opening top to bottom
    (SHELF_BLOCKERS) never share it with adjustable shelves. */
 // Kinds of interior item. Each library item is one of these, so the build knows how to make it.
-const INT_KINDS = [['shelf', 'Adjustable shelf'], ['fixed', 'Fixed shelf'], ['rollout', 'Roll-out shelf'], ['rotray', 'Roll-out tray'], ['roshelf', 'Roll-out shelf, lip only'], ['trash', 'Waste bin pull-out'], ['traydiv', 'Tray divider'], ['lazy', 'Lazy susan'], ['rod', 'Closet rod'], ['separator', 'Separator'], ['pullout', 'Full-height pull-out'], ['other', 'Accessory (hardware list only)'], ['divider', 'Vertical divider'], ['finint', 'Finished interior']];
-const INT_FOLDERS = ['Shelves', 'Pull-outs', 'Blum inner drawers', 'Waste bins', 'Lazy susans', 'Organizers', 'Closet', 'Corbels and brackets', 'Whole cabinet', 'Accessories'];
+const INT_KINDS = [['shelf', 'Adjustable shelf'], ['fixed', 'Fixed shelf'], ['rollout', 'Roll-out shelf'], ['rotray', 'Roll-out tray'], ['roshelf', 'Roll-out shelf, lip only'], ['trash', 'Waste bin pull-out'], ['traydiv', 'Tray divider'], ['lazy', 'Lazy susan'], ['rod', 'Closet rod'], ['separator', 'Separator'], ['pullout', 'Full-height pull-out'], ['other', 'Accessory (hardware list only)'], ['drawerins', 'Drawer insert (in a drawer box)'], ['divider', 'Vertical divider'], ['finint', 'Finished interior']];
+const INT_FOLDERS = ['Wood inserts', 'Shelves', 'Pull-outs', 'Blum inner drawers', 'Waste bins', 'Lazy susans', 'Organizers', 'Closet', 'Corbels and brackets', 'Whole cabinet', 'Accessories'];
 // 0.64.95 (Ayden 2026-11-30): no folder called just "Other". A product with no folder, or one left in "Other", shows under
 // the folder its kind and name say (intFolderOf).
 function intFolderOf(x) {
@@ -16,7 +16,7 @@ function intFolderOf(x) {
   if (/spice|paper towel|pull ?-?out/.test(n)) return 'Pull-outs';
   if (/trash|waste|recycl/.test(n)) return 'Waste bins';
   if (/susan/.test(n)) return 'Lazy susans';
-  return { shelf: 'Shelves', fixed: 'Shelves', rollout: 'Pull-outs', rotray: 'Pull-outs', roshelf: 'Pull-outs', pullout: 'Pull-outs', trash: 'Waste bins', lazy: 'Lazy susans', traydiv: 'Organizers', separator: 'Organizers', rod: 'Closet', divider: 'Whole cabinet', finint: 'Whole cabinet' }[x.kind] || 'Accessories';
+  return { shelf: 'Shelves', fixed: 'Shelves', rollout: 'Pull-outs', rotray: 'Pull-outs', roshelf: 'Pull-outs', pullout: 'Pull-outs', trash: 'Waste bins', lazy: 'Lazy susans', traydiv: 'Organizers', drawerins: 'Organizers', separator: 'Organizers', rod: 'Closet', divider: 'Whole cabinet', finint: 'Whole cabinet' }[x.kind] || 'Accessories';
 }
 // Ayden's Mozaik insert library (2026 Larkul) and Mozaik's Blum inner drawers, with Mozaik's names so imported jobs
 // match, its prices (CostEach), and the fixed sizes it gives as the smallest opening each one needs.
@@ -75,6 +75,39 @@ const MOZ_INT_LIB = [{"id":"mz-lazy-susan-round","name":"Lazy Susan Round","kind
   {"id":"mz-blum-legrabox-inner-drawer-pure-c-600mm","name":"Blum Legrabox Inner Drawer Pure C 600mm","kind":"rollout","folder":"Blum inner drawers","part":"","price":"","minW":"","minH":"","minD":24.4375,"h":7.375,"src":"Mozaik"}];
 // The library starts with one plain item of each kind. The shop adds the real products it buys (brand, part number,
 // price and the opening it needs), and those sit in folders with search and favorites, like the Products tree.
+// 0.64.387 (Ayden 2026-12-14: "charge like $40 foe every shoe fence"): the shoe fence is a closet accessory at $40 each.
+const SHOE_FENCE = { id: 'il-shoefence', name: 'Shoe fence', price: 40 };
+// An Accessory insert with no product picked (a Mozaik "Shoe Fence 18") is the library Accessory whose name words it has
+// ("Shoe fence"), sizes and numbers aside, so its price and folder come from the library. The longest such name wins.
+const intWords = n => String(n || '').toLowerCase().split(/[^a-z]+/).filter(w => w.length > 2);
+function intByName(name, kinds = ['other']) {
+  const have = new Set(intWords(name)); if (!have.size) return null;
+  let best = null;
+  (S.interiorLib || []).forEach(x => { if (kinds && !kinds.includes(x.kind)) return; const w = intWords(x.name); if (w.length && w.every(v => have.has(v)) && (!best || w.length > intWords(best.name).length)) best = x; });
+  return best;
+}
+// 0.64.395 (Ayden 2026-12-14, Argil (2) Butlers Pantry #302: "the upper tray dividers are the same cost"): the library
+// insert a Mozaik insert name stands for. The import and the price read it the same way, so an Accessory saved before
+// the import knew the name (five "Upper Trey Dividers-2@1_4 mat" at $60 each) is priced as the library's Upper Trey
+// Dividers, a tray divider ($5 each), like one imported today. It is not built or drawn as one: Mozaik's job file does not
+// say which opening it is in (re-add it as Tray dividers in its opening to cut it). Shelves, dividers and finished
+// interiors are never matched by name. A product picked by hand, or a name no library insert has, stays what it is.
+const INS_BY_NAME_NOT = ['divider', 'finint', 'shelf', 'fixed'];
+function insLibByName(name) {
+  const libs = S.interiorLib || [], ok = x => !INS_BY_NAME_NOT.includes(x.kind), n = String(name || '').trim().toLowerCase();
+  return (n && libs.find(x => x.name.trim().toLowerCase() === n && ok(x))) || intByName(name, INT_KINDS.map(k => k[0]).filter(k => ok({ kind: k })));
+}
+function insFromLib(lib) {
+  const t = INSERT_TYPES.find(y => y.id === lib.kind) || INSERT_TYPES[INSERT_TYPES.length - 1], o = { type: t.id, ...clone(t.def || {}), item: lib.id };
+  if (t.fields.includes('name')) o.name = lib.name; if (+lib.h > 0 && t.fields.includes('h')) o.h = +lib.h;
+  if (t.id === 'traydiv') o.n = 1;   // Mozaik places each tray divider as its own insert
+  return o;
+}
+function insResolve(it) {
+  if (!it || it.type !== 'other' || it.item) return it;
+  const lib = insLibByName(it.name);
+  return lib && lib.kind !== 'other' ? { ...insFromLib(lib), ...(it.row !== undefined ? { row: it.row } : {}), ...(it.link ? { link: it.link } : {}) } : it;
+}
 function defaultInteriorLib() {
   const it = (id, name, kind, folder, x = {}) => ({ id, name, kind, folder, part: '', price: '', minW: '', minH: '', minD: '', ...x });
   return [
@@ -83,7 +116,7 @@ function defaultInteriorLib() {
     it('il-trash', 'Double 35 qt pull-out waste bin', 'trash', 'Waste bins', { minW: 15 }),
     it('il-lazy', 'Lazy susan, 2 shelf', 'lazy', 'Lazy susans'),
     it('il-traydiv', 'Tray divider', 'traydiv', 'Organizers'), it('il-separator', 'Separator', 'separator', 'Organizers'),
-    it('il-rod', 'Closet rod', 'rod', 'Closet'),
+    it('il-rod', 'Closet rod', 'rod', 'Closet'), it(SHOE_FENCE.id, SHOE_FENCE.name, 'other', 'Closet', { price: SHOE_FENCE.price }),
     it('il-divider', 'Vertical divider', 'divider', 'Whole cabinet'), it('il-finint', 'Finished interior', 'finint', 'Whole cabinet'),
     ...clone(MOZ_INT_LIB),
   ];
@@ -98,8 +131,14 @@ function ensureInteriorLib(s) {
     s.interiorLib.forEach(x => { const m = x.src === 'Mozaik' && !x.parts && MOZ_INS.find(y => y.id === x.id); if (m && m.parts) { x.parts = clone(m.parts); if (m.params) x.params = clone(m.params); } });
     s.interiorLibParts = 1;
   }
+  // 0.64.422 (Ayden 2026-12-14): the Hardware Resources and Rev-A-Shelf wood inserts (woodins.js) come in once.
+  if (!s.intWood1214 && typeof WOOD_INT_LIB !== 'undefined') { const have = new Set(s.interiorLib.map(x => x.id)); s.interiorLib.push(...clone(WOOD_INT_LIB.filter(x => !have.has(x.id)))); s.intWood1214 = 1; }
+  // 0.64.590: wood inserts added since (the peg board filler pull-out) join every job's library once.
+  if (!s.intWood1219 && typeof WOOD_INT_LIB !== 'undefined') { const have = new Set(s.interiorLib.map(x => x.id)); s.interiorLib.push(...clone(WOOD_INT_LIB.filter(x => x.id === 'hrw-bfposs-6' && !have.has(x.id)))); s.intWood1219 = 1; }
   // 0.64.95: products saved in the old "Other" folder move to a real one (Corbel to Corbels and brackets, Utensil to Organizers).
   if (!s.intFold1130) { s.interiorLib.forEach(x => { if (!x.folder || x.folder.trim().toLowerCase() === 'other') x.folder = intFolderOf(x); }); s.intFold1130 = 1; }
+  // 0.64.387: libraries made before get the shoe fence once (deleting it later keeps it deleted).
+  if (!s.intShoe1214) { if (!s.interiorLib.some(x => x.id === SHOE_FENCE.id)) s.interiorLib.push({ id: SHOE_FENCE.id, name: SHOE_FENCE.name, kind: 'other', folder: 'Closet', part: '', price: SHOE_FENCE.price, minW: '', minH: '', minD: '' }); s.intShoe1214 = 1; }
   s.interiorLibMz = 1; return s;
 }
 const intItem = id => (S.interiorLib || []).find(x => x.id === id);
@@ -115,6 +154,7 @@ const INT_PIC = {
   lazy: '<rect x="6" y="6" width="28" height="28" class="ip-box"/><ellipse cx="20" cy="15" rx="11" ry="3" class="ip-fill"/><ellipse cx="20" cy="26" rx="11" ry="3" class="ip-fill"/><path d="M20 15v11" class="ip-wood"/>',
   rod: '<rect x="6" y="6" width="28" height="28" class="ip-box"/><path d="M8 13h24" class="ip-rod"/><path d="M14 13l-3 7h6zM26 13l-3 7h6z" class="ip-hang"/>',
   separator: '<rect x="6" y="6" width="28" height="28" class="ip-box"/><path d="M20 20v14" class="ip-wood"/><path d="M6 20h28" class="ip-wood"/>',
+  drawerins: '<rect x="6" y="14" width="28" height="16" class="ip-box"/><path d="M9 17h22v10H9z" class="ip-fill"/><path d="M15 17v10M21 17v10M27 17v10" class="ip-wood"/>',
   pullout: '<rect x="6" y="6" width="28" height="28" class="ip-box"/><path d="M15 9h10v22H15z" class="ip-fill"/><path d="M15 16h10M15 23h10" class="ip-wood"/>',
   divider: '<rect x="6" y="6" width="28" height="28" class="ip-box"/><path d="M20 6v28" class="ip-wood thick"/>',
   finint: '<rect x="6" y="6" width="28" height="28" class="ip-box fin"/><path d="M12 24l5 5 11-12" class="ip-check"/>',
@@ -139,7 +179,7 @@ const rowInserts = (c, i) => (c.inserts || []).filter(it => it.row !== undefined
 function loadIntFavs() { try { return JSON.parse(localStorage.getItem(KEY + '.intfavs') || '[]'); } catch (_) { return []; } }
 function intLibrary(c, qr) {
   ensureInteriorLib(S);
-  const row = (c.rows || [])[qr], ok = row && (row.type === 'door' || row.type === 'open');
+  const row = (c.rows || [])[qr], ok = row && (row.type === 'door' || row.type === 'open' || row.type === 'drawer');
   const any = (c.inserts || []).length || c.finInt || qeRowsShelved(c) || (c.rows || []).some(r => r.fixShelf);
   const favs = ui.intFavs || (ui.intFavs = loadIntFavs()), q = (ui.intFind || '').trim().toLowerCase(), fold = ui.intFold || (ui.intFold = Object.fromEntries(INT_FOLDERS.map(f => [f, true])));
   const fits = x => { const why = intFitWhy(c, qr, x); return !why; };
@@ -163,9 +203,21 @@ function intOpening(c, i) {
   // Depth like Mozaik's: from the front of the box to the back face of the back panel (so "d - uback.th" is the room in front of it).
   return z ? { w: lay.inW, h: z[1] - z[0], d: c.d - (faceFrame(c) ? ffThick(c) : 0) - p.backInset } : null;
 }
+// 0.64.503: the opening insert k (c.inserts[k]) is built in. A waste bin or pull-out linked to fronts (linkFronts) slides out
+// with them, so its opening is the space behind them all (interiorLayout's bin or pull-out zone), not a door opening: before
+// this, a Mozaik bin behind drawer or door-look fronts found no door opening and its parts were never cut.
+function intOpeningIns(c, k, i) {
+  const it = (c.inserts || [])[k], p = effParams(c), lay = interiorLayout(c, p, computeFronts(c, p));
+  const q = it && [...lay.bins, ...lay.pulls].find(b => b.ins === k && b.rideF !== undefined);
+  return q ? { w: lay.inW, h: q.z1 - q.z0, d: c.d - (faceFrame(c) ? ffThick(c) : 0) - p.backInset } : intOpening(c, i);
+}
 // Why item x does not fit opening i, or '' when it fits (blank minimums always fit).
 function intFitWhy(c, i, x) {
   if (!x || ['divider', 'finint'].includes(x.kind)) return '';
+  // A drawer insert goes in a drawer (its minW is the smallest cabinet width); nothing else does.
+  const r = (c.rows || [])[i];
+  if (x.kind === 'drawerins') return r && r.type !== 'drawer' ? 'goes in a drawer' : +x.minW > 0 && c.w + 0.01 < +x.minW ? `needs a ${fmtLen(+x.minW)} wide cabinet, this one is ${fmtLen(c.w, 1)}` : '';
+  if (r && r.type === 'drawer') return 'needs a door or open opening';
   const o = intOpening(c, i); if (!o) return '';
   const need = [['minW', 'w', 'wide'], ['minH', 'h', 'tall'], ['minD', 'd', 'deep']].find(([k, f]) => +x[k] > 0 && o[f] + 0.01 < +x[k]);
   return need ? `needs ${fmtLen(+x[need[0]])} ${need[2]}, the opening is ${fmtLen(o[need[1]], 1)}` : '';
@@ -207,6 +259,13 @@ function intApply(c, i, id) {
   const x = intItem(id) || (S.interiorLib || []).find(y => y.kind === id), k = x ? x.kind : id, row = c.rows[i];
   if (k === 'divider') { if ((c.inserts || []).some(it => it.type === 'divider')) return 'This cabinet already has a divider.'; (c.inserts = c.inserts || []).push({ type: 'divider', ...clone(insertType('divider').def) }); return ''; }
   if (k === 'finint') { if (c.finInt) return 'The interior is already finished.'; c.finInt = true; return ''; }
+  if (k === 'drawerins') {
+    if (!row || row.type !== 'drawer') return 'A drawer insert goes in a drawer. Pick a drawer in the drawing.';
+    const why = intFitWhy(c, i, x); if (why) return `${x.name} doesn't fit: it ${why}.`;
+    const old = rowInserts(c, i).filter(it => it.type === 'drawerins' && (it.item || '') === ((x && x.id) || ''));
+    if (old.length) return `Drawer ${i + 1} already has this insert.`;
+    (c.inserts = c.inserts || []).push({ type: 'drawerins', name: x ? x.name : 'Drawer insert', row: i, ...(x ? { item: x.id } : {}) }); return '';
+  }
   if (!row || !(row.type === 'door' || row.type === 'open')) return 'Drawers and false fronts have no inside. Use a door or open opening.';
   const why = intFitWhy(c, i, x); if (why) return `${x.name} doesn't fit: it ${why}.`;
   const here = rowInserts(c, i), blocker = here.find(it => SHELF_BLOCKERS.includes(it.type));
@@ -230,7 +289,20 @@ function intApply(c, i, id) {
   const add = { type: k, ...clone(t.def), ...(t.fields.includes('n') ? { n: 1 } : {}), row: i };
   if (x) { add.item = x.id; if (t.fields.includes('name')) add.name = x.name; if (+x.h > 0 && t.fields.includes('h')) add.h = +x.h; }
   (c.inserts = c.inserts || []).push(add);
+  binRide(c, add);
   return note ? `Took out the ${note}: the ${(x && x.name) || intName(k).toLowerCase()} goes there now.` : '';
+}
+// 0.64.524 (Ayden 2026-12-17, Saratoga: the trash "put it in the cabinet but it doesnt pull out as it should"): a waste bin
+// or full-height pull-out behind ONE door is a pull-out: the door is fastened to the bin's frame and slides out with it
+// (linkFronts in build.js), the way Mozaik builds its trash base. A pair of doors keeps the bin behind them. it.row is the
+// opening (unset: the bottom one). Returns true when it linked them.
+function binRide(c, it) {
+  if (!c || !it || it.link || typeof LINK_INS === 'undefined' || !LINK_INS.includes(it.type)) return false;
+  const rows = c.rows || [], i = it.row !== undefined && it.row !== '' ? +it.row : rows.length - 1, r = rows[i];
+  if (!r || r.type !== 'door' || Math.max(1, +r.count || 1) !== 1 || r.link) return false;
+  const tag = 'L' + (1 + rows.reduce((m, q) => Math.max(m, +String(q.link || '').replace(/\D/g, '') || 0), 0));
+  r.link = tag; it.link = tag; if (it.row === undefined || it.row === '') it.row = i;
+  return true;
 }
 function intRemove(c, i, ref) {
   const row = c.rows[i];

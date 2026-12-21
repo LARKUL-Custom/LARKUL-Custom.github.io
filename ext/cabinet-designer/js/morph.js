@@ -20,7 +20,7 @@ function morphNode(a, b) {
   morphAttrs(a, b);
   // A live drawing (like the editor's 3D view) owns its insides: only its attributes change.
   if (a.hasAttribute('data-morph-keep')) return;
-  const tag = a.localName, focused = a === document.activeElement;
+  const tag = a.localName, focused = a === document.activeElement, pick = tag === 'select' ? morphPickOf(b) : -1;
   if (tag === 'textarea') { if (!focused && a.value !== b.value) a.value = b.value; return; }
   morphKids(a, b);
   // Fields show what the new screen says, except the one being typed in.
@@ -28,10 +28,13 @@ function morphNode(a, b) {
     if (a.type === 'checkbox' || a.type === 'radio') a.checked = b.hasAttribute('checked');
     else if (a.type !== 'file' && a.value !== (b.getAttribute('value') ?? '')) a.value = b.getAttribute('value') ?? '';
   }
-  if (tag === 'select' && !focused) morphPick(a, b);
+  if (tag === 'select' && !focused) morphPick(a, pick);
 }
-// A list shows the choice marked selected in the new screen (the first one when none is).
-function morphPick(a, b) { const i = [...b.querySelectorAll('option')].findIndex(o => o.hasAttribute('selected')); a.selectedIndex = i < 0 ? (a.options.length ? 0 : -1) : i; }
+// A list shows the choice marked selected in the new screen (the first one when none is). The index is taken from the
+// new screen before it is morphed in: options that are new get moved out of it into the list (0.64.235: a job opened on
+// its last room showed room 1 in the room picker, so picking room 1 or the last room did nothing).
+function morphPickOf(b) { return [...b.querySelectorAll('option')].findIndex(o => o.hasAttribute('selected')); }
+function morphPick(a, i) { a.selectedIndex = i < 0 ? (a.options.length ? 0 : -1) : i; }
 function morphKids(a, b) {
   const want = [...b.childNodes];
   let cur = a.firstChild;
@@ -49,8 +52,10 @@ function morphKids(a, b) {
 function setHTML(el, html) {
   if (!el) return;
   const t = typeof html === 'string' ? morphParse(el, html) : html;
+  // 0.64.235: which option is marked selected is read before morphKids, which moves new options out of t.
+  const pick = el.localName === 'select' ? morphPickOf(t) : -1;
   morphKids(el, t);
-  if (el.localName === 'select' && el !== document.activeElement) morphPick(el, t);
+  if (el.localName === 'select' && el !== document.activeElement) morphPick(el, pick);
 }
 
 // Wood and other picture textures in the 2D drawings: each pattern is made once here and every

@@ -6,8 +6,8 @@ const ID = "website-controller";
 const BASE = `/api/ext/${ID}`;
 const ROOT = "Website";
 const DIRS = { work: `${ROOT}/Past work`, requests: `${ROOT}/Requests`, backups: `${ROOT}/Backups`, guides: `${ROOT}/Guides` };
-const GUIDES = ["GO-LIVE.md", "Website-README.md", "Admin-setup.md", "AI-renders-setup.md", "Design-emails-setup.md"];
-const GUIDES_VERSION = 2;          // 2: adds Design-emails-setup.md
+const GUIDES = ["GO-LIVE.md", "Website-README.md", "Admin-setup.md", "Render-queue-setup.md", "Design-emails-setup.md"];
+const GUIDES_VERSION = 3;          // 3: Render-queue-setup.md (Blender) replaces the AI renders guide
 const IMG = /\.(jpe?g|png|webp|avif|gif)$/i;
 
 /* ---------- little helpers ---------- */
@@ -98,6 +98,23 @@ async function loadCatalog(force){
   DEF = fake.SHOP;
   DEF.PRICING = DEF.PRICING || { values: {}, formulas: {} };
   if (DEF.DESIGNER) DEF.DESIGNER.formulas = DEF.DESIGNER.formulas || { cabinet: "build + box + doors + drawers + hardware + inside + ends + back + pocket + kick + crown", install: "baseWallFeet * perFoot + tallFeet * tallPerFoot" };
+  withCosts(DEF, await api("/admin/costs").catch(() => null));
+}
+/* Door and paneling costs + markups are private (netlify/private/designer-costs.mjs): index.html holds finished prices
+   with the markups at 0, so here your real costs and markups are put back in, and what you publish stays in cost terms.
+   The server works out the finished prices for customers (netlify/designer-public.mjs). */
+const COST_FIELDS = ["door", "perSqFt", "drawer", "drawerPerSqFt"];
+function withCosts(def, c){
+  if (!c || !def.DESIGNER) return;
+  const D = def.DESIGNER, up = 1 + (+c.frontMarkup || 0) / 100;
+  for (const k of ["doorStyles", "doorPanels"]) D[k] = (D[k] || []).map(x => {
+    const y = (c[k] || []).find(z => z && z.id === x.id), o = { ...x };
+    for (const f of COST_FIELDS) if (typeof o[f] === "number") o[f] = y && typeof y[f] === "number" ? y[f] : Math.round(o[f] / up * 100) / 100;   // a style added later: its cost from its price
+    return o; });
+  if (c.paintedFronts) D.paintedFronts = { ...c.paintedFronts };
+  D.frontMarkup = c.frontMarkup;
+  def.PRICING = def.PRICING || { values: {}, formulas: {} }; def.PRICING.values = def.PRICING.values || {};
+  if (c.panelBoardCost != null){ def.PRICING.values.panelBoardCost = c.panelBoardCost; def.PRICING.values.panelMarkup = c.panelMarkup; }
 }
 function build(saved){ const d = clone(DEF); if (saved) LarkulPrice.applySaved(d, clone(saved)); d.PRICING.values = d.PRICING.values || {}; d.PRICING.formulas = d.PRICING.formulas || {}; return d; }
 function changesFrom(def, cur){
@@ -155,7 +172,7 @@ async function sendLibraryFile(path, folder){
 }
 
 /* ---------- navigation ---------- */
-const TABS = [["home", "Overview"], ["preview", "Preview"], ["work", "Past work"], ["prices", "Prices"], ["requests", "Requests"], ["backups", "Backups"], ["launch", "Launch & dates"], ["settings", "Settings"]];
+const TABS = [["home", "Overview"], ["preview", "Preview"], ["work", "Past work"], ["prices", "Prices"], ["requests", "Requests"], ["renders", "Render queue"], ["backups", "Backups"], ["launch", "Launch & dates"], ["settings", "Settings"]];
 let TAB = "home", NEW_REQUESTS = 0;
 try { TAB = sessionStorage.getItem("wc-tab") || "home"; } catch {}
 function drawTabs(){
@@ -634,6 +651,72 @@ async function seedGuides(force){
     if (!missing) await store.set("guides", GUIDES_VERSION);
   } catch (e) { console.warn("website-controller: couldn't copy the guides", e); }
 }
+
+/* ======================= Render queue (Blender, no AI) ======================= */
+let RQ_TIMER = null;
+V.renders = async () => {
+  const box = h("div", {});
+  const key = h("input", { type: "password", placeholder: "", autocomplete: "new-password" });
+  const keyMsg = h("div", { class: "small" });
+  const status = h("div", { class: "cards" });
+  const lastBox = h("div", { class: "small muted" });
+  const pauseBtn = h("button", { class: "btn" }, "Pause");
+  let R = null;
+  const devName = d => d === "GPU" ? "graphics card" : d === "CPU" ? "processor (half, lowest priority)" : d === "wait" ? "waiting for you" : "";
+  const card = (title, state, big, sub) => h("div", { class: "box" }, h("div", { class: "small muted" }, h("span", { class: "dot " + state }), title), h("div", { class: "big" }, big), sub ? h("div", { class: "small muted" }, sub) : null);
+  const draw = () => {
+    if (!R) return;
+    key.placeholder = R.hasKey ? "Saved. Paste a new one to change it." : "The same RENDER_QUEUE_KEY you added in Netlify";
+    pauseBtn.textContent = R.paused ? "Resume" : "Pause";
+    pauseBtn.className = "btn" + (R.paused ? " primary" : "");
+    const st = !R.on ? ["warn", "Not set up", !SETTINGS.siteUrl ? "Add your website address in Settings." : "Paste the render key below."]
+      : R.error ? ["bad", "Problem", R.error]
+      : R.paused ? ["warn", "Paused", "Customers see “taking a bit longer, we'll email you”."]
+      : R.cur ? ["ok", "Rendering", `Started ${ago(R.cur.since)}`]
+      : ["ok", "Watching the line", R.checked ? `Looked ${ago(R.checked)}` : "Starting…"];
+    status.replaceChildren(
+      card("Render queue", st[0], st[1], st[2]),
+      card("In line on the website", R.waiting ? "warn" : "ok", R.waiting == null ? "–" : String(R.waiting), "designs waiting"),
+      card("Right now it would use", R.device === "wait" ? "warn" : R.device ? "ok" : "", devName(R.device) || "–", R.why || ""),
+      card("Finished since the hub started", "ok", String(R.done), ""));
+    const L = R.last;
+    lastBox.replaceChildren(L ? (L.ok
+      ? `Last render: ${when(L.at)}, ${Math.round(L.secs / 60 * 10) / 10} min on the ${devName(L.device)}${L.emailed ? ", emailed to the customer" : ""}. The full-size picture is in Cabinet Designer › Jobs › Website designs.`
+      : `Last render didn't finish (${when(L.at)}): ${L.error}${L.back ? " It went back in line." : " The customer got the render back on their count."}`) : "No renders yet since the hub started.");
+  };
+  const load = async () => { try { R = await api("/renders"); draw(); } catch (e) { status.replaceChildren(problem(e)); } };
+  const saveKey = async () => {
+    keyMsg.replaceChildren();
+    try { R = await api("/renders", { method: "PUT", json: { key: key.value } }); key.value = ""; draw(); keyMsg.replaceChildren(h("span", { class: "small" }, "Saved. It checks the website within a few seconds.")); }
+    catch (e) { keyMsg.replaceChildren(h("span", { class: "err" }, e.message)); }
+  };
+  pauseBtn.addEventListener("click", async () => { try { R = await api("/renders", { method: "PUT", json: { paused: !R.paused } }); draw(); toast(R.paused ? "Paused. No new designs are taken." : "Resumed."); } catch (e) { toast(e.message, true); } });
+  clearInterval(RQ_TIMER);
+  RQ_TIMER = setInterval(() => { if (TAB !== "renders" || !document.body.contains(box)) { clearInterval(RQ_TIMER); return; } load(); }, 5000);
+  await load();
+  box.append(...head("Render queue", "Customers press Render my kitchen on the website, and this PC renders their design in Blender (in the background, nothing opens on screen). No AI."),
+    status,
+    h("div", { class: "row", style: "margin:12px 0" }, pauseBtn, h("button", { class: "btn", onclick: async () => { await api("/renders/check", { method: "POST" }); toast("Looking now…"); setTimeout(load, 3000); } }, "Look now")),
+    lastBox,
+    h("div", { class: "grid", style: "margin-top:16px" },
+      h("div", { class: "box" }, h("h3", {}, "Render key"),
+        h("p", { class: "small muted", style: "margin-top:-4px" }, "A long random password only for renders (at least 24 characters). Put the same one in Netlify as RENDER_QUEUE_KEY. It is not your admin password, and changing it in both places locks out the old one right away."),
+        h("div", { class: "row" }, h("div", { class: "grow" }, key), h("button", { class: "btn primary", onclick: saveKey }, "Save"),
+          h("button", { class: "btn sm", onclick: async () => { if (!(await ask("Forget the render key?", "Forget", "This PC stops rendering for the website until you paste it again."))) return; R = await api("/renders", { method: "PUT", json: { key: "" } }); draw(); } }, "Forget")),
+        keyMsg),
+      h("div", { class: "box" }, h("h3", {}, "How it treats your PC"),
+        h("ul", { class: "small muted", style: "margin:0;padding-left:18px" },
+          h("li", {}, "One render at a time, with a short rest between renders."),
+          h("li", {}, "Graphics card when it's quiet (also while you work). When your own 3D work or a game uses the card: half the processor at Windows' lowest priority."),
+          h("li", {}, "Your own Blender always goes first. Pressing Blender in Cabinet Designer stops a queue render, and it goes back in line."),
+          h("li", {}, "The room file is deleted after each render; the full-size picture stays in the job's Renderings folder."))),
+      h("div", { class: "box" }, h("h3", {}, "Why it's safe"),
+        h("ul", { class: "small muted", style: "margin:0;padding-left:18px" },
+          h("li", {}, "This PC only calls out to your website. Nothing on it can be reached from the internet."),
+          h("li", {}, "Customers only send sizes, cabinet types and colors. Anything else is thrown away, on the website and again here."),
+          h("li", {}, "No customer text, files or scripts ever reach Cabinet Designer, Blender or Windows.")))));
+  return box;
+};
 
 /* ======================= Settings ======================= */
 V.settings = async () => {

@@ -404,9 +404,7 @@ function stairRoomFloor3(v, deep = 0) {
   v.root.add(me);
 }
 function stairFloorLook(g, W, H) {
-  const fpk = typeof texPickOf === 'function' && texPickOf('floor');
-  if (R3 && !fpk) { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * W / 96, uv.getY(i) * H / 96); }
-  return floorLook3(R3 ? realFloor3() : flat3(cssVar('--floor3d')), g, W, H);
+  return floorMatOf3(g, W, H);
 }
 // The usual floor round a room (well past its walls) with the openings for stairs from below cut out: a room upstairs
 // on its own in the 3D view.
@@ -414,5 +412,7 @@ function stairPadFloor3(v, pts) {
   const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
   const pad = Math.max(120, 0.6 * Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)));
   const x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, y0 = Math.min(...ys) - pad, y1 = Math.max(...ys) + pad;
-  v.root.add(stairFloor3([{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }], stairHoles('stairhole'), -0.02, stairFloorLook));
+  const fl = stairFloor3([{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }], stairHoles('stairhole'), -0.02, stairFloorLook);
+  if (fl && typeof floorIn3 === 'function') fl.userData.floorIn = floorIn3(pts); // 0.64.293: Blender leaves the floor past the walls out
+  v.root.add(fl);
 }

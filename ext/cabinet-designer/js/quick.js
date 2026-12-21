@@ -30,7 +30,13 @@ function growRoom(c, dir) {
 function autoGrowLo(c, dv) {
   const ly = lay(), near = Math.max(ly.panelReach || 0, ly.autoFillers ? ly.fillerReach || 0 : 0) + 0.01;
   const rLo = growRoom(c, -1), rHi = growRoom(c, 1), bLo = rLo <= near, bHi = rHi <= near;
-  if (bLo && bHi) return null;            // boxed in: the usual left end stays
+  // 0.64.280 (Ayden 2026-12-07: "when adjusting cabinet they go towards the right not the direction thats possible"): an
+  // upper between a hood and a wall (or two cabinets) with a little room on one side grows into that room first, and only
+  // then past the other end, instead of always keeping its left end and running under the hood or into the wall.
+  if (bLo && bHi) {
+    if (dv <= 0 || Math.abs(rLo - rHi) < 0.01) return null;
+    return rLo > rHi ? Math.min(dv, rLo) : dv - Math.min(dv, rHi);
+  }
   if (bLo) return 0;                      // something at the low end: grow toward the high end
   if (bHi) return dv;                     // something at the high end: grow toward the low end
   if (dv <= 0) return dv / 2;             // open both sides: shrink evenly
@@ -192,13 +198,14 @@ function qBuildExtras(c, parts, warn, part, x) {
     if (q && f && x.zIn0 !== undefined) q.jx = fs.z;
     // A 45° or 90° corner's fixed shelf is cut to the inside of the corner, flush with the faces (0.63.72).
     if (q && typeof angledCorner === 'function' && angledCorner(c) && typeof cornerInside === 'function') {
-      const p = effParams(c), bt = (mat(cabMatT(cabSet(c, 'cabMatT')).back) || x.cm).thick, poly = cornerInside(c, p, x.t, bt, 0.0625), b = polyBox(poly);
+      const p = effParams(c), bt = (mat(cabMatTOf(c).back) || x.cm).thick, poly = cornerInside(c, p, x.t, bt, 0.0625), b = polyBox(poly);
       Object.assign(q, { L: r3(b.x1 - b.x0), W: r3(b.y1 - b.y0), outline: poly.map(v => ({ x: r3(v.x - b.x0), y: r3(v.y - b.y0) })) });
     }
   });
   (c.inserts || []).forEach(it => {
     const row = it.row !== undefined && it.row !== '' ? +it.row : rows.length - 1, f = fr.find(z => z.row === row) || fr[fr.length - 1];
-    if (it.type === 'rod') { x.addB(`${it.name || 'Closet rod'} ${fmtLen(x.inW, 1)}`, 1); x.addB('Closet rod flange (pair)', 1); }
+    // 0.64.395: the rod is the job's Closet rods pick, priced by the foot (closetRod, rodBomName in core.js).
+    if (it.type === 'rod') { const rod = closetRod(c); x.addB(rod ? rodBomName(rod, x.inW) : `${it.name || 'Closet rod'} ${fmtLen(x.inW, 1)}`, 1); x.addB('Closet rod flange (pair)', 1); }
     else if (it.type === 'separator') part('Separator', x.cm, f ? r3(f.z1 - f.z0) : 12, Math.max(1, x.inD - 0.0625), { kind: 'divider' });
   });
   if (typeof fxApplyRules === 'function') fxApplyRules(c, parts, warn, part, x);
@@ -232,9 +239,32 @@ async function qAddDrawings(cid, files) {
 /* ----- Q14 and Q15: price and info extras ----- */
 function qPriceExtras(c) {
   const R = 'cab:' + c.id, ps = typeof priceSheet === 'function' && priceSheet(), pr = ps ? priceCab(c, ps) : null;
-  return `<div class="psec box">${secHead('tag', 'This cabinet only', 'amber')}<div class="grid4">${fld('Price per foot', R, 'pxFt', c.pxFt || '', 'num', { blank: true, ph: '0' })}${fld('Price per sq ft of face', R, 'pxSq', c.pxSq || '', 'num', { blank: true, ph: '0' })}${fld('Upcharge %', R, 'pxUp', c.pxUp || '', 'num', { blank: true, ph: '0' })}${fld('Weight (lb)', R, 'weight', c.weight || '', 'num', { blank: true, ph: '' })}</div>
+  // 0.64.184: a piece priced on its own (panel, board, shelf, made piece) can be given its whole price here.
+  const own = pr && pr.own ? `<div class="grid2">${fld('Price each (whole price)', R, 'pxEach', priceTyped(c.pxEach) ? c.pxEach : '', 'num', { blank: true, ph: (Math.round(pr.each * 100) / 100).toFixed(2) })}</div><div class="note">${priceTyped(c.pxEach) ? 'Its own price replaces the material and panel charge. Clear the box to go back.' : `Now ${money(pr.each)} from its material and the sheet. Type a price to use instead (a floating shelf, a door pair, a piece built by hand).`}</div>` : '';
+  // 0.64.190: a floating shelf's gallery rail.
+  const rail = typeof isShelfPiece === 'function' && isShelfPiece(c) ? `<div class="grid2">${fld('Railing', R, 'shelfRail', c.shelfRail || '', 'select', { options: [{ v: '', l: 'None' }, ...Object.entries(SHELF_RAILS).map(([v, a]) => ({ v, l: a[0] + ' rail' }))] })}</div>` : '';
+  // 0.64.441: a floating shelf's grain runs the long way (horizontal) unless set here.
+  const grainF = typeof isShelfPiece === 'function' && isShelfPiece(c) ? `<div class="grid2">${fld('Grain', R, 'grain', c.grain || '', 'select', { options: [{ v: '', l: 'The long way (horizontal)' }, { v: 'short', l: 'The short way' }] })}</div>` : '';
+  // 0.64.401: a panel or filler painted on one side or both (paintSides, pricing.js); blank = from the layout.
+  const md = c.moz && typeof mozDef === 'function' && mozDef(c.moz), sideable = typeof paintSides === 'function' && (ownPanelFace(c) || (md && md.group === 'filler' && !/ceiling/.test(c.moz)));
+  const sides = sideable ? `<div class="grid2">${fld('Paint', R, 'paintSides', c.paintSides || '', 'select', { options: [{ v: '', l: `Automatic (${paintSidesAuto(c) === 2 ? 'both sides show' : 'one side'})` }, { v: '1', l: 'One side' }, { v: '2', l: 'Both sides' }] })}</div>` : '';
+  return `<div class="psec box">${secHead('tag', 'This cabinet only', 'amber')}${own}${sides}${rail}${grainF}<div class="grid4">${fld('Price per foot', R, 'pxFt', c.pxFt || '', 'num', { blank: true, ph: '0' })}${fld('Price per sq ft of face', R, 'pxSq', c.pxSq || '', 'num', { blank: true, ph: '0' })}${fld('Upcharge %', R, 'pxUp', c.pxUp || '', 'num', { blank: true, ph: '0' })}${fld('Weight (lb)', R, 'weight', c.weight || '', 'num', { blank: true, ph: '' })}</div>
+    ${curRoom().add ? '<div class="note">This whole room is an addition.</div>' : `<label class="checkrow">${ctl(R, 'add', !!c.add, 'bool', { label: 'Addition' })} <span>Addition: priced apart on the quote, not in the bid total</span></label>`}
+    ${typeof gplItemField === 'function' ? gplItemField(c) : ''}
+    <div class="grid2">${fld('Leave out What if', R, 'wiOut', c.wiOut || '', 'text', { ph: 'None', title: 'A Leave out What if name (Pricing › Quote › What if): the quote shows the job without this item as an option.' })}</div>
     ${pr && pr.own ? '' : `<label class="checkrow">${ctl(R, 'noCount', !!c.noCount, 'bool', { label: 'Leave out of the cabinet counts' })} <span>Leave out of the cabinet counts and price per foot</span></label>`}
+    ${pr && !pr.own && typeof PX_SET !== 'undefined' ? qPriceSet(c, pr) : ''}
     ${pr && (pr.custom || pr.upcharge) ? `<div class="note">Adds ${money(pr.custom || 0)}${pr.upcharge ? ` plus a ${money(pr.upcharge)} upcharge` : ''} to this cabinet.</div>` : ''}</div>`;
+}
+// 0.64.325 (Ayden 2026-12-10: "allow me to adjust every amount per cabinet"): every amount of this cabinet's price, as worked
+// out, with a box to type its own (c.pxSet). Blank = worked out. The Quote shows a typed amount with a mark.
+function qPriceSet(c, pr) {
+  const R = 'cabpx:' + c.id, o = c.pxSet || {}, calc = pr.calc || pxSetCalc(pr), any = PX_SET.some(([id]) => priceTyped(o[id]));
+  const rows = PX_SET.map(([id, l]) => `<tr><td>${esc(l)}</td><td class="n">${money(calc[id])}</td><td>${ctl(R, id, priceTyped(o[id]) ? o[id] : '', 'num', { blank: true, ph: (Math.round(calc[id] * 100) / 100).toFixed(2), label: l + ', this cabinet' })}</td></tr>`).join('');
+  const whole = `<div class="grid2">${fld('Price of this cabinet (whole)', 'cab:' + c.id, 'pxTotal', priceTyped(c.pxTotal) ? c.pxTotal : '', 'num', { blank: true, ph: (Math.round(pr.total * 100) / 100).toFixed(2) })}</div><div class="note">${priceTyped(c.pxTotal) ? `Typed. Worked out it is ${money(pr.calcTotal)}. Clear the box to go back.` : 'Type a price to charge for this cabinet, whatever it works out to. Also on Pricing › Quote, in its row.'}</div>`;
+  return `${whole}<div class="q-pxset"><div class="note"><b>Change any amount.</b> Type an amount to use for this cabinet instead of the worked-out one. Clear a box to go back.</div>
+    <div class="tscroll"><table class="t"><thead><tr><th>Amount</th><th class="r">Worked out</th><th>Use instead</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${any ? `<div class="note">This cabinet is now ${money(pr.total)} (worked out ${money(priceCabCalc(c, priceSheet()).total)}). <button class="btn sm" data-act="cab-pxset-clear" data-id="${c.id}">Clear all</button></div>` : ''}</div>`;
 }
 function qInfoExtras(c) {
   const R = 'cab:' + c.id, chk = (k, l) => `<label class="checkrow">${ctl(R, k, !!c[k], 'bool', { label: l })} <span>${l}</span></label>`;
@@ -270,7 +300,7 @@ function qMoveBy(id, buf) {
 /* ----- Q17: box select in the elevation and in 3D (Shift or Ctrl drag on empty space) ----- */
 let qBox = null;
 document.addEventListener('pointerdown', e => {
-  if (!(e.shiftKey || e.ctrlKey || e.metaKey) || e.button !== 0 || ui.tab !== 'room') return;
+  if (!(e.shiftKey || e.ctrlKey || e.metaKey) || e.button !== 0 || ui.tab !== 'room' || (typeof walkOwns === 'function' && walkOwns(e))) return;
   const ev = e.target.closest && e.target.closest('#elev'), v3 = e.target.closest && e.target.closest('#room3d');
   if (ev && !e.target.closest('[data-cab],[data-shape],[data-rz]')) {
     const p = elevPoint(e), r = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); r.setAttribute('class', 'selbox nss'); ev.appendChild(r);
@@ -297,6 +327,12 @@ document.addEventListener('pointerup', () => {
     }
   } else if (b.kind === '3d') {
     roomViewer.controls.enabled = true;
+    // 0.64.294: Shift or Ctrl click (no drag) on a cabinet in 3D adds it to the picked ones, or takes it off, like the plan.
+    if (b.x1 === undefined || Math.hypot(b.x1 - b.x0, b.y1 - b.y0) < 5) {
+      let id = null; try { id = roomViewer.pick(b.x0, b.y0); } catch (_) { id = null; }
+      if (id && cab(id)) { const c = cab(id); toggleMulti(c.autoOf && cab(c.autoOf) ? c.autoOf : id); }
+      return;
+    }
     if (b.x1 !== undefined) {
       const v = roomViewer, rc = v.renderer.domElement.getBoundingClientRect(), x0 = Math.min(b.x0, b.x1), x1 = Math.max(b.x0, b.x1), y0 = Math.min(b.y0, b.y1), y1 = Math.max(b.y0, b.y1);
       const boxes = {}; v.root.traverse(o => { if (o.isMesh && o.userData.cabId) (boxes[o.userData.cabId] = boxes[o.userData.cabId] || new THREE.Box3()).expandByObject(o); });

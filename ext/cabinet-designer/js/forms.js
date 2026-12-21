@@ -45,14 +45,25 @@ function resolve(ref) {
   const i = ref.indexOf(':'), k = i < 0 ? ref : ref.slice(0, i), id = i < 0 ? '' : ref.slice(i + 1);
   switch (k) {
     case 'layout': return (S.job.layout = S.job.layout || {});
+    // 0.64.380: this job's own product rule picks (Settings › Product rules, shopset.js ruleOn).
+    case 'jrules': return (S.job.rules = S.job.rules || {});
     case 'job': return S.job; case 'jobp': return S.job.params; case 'jobd': return S.job.defaults;
     // One gap for doors, drawers and cabinets: half of it goes at each cabinet edge, so neighbours meet at the same gap.
     case 'jobgap': return { get gap() { return S.job.params.frontGap ?? SHOP_PARAMS.frontGap; }, set gap(v) { S.job.params.frontGap = v; S.job.params.frontSideReveal = v / 2; } };
     case 'room': return id ? roomById(id) : curRoom();
+    // 0.64.570: the Trim style of the job (trim) or a room (trim:<room id>), trimstyle.js.
+    case 'trim': { if (!id) return (S.job.trim = S.job.trim || {}); const r = roomById(id); return r && (r.trim = r.trim || {}); }
     case 'rset': { const r = roomById(id); return r && (r.settings = r.settings || {}); }
     case 'roomp': { const r = roomById(id); return r && (r.params = r.params || {}); }
     case 'cab': case 'cabpos': case 'cabgap': return cab(id); case 'cabk': { const c = cab(id); return c && c.corner; } case 'cabp': { const c = cab(id); return c && c.params; }
     case 'cabmp': { const c = cab(id); return c && (c.mp = c.mp || {}); }
+    // 0.64.325: a cabinet's typed-over price amounts (pricing.js PX_SET).
+    // 0.64.325: a cabinet in any room (Pricing > Quote rows).
+    case 'cabx': return S.rooms.flatMap(r => r.cabinets || []).find(c => c.id === id) || null;
+    case 'cabpx': { const c = cab(id); return c && (c.pxSet = c.pxSet || {}); }
+    // 0.64.345: a typed price for one line of the Quote, this job only (pricing.js lineTyped).
+    case 'pxline': { const o = (S.job.priceOver = S.job.priceOver || {}); return (o.line = o.line || {}); }
+    case 'cabxpx': { const c = S.rooms.flatMap(r => r.cabinets || []).find(x => x.id === id); return c && (c.pxSet = c.pxSet || {}); }
     case 'cabc': { const c = cab(id); return c && (c.construction = c.construction || defaultConstruction(c.cat)); }
     case 'wall': return wall(id);
     // 0.63.4: a wall's stone or panel detail (walldetail.js).
@@ -67,6 +78,13 @@ function resolve(ref) {
     case 'lib': return libItem(id); case 'libp': { const l = libItem(id); return l && (l.params = l.params || {}); }
     case 'des': return S.designer; case 'desp': return S.designer && (S.designer.params = S.designer.params || {});
     case 'desc': return S.designer && S.designer.construction;
+    // 0.64.335: one of a material's other sheet sizes, and its Add a thickness pick (matsizes.js).
+    case 'msz': return typeof mszRef === 'function' ? mszRef(id) : null;
+    case 'msadd': return typeof msAddRef === 'function' ? msAddRef(id) : null;
+    // 0.64.380: one of the job's door makers (pricing.js doorMakers); the list is copied into the job the first time it is edited.
+    case 'dmk': { if (!Array.isArray(S.doorMakers) || !S.doorMakers.length) S.doorMakers = DOOR_MAKERS0.map(x => ({ ...x })); return S.doorMakers.find(x => x.id === id) || null; }
+    // 0.64.588: one of the job's countertop makers (pricing.js topMakers), copied into the job the first time it is edited.
+    case 'tmk': { if (!Array.isArray(S.topMakers) || !S.topMakers.length) S.topMakers = TOP_MAKERS0.map(x => ({ ...x })); return S.topMakers.find(x => x.id === id) || null; }
     case 'mat': return mat(id); case 'door': return S.doorStyles.find(d => d.id === id);
     // 0.63.35: one split rule of a door style (srule:<style id>:<n>); a panel's own mid stiles and rails (pspl:<cabinet
     // id>[:L|R], or a shape's), and a face section's (secm:<cabinet id>:<section key>).
@@ -108,12 +126,22 @@ function resolve(ref) {
     case 'tsel': return typeof topSelRef === 'function' ? topSelRef(id) : null;
     case 'gmold': return (S.genMolds || []).find(g => g.id === id);
     case 'light': return (S.lights || []).find(l => l.id === id);
+    // 0.64.464: light switches (lights.js): lgrp:<switch id> its name, lgpick:<light id> the switch a light is on
+    case 'lgrp': return typeof lightGroupRef === 'function' ? lightGroupRef(id) : null;
+    case 'lgpick': return typeof lightPickRef === 'function' ? lightPickRef(id) : null;
+    case 'lgfix': return typeof lightFixPickRef === 'function' ? lightFixPickRef(id) : null;
     case 'mold': return molding(id);
     case 'ptpl': return S.partTemplates.find(t => t.id === id);
     // A group inside a hardware item, e.g. hwx:jt-dowel:female
     case 'hwx': { const [hid, sub] = id.split(':'), h = hw(hid); if (!h) return null; return (h[sub] = h[sub] && typeof h[sub] === 'object' ? h[sub] : sub === 'top' && h.ends ? { ...h.ends } : {}); }
     // 0.64.105: a stepped ceiling area's height (vmore.js ceilZoneRef): rczone:<area number>
     case 'rczone': return typeof ceilZoneRef === 'function' ? ceilZoneRef(id) : null;
+    // 0.64.359: a raised floor area's boxes (floors.js floorRef): rflr:<area id>
+    case 'rflr': return typeof floorRef === 'function' ? floorRef(id) : null;
+    // 0.64.430: a soffit's boxes (soffits.js soffitRef): rsof:<soffit id>
+    case 'rsof': return typeof soffitRef === 'function' ? soffitRef(id) : null;
+    // 0.64.437: a ceiling beam's boxes (beams.js beamRef): rbeam:<beam id>
+    case 'rbeam': return typeof beamRef === 'function' ? beamRef(id) : null;
     case 'rceil': { const r = curRoom(); return r && (r.ceiling = r.ceiling || {}); }
     // 0.63.18 (Ayden 2026-11-24): Room tab › Walls › Wall height sets every wall in the room at once (and new walls drawn in it).
     // 0.63.48: Room tab › Floor is the room's Textures › Floor pick ('fl:<key>' for the painted floors in landscape.js).
@@ -128,6 +156,19 @@ function resolve(ref) {
     case 'fixt': return typeof fixtById === 'function' ? fixtById(id) : null;
     // 0.64.131: a wood hood's Mozaik settings on the Hood tab (hoodmaker.js): hoodp:<cabinet id>
     case 'hoodp': return typeof hoodPrmRef === 'function' ? hoodPrmRef(id) : null;
+    // 0.64.284: a hood's quick taper numbers on the Shape tab (hoodshape.js): hshq:<cabinet id>
+    case 'hshq': return typeof hoodQuickRef === 'function' ? hoodQuickRef(id) : null;
+    case 'hskirt': return typeof hoodSkirtRef === 'function' ? hoodSkirtRef(id) : null;
+    // 0.64.590: one metal band around a hood (hood.js): hband:<cabinet id>:<index>.
+    case 'hband': return typeof hoodBandRef === 'function' ? hoodBandRef(id) : null;
+    // 0.64.623: the hood's metal corner bead (hood.js): hcorner:<cabinet id>.
+    case 'hcorner': return typeof hoodCornerRef === 'function' ? hoodCornerRef(id) : null;
+    // 0.64.287: how far each edge of a hood's front comes in (hfbox:<cabinet id>).
+    // 0.64.290: one section of a hood's front (hoodsecs.js): hsec:<cabinet id>:<key>.
+    case 'hsec': return typeof hsRef === 'function' ? hsRef(id) : null;
+    case 'hfbox': { const c = cab(id); return c ? (c.faceBox = c.faceBox || {}) : null; }
+    // 0.64.577: one piece of a Cabinet doors walk-through leaf (roomdoors.js wtLeafSet): wtl:<fixture id>:<piece, top first>.
+    case 'wtl': return typeof fixtById === 'function' ? fixtById(id.slice(0, id.lastIndexOf(':'))) : null;
     case 'fixtpos': return typeof fixtById === 'function' ? fixtById(id) : null;
     case 'shppos': return shapeById(id);
     case 'slib': return shapeLibItem(id);
@@ -163,20 +204,30 @@ document.addEventListener('change', e => {
   let v = readVal(el); const ref = el.dataset.obj, field = el.dataset.field;
   if (v === undefined) { if (!el.classList.contains('fxbad')) render(); return; }
   el.classList.remove('fxbad'); el.removeAttribute('title');
+  // 0.64.213: Settings › Shop belongs to the shop too (shopset.js): saved on its own, out of undo.
+  if (ref === 'shopset' && typeof shopSetField === 'function') { shopSetField(field, v); return; }
   // Price sheets belong to the shop, not the job, so they save on their own and stay out of undo.
   if (/^(pshp?|instp?):/.test(ref)) {
+    // 0.64.181: inside a job a price box is the job's own number; only Libraries › Prices changes a level for every job.
+    if (ui.tab !== 'prices' && typeof jobPriceSet === 'function') { jobPriceSet(ref, field, v); return; }
     const o = priceRef(ref); if (!o) return;
     if (v === '' && /^(pshp|instp):/.test(ref)) delete o[field]; else o[field] = v;
     savePrices(); renderPricing(); if (ui.quick && typeof renderQuick === 'function') renderQuick(); return;
   }
+  // A locked job's own prices stay as they were locked.
+  if (typeof priceLock === 'function' && priceLock() && (/^(pjs|pov):/.test(ref) || (ref === 'job' && ['topSq', 'dbxNoUp'].includes(field)))) { flash('This job\'s prices are locked. Unlock them on Pricing to change them.'); render(); return; }
   let note = '';
   // Formulas that name a value are kept and worked out again later; sizes worked out from a wall end are not.
   const raw = el.value.trim(), keepFx = NUM_TYPES.includes(el.dataset.type) && !/^cabpos:|^cabgap:|^wcap|^fixtpos:|^shppos:|^tsel:/.test(ref) && !(ref.startsWith('wall:') && ['len', 'angle'].includes(field));
   mutate(() => {
     const o = resolve(ref); if (!o) return;
+    // 0.64.359: Elevation is typed from the floor the item stands on (a raised floor area adds its step, floors.js).
+    if (field === 'elev' && +o.flr && typeof v === 'number' && /^(cab|fixt|shp):/.test(ref)) v = r3(v + +o.flr);
     if (typeof cabLogField === 'function') cabLogField(ref, field, el);
     const prevFx = fxOf(ref, field);
     if (keepFx) setFormula(ref, field, isLiveFx(raw) ? raw.replace(/^=/, '').trim() : null);
+    // 0.64.591: a new style on one top (Tops tab rows) shows its own picture: the top's own Look comes off.
+    if (field === 'top' && /^(ctrun|gtop):/.test(ref) && typeof topLookOff === 'function') topLookOff(o);
     if (ref === 'shd' && (field === 'bw' || field === 'bh')) return scaleShape(o, field, v);
     if (ref.startsWith('shdpt:') && field === 'len') return setEdgeLen(S.shapeDesign.pts, +ref.split(':')[1], v);
     if (ref.startsWith('cvar:') && field === 'k') {
@@ -221,16 +272,42 @@ document.addEventListener('change', e => {
     if (ref.startsWith('mold:') && field === 'profile' && v === 'shape') { o.profile = v; if (!(o.pts || []).length) o.pts = moldStartPts(); moldFitShape(o); return; }
     // An appliance or shape set a distance off either wall end, like a cabinet's From left / From right.
     // An appliance, window or doorway on a wall grows its width the same way a cabinet does (see qGrow).
+    // 0.64.363 (Ayden 2026-12-11: "i cant change position of to the wall end"): the box was shown read-only. Typing it
+    // moves the piece so its far side sits that far from the wall end (the start stays the other measure).
+    if (ref.startsWith('wtl:') && typeof wtLeafSet === 'function') { wtLeafSet(o, +ref.slice(ref.lastIndexOf(':') + 1), field, v); return; }
+    if (ref.startsWith('fixt:') && field === 'toEnd' && o.wall && wall(o.wall)) { if (isFinite(v)) o.off = r3(wg(wall(o.wall)).L - o.w - v); return; }
     if (ref.startsWith('fixt:') && field === 'w' && v > 0 && o.wall && wall(o.wall) && typeof qGrow === 'function') { const px = xProxy(o); qGrow(px, v); o.off = px.off; o.w = v; return; }
     // A sink's mount: apron front sinks also set the apron (the cabinet under it gets its apron build).
     // A doorway that leads to another room (Walk goes through it); links a door in that room back.
     // 0.64.107: a stair's steps, size and the room it leads up to (stairs.js).
     if (ref.startsWith('fixt:') && typeof stairSet === 'function' && stairSet(o, field, v)) return;
-    if (ref.startsWith('fixt:') && field === 'leadsTo' && typeof doorLink === 'function') { doorLink(o, v); return; }
+    if (ref.startsWith('fixt:') && (field === 'leadsTo' || field === 'leadsDoor') && v === '__black' && typeof doorBlackSet === 'function') { doorBlackSet(o, true); return; }
+    if (ref.startsWith('fixt:') && field === 'leadsTo' && v === '__dead') { if (typeof doorBlackSet === 'function') doorBlackSet(o, false); if (typeof doorLink === 'function') doorLink(o, ''); o.dead = +o.dead > 0 ? o.dead : 36; return; }
+    if (ref.startsWith('fixt:') && field === 'leadsTo' && v !== '__dead') delete o.dead;
+    if (ref.startsWith('fixt:') && field === 'leadsTo' && typeof doorLink === 'function') { if (typeof doorBlackSet === 'function') doorBlackSet(o, false); doorLink(o, v); return; }
     if (ref.startsWith('fixt:') && field === 'leadsDoor' && typeof doorMeet === 'function') { doorMeet(o, v); return; }
-    if (ref.startsWith('fixt:') && field === 'join' && typeof doorSetJoin === 'function') { doorSetJoin(o, v === 'see' || v === 'join' || v === 'off' ? v : !!v); return; }
+    if (ref.startsWith('fixt:') && field === 'join' && typeof doorSetJoin === 'function') { doorSetJoin(o, v === 'see' || v === 'join' || v === 'off' || v === 'hall' ? v : !!v); return; }
+    // 0.64.338: a Hallway's length and width are one setting for both doorways.
+    // 0.64.445: and its shape, turn and every way's length and width (hallSet, house.js).
+    if (ref.startsWith('fixt:') && /^hall(Len|W|Shape|Turn|Spare)/.test(field) && typeof hallSet === 'function') { hallSet(o, field, v); return; }
     // 0.63.30: a doorway's Door type (roomdoors.js) also sets its casing and, unless typed, its name.
-    if (ref.startsWith('fixt:') && field === 'dtype' && typeof doorSetType === 'function') { doorSetType(o, v); return; }
+    if (ref.startsWith('fixt:') && field === 'dtype' && typeof doorSetType === 'function') { doorSetType(o, v); if (typeof doorMirror === 'function') doorMirror(o); return; }
+    // 0.64.202: a joined doorway's door style and hinge side are one door, set from either room.
+    if (ref.startsWith('fixt:') && (field === 'dstyle' || field === 'swing' || field === 'pnl') && typeof doorMirror === 'function' && doorType(o)) { o[field] = v; doorMirror(o); return; }
+    // 0.64.381: a decorative part's typed Out from the wall stays put (decorFit leaves it); a blank price goes back to the list.
+    // 0.64.448: a placed model's or appliance's Outset (its back off the wall, fixtShift in fixtures.js).
+    if (ref.startsWith('fixt:') && field === 'outset') { const n = o.kind === 'furniture' ? +v || 0 : Math.max(0, +v || 0); if (n) o.outset = r3(n); else delete o.outset; return; }
+    // 0.64.478: furniture turned a quarter keeps its spot on the floor, its width and depth swapped (furniture.js).
+    if (ref.startsWith('fixt:') && field === 'turn' && typeof furnSetTurn === 'function') { furnSetTurn(o, v); return; }
+    if (ref.startsWith('fixt:') && (field === 'w' || field === 'd') && o.kind === 'furniture' && typeof furnSetSize === 'function' && furnSetSize(o, field, v)) return;
+    if (ref.startsWith('fixt:') && o.kind === 'decor' && field === 'out') { o.out = Math.max(0, +v || 0); o.outSet = true; return; }
+    if (ref.startsWith('fixt:') && o.kind === 'decor' && field === 'vi' && typeof decorPick === 'function') { decorPick(o, v); return; }
+    // 0.64.382: Size and Wood from the supplier's list (decorChoose); a mantel's supplier finish.
+    if (ref.startsWith('fixt:') && o.kind === 'decor' && (field === 'dsize' || field === 'dwood') && typeof decorChoose === 'function') { decorChoose(o, field, v); return; }
+    if (ref.startsWith('fixt:') && o.kind === 'decor' && field === 'fin') { o.fin = String(v || ''); return; }
+    // 0.64.403: the shop's own finish on a part bought unfinished (decorShop in decor.js decides what it may take).
+    if (ref.startsWith('fixt:') && o.kind === 'decor' && field === 'sfin') { if (v) o.sfin = String(v); else delete o.sfin; return; }
+    if (ref.startsWith('fixt:') && o.kind === 'decor' && field === 'price') { if (v === '' || v == null || !isFinite(+v)) delete o.price; else o.price = +v; return; }
     if (ref.startsWith('fixt:') && field === 'selev' && typeof sinkSetElev === 'function') { sinkSetElev(o, v); return; }
     if (ref.startsWith('fixt:') && field === 'mount') { o.mount = v; if (v === 'apron') o.apron = true; else delete o.apron; return; }
     if (ref.startsWith('shp:') && (field === 'legW' || field === 'legH') && typeof shapeLegSize === 'function') return shapeLegSize(o, field, v);
@@ -238,6 +315,8 @@ document.addEventListener('change', e => {
     // Classification Base/Wall/Tall also sets how the product is built; other classes keep their Built as pick.
     if ((ref === 'des' || ref.startsWith('lib:')) && field === 'group') { o.group = v; if (CLASS_CAT[v]) o.cat = CLASS_CAT[v]; return; }
     if (ref.startsWith('cab:') && field === 'appl' && typeof setAppl === 'function') return setAppl(o, v);
+    // 0.64.325: the shop's tongue and groove back panel, added to the job's materials the first time it is picked.
+    if (ref.startsWith('cab:') && field === 'backMat') { if (v === '__tg') v = ensureTGBack(); if (v) o.backMat = v; else delete o.backMat; return; }
     if (ref.startsWith('cabmp:') && typeof madeSync === 'function') { o[field] = v; madeSync(cab(ref.slice(6))); return; }
     if (ref.startsWith('wall:') && field === 'len') return setWallLen(o, v + wg(o).L - insideLen(o));
     if (ref.startsWith('wall:') && field === 'angle') return setWallAngle(o, v);
@@ -258,19 +337,13 @@ document.addEventListener('change', e => {
       settleWall(w); return;
     }
     // Space to the next cabinet: with only the wall on that side it is the same as From left / From right.
-    if (ref.startsWith('cabgap:') && !gapIsWall(o, field)) {
-      const was = o.off; setOpenGap(o, field, v); const want = o.off;
-      if (!settle(o)) { o.off = want; note = overlapSay(o); }
-      else if (Math.abs(o.off - want) > 0.01) note = 'Another cabinet or wall is in the way, so it moved to the nearest free spot.';
-      return;
-    }
+    // 0.64.429: one cabinet, or the picked group it is in as one block, measured from its outer edges (groupmove.js).
+    if (ref.startsWith('cabgap:') && !setGapIsWall(o, field)) { note = moveNote(o, moveSetGap(o, field, v)); return; }
     if (ref.startsWith('cabpos:') || ref.startsWith('cabgap:')) {
-      const was = o.off, wasFill = o['fill' + field]; setFromEnd(o, field, v); const want = o.off;
       // A cabinet set a distance off a wall gets a filler that fills that gap; flush to the wall it needs none.
-      if (o['fill' + field] !== 'off') o['fill' + field] = v > 0.01 ? 'on' : '';
-      if (!settle(o)) { o.off = want; note = overlapSay(o); }
-      else if (Math.abs(o.off - want) > 0.01) note = 'Another cabinet or wall is in the way, so it moved to the nearest free spot.';
-      else if (v > 0.01 && fillersOf(o).some(f => f.end === field)) note = `Filler set to ${fmtLen(fromEnd(o, field))}`;
+      setEndFiller(o, field, v);
+      note = moveNote(o, moveSetFromEnd(o, field, v));
+      if (!note && v > 0.01 && moveSet(o).some(k => fillersOf(k).some(f => f.end === field))) note = `Filler set to ${fmtLen(setFromEndOf(o, field))}`;
       return;
     }
     // A cabinet can never overlap: a new size or spot slides it to the nearest free place, or is refused.
@@ -396,7 +469,11 @@ function interiorSection(ref, obj, pref, c) {
   const r = 'sub:inserts|' + ref, ins = obj.inserts || [];
   const field = (it, i, f) => f === 'n' ? fld(it.type === 'traydiv' ? 'Dividers' : 'How many', r, i + '.n', it.n, 'int')
     : f === 'h' ? fld('Box height', r, i + '.h', it.h, 'len')
+    : f === 'thick' ? fld('Thickness', r, i + '.thick', String(+it.thick || 0.25), 'select', { options: [{ v: '0.25', l: '1/4"' }, { v: '0.5', l: '1/2"' }] })
+    : f === 'dado' ? fld('Held in', r, i + '.dado', it.dado === 'on' ? 'on' : 'off', 'select', { options: [{ v: 'on', l: 'Dados in the bottom and top' }, { v: 'off', l: 'Nothing (loose)' }], wide: true })
     : f === 'x' ? fld('From left inside', r, i + '.x', it.x, 'rowh', { ph: '* = centered' })
+    : f === 'z' ? fld('Up from bottom', r, i + '.z', it.z, 'len', { title: 'Its own height up from the cabinet bottom (empty: spaced evenly)' })
+    : f === 'canH' ? fld('Can height', r, i + '.canH', it.canH, 'len', { title: 'How tall the cans are (empty: as tall as the bin frame)' })
     : fld('Name on hardware list', r, i + '.name', it.name, 'text', { wide: true });
   return `<div class="psec"><div class="eyebrow">Interior</div>
     <div class="stepper"><span>Adjustable shelves</span><button class="btn sm" data-act="shelf-step" data-ref="${esc(pref)}" data-v="${n}" data-id="-1" aria-label="One less shelf"${n ? '' : ' disabled'}>&minus;</button><b class="mono">${n}</b><button class="btn sm" data-act="shelf-step" data-ref="${esc(pref)}" data-v="${n}" data-id="1" aria-label="One more shelf">+</button></div>

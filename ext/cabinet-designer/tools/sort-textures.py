@@ -52,7 +52,7 @@ def sort(t):
   if re.search(METAL, n) and not re.search(r'wood', n): return 'Metal', 'Glass' if 'glass' in n or 'mirror' in n else 'Metal'
   if fname.startswith('COLOURpyne'): return 'Melamine', 'COLOURpyne'
   if top == 'Paint' and re.search(MELA, n) or sub == 'Melamine': return 'Melamine', 'Woodgrain' if re.search(r'oak|maple|pine|birch|hewn|ash|beech|pearwood|barolo|wood', n) else 'Solid colors'
-  if top == 'Wood' or re.search(r'plywood', n):
+  if top in ('Wood', 'Veneer') or re.search(r'plywood', n):
     for sp, rx in SPECIES:
       if re.search(rx, n): return 'Wood', sp
     return 'Wood', 'Other wood'

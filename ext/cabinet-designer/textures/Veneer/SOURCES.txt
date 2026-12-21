@@ -1,0 +1,26 @@
+Wood veneer scans from Poly Haven (https://polyhaven.com), license CC0 (https://polyhaven.com/license):
+free for any use including commercial, no attribution required. Downloaded 2026-12-04 (2K JPG, MD5 checked
+against the Poly Haven API), turned so the grain runs up, toned to a clear-finished color, normal + roughness
+remapped for a satin finish. Built with a script kept in the project thread.
+
+White Oak         white_oak_veneer        (0.5 m tile, 19.7 in)
+Rift White Oak    silver_oak_veneer_01    (1 m)
+Rustic White Oak  oak_wood_planks         (1.2 m = 47.2 in; plain-sawn character oak boards with pin knots, 0.64.334; was oak_veneer_01)
+Red Oak           red_oak_veneer          (1 m)
+Walnut            walnut_veneer           (1.8 m)
+Cherry            cherry_veneer           (1 m)
+Maple             Ayden's own photo of the rotary-cut maple he buys (2026-12-07), made seamless, broad light patches evened, toned to clear-finish maple #e3cba3; normal/rough made from it (about 48 in, surface detail as faint as the old scan)
+Ash               ash_veneer              (1 m)
+Birch             oak_veneer_03           (1 m, stand-in: no birch scan)
+Alder             okoume_veneer           (1 m, stand-in: no alder scan)
+Hickory           natural_walnut_veneer   (1 m, stand-in: no hickory scan)
+Maple straight    Poly Haven white_maple_veneer (CC0), the plain sliced maple scan used before 0.64.262; now only for solid maple door stiles and rails (0.64.277)
+
+Not from Poly Haven, in textures/Wood/Oak (0.64.332):
+Rustic White Oak Light Lacquer   the same picture as Veneer/Rustic White Oak.jpg (Poly Haven oak_wood_planks, CC0), turned so the grain runs up, toned per channel in linear light to clear lacquer on white oak #cdac81; uses the Rustic White Oak normal/rough maps (47.2 in)
+Melamine/Laminate/Pelee Island Pear   Arauco Prism TFL WF467 full-sheet picture (na.arauco.com, 48x96 at 21 dpi), middle 43.4 in cut seamless with a 4.6 in cross-fade, 1024 px
+
+Reclaimed (0.64.342), from Poly Haven rough_wood (CC0, one weathered board face, 0.5 m), built by tools/reclaimed-texture.py:
+Reclaimed Beam     the board toned to weathered barnwood (#7c6655), 19.7 in (beam legs)
+Reclaimed Planks   8 planks side by side cut from the board (stretched 2x along the grain, cut where fewest checks run across),
+                   each its own tone, 1/8" eased edges and a dark seam; 8 plank widths wide (material picture size 40 = 5" boards)

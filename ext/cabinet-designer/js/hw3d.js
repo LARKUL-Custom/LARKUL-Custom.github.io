@@ -13,8 +13,23 @@ const HW3D = { metal: '#b4b9be', hole: '#16120e', sig: null };
 const hwMM = v => v / 25.4;
 
 // One mesh from many small pieces: each { g: geometry, m: Matrix4 } baked into one position + normal list.
+// 0.64.415 (Ayden 2026-12-14: "adjusting the molding is very taxing"): every edit rebuilds the room's 3D, and baking the
+// Blum hinge and slide models of every front again was most of it (Argil kitchen: ~280 ms of each ~500 ms rebuild, the
+// copy of each model moved into place point by point). The same pieces at the same places bake to the same points, so a
+// bake is kept by its pieces (model + placement) and reused; only fronts that really changed bake again. Nothing ever
+// writes into the baked arrays (a moving link or slide moves its mesh, hwLinkSet / hwFollow), so meshes can share them.
+const HWBAKE = new Map();
 function hwBake(list) {
   if (!list.length) return null;
+  const key = list.map(({ g, m }) => g.uuid + ':' + m.elements.join(',')).join('|'), hit = HWBAKE.get(key);
+  if (hit) { HWBAKE.delete(key); HWBAKE.set(key, hit); return hit; }
+  const b = hwBake0(list);
+  // Kept up to ~80 MB of points (a big kitchen is ~40): the longest unused go first.
+  HWBAKE.set(key, b); HWBAKE.n = (HWBAKE.n || 0) + b.pos.length * 2;
+  while (HWBAKE.n > 2e7 && HWBAKE.size > 1) { const [k0, o] = HWBAKE.entries().next().value; HWBAKE.delete(k0); HWBAKE.n -= o.pos.length * 2; }
+  return b;
+}
+function hwBake0(list) {
   const gs = list.map(({ g, m }) => { const q = g.index ? g.toNonIndexed() : g.clone(); q.applyMatrix4(m); return q; });
   const n = gs.reduce((a, q) => a + q.attributes.position.count, 0), pos = new Float32Array(n * 3), nor = new Float32Array(n * 3);
   let k = 0;
@@ -52,6 +67,10 @@ function hwModel(key) {
   if (hwInst()) return null;
   if (hwModel[key]) return hwModel[key];
   if (typeof modelLoad !== 'function' || typeof modelReady !== 'function') return null;
+  // 0.64.407 (Ayden 2026-12-14: Realistic stutters while it loads): the first piece asked for starts all of Blum's models
+  // (about 250 KB), so they come in together with one rebuild of the room; asked one at a time, each one found the next
+  // only after it was drawn (cup, then arm, then lock, then runners: four rebuilds).
+  if (!hwModel.all) { hwModel.all = true; Object.values(HWM).concat(...[15, 18, 21].map(l => ['Cabinet', 'Drawer'].map(p => 'std:Blum 563H ' + l + ' ' + p))).forEach(k => modelLoad(k)); }
   modelLoad(key); if (!modelReady(key)) return null;
   return hwModel[key] = modelGeo[key].mats.map(m => {
     const raw = new Float32Array(m.i.length * 3);
@@ -109,16 +128,19 @@ function hwMergeAll(lists, put) { for (const k in lists) { const m = hwMerge(lis
 // A link joins the arm to the hinge body and stretches as the door swings (hwFollow), so it never comes apart.
 function hw3dFront(c, p, f, ft, D, add, fixed) {
   const list = [], isDoor = f.type === 'door', stat = [];
-  const hg = isDoor && ((f.face && typeof cornerHingeHw === 'function' && cornerHingeHw(c, f)) || hwPick(cabSet(c, 'hinge'), 'hinge'));
+  const hg = isDoor && ((f.face && typeof cornerHingeHw === 'function' && cornerHingeHw(c, f)) || cabHinge(c));
   const real = hwModelsReady(), L = real ? hwLists() : null, LS = real ? hwLists() : null;
   if (hg && hg.cupDiaMM) {
     const fh = f.z1 - f.z0, r = hwMM(hg.cupDiaMM) / 2, cupY = hwMM((+hg.cupEdgeMM || 0) + hg.cupDiaMM / 2), R = f.hinge === 'R';
     const e = R ? -1 : 1, cx = R ? f.x1 - cupY : f.x0 + cupY;   // e: from the door's hinge edge in toward the cabinet
     // The arm sits on the plate on the cabinet side the door hangs on (an overlay door's edge is at the side's outside).
-    const t = (mat(cabMatT(cabSet(c, 'cabMatT')).carcass) || S.materials[0]).thick, W = c.w;
-    const onSide = !f.face && !faceFrame(c) && !(c.pocket === 'on') && (R ? Math.abs(f.x1 - W) < 1 : Math.abs(f.x0) < 1);
-    const sideIn = R ? W - t : t, armX = sideIn + e * hwMM(9 + 5.5);
-    const plY = hwMM(((hg.plateHoles || [])[0] || { y: 37 }).y), sideFront = c.d - ffThick(c);
+    const t = (mat(cabMatTOf(c).carcass) || S.materials[0]).thick, W = c.w;
+    // 0.64.595 (Ayden 2026-12-19: "blind corners are missing hinges in walk"): the arm goes on whatever the plates are
+    // drilled into (hingeMountX): the side, a blind corner's inside panel or a section partition. It was the box side only,
+    // so a blind side door kept its cups and plates but lost the arm between them.
+    const mx = typeof hingeMountX === 'function' ? hingeMountX(c, p, f, t) : null, onSide = mx !== null;
+    const sideIn = onSide ? mx : R ? W - t : t, armX = sideIn + e * hwMM(9 + 5.5);
+    const plY = hwMM(((hg.plateHoles || [])[0] || { y: 37 }).y), sideFront = c.d - ffThick(c) - insetT(c);   // an inset door's plate sits its thickness further back
     const ears = (hg.cupExtra || []).length ? hg.cupExtra : [{ dx: -22.5, dy: 9.5 }, { dx: 22.5, dy: 9.5 }];
     hingeHeights(p, fh, hg).forEach(hp => {
       if (real) {
@@ -154,7 +176,7 @@ function hw3dFront(c, p, f, ft, D, add, fixed) {
     // On a drawer the screw comes through the drawer box front; the head sits on its inside face.
     const zb = bx && bx.st ? bx.front - bx.st : D;
     const hr = Math.max(hwMM(3.8), (pp.hw.holeDiaMM ? hwMM(pp.hw.holeDiaMM) : 0) * 0.9);
-    pullHoles(pp, ft).forEach(h => list.push({ g: hwCyl(), m: hwM(f.x0 + h.y, f.z0 + h.x, zb - hwMM(1), hr, hr, hwMM(2)) }));
+    pullSpots(pp).flatMap(q => pullHoles(q, ft)).forEach(h => list.push({ g: hwCyl(), m: hwM(f.x0 + h.y, f.z0 + h.x, zb - hwMM(1), hr, hr, hwMM(2)) }));
   }
   // 0.64.21 (Ayden 2026-11-26: "add drawer guides, like our blum tandem 563s"): each drawer's guides, a pair of Blum
   // TANDEM 563H at the length the cut list picks (drawerBoxAt: runner length = the box's length), at the height the
@@ -183,6 +205,18 @@ function hw3dFront(c, p, f, ft, D, add, fixed) {
       mid.push({ g: hwBox(), m: hwM(xf + e * hwMM(8.5), ob + hwMM(10.5), zc, hwMM(12), hwMM(3), runL - hwMM(8)) });     // middle member
       list.push({ g: hwBox(), m: hwM(xf + e * hwMM(13), ob + hwMM(13), bx.front - bx.d / 2, hwMM(14), hwMM(2), bx.d - hwMM(12)) }); // drawer member
       list.push({ g: hwBox(), m: hwM(xf + e * hwMM(30), ob + hwMM(11), bx.front - hwMM(26), hwMM(36), hwMM(6), hwMM(40)) });          // T51.1901 lock
+    });
+    const mm = hwMerge(mid, hwMat());
+    if (mm) { const g = new THREE.Group(); g.userData.hwHalf = true; g.add(mm); add(g, 'hardware'); }
+  }
+  // 0.64.172: a side mount (HR MAX 303FU, 1/2" each side) on the side of the box, 45 mm tall, centred on its screw holes
+  // 22 mm up the box: the cabinet member stays, the middle member goes half way, the drawer member comes out with the box.
+  else if (sl && /side\s*-?\s*mount|ball\s*bearing/i.test(sl.name || '')) {
+    const gap = hwMM(+sl.widthDeductMM || 25.4) / 2, yc = bx.z + hwMM(22), L = bx.d, zc = bx.front - L / 2, mid = [];
+    [[bx.x0 - gap, 1], [bx.x1 + gap, -1]].forEach(([xf, e]) => {
+      stat.push({ g: hwBox(), m: hwM(xf + e * gap * 0.15, yc, zc, gap * 0.3, hwMM(45), L) });
+      mid.push({ g: hwBox(), m: hwM(xf + e * gap * 0.5, yc, zc, gap * 0.3, hwMM(38), L - hwMM(10)) });
+      list.push({ g: hwBox(), m: hwM(xf + e * gap * 0.85, yc, zc, gap * 0.3, hwMM(32), L - hwMM(20)) });
     });
     const mm = hwMerge(mid, hwMat());
     if (mm) { const g = new THREE.Group(); g.userData.hwHalf = true; g.add(mm); add(g, 'hardware'); }

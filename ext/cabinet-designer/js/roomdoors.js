@@ -53,6 +53,25 @@ function doorSetType(f, v) {
   if (v === 'arch' && was !== 'arch') delete f.rise;
   if (autoName) f.name = ROOM_DOOR_TYPES.find(x => x.v === v).n;
 }
+// 0.64.202 (Ayden 2026-12-03: "after i swapped it to an open doorway the door inside didnt change"): the two halves of a
+// joined doorway are one hole with one door. A door may hang in only one half (the other an open doorway: Walk draws
+// the half with the door, house.js), but when both halves have a door it is the same door, so its type and style
+// follow to the other half, and taking the door out of one half (open, cased or arched) takes it out of both. The hinge
+// side of a single door is left to each half (which way it swings depends on the room it is seen from).
+function doorMirror(f) {
+  const r = roomById(f.leadsTo), g = r && (r.fixtures || []).find(x => x.id === f.leadsDoor);
+  if (!g || g.leadsDoor !== f.id || g === f || !doorType(g) || !doorHasLeaf(g)) return;
+  g.dtype = doorType(f); g.kind = f.kind;
+  if (f.bare) g.bare = true; else delete g.bare;
+  if (f.dstyle) g.dstyle = f.dstyle; else delete g.dstyle;
+  if (f.pnl) g.pnl = f.pnl; else delete g.pnl;
+  if (f.leafOwn) g.leafOwn = JSON.parse(JSON.stringify(f.leafOwn)); else delete g.leafOwn;
+  if (f.swing === 'both' || f.swing === 'none') g.swing = f.swing;
+  else if (g.swing === 'both' || g.swing === 'none' || !g.swing) g.swing = 'L';
+  if (f.rise) g.rise = f.rise; else delete g.rise;
+  const autoName = !g.name || g.name === (fixtPreset(g.lib) || {}).name || ROOM_DOOR_TYPES.some(x => x.n === g.name);
+  if (autoName) g.name = (ROOM_DOOR_TYPES.find(x => x.v === g.dtype) || {}).n || g.name;
+}
 // An arched opening: how high the arch rises above where it springs from the jambs (default a quarter of the width,
 // 4" to half the width, so 36" gets 9" and a 60" opening 15"), and the circle it is part of.
 function archRise(f) {
@@ -64,6 +83,179 @@ function archOf(f) {
   return { a0, a1, zs, z1, r, R, cx: (a0 + a1) / 2, cz: zs + r - R, at: a => zs + r - R + Math.sqrt(Math.max(0, R * R - Math.pow(a - (a0 + a1) / 2, 2))) };
 }
 
+// 0.64.207 (Ayden 2026-12-04, Covered Bridge walk-through cabinet: "the doors for the walkthrough cab need to be cabinet
+// door on the front, not on the inner wall ... it will be like a fake cabinet that when you open the doors of you can
+// enter into the pantry"): a hinged door's leaves can hang out in front of the wall face (Leaves out from the wall),
+// flush with the cabinet fronts either side, so the doorway behind them is just the opening through the wall.
+const doorLeafOut = f => { const t = doorType(f); return t === 'single' || t === 'double' || t === 'french' ? Math.max(0, +f.leafOut || 0) : 0; };
+
+// 0.64.325 (Ayden 2026-12-10, Covered Bridge: "the doors for the walkthrough match almost the doors for the pantry next to
+// it, he made the face glass and cant seem to match it"): a Cabinet doors leaf is built like the fronts of a real cabinet:
+// the cabinet it is set to look like (f.likeCab), else the nearest cabinet with a door on its wall. Each row of that
+// cabinet's face (a short top panel, a door with its mid rails...) becomes a piece of the leaf, in that cabinet's own door
+// style, finish, panels and pull; the row that grows ('*') takes up the leaf's extra height. Panels (f.pnl) can still
+// swap the door pieces' panels (glass...); left blank they are the cabinet's own.
+function doorMatchCab(f) {
+  const all = (S.cabinets || []).filter(c => !c.autoOf && !c.made && !(c.moz && typeof isMoz === 'function' && isMoz(c)));
+  const hasDoor = c => { try { return (computeFronts(c) || []).some(x => x.type === 'door' && !x.face); } catch (e) { return false; } };
+  if (f.likeCab) { const c = all.find(x => x.id === f.likeCab); if (c && hasDoor(c)) return c; }
+  const mid = (+f.off || 0) + (+f.w || 0) / 2, near = all.filter(c => c.wall === f.wall && (c.side || 1) === (f.side || 1)).sort((a, b) => Math.abs(a.off + a.w / 2 - mid) - Math.abs(b.off + b.w / 2 - mid));
+  return [...near, ...all].find(hasDoor) || null;
+}
+// 0.64.577 (Ayden 2026-12-18: "i cant edit this door and this didnt build as a cabinet walkthrough, i get that its so different
+// but i cant edit the doors is bad"): a Cabinet doors leaf always builds as cabinet fronts, and each of its pieces can be
+// edited like a cabinet's face section. With no cabinet with doors to face it like (a room with none, or only Mozaik ones),
+// it stands in a tall cabinet from the product library (the job's door template, finish and pull, as a new cabinet would
+// get), so it still builds as a walk-through instead of the drawn frame. Each piece (top first) keeps its own picks in
+// f.leafOwn[i]: style, panels (pnl), pull or knob (hwPull), mid rails (midR) and mid stiles (midS); blank = as the cabinet.
+// They ride on the piece's front the way a face section's do (f.style, f.pnl, f.hwPull, f.mids), so frontStyle,
+// pullPlacement and the split rules treat them as on any cabinet.
+const WT_STAND = new Map();
+function doorStandInCab(f) {
+  const lib = S.library || [], k = WT_STAND.get(f.id);
+  if (k && k.lib === lib && k.n === lib.length) return k.c;
+  const hasDoor = c => { try { return (computeFronts(c) || []).some(x => x.type === 'door' && !x.face); } catch (e) { return false; } };
+  const tall = lib.filter(l => l && l.cat === 'Tall' && !l.moz && !l.corner && (l.rows || []).length);
+  let c = null;
+  for (const l of [...tall.filter(l => /pantry/i.test(l.name || '')), ...tall]) {
+    try { const x = newCab(S, l, null, f.side || 1, 0); x.id = '_wt-' + f.id; x.standIn = true; if (hasDoor(x)) { c = x; break; } } catch (e) {}
+  }
+  WT_STAND.set(f.id, { lib, n: lib.length, c });
+  return c;
+}
+const doorLeafCab = f => doorMatchCab(f) || doorStandInCab(f);
+// The pieces' own picks (f.leafOwn, top first), on the piece's front pf.
+function leafOwnOn(f, i, pf) {
+  const o = (f.leafOwn || [])[i]; if (!o) return pf;
+  if (o.style && S.doorStyles.some(d => d.id === o.style)) pf.style = o.style;
+  if (o.pnl) pf.pnl = o.pnl;
+  if (o.hwPull) pf.hwPull = o.hwPull;
+  const n = v => v === '' || v === undefined || v === null || !isFinite(+v) ? null : Math.max(0, +v | 0);
+  if (n(o.midR) !== null || n(o.midS) !== null) pf.mids = { ...(n(o.midR) !== null ? { R: n(o.midR) } : {}), ...(n(o.midS) !== null ? { S: n(o.midS) } : {}) };
+  return pf;
+}
+// The leaf's pieces for the doorway's panel: [{ i, type, label }] top first.
+function wtLeafList(f) {
+  const c = doorLeafCab(f); if (!c) return [];
+  const rows = cabLeafRows(c), nd = rows.filter(x => x.type === 'door').length;
+  let d = 0;
+  return rows.map((x, i) => ({ i, type: x.type, label: x.type === 'door' ? (nd > 1 ? `Door ${++d} (from the top)` : 'Door') : x.type === 'drawer' ? 'Drawer front' : i === 0 ? 'Top panel' : 'Panel' }));
+}
+// Sets one pick on piece i of doorway f (forms.js, ref wtl:<fixture id>:<i>); a joined doorway's other side follows.
+function wtLeafSet(f, i, k, v) {
+  if (!['style', 'pnl', 'hwPull', 'midR', 'midS'].includes(k) || !(i >= 0)) return;
+  const L = (f.leafOwn = Array.isArray(f.leafOwn) ? f.leafOwn : []);
+  while (L.length <= i) L.push({});
+  if (v === '' || v === undefined || v === null) delete L[i][k]; else L[i][k] = String(v);
+  while (L.length && !Object.keys(L[L.length - 1] || {}).length) L.pop();
+  if (!L.length) delete f.leafOwn;
+  if (typeof doorMirror === 'function') doorMirror(f);
+}
+// The doorway panel's boxes for each piece of a Cabinet doors leaf.
+function wtLeafProps(f) {
+  const list = wtLeafList(f); if (!list.length) return '';
+  const c = doorLeafCab(f), hwOpts = typeof hwOf === 'function' ? hwOf('pull').map(h => ({ v: h.id, l: h.name })) : [];
+  const nOpts = (max, l) => [{ v: '', l }, ...Array.from({ length: max + 1 }, (_, n) => ({ v: String(n), l: String(n) }))];
+  const styles = (typeof doorPickList === 'function' ? doorPickList(S.doorStyles, '') : S.doorStyles).map(d => ({ v: d.id, l: d.name }));
+  const box = ({ i, type, label }) => {
+    const o = (f.leafOwn || [])[i] || {}, R = `wtl:${f.id}:${i}`;
+    return `<div class="psec box"><div class="pshead"><b>${esc(label)}</b>${Object.keys(o).length ? '<span class="chip">own</span>' : ''}</div><div class="grid2">`
+      + fld('Style', R, 'style', o.style || '', 'select', { options: [{ v: '', l: 'As cabinet' }, ...styles] })
+      + fld('Panels', R, 'pnl', o.pnl || '', 'select', { options: [{ v: '', l: f.pnl ? 'As doorway' : 'As cabinet' }, ...PANEL_SWAPS.filter(p => p.v).map(p => ({ v: p.v, l: p.l }))] })
+      + (type === 'door' || type === 'drawer' ? fld('Pull or knob', R, 'hwPull', o.hwPull || '', 'select', { options: [{ v: '', l: 'As cabinet' }, ...hwOpts] }) : '')
+      + fld('Mid rails', R, 'midR', o.midR ?? '', 'select', { options: nOpts(4, 'As cabinet') })
+      + fld('Mid stiles', R, 'midS', o.midS ?? '', 'select', { options: nOpts(3, 'Style rules') })
+      + `</div></div>`;
+  };
+  const from = c && c.standIn ? `No cabinet with doors to match here, so the doors are built like the library's ${esc(c.name)}.` : c ? `Built like ${esc((typeof LBL !== 'undefined' && LBL[c.id]) || '')} ${esc(c.name)}; each piece can be changed below.` : '';
+  return `<div id="wt-doors"><div class="note show">${from}</div>` + list.map(box).join('') + '</div>';
+}
+// The item bar's Edit doors button on a Cabinet doors walk-through: opens the side panel at the doors' boxes.
+const wtEditable = f => !!f && roomDoorStyle(f) === 'cabinet' && (doorType(f) === 'single' || doorType(f) === 'double');
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-act="wt-doors"]'); if (!b) return;
+  e.stopPropagation(); ui.propsShut = false; renderProps();
+  requestAnimationFrame(() => { const el = document.getElementById('wt-doors'); if (el) { el.scrollIntoView({ block: 'start', behavior: 'smooth' }); el.classList.add('flashin'); setTimeout(() => el.classList.remove('flashin'), 1200); } });
+});
+// The pieces of one leaf w wide and h tall, from the bottom (z 0) up, x 0 at the hinge: [{ f, ds, framed, pull }].
+// 0.64.434 (Ayden 2026-12-15, Covered Bridge: "the walkthrough and the pantry almost synced up but didnt, the heights of the
+// middle rail are different"): when the cabinet stands beside the opening about as tall as it (each end within LEAF_LINE_UP),
+// the leaf lines up with it: every line between pieces and every mid rail at the same height off the floor as on the
+// cabinet; only the bottom piece runs down to the opening's bottom (no toe kick on a door) and the top piece to its top.
+// Otherwise (a base cabinet beside a tall door) the growing row takes up the extra height as before.
+const LEAF_LINE_UP = 12;
+// The cabinet's face rows, top first (one front per row).
+function cabLeafRows(c) {
+  const fr = computeFronts(c).filter(x => !x.face && x.type !== 'open'), byRow = new Map();
+  fr.forEach(x => { const k = x.row ?? x.z0; if (!byRow.has(k)) byRow.set(k, x); });
+  return [...byRow.values()].sort((a, b) => b.z1 - a.z1);
+}
+// 0.64.555 (Ayden 2026-12-18, Covered Bridge walk-through: "gap at the top of the walkthrough, and the doors need to be
+// slightly off the floor to not scratch or drag probably 1""): where a Cabinet doors leaf stands, bottom and top, in the
+// heights of the opening z0..z1. Its bottom is the walk-through floor gap (Settings › Product rules › Walk-through doors,
+// 1") up off the floor, so the doors clear it. Its top: the leaf used to stop at the opening's head, so on a pair hung out
+// in front of the wall (Leaves out from the wall, the fake cabinet face) between talls a bit taller than the opening (CB:
+// opening 91 1/4, broom tall 92) it stood short of the talls' doors with a strip of wall and no crown above it. Hung out
+// in front of the wall, the leaf now tops out with the fronts of the cabinet it is faced like when that cabinet stands
+// about as tall (LEAF_LINE_UP), and top is that cabinet's top, which the crown runs across (build.js moldDoorBridges).
+// Inside the wall it still stops under the head.
+function wtFloorGap() {
+  const j = ((S.job || {}).rules || {}).wtFloor;
+  if (j !== undefined && j !== '' && j !== null && isFinite(+j) && +j >= 0) return +j;
+  const v = typeof shopVal === 'function' ? +shopVal('wtFloor') : NaN;
+  return isFinite(v) && v >= 0 ? v : 1;
+}
+function cabLeafSpan(f, z0, z1) {
+  const sp = { lo: z0, hi: z1 - 0.15, top: null }, t = doorType(f);
+  if (roomDoorStyle(f) !== 'cabinet' || !(t === 'single' || t === 'double')) return sp;
+  sp.lo = z0 + Math.min(wtFloorGap(), Math.max(0, (z1 - z0) / 4));
+  if (doorLeafOut(f) > 0) {
+    const c = doorMatchCab(f), rows = c ? cabLeafRows(c) : [], cz = c ? +c.elev || 0 : 0;
+    if (rows.length && Math.abs(cz + c.h - z1) <= LEAF_LINE_UP && Math.abs(cz + rows[rows.length - 1].z0 - z0) <= LEAF_LINE_UP) { sp.hi = cz + rows[0].z1; sp.top = cz + c.h; }
+  }
+  return sp;
+}
+function cabLeafPieces(f, w, h, lb) {
+  const c = doorLeafCab(f); if (!c || !(w > 2) || !(h > 2)) return null;
+  const rows = cabLeafRows(c); if (!rows.some(x => x.type === 'door')) return null;
+  const n = rows.length, cz = +c.elev || 0;
+  if (lb === undefined) lb = typeof fixtInner === 'function' ? fixtInner(f)[2] : +f.elev || 0;
+  // Lined up: each piece where it is on the cabinet, measured from the leaf's bottom; the two ends stretched to the leaf.
+  let box = rows.map((x, i) => [i === n - 1 ? 0 : cz + x.z0 - lb, i ? cz + x.z1 - lb : h]);
+  const ends = [cz + rows[n - 1].z0 - lb, h - (cz + rows[0].z1 - lb)];
+  if (c.standIn || !(ends.every(d => Math.abs(d) <= LEAF_LINE_UP) && box.every(([a, b]) => b - a > 1))) {
+    const starOf = x => { const r = (c.rows || [])[x.row]; return !!r && r.h === '*'; }, grow = rows.some(starOf) ? rows.filter(starOf) : rows.filter(x => x.type === 'door');
+    const span = rows[0].z1 - rows[n - 1].z0, extra = (h - span) / grow.length;
+    let z = h; box = rows.map((x, i) => { const hh = x.z1 - x.z0 + (grow.includes(x) ? extra : 0); if (i) z -= Math.max(0, rows[i - 1].z0 - x.z1); z -= hh; return [z, z + hh]; });
+    box.lined = false;
+  } else box.lined = true;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const x = rows[i], [z0, z1] = box[i], hh = z1 - z0;
+    if (!(hh > 1)) return null;
+    const pf = leafOwnOn(f, i, { ...x, x0: 0, x1: w, z0, z1, n: 1, ...(x.type === 'door' && f.pnl ? { pnl: f.pnl } : {}) });
+    let { ds, framed } = frontStyle(c, pf);
+    const ownM = ((f.leafOwn || [])[i] || {}); if (box.lined && framed && ownM.midR == null && ownM.midS == null) ds = leafRailsLike(c, x, ds, cz + x.z1 - lb - z1, z0 - (cz + x.z0 - lb));
+    // The pull where the cabinet has it: as far in from the latch edge, as high on the piece (lined up: as high off the
+    // floor as on the cabinet), kept on the piece.
+    const pp = typeof pullPlacement === 'function' ? pullPlacement(c, pf.hwPull ? { ...x, hwPull: pf.hwPull } : x) : null, fw = x.x1 - x.x0, pz = pp ? pp.z + (box.lined ? cz + x.z0 - lb - z0 : 0) : 0;
+    const pull = pp && !pp.hw.notch ? { d: Math.min(pp.x, fw - pp.x), z: Math.min(Math.max(pz, 1), hh - 1), hw: pp.hw, vertical: pp.vertical } : null;
+    out.push({ f: pf, ds, framed, pull });
+  }
+  return { c, pieces: out.reverse() };
+}
+// The leaf piece's door style with the cabinet front x's mid rails, so each lands at the same height as on the cabinet: the
+// same count and widths, the openings between them the cabinet's sizes, the top opening taller by up (the piece's top above
+// the cabinet front's), the bottom one by dn (its bottom below). Mid stiles are left to the style (the leaf is its own width).
+function leafRailsLike(c, x, ds, up, dn) {
+  const cd = frontStyle(c, x); if (!cd.framed) return ds;
+  const fw = x.x1 - x.x0, fh = x.z1 - x.z0, { nR, mrs } = doorMids(cd.ds, fw, fh);
+  const lay = doorLayout(cd.ds, fw, fh, true), hs = [...new Set(lay.fields.map(fl => `${fl.z0}|${fl.z1}`))].map(k => k.split('|').map(Number)).sort((a, b) => b[1] - a[1]).map(([a, b]) => b - a);
+  if (!nR || hs.length !== nR + 1) return ds;
+  hs[0] += up; hs[nR] += dn; if (!hs.every(v => v > 0.5)) return ds;
+  return { ...ds, midRails: nR, midRailsF: '', midRailWs: mrs.map(String), midRailW: 0, splitH: hs.map(v => String(Math.round(v * 1e4) / 1e4)) };
+}
+
 /* ---------- Plan ---------- */
 // P(a, b): a along the wall, b across it (+ toward the side it opens to); h is half the wall's thickness.
 function doorPlanSVG(f, P, h, a0, a1, cls) {
@@ -73,8 +265,9 @@ function doorPlanSVG(f, P, h, a0, a1, cls) {
   if (t === 'single' || t === 'double' || t === 'french') {
     // Seen from the side it swings into, LH means the hinge is on the left. A double door has a leaf on each jamb.
     const leaves = t !== 'single' ? [[a0, a0 + iw / 2], [a1, a1 - iw / 2]] : [st ? [a0, a1] : [a1, a0]];
+    const lo = h + doorLeafOut(f);
     leaves.forEach(([ha, fa]) => {
-      const r = Math.abs(fa - ha), hp = P(ha, h), leaf = P(ha, h + r), shut = P(fa, h);
+      const r = Math.abs(fa - ha), hp = P(ha, lo), leaf = P(ha, lo + r), shut = P(fa, lo);
       s += `<line class="${cls} fx-leafln nss" x1="${hp.x}" y1="${hp.y}" x2="${leaf.x}" y2="${leaf.y}"/>`;
       const ax = leaf.x - hp.x, ay = leaf.y - hp.y, bx = shut.x - hp.x, by = shut.y - hp.y, gs = ax * by - ay * bx > 0 ? 1 : 0;
       s += `<path class="fx-swing nss" d="M${leaf.x} ${leaf.y}A${r} ${r} 0 0 ${gs} ${shut.x} ${shut.y}"/>`;
@@ -112,7 +305,33 @@ function doorElevSVG(f, EX, a0, a1, z0, z1, side) {
   const R = (u0, u1, v0, v1, c) => { const x = Math.min(EX(u0), EX(u1)); return `<rect class="${c} nss" x="${x}" y="${-v1}" width="${Math.abs(u1 - u0)}" height="${v1 - v0}"/>`; };
   const knob = (a, z = z0 + 36) => `<circle class="fx-knob nss" cx="${EX(a)}" cy="${-z}" r="1.1"/>`;
   const glassIn = (u0, u1) => t === 'french' ? R(u0 + 4, u1 - 4, z0 + 9, z1 - 4, 'fx-glass') : '';
-  const leaf = (u0, u1, kA) => R(u0 + 0.25, u1 - 0.25, z0 + 0.25, z1, 'fx-leaf') + glassIn(u0, u1) + (kA === undefined ? '' : knob(kA));
+  // 0.64.322: a cabinet-faced leaf as in 3D (cabLeaf): 3" frame, a 7" top panel, a mid rail, glass in the two fields when
+  // f.pnl is see-through, and a bar pull at the latch edge across the mid rail (Covered Bridge walk-through pantry doors).
+  const cabSee = f.pnl && typeof seeThruPt === 'function' && seeThruPt(f.pnl);
+  const cabIn = (u0, u1, kA) => {
+    const b = sp.lo, e = sp.hi, sw = 3, l = Math.min(u0, u1) + sw, r = Math.max(u0, u1) - sw, tp = e - sw - 7, mid = b + (e - b - sw - 7) / 2;
+    const fld = (v0, v1) => R(l, r, v0, v1, cabSee ? 'fx-glass' : 'fx-line');
+    return R(l, r, tp, e - sw, 'fx-line') + fld(b + sw, mid - sw / 2) + fld(mid + sw / 2, tp - sw) + (kA === undefined ? '' : R(kA - 0.4, kA + 0.4, mid - 7, mid + 7, 'fx-knob'));
+  };
+  // 0.64.325: the leaf drawn as the matched cabinet's fronts (cabLeafPieces); the drawn frame above if none matches.
+  const sp = cabLeafSpan(f, z0, z1);
+  const cabFace = (u0, u1, kA) => {
+    const lo = Math.min(u0, u1), w = Math.abs(u1 - u0), L = cabLeafPieces(f, w, sp.hi - sp.lo, sp.lo); if (!L) return null;
+    const hingeLo = kA === undefined || kA > lo + w / 2, U = x => hingeLo ? lo + x : lo + w - x;
+    // 0.64.562 (Ayden 2026-12-18, Covered Bridge walk-through #104 "why is that one white?"): each piece is filled with
+    // its front's finish, as the matched cabinet's own fronts are (frontsSVG), not the plain door color.
+    const cab = L.c;
+    return L.pieces.map(({ f: pf, ds, framed, pull }) => {
+      const fw = pf.x1 - pf.x0, fh = pf.z1 - pf.z0, lay = doorLayout(ds, fw, fh, framed), Z = v => sp.lo + pf.z0 + v;
+      const fm = cab && typeof fillFor === 'function' ? texLook(mat(ds.mat), frontKey(pf), cab) : null; if (fm && typeof texDefs === 'function') texDefs([fm.id]);
+      const fill = fm ? (x => `<rect ${fillFor(fm, 'ev-front')} x="${x}" y="${-Z(fh)}" width="${fw}" height="${fh}"/>`)(Math.min(EX(U(0)), EX(U(fw)))) : '';
+      return fill + R(U(0), U(fw), Z(0), Z(fh), 'fx-line') + lay.fields.map(fl => R(U(fl.x0), U(fl.x1), Z(fl.z0), Z(fl.z1), typeof seeThruPt === 'function' && seeThruPt(fl.pt) ? 'fx-glass' : 'fx-line')).join('')
+        + (pull ? (q => q.vertical !== false ? R(U(fw - pull.d) - 0.4, U(fw - pull.d) + 0.4, Z(pull.z) - q, Z(pull.z) + q, 'fx-knob') : R(U(fw - pull.d) - q, U(fw - pull.d) + q, Z(pull.z) - 0.4, Z(pull.z) + 0.4, 'fx-knob'))(Math.max(0.6, (pull.hw.lengthMM || 0) / 25.4 / 2)) : '');
+    }).join('');
+  };
+  const leaf = (u0, u1, kA) => roomDoorStyle(f) === 'cabinet' && (t === 'single' || t === 'double')
+    ? R(u0 + 0.25, u1 - 0.25, sp.lo, sp.hi, 'fx-leaf') + (cabFace(u0, u1, kA) ?? cabIn(u0, u1, kA))
+    : R(u0 + 0.25, u1 - 0.25, z0 + 0.25, z1, 'fx-leaf') + glassIn(u0, u1) + (kA === undefined ? '' : knob(kA));
   if (t === 'single') return leaf(a0, a1, st ? a1 - 2.5 : a0 + 2.5);
   if (t === 'double' || t === 'french') { const m = (a0 + a1) / 2; return leaf(a0, m, m - 2.5) + leaf(m, a1, m + 2.5); }
   if (t === 'pocket') {
@@ -166,9 +385,12 @@ const ROOM_DOOR_STYLES = [
   { v: 'barn', l: 'Barn door', m: 'Barn Door Leaf' },
   { v: 'louvred', l: 'Louvred', m: 'Door Leaf Louvred' },
   { v: 'plain', l: 'Plain (drawn)' },
+  // 0.64.201 (Ayden 2026-12-03, Covered Bridge dual swing pantry door: "i need to be able to open that walkthrough cab and
+  // go through it"): leaves faced like the cabinet doors (shaker frame, a short top panel, the room's door color).
+  { v: 'cabinet', l: 'Cabinet doors (like the cabinet beside it)' },
 ];
 const DOOR_STYLE_OF = {
-  single: ['panel', 'slab', 'glass', 'halfglass', 'closet', 'plain'], double: ['panel', 'slab', 'glass', 'halfglass', 'closet', 'plain'],
+  single: ['panel', 'slab', 'glass', 'halfglass', 'closet', 'plain', 'cabinet'], double: ['panel', 'slab', 'glass', 'halfglass', 'closet', 'plain', 'cabinet'],
   french: ['glass', 'halfglass', 'plain'], pocket: ['panel', 'slab', 'glass', 'halfglass', 'closet', 'plain'], barn: ['barn', 'plain'],
   bypass: ['patio', 'panel', 'slab', 'closet', 'plain'], bifold: ['louvred', 'closet', 'panel', 'slab', 'plain'],
 };
@@ -204,6 +426,7 @@ function doorLeafModel(f) {
 // face, T on the side 1 face). Each moving piece carries userData.doorLeaf, which Walk turns, slides or folds.
 function doorLeaves3(f, grp, T, a0, a1, z0, z1, m) {
   const t = doorType(f), iw = a1 - a0, ih = z1 - z0, st = doorAtStart(f), out = f.side === 1 ? 1 : -1, id = typeof doorKey === 'function' ? doorKey(f) : f.id;
+  const sp = cabLeafSpan(f, z0, z1); // 0.64.555: the leaf's bottom and top (a Cabinet doors leaf off the floor, up to the cabinet's fronts)
   const ajar = typeof doorAjar === 'function' ? doorAjar(id) : 0;
   const pose = o => { if (typeof doorLeafPose === 'function') doorLeafPose(o, ajar); return o; };
   // A leaf spanning x 0 → dir*w from its group's origin, from z0 up; French doors get a glass field.
@@ -217,15 +440,46 @@ function doorLeaves3(f, grp, T, a0, a1, z0, z1, m) {
     return g;
   };
   // 0.63.40: a leaf drawn with its door model, the plain slab while that is loading or for Plain.
-  const dm = doorLeafModel(f), plain = slab;
+  // Cabinet-faced leaf: 3" stiles and rails, a rail 7" under the top (the short top panel) and one at the middle, panels
+  // set back 1/4"; all in the room's door color.
+  // 0.64.322 (Ayden 2026-12-09, Covered Bridge walk-through pantry doors drawn with glass): f.pnl (a see-through panel:
+  // glass, frosted, seeded, reeded, mesh, cane) fills the two big fields under the top panel; the top panel stays solid.
+  const cabLeaf = (w, h, th, dir) => {
+    const g = new THREE.Group(), cm = m.hot || m.cab || m.wood, cx = dir * w / 2, sw = 3, y1 = sp.lo + h, rails = [sp.lo + sw / 2, y1 - sw / 2, y1 - sw - 7 - sw / 2, sp.lo + (h - sw - 7) / 2];
+    [[dir * sw / 2], [dir * (w - sw / 2)]].forEach(([x]) => g.add(box3(sw - 0.05, h, th, cm, x, sp.lo + h / 2, 0)));
+    rails.forEach(y => g.add(box3(w - 2 * sw, sw, th, cm, cx, y, 0)));
+    const see = f.pnl && typeof seeThruPt === 'function' && seeThruPt(f.pnl);
+    if (!see) g.add(box3(w - 2 * sw, h - 2 * sw, th - 0.5, cm, cx, sp.lo + h / 2, 0));
+    else {
+      const topB = y1 - 2 * sw - 7, gm = m.hot || (f.pnl === 'open' ? null : m.glass);
+      g.add(box3(w - 2 * sw, 7, th - 0.5, cm, cx, y1 - sw - 3.5, 0));
+      if (gm) g.add(box3(w - 2 * sw, topB - sp.lo - sw, 0.25, gm, cx, sp.lo + sw + (topB - sp.lo - sw) / 2, 0, false));
+    }
+    return g;
+  };
+  // 0.64.325: built as the matched cabinet's fronts (cabLeafPieces), face out toward the side it opens to; cabLeaf if none.
+  const cabFace = (w, h, th, dir) => {
+    const L = cabLeafPieces(f, w, h, sp.lo); if (!L) return cabLeaf(w, h, th, dir);
+    const g = new THREE.Group(), inner = new THREE.Group(), c = L.c, cm = mat(cabMatTOf(c).carcass) || S.materials[0];
+    L.pieces.forEach(({ f: pf, ds, framed, pull }) => {
+      const fm = mat(ds.mat) || cm, ft = Math.min(th, fm.thick || 0.75), fk = frontKey(pf), M = mm => m.hot || mat3(texLook(mm, fk, c));
+      const add = o => inner.add(o), fz = { ...pf, z0: sp.lo + pf.z0, z1: sp.lo + pf.z1 };
+      doorMeshes(ds, framed, fz, ft, M(fm), M(mat(ds.panelMat) || fm), -ft / 2, add);
+      if (pull) { const q = Math.max(1, (pull.hw.lengthMM || 0) * MM), pm = m.hot || pullMat3(pullColor(c, pull.hw)), x = pf.x1 - pull.d, y = sp.lo + pf.z0 + pull.z;
+        add(pullMesh3(pull.hw, pull.vertical !== false && !!pull.hw.ccMM, pm, x, y, ft / 2)); }
+    });
+    inner.scale.set(dir < 0 ? -1 : 1, 1, out); g.add(inner);
+    return g;
+  };
+  const dm = doorLeafModel(f), plain = roomDoorStyle(f) === 'cabinet' ? cabFace : slab;
   const mleaf = (w, h, th, dir, name = dm) => {
-    const mm = name && doorModel3(name, w, h, z0, m.selCol); if (!mm) return plain(w, h, th, dir);
+    const mm = name && doorModel3(name, w, h, sp.lo, m.selCol); if (!mm) return plain(w, h, th, dir);
     const g = new THREE.Group(); g.add(mm); if (dir < 0) g.scale.x = -1; return g;
   };
   const hang = (o, leafData) => { o.userData.doorLeaf = { id, ...leafData }; grp.add(pose(o)); return o; };
-  const lh = ih - 0.15;
+  const lh = sp.hi - sp.lo; // ih - 0.15 but on a Cabinet doors leaf
   if (t === 'single' || t === 'double' || t === 'french') {
-    const zc = f.side === 1 ? T - 0.7 : 0.7, lv = t === 'single' ? [[st ? a0 : a1, st ? 1 : -1, iw]] : [[a0, 1, iw / 2], [a1, -1, iw / 2]];
+    const zc = (f.side === 1 ? T - 0.7 : 0.7) + out * doorLeafOut(f), lv = t === 'single' ? [[st ? a0 : a1, st ? 1 : -1, iw]] : [[a0, 1, iw / 2], [a1, -1, iw / 2]];
     lv.forEach(([hx, dir, lw]) => {
       const piv = new THREE.Group(); piv.position.set(hx, 0, zc); piv.add(mleaf(lw, lh, 1.375, dir));
       // Swings toward the side the door opens to (side 1 is +z here).
@@ -285,20 +539,28 @@ function doorLeaves3(f, grp, T, a0, a1, z0, z1, m) {
     });
   }
 }
-// An arched opening's casing on both faces: the legs up to where it springs, then the arch in short pieces.
+// An arched opening's casing on both faces.
+// 0.64.193 (Ayden 2026-12-03, Covered Bridge: "the doorway doesnt have a fully finished trim"): the casing is one piece
+// on each face, legs and arch together. Before, two straight legs stopped flat where the arch springs and the arch was
+// a ring of short blocks; on an arch flatter than a half circle its ends tilt out, so a wedge was missing at each leg
+// and the blocks left notches. Now the legs run up their outer edge until they meet the outer curve (radius + casing),
+// and the inner edge follows the opening, so the trim runs round unbroken.
 function archCasing3(f, grp, T, trim) {
   const k = archOf(f), c = f.bare ? 0 : CASE; if (!c) return;
-  const [, , z0] = fixtInner(f), n = Math.max(8, Math.round(k.r * 1.5));
-  const th0 = Math.asin(Math.min(1, (k.a1 - k.a0) / 2 / k.R)), Rm = k.R + c / 2;
+  const [, , z0] = fixtInner(f), h = (k.a1 - k.a0) / 2, Ro = k.R + c;
+  const zo = k.cz + Math.sqrt(Math.max(0, Ro * Ro - (h + c) * (h + c)));
+  const tIn = Math.asin(Math.min(1, h / k.R)), tOut = Math.asin(Math.min(1, (h + c) / Ro)), n = Math.max(16, Math.round(k.r * 3));
+  const P = (x, y) => new THREE.Vector2(x, y), pts = [P(k.a0 - c, z0), P(k.a0 - c, zo)];
+  for (let i = 1; i < n; i++) { const u = -tOut + 2 * tOut * i / n; pts.push(P(k.cx + Ro * Math.sin(u), k.cz + Ro * Math.cos(u))); }
+  pts.push(P(k.a1 + c, zo), P(k.a1 + c, z0), P(k.a1, z0), P(k.a1, k.zs));
+  for (let i = 1; i < n; i++) { const u = tIn - 2 * tIn * i / n; pts.push(P(k.cx + k.R * Math.sin(u), k.cz + k.R * Math.cos(u))); }
+  pts.push(P(k.a0, k.zs), P(k.a0, z0));
+  const geo = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: 0.5, bevelEnabled: false, curveSegments: 1 });
+  const tk = (trim.userData && trim.userData.texScale) || 24, uv = geo.attributes.uv; if (uv) for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / tk, uv.getY(i) / tk);
   [-0.25, T + 0.25].forEach(zc => {
-    grp.add(box3(c, k.zs - z0, 0.5, trim, f.off + c / 2, z0 + (k.zs - z0) / 2, zc));
-    grp.add(box3(c, k.zs - z0, 0.5, trim, f.off + f.w - c / 2, z0 + (k.zs - z0) / 2, zc));
-    for (let i = 0; i < n; i++) {
-      const u0 = -th0 + (2 * th0) * i / n, u1 = -th0 + (2 * th0) * (i + 1) / n, um = (u0 + u1) / 2;
-      const len = 2 * (k.R + c) * Math.sin((u1 - u0) / 2) + 0.05;
-      const b = box3(len, c, 0.5, trim, k.cx + Rm * Math.sin(um), k.cz + Rm * Math.cos(um), zc, false);
-      b.rotation.z = -um; grp.add(b);
-    }
+    const me = new THREE.Mesh(geo, trim); me.position.z = zc - 0.25;
+    if (!R3) me.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), edgeMat3()));
+    grp.add(me);
   });
 }
 // The wall filled in above an arch, either side of its curve, in the wall's own centred frame (fixtWall3): x from

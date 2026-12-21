@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>3D</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<!-- 0.64.469: the room's 3D view in a window of its own (js/pop3d.js). The 3D itself lives in the Cabinet Designer window
+     that opened this one; this page only gives it a place to show. -->
+<body class="pop3d">
+<div id="pop3bar"></div>
+<div id="room3d" aria-label="3D view"></div>
+<script>
+(function () {
+  var o = null; try { o = window.opener; } catch (_) {}
+  if (!o || typeof o.pop3Ready !== 'function') {
+    document.getElementById('room3d').innerHTML = '<p style="padding:24px">Open this from Cabinet Designer: the window button next to Plan, Elevation and 3D.</p>';
+    return;
+  }
+  o.pop3Ready(window);
+  window.addEventListener('pagehide', function () { try { o.pop3Gone(window); } catch (_) {} });
+})();
+</script>
+</body>
+</html>

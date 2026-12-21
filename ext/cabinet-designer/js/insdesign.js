@@ -59,6 +59,10 @@ function dpVars(c, o, x, mats) {
   Object.assign(v, { openw: o.w * M, openh: o.h * M, opend: o.d * M, openinset: 0, openhcleartop: o.h * M, topclear: 0,
     w: (c ? c.w : o.w) * M, h: (c ? c.h : o.h) * M, d: (c ? c.d : o.d) * M, cabtoe: (c && hasToe(c) ? p.toeKickHeight : 0) * M,
     bkdado: (+p.drawerBottomDado || 0.25) * M, dslopw: 0, dslopd: 0, x: 0, y: 0, pos: 0 });
+  // 0.64.503: Mozaik's BoxD = the drawer box depth, the length of the cabinet's drawer guide that fits the opening (the
+  // _PAC Spice pull-outs size their width and shelves by it). Unknown, it counted as 0, which reads as a 9" box.
+  const sl = c && typeof hwPick === 'function' ? hwPick(cabSet(c, 'slide'), 'slide') : null, bd = sl && typeof nominalFor === 'function' ? nominalFor(sl, o.d) : 0;
+  v.boxd = (bd || Math.max(0, o.d - 1)) * M;
   const th = { box: mats.box, bottom: mats.bottom, back: mats.back, shelf: mats.shelf, case: mats.case, none: mats.case };
   DP_KINDS.forEach(([k, , m]) => { v[k.toLowerCase() + '.th'] = th[m] * M; });
   // Mozaik's backs sit in front of a nailer, so its formulas take "nailer.th" off the depth for what is behind the back;
@@ -69,7 +73,7 @@ function dpVars(c, o, x, mats) {
 }
 // The material thicknesses (inches) for cabinet c: drawer box, drawer bottom, back, shelf and cabinet.
 function dpMats(c) {
-  const mt = cabMatT(cabSet(c, 'cabMatT')), dmt = cabDrawerMatT(c);
+  const mt = cabMatTOf(c), dmt = cabDrawerMatT(c);
   const cm = mat(mt.carcass) || S.materials[0], bm = mat(mt.back) || cm, sm = mat(mt.shelf) || cm;
   const dm = mat(dmt.sides) || cm, dbm = mat(dmt.bottom) || bm;
   return { m: { box: dm, bottom: dbm, back: bm, shelf: sm, case: cm }, t: { box: dm.thick, bottom: dbm.thick, back: bm.thick, shelf: sm.thick, case: cm.thick } };
@@ -140,19 +144,24 @@ document.addEventListener('change', e => {
 
 // The cabinet builds a designed insert's parts. Called from buildParts with the part() maker.
 function dpBuild(c, part, addB, warn) {
-  const ins = (c.inserts || []).filter(it => (intItemOf(it) || {}).parts && intItemOf(it).parts.length);
-  if (!ins.length) return;
+  // 0.64.395: returns how many drawer guides (Mozaik's "Undermount Guide" metal parts) each insert lists, by its place in
+  // c.inserts: they are the cabinet's own drawer guides (buildParts lists and prices them), not $0 lines of their own.
+  const all = c.inserts || [], guides = {};
+  const ins = all.filter(it => (intItemOf(it) || {}).parts && intItemOf(it).parts.length);
+  if (!ins.length) return guides;
   const { m } = dpMats(c);
   ins.forEach(it => {
     const x = intItemOf(it), row = it.row !== undefined && it.row !== '' ? +it.row : (c.rows || []).length - 1;
-    const o = intOpening(c, row); if (!o) return;
+    const o = intOpeningIns(c, all.indexOf(it), row); if (!o) return;
     const n = Math.max(1, it.n | 0), { parts, miss } = dpParts(x, o, c);
     parts.forEach(r => {
       if (!r.q) return;
       if (r.err) { warn.push(`${x.name}: ${r.n} ${r.err}. Check its formulas in Libraries › Inserts.`); return; }
+      if (r.cut === 'none' && /\b(undermount\s+)?guide\b/i.test(r.n) && !/rail|shel?f/i.test(r.n)) { const k = all.indexOf(it); guides[k] = (guides[k] || 0) + r.q * n; return; }
       if (r.cut === 'none') { addB(`${x.name}: ${r.n}`, r.q * n); return; }
       part(`${x.name} ${r.n}`, m[r.cut] || m.case, Math.max(r.L, r.W), Math.min(r.L, r.W), { qty: r.q * n, kind: r.cut === 'box' ? 'drawerBox' : r.cut === 'bottom' ? 'drawerBottom' : r.cut === 'shelf' ? 'shelf' : 'divider' });
     });
     if (miss.length) warn.push(`${x.name}: ${miss.join(', ')} not known, counted as 0.`);
   });
+  return guides;
 }

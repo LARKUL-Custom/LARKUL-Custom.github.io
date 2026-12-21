@@ -94,7 +94,7 @@ async function shopLibLoad() {
 function shopShell(s) {
   const p = JSON.parse(JSON.stringify(s));
   p.rooms = [newRoom('r1', 'Room 1', [])]; p.roomId = 'r1'; p.designer = null;
-  p.job = { ...p.job, name: 'Shop library', customer: '', notes: '' }; ['priceOver', 'lines', 'status', 'stageAt', 'was', 'tag'].forEach(k => delete p.job[k]);
+  p.job = { ...p.job, name: 'Shop library', customer: '', notes: '' }; ['priceOver', 'priceLock', 'lines', 'status', 'stageAt', 'was', 'tag', 'missBase', 'misses', 'missDone', 'marks', 'bidResult', 'uid', 'bidId', 'bidName', 'bidReview'].forEach(k => delete p.job[k]);
   if (p.libSet && p.libSet !== 'main') { p.libSets = p.libSets || {}; p.libSets[p.libSet] = p.library; p.library = p.libSets.main || []; delete p.libSets.main; p.libSet = 'main'; }
   return attachRoom(p);
 }

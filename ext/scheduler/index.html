@@ -154,6 +154,12 @@ label.chk input[type=number]{width:80px}
 .msg.cl{justify-self:start;background:var(--sunk);color:var(--ink)}
 .msg .changes{margin:8px 0 0;padding:0;list-style:none;display:grid;gap:4px;white-space:normal}
 .msg .changes label{display:flex;gap:8px;align-items:flex-start}
+.msg .photos{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.msg .photos img{max-width:220px;max-height:160px;border-radius:8px;display:block;background:var(--sunk)}
+.wbrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px}
+dialog.cam{border:0;border-radius:12px;padding:12px;max-width:min(96vw,900px);background:var(--surface);color:var(--ink)}
+dialog.cam video{width:100%;max-height:70vh;border-radius:8px;background:#000;display:block}
+dialog.cam::backdrop{background:rgba(0,0,0,.6)}
 .chatin{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
 .chatin textarea{min-height:56px}
 .part{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,.7fr) auto;gap:6px 10px;align-items:end;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--sunk)}
@@ -1516,25 +1522,76 @@ function scheduleForAi(){
       fixups:(j.fixups||[]).map(f=>{const x=r.fixes.find(y=>y.f.id===f.id);return {note:f.note,days:f.days,date:f.date,done:f.done,planned:x?x.start:''}}),
       notes:String(j.notes||'').slice(0,400)}})};
 }
-async function sendChat(){
-  const text=chatText.trim();if(!text||aiBusy)return;
-  chat.push({role:'user',text});chatText='';aiBusy='chat';render(true);scrollChat();
+async function sendChat(photos){
+  const text=chatText.trim()||(photos&&photos.length?WB_ASK:'');if(!text||aiBusy)return;
+  chat.push({role:'user',text,...(photos&&photos.length?{photos}:{})});chatText='';aiBusy='chat';render(true);scrollChat();
   try{
-    const r=await Hub.api('/ai/chat',{method:'POST',json:{messages:chat.filter(m=>!m.error).map(m=>({role:m.role,text:m.text+(m.applied?'\n(The owner applied these changes.)':'')})),schedule:scheduleForAi()}});
+    const r=await Hub.api('/ai/chat',{method:'POST',json:{messages:chat.filter(m=>!m.error).map(m=>({role:m.role,text:(m.photos?'(Attached a photo of the whiteboard.) ':'')+m.text+(m.applied?'\n(The owner applied these changes.)':'')})),schedule:scheduleForAi(),photos:photos||[]}});
     chat.push({role:'assistant',text:r.reply||'',changes:(r.changes||[]).map(c=>({...c,on:true}))});
   }catch(e){chat.push({role:'assistant',text:e.message,error:true})}
   aiBusy=null;saveChat();render(true);scrollChat();
 }
+/* ---------- Whiteboard: a photo of the board goes to Claude, which suggests changes to match it ---------- */
+const WB_ASK='Here is a photo of the whiteboard. Read it and change the schedule to match it.';
+let wbUp=null;
+/* phone photos are big; Claude reads a ~2000px picture just as well and it uploads much faster */
+async function shrinkPhoto(blob){
+  try{
+    const img=await createImageBitmap(blob),k=Math.min(1,2000/Math.max(img.width,img.height));
+    if(k===1&&blob.size<3e6&&/jpe?g|png/.test(blob.type))return blob;
+    const c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
+    c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    return await new Promise(r=>c.toBlob(b=>r(b||blob),'image/jpeg',0.88));
+  }catch(e){return blob}
+}
+async function readWhiteboard(blobs){
+  if(aiBusy||wbUp||!blobs.length)return;
+  const stamp=new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,19).replace(/[T:]/g,'-');
+  const folder=`${LIB}/Whiteboard`;
+  wbUp={p:0};render(true);
+  try{
+    const files=[];
+    for(const [i,b] of blobs.entries())files.push(new File([await shrinkPhoto(b)],`board-${stamp}${blobs.length>1?'-'+(i+1):''}.jpg`,{type:'image/jpeg'}));
+    for(const d of [LIB,folder])try{await Hub.files.mkdir(d)}catch(_){}
+    await Hub.files.upload(fileList(files),folder,p=>{if(wbUp)wbUp.p=p;const el=document.getElementById('up-wb');if(el)el.textContent=`Uploading the photo… ${Math.round(p*100)}%`});
+    wbUp=null;
+    sendChat(files.map(f=>`${folder}/${f.name}`));
+  }catch(e){console.error(e);wbUp=null;toast('The photo did not upload. Is the hub still running?');render(true)}
+}
+let camStream=null;
+async function openCamera(){
+  const dlg=document.createElement('dialog');dlg.className='cam';
+  dlg.innerHTML=`<div class="row spread" style="margin-bottom:8px"><b>Point the camera at the whiteboard</b></div>
+    <video autoplay playsinline muted></video><p class="note" data-cam-msg>Starting the camera…</p>
+    <div class="row"><button class="btn primary" data-cam="snap" disabled>Take photo</button><button class="btn" data-cam="close">Cancel</button></div>`;
+  document.body.appendChild(dlg);dlg.showModal();
+  const video=dlg.querySelector('video'),msg=dlg.querySelector('[data-cam-msg]'),snap=dlg.querySelector('[data-cam=snap]');
+  const close=()=>{if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null}dlg.close();dlg.remove()};
+  dlg.addEventListener('cancel',close);
+  dlg.querySelector('[data-cam=close]').onclick=close;
+  snap.onclick=()=>{
+    const c=document.createElement('canvas');c.width=video.videoWidth;c.height=video.videoHeight;c.getContext('2d').drawImage(video,0,0);
+    c.toBlob(b=>{close();if(b)readWhiteboard([b])},'image/jpeg',0.9);
+  };
+  try{
+    camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:3840},height:{ideal:2160}},audio:false});
+    video.srcObject=camStream;await video.play().catch(()=>{});
+    msg.textContent='Get the whole board in the picture, as straight on as you can.';snap.disabled=false;
+  }catch(e){msg.textContent='The camera did not start ('+(e.name||e.message)+'). Check that a camera is plugged in and allowed, or use Photo of the whiteboard instead.';msg.classList.add('err')}
+}
 function scrollChat(){const m=document.querySelector('.msgs');if(m)m.scrollTop=m.scrollHeight;const b=document.getElementById('chatbox');if(b&&tab==='claude')b.focus({preventScroll:true})}
 function viewClaude(){
   const tries=['Beckstead is done with assembly','Push Jensen\'s install to next Tuesday','We\'re closed this Friday','Add a 2-day fix-up for the Miller kitchen','What\'s installing next week?'];
-  const msgs=chat.map((m,i)=>m.role==='user'?`<div class="msg me"><div class="t">${esc(m.text)}</div></div>`
+  const msgs=chat.map((m,i)=>m.role==='user'?`<div class="msg me">${(m.photos||[]).length?`<div class="photos">${m.photos.map(p=>`<a href="${esc(Hub.files.url(p))}" target="_blank" rel="noopener"><img src="${esc(Hub.files.url(p))}" alt="Whiteboard photo" loading="lazy"></a>`).join('')}</div>`:''}<div class="t">${esc(m.text)}</div></div>`
     :`<div class="msg cl"${m.error?' style="color:var(--bad)"':''}><div class="t">${esc(m.text)}</div>${(m.changes||[]).length?`<ul class="changes">${m.changes.map((c,k)=>`<li><label><input type="checkbox" data-ui="chg" data-n="${i}" data-k="${k}" ${c.on?'checked':''} ${m.applied?'disabled':''}>${esc(c.label||c.op)}</label></li>`).join('')}</ul>
       <div class="row" style="margin-top:8px">${m.applied?`<span class="pill ok">Applied</span>${m.skipped?` <span class="small muted">${esc(m.skipped)}</span>`:''}`:`<button class="btn sm primary" data-act="chatapply" data-n="${i}">Apply checked changes</button>`}</div>`:''}</div>`).join('');
   const status=aiStatus&&!aiStatus.configured?`<p class="note err">${esc(aiStatus.problem||'Claude is not set up yet.')} See Settings &gt; Claude.</p>`:'';
   if(!aiStatus)setTimeout(()=>loadAiStatus(false),0);
   return `<section class="panel"><div class="row spread"><h2>Ask Claude</h2>${chat.length?'<button class="btn sm" data-act="chatclear">Start over</button>':''}</div>
-    <p class="note">Tell Claude what changed in plain words. It suggests the changes, and nothing happens until you press Apply. Undo works on them too.</p>${status}
+    <p class="note">Tell Claude what changed in plain words, or show it a photo of the whiteboard. It suggests the changes, and nothing happens until you press Apply. Undo works on them too.</p>${status}
+    <div class="wbrow"><label class="btn" role="button" tabindex="0"${aiBusy||wbUp?' aria-disabled="true"':''}>📷 Photo of the whiteboard<input type="file" accept="image/*" capture="environment" hidden data-ui="wbfile" ${aiBusy||wbUp?'disabled':''}></label>
+      ${navigator.mediaDevices&&navigator.mediaDevices.getUserMedia?`<button class="btn" data-act="wbcam" ${aiBusy||wbUp?'disabled':''}>Use this device's camera</button>`:''}
+      ${wbUp?`<span class="note" id="up-wb">Uploading the photo… ${Math.round(wbUp.p*100)}%</span>`:'<span class="small muted">Photos are kept in Files under Schedules/Whiteboard.</span>'}</div>
     <div class="msgs" aria-live="polite">${msgs||`<div class="row">${tries.map(t=>`<button class="btn sm" data-act="chattry" data-text="${esc(t)}">${esc(t)}</button>`).join('')}</div>`}
       ${aiBusy==='chat'?'<div class="msg cl muted">Claude is thinking…</div>':''}</div>
     <div class="chatin"><textarea id="chatbox" placeholder="e.g. Beckstead finishes on the 28th" aria-label="Message to Claude">${esc(chatText)}</textarea>
@@ -2009,6 +2066,7 @@ document.addEventListener('change',e=>{
     if(o&&t){(o.extra=o.extra||[]).push({id:uid('p'),type:t.id,count:num(midSize(t).typical,1),painted:0});if(o!==draft)commit(`Added ${esc(t.name)} to ${esc(o.name)}`);
       else{const pv=document.getElementById('preview');if(pv)pv.innerHTML=previewHTML()}}
     render(true);return}
+  if(el.dataset.ui==='wbfile'){const files=[...el.files];el.value='';if(files.length)readWhiteboard(files);return}
   if(el.dataset.ui==='draftfiles'){const files=[...el.files];if(files.length)uploadDraftDocs(fileList(files));return}
   if(el.dataset.ui==='ai'){aiSettings[el.dataset.k]=el.type==='checkbox'?el.checked:el.value;saveAi();if(el.dataset.k==='engine'||el.dataset.k==='claudePath'){aiStatus=null;loadAiStatus(true)}return}
   if(el.dataset.ui==='jobfiles'){const j=state.jobs.find(x=>x.id===el.dataset.id);const files=[...el.files];if(j&&files.length)uploadJobFiles(j,fileList(files));return}
@@ -2134,6 +2192,7 @@ document.addEventListener('click',async e=>{
     case 'jobapply':{const jj=state.jobs.find(x=>x.id===id),r=jobProposal[id];if(jj&&r){applyRead(jj,r,false);delete jobProposal[id];commit(`Updated ${esc(jj.name)} from its documents`)}break}
     case 'jobdismiss':delete jobProposal[id];break;
     case 'chatsend':sendChat();break;
+    case 'wbcam':openCamera();return;
     case 'chatclear':chat=[];chatText='';saveChat();break;
     case 'chatapply':applyChat(+el.dataset.n);break;
     case 'chattry':chatText=el.dataset.text;render(true);{const b=document.getElementById('chatbox');if(b){b.focus()}}return;

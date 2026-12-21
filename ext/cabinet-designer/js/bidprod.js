@@ -21,7 +21,7 @@ const APPL_AIR = 1;
 // The opening's front row height. The row's front edge runs from the fixed shelf the appliance stands on up to the
 // stretcher (top row) or the next front's gap, so the clear opening comes out at the appliance's cutout height.
 function applRowH(c, p, r, ri) {
-  const a = applOpen(r.appl), t = (mat(cabMatT(cabSet(c, 'cabMatT')).carcass) || S.materials[0]).thick;
+  const a = applOpen(r.appl), t = (mat(cabMatTOf(c).carcass) || S.materials[0]).thick;
   return r3(a.h + t + (ri === 0 ? -p.frontTopReveal : p.frontGap));
 }
 // A shelf for a countertop microwave: a finished open box the appliance fits in with air round it.
@@ -40,7 +40,7 @@ function setAppl(c, id) {
     r.appl = id; r.type = 'open'; r.count = 1;
     return;
   }
-  const t = (mat(cabMatT(cabSet(c, 'cabMatT')).carcass) || S.materials[0]).thick, s = applShelfSize(a, t), top = c.elev + c.h;
+  const t = (mat(cabMatTOf(c).carcass) || S.materials[0]).thick, s = applShelfSize(a, t), top = c.elev + c.h;
   c.w = s.w; c.h = s.h; c.d = s.d; if (c.cat === 'Wall') c.elev = r3(Math.max(0, top - s.h));
 }
 
@@ -59,7 +59,7 @@ function mwSpot(c, i) {
   return i === rows.length - 1 ? 'bottom' : i === 0 ? 'top' : '';
 }
 const mwClear = c => +c.mwH > 0 ? +c.mwH : (MW_CLEAR[c.cat] || 16);
-const mwT = c => (mat(cabMatT(cabSet(c, 'cabMatT')).carcass) || S.materials[0]).thick;
+const mwT = c => (mat(cabMatTOf(c).carcass) || S.materials[0]).thick;
 // The open row's front height for that clear height. Mozaik puts the fixed shelf's bottom face half a gap past the
 // front edge next to it: under the doors' bottom edge on the upper (the doors cover the shelf), under the drawer's
 // top edge on the base (the shelf shows in the opening).
@@ -117,6 +117,7 @@ function ensureBidLib(s) {
   if (typeof ensureLamTop === 'function') ensureLamTop(s);
   if (typeof ensureCmold === 'function') ensureCmold(s);
   if (typeof ensureEndgrainTop === 'function') ensureEndgrainTop(s);
+  if (typeof ensureReclaimed === 'function') ensureReclaimed(s);
   return s;
 }
 
@@ -149,7 +150,10 @@ const SHELF_BRK = 'Concealed floating shelf bracket', BLOCKING = 'In-wall blocki
 const isFloatShelf = c => !!(c && c.moz && typeof mozDef === 'function' && (mozDef(c.moz) || {}).group === 'shelf');
 function shelfExtras(c, b) {
   if (!isFloatShelf(c)) return b;
-  const n = Math.max(0, +c.shelfBrk | 0);
+  // 0.64.473: a Sheppard (rod bracket) shelf lists what holds it up, its Sheppard bracket or a wood ladder, in place of a count.
+  const hold = typeof shelfHoldLine === 'function' ? shelfHoldLine(c) : '';
+  if (hold) b.bom[hold] = (b.bom[hold] || 0) + 1;
+  const n = hold ? 0 : Math.max(0, +c.shelfBrk | 0);
   if (n) b.bom[SHELF_BRK] = (b.bom[SHELF_BRK] || 0) + n;
   if (c.blocking) b.bom[BLOCKING] = (b.bom[BLOCKING] || 0) + 1;
   return b;
@@ -157,8 +161,11 @@ function shelfExtras(c, b) {
 // Their price, on top of an own-priced shelf: each bracket and the blocking from the sheet's Adders.
 function shelfExtrasPrice(c, ps) {
   if (!isFloatShelf(c)) return 0;
-  const ad = ps.adders || {};
-  return Math.max(0, +c.shelfBrk | 0) * (+ad.perBracket || 0) + (c.blocking ? +ad.perBlocking || 0 : 0);
+  const ad = ps.adders || {}, hold = typeof shelfHoldLine === 'function' && shelfHoldLine(c);
+  // 0.64.492: what holds a Sheppard shelf up (its metal bracket or wood ladder) is priced here too, since a shelf priced by
+  // the sq ft carries no hardware of its own.
+  const holdPx = hold && typeof hwItemCost === 'function' ? hwItemCost(ps, hold) : 0;
+  return holdPx + (hold ? 0 : Math.max(0, +c.shelfBrk | 0)) * (+ad.perBracket || 0) + (c.blocking ? +ad.perBlocking || 0 : 0);
 }
 
 /* ---------- Size tab ---------- */
@@ -176,7 +183,8 @@ function bidSizeBox(c) {
       <div class="note">${c.appl ? (c.cat === 'Wall' ? 'The shelf is sized to fit it with 1" of air round it.' : 'The open row is sized to its cutout, on a fixed shelf.') : 'Pick one and the opening is sized to it.'}</div></div>`;
   }
   if (isFloatShelf(c)) {
-    s += `<div class="psec box">${secHead('shelf', 'Brackets and blocking', 'violet')}<div class="grid2">${fld('Concealed brackets', R, 'shelfBrk', c.shelfBrk || 0, 'int')}<label class="f"><span>In-wall blocking</span>${ctl(R, 'blocking', !!c.blocking, 'bool', { label: 'In-wall blocking' })}</label></div>
+    const hold = typeof shelfHoldLine === 'function' && shelfHoldLine(c);
+    s += `<div class="psec box">${secHead('shelf', 'Brackets and blocking', 'violet')}<div class="grid2">${hold ? `<span class="note">Held up by its ${shelfHold(c) === 'ladder' ? 'wood ladder' : 'Sheppard bracket'} (Bracket, above).</span>` : fld('Concealed brackets', R, 'shelfBrk', c.shelfBrk || 0, 'int')}<label class="f"><span>In-wall blocking</span>${ctl(R, 'blocking', !!c.blocking, 'bool', { label: 'In-wall blocking' })}</label></div>
       <div class="note">Each goes on the hardware list and is priced from Pricing › Adders.</div></div>`;
   }
   if (c.cat === 'Base' && !c.moz) {
@@ -236,8 +244,13 @@ function bidPlan(r) {
   const t = bidPlanTxt(r), cat = r.category || '', H = +r.H || 0, ada = /\bada\b|accessib/.test(t);
   const named = [r.code, r.product].filter(Boolean).join(' ').toLowerCase();
   const ours = !!r.cd || ['millwork', 'countertop', 'shelf', 'other', 'wood top'].includes(cat);
-  if (/window\s*sill|\bsills?\b/.test(t)) return { kind: 'sill' };
-  if (/\bcrown\b/.test(t) && !/cabinet|box/.test(cat)) return { kind: 'crown' };
+  // 0.64.336 (Ayden 2026-12-10, Covered Bridge: uppers, stackers and open shelving whose notes said "crown to the
+  // soffit" never came in): a cabinet row (or one named for a library product) is that cabinet, whatever its notes say
+  // about the crown or a window sill next to it. Only rows of their own (millwork, other, a crown run) are a crown or a
+  // sill. A cabinet row that mentions crown still puts crown on the room's uppers (bidAfter, bidCrownRoom).
+  const cabRow = bidCabRow(r);
+  if (!cabRow && /window\s*sill|\bsills?\b/.test(t)) return { kind: 'sill' };
+  if (!cabRow && /\bcrown\b/.test(t) && !/cabinet|box/.test(cat)) return { kind: 'crown' };
   // 0.63.90: the library product the row names. Pieces this file builds go to their plan; any other library product is drawn
   // as itself by the cabinet import (bidNativeData), whatever its words say.
   const L = bidLibOf(r);
@@ -251,12 +264,17 @@ function bidPlan(r) {
     if (['b-vanity-legs', 'b-vanity-legs-sink', 'b-mw-drawer', 'b-mw-drawer-ada'].includes(L.id)) return { kind: 'lib', lib: L.id };
     return null;
   }
+  // 0.64.315 (Ayden 2026-12-09, Covered Bridge H5 "brass footrail"): a foot rail or bar rail is drawn as one
+  // (footrail.js), priced as bought hardware, wherever the row came from (legend, elevation, other).
+  if (/foot\s*-?\s*rail|bar\s*(?:foot\s*)?rail|\bfoot\s*bar\b/.test(t)) return { kind: 'rail', bar: /bar\s*rail/.test(t) && !/foot/.test(t) };
   if (!ours) return null;
   if (/microwave\s*drawer|\bmwd\b|mw\s*drawer/.test(t)) return { kind: 'lib', lib: ada ? 'b-mw-drawer-ada' : 'b-mw-drawer' };
   if ((/microwave|\bmw\b/.test(named) && /shelf|open/.test(t)) || BID_MW_SPACE.test(t)) return { kind: 'lib', lib: 'w-mw-shelf', appl: 'mw-ct' };
   if (/wall[- ]?hung|rakks|\behv\b|vanity\s*(counter)?top|lav(atory)?\s*top/.test(t) && /vanity|lav|ada|top|counter/.test(t)) return { kind: 'made', made: 'adatop', sink: /sink|lav|bowl/.test(t) };
   if (/vanity/.test(t) && /legs?|open/.test(t)) return { kind: 'lib', lib: /sink|lav|bowl/.test(t) ? 'b-vanity-legs-sink' : 'b-vanity-legs' };
-  if (/\bslat/.test(t)) return { kind: 'made', made: 'slatwall' };
+  // 0.64.336: a tongue and groove (shiplap, beadboard) wall panel or band is the slat wall piece too (Covered Bridge pantry
+  // "W1 stained T&G between the counter and the uppers"). T&G as a cabinet's back is the back pick (bidTGBacks).
+  if (/\bslat/.test(t) || (BID_TG.test(t) && /\b(?:wall|panel|band|backsplash|splash|wainscot)\b/.test(t) && !/\bbacks?\b(?!\s*splash)/.test(t))) return { kind: 'made', made: 'slatwall' };
   if (/privacy|divider\s*panel/.test(t)) return { kind: 'made', made: 'privacy', radius: bidLen((t.match(/(\d+'\s*-?\s*\d*"?|\d+")\s*(radius|rad\b|r\b)/) || t.match(/radius\s*(?:of)?\s*(\d+'\s*-?\s*\d*"?|\d+")/) || [])[1]) };
   if (/\bdesk\b/.test(t) && !/reception|teller|banker|check[- ]writing|transaction/.test(t)) return { kind: 'made', made: 'desk' };
   if (/open\s*shel(f|v)|pantry\s*shel|shelf\s*unit|open\s*pantry/.test(t) && cat !== 'shelf') return { kind: 'lib', lib: H > 60 ? 't-open-pantry' : (+r.elev || 0) > 40 || cat === 'wall' ? 'w-open-shelf' : 'b-open-shelf', shelves: bidNum(t, /(\d+)\s*(?:adj(?:ustable)?\.?\s*)?shel/) };
@@ -291,19 +309,19 @@ function bidBuild(rm, r, plan, cursor, done) {
     if (typeof addJobLine === 'function') addJobLine({ name: 'Window sill' + (rm.name ? ` (${rm.name})` : ''), unit: 'ft', qty, len: W || 36, rate: '', material: r.material || (/solid\s*surf|\bss-?\d/i.test(bidTxt(r)) ? 'Solid surface' : '') , fromBid: true });
     done.lines++; return;
   }
-  if (plan.kind === 'crown') {
-    // A crown run along the tops of the uppers: every wall cabinet in the room, priced by the foot.
-    const m = bidCrown(r); let n = 0;
-    rm.cabinets.forEach(c => { if (c.cat === 'Wall' && !c.moz && !c.made && !c.wrap) { c.molding = m.id; n++; } });
-    rm.settings = rm.settings || {}; rm.settings.molding = m.id;
-    done.options.push(n ? `crown (${m.name}) on ${n} upper${n === 1 ? '' : 's'} in ${rm.name}` : `crown (${m.name}) set for ${rm.name}; no uppers to put it on yet`);
-    return;
-  }
+  if (plan.kind === 'crown') { bidCrownRoom(rm, r, done); return; }
+  if (plan.kind === 'rail') return bidRail(rm, r, plan, cursor, done, { W, H, elev });
   const lib = libItem(plan.kind === 'made' ? 'made-' + plan.made : plan.lib); if (!lib) return false;
+  // 0.64.336 (Covered Bridge master bath: the C4 marble vanity top came in as a wall-hung ADA top on its own): a vanity or
+  // lav top over base cabinets is that room's countertop (bidTopsByOthers / bidTopLooks), not a top on supports.
+  if (plan.made === 'adatop' && r.wall !== '' && r.wall != null) {
+    const at = bidSpot(rm, r, W || lib.w, {});
+    if (at && rm.cabinets.some(c => c.cat === 'Base' && c.wall === at.wall && c.side === at.side && c.off < at.off + (W || lib.w) - 1 && c.off + c.w > at.off + 1)) return false;
+  }
   for (let k = 0; k < qty; k++) {
     const w0 = W || lib.w, at = bidSpot(rm, k ? { ...r, x: '' } : r, plan.made === 'privacy' ? 1 : w0, cursor); if (!at) return false;
     const c = newCab(S, lib, at.wall, at.side, at.off);
-    Object.assign(c, { fromBid: true, notes: [r.code, r.material, r.notes].filter(Boolean).join(' · ') });
+    Object.assign(c, { fromBid: true, notes: [r.code, r.material, r.notes].filter(Boolean).join(' · '), ...(r.material ? { bidMat: String(r.material) } : {}) });
     if (plan.made === 'privacy') { if (D || W) c.d = D > 3 ? D : W || c.d; if (H) c.h = H; if (plan.radius) c.mp = { ...c.mp, radius: plan.radius }; }
     else if (plan.made === 'slatwall') { if (W) c.w = W; if (H) c.h = H; }
     else if (plan.made === 'adatop') { if (W) c.w = W; if (D) c.d = D; c.mp = { ...c.mp, sink: plan.sink ? 'sk-bath' : '' }; }
@@ -321,6 +339,43 @@ function bidBuild(rm, r, plan, cursor, done) {
     if (lib.sinkOn) withRoom(rm, () => sinkOnCab(c, lib.sinkOn));
   }
 }
+// 0.64.315: a foot rail from the bid. Its length is the row's W, else the length written in its words ("8'"), else 96".
+// Its finish from the words (brass, black, stainless/chrome/nickel). Without a spot on the bid it goes along the island's
+// seating side: the run with an island back panel, else the island run, centred on it.
+function bidRail(rm, r, plan, cursor, done, o) {
+  const t = bidTxt(r), len = o.W || bidLen((t.match(/(\d+\s*'\s*-?\s*\d*\s*"?)\s*(?:long|length|rail)?/) || t.match(/length[:\s]*(\d+\s*'\s*-?\s*\d*\s*"?|\d+\s*")/) || [])[1]) || 96;
+  const dia = bidNum(t, /(\d+(?:\.\d+)?)\s*(?:"|in(?:ch)?)\s*(?:dia|diameter|thick|round|tube|od)/) || bidNum(t, /thickness[:\s]*(\d+(?:\.\d+)?)/) || 2;
+  const color = /black/.test(t) ? '#2b2b2b' : /stainless|chrome|nickel|steel/.test(t) ? '#b9bdc2' : /bronze/.test(t) ? '#5a4632' : '#9a7b4f';
+  const preset = FIXT_LIB.find(x => x.id === (plan.bar ? 'rl-bar2-brass' : 'rl-foot2-brass'));
+  const at = bidSpot(rm, r, len, cursor); if (!at) return false;
+  const f = { ...clone(preset), id: uid('fx'), lib: preset.id, name: [r.code, /foot/.test(t) || !plan.bar ? 'Foot rail' : 'Bar rail', r.product && !/rail/i.test(r.product) ? r.product : ''].filter(Boolean).join(' ').trim(), wall: at.wall, side: at.side, off: at.off, w: r3(len), h: dia, d: dia, color, fromBid: true, notes: [r.code, r.material, r.notes].filter(Boolean).join(' · ') };
+  if (o.elev != null) f.elev = o.elev;
+  if (!at.placed) {
+    const backP = rm.cabinets.find(c => /back\s*panel/i.test(c.name || '') && (wall(c.wall) || {}).island !== false && rm.walls.some(w => w.id === c.wall));
+    const isl = backP || rm.cabinets.find(c => (rm.walls.find(w => w.id === c.wall) || {}).island);
+    if (isl) {
+      const run = rm.cabinets.filter(c => c.wall === isl.wall && (+c.side || 1) === (+isl.side || 1) && !c.autoOf);
+      const a0 = Math.min(...run.map(c => c.off)), a1 = Math.max(...run.map(c => c.off + c.w));
+      Object.assign(f, { wall: isl.wall, side: +isl.side || 1, off: r3((a0 + a1 - f.w) / 2) });
+    }
+  }
+  rm.fixtures = rm.fixtures || []; rm.fixtures.push(f);
+  withRoom(rm, () => railFit(f));
+  done.built++; if (!at.placed) done.unplaced++;
+}
+// A crown run along the tops of the uppers: every wall cabinet in the room, priced by the foot.
+function bidCrownRoom(rm, r, done) {
+  const m = bidCrown(r); let n = 0;
+  // 0.64.190: not on an upper with another stacked on its top (the top one carries the crown).
+  const over = c => rm.cabinets.some(k => k !== c && k.wall === c.wall && Math.abs(k.elev - (c.elev + c.h)) <= 0.5 && Math.min(k.off + k.w, c.off + c.w) - Math.max(k.off, c.off) >= Math.min(k.w, c.w) / 2);
+  rm.cabinets.forEach(c => { if (c.cat === 'Wall' && !c.moz && !c.made && !c.wrap && !over(c)) { c.molding = m.id; n++; } });
+  rm.settings = rm.settings || {}; rm.settings.molding = m.id;
+  done.options.push(n ? `crown (${m.name}) on ${n} upper${n === 1 ? '' : 's'} in ${rm.name}` : `crown (${m.name}) set for ${rm.name}; no uppers to put it on yet`);
+}
+// A cabinet row: one of the cabinet categories, or named for a library product that isn't a shelf.
+const bidCabRow = r => ['base', 'drawer', 'sink', 'vanity', 'wall', 'tall', 'panel', 'filler'].includes(r.category || '') || (b => !!b && !BID_LIB_SHELF(b))(bidLibOf(r));
+const BID_TG = /\bt\s*&\s*g\b|\bt\s*and\s*g\b|tongue\s*(?:and|&|n)\s*groove|shiplap|bead\s*board/;
+const BID_NO_CROWN = /\b(?:no|without)\s+crown\b/;
 // The crown molding for a row: one named for crown, its material from the row's when the materials list has it.
 function bidCrown(r) {
   let m = S.moldings.find(x => /crown/i.test(x.name) && x.fromBid) || S.moldings.find(x => x.profile === 'crown') || S.moldings[0];
@@ -337,6 +392,9 @@ function bidAfter(rooms, tk, done) {
       let n = 0; rm.cabinets.forEach(c => { if (c.cat === 'Wall' && !c.moz && !c.made) { c.params = { ...(c.params || {}), exterior: 'finish' }; n++; } });
       if (n) done.options.push(`laminate outside / melamine inside on ${n} upper${n === 1 ? '' : 's'} in ${rm.name} (pick the laminate as the Finish)`);
     }
+    // 0.64.336: crown named only in a cabinet row's notes ("crown to the soffit") goes on the uppers like a crown row.
+    const crownRow = mine.find(r => bidCabRow(r) && /\bcrown\b/.test(bidTxt(r)) && !BID_NO_CROWN.test(bidTxt(r)));
+    if (crownRow && !mine.some(r => (bidPlan(r) || {}).kind === 'crown')) bidCrownRoom(rm, { material: '' }, done);
     if (mine.some(r => bidAbove(r))) { rm.params = { ...(rm.params || {}), abovePanel: 'on' }; done.options.push(`panels above tall cabinets in ${rm.name}`); }
     // Laminate counters drawn on the cabinets: the shop's laminate top on 2 layers of ply.
     const tops = mine.filter(r => r.category === 'countertop' && !bidPlan(r));
@@ -361,7 +419,19 @@ function bidAfter(rooms, tk, done) {
   }));
 }
 // A floating shelf from the bid: its concealed bracket count (from the notes, else one per 16" stud, 2 at least) and blocking.
+// 0.64.369 (Ayden 2026-12-11, Covered Bridge pantry: 2" W1 shelves between posts, "remove the bracket"): a shelf held at
+// both ends (a post, gable, panel, side, cabinet or wall each end, as the reader writes it: "ends: post / wall", "between
+// the two gables") sits on those ends, so it gets no concealed brackets and no in-wall blocking. Fixed or adjustable pins
+// is the client's pick, so the shelf is flagged to check.
+const BID_SHELF_HOLD = /\b(post|gable|panel|side|cabinet|upper|tall|wall|cap|niche)s?\b/;
+function bidShelfHeld(t) {
+  const m = t.match(/\bends?\s*:\s*([a-z ]+?)\s*[\/,]\s*([a-z ]+?)(?:\)|\.|;|$)/);
+  if (m) return BID_SHELF_HOLD.test(m[1]) && BID_SHELF_HOLD.test(m[2]) && !/nothing|open|none/.test(m[1] + ' ' + m[2]);
+  return /\bbetween\s+(?:the\s+)?(?:two\s+)?(posts|gables|panels|walls|uppers|cabinets)\b/.test(t)
+    || /\bbetween\s+[a-z0-9-]*\s*(post|gable|panel)[a-z0-9-]*\s+and\s+/.test(t);
+}
 function bidShelfExtras(c, r) {
   const t = bidTxt(r), n = bidNum(t, /(\d+)\s*(?:\)\s*)?(?:concealed\s*|hidden\s*|floating\s*)?(?:shelf\s*)?brackets?/);
+  if (!n && bidShelfHeld(t)) { c.shelfBrk = 0; c.blocking = false; c.notes = [c.notes, 'held at both ends, no concealed brackets: check fixed or adjustable with the client'].filter(Boolean).join(' · '); return; }
   c.shelfBrk = n || Math.max(2, Math.round(c.w / 16)); c.blocking = true;
 }

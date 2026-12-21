@@ -1,8 +1,41 @@
 /* ---------- Texture library: the shop's photos in textures/, picked by category ---------- */
-// textures/index.json lists every photo: p path, c category, s subfolder, n name, col average color.
+// textures/index.json lists every photo: p path, c category, s subfolder, n name, col average color, and for a picture cut to
+// tile from a real sheet, in = the inches one picture covers (0.64.332).
+// brd = how many boards stand side by side across a picture of boards (tongue and groove, 0.64.476), see texBoards.
 let TEXLIB = null, texLibLoading = null;
 function loadTexLib() {
   return texLibLoading || (texLibLoading = fetch('textures/index.json').then(r => (r.ok ? r.json() : [])).catch(() => []).then(l => (TEXLIB = Array.isArray(l) ? l : [])));
+}
+// 0.64.252: the list is read as the app starts, so a texture look has its name (matching edgeband names on the cut list,
+// CNC file and labels) from the first export, not "Photo" until a 3D or texture screen asked for it.
+if (typeof fetch === 'function' && typeof document !== 'undefined') setTimeout(() => { try { loadTexLib(); } catch (_) {} }, 0);
+// 0.64.255 (Ayden 2026-12-07): Sherwin-Williams and Benjamin Moore colors by code and name (textures/paint-colors.json, the
+// same list as the website's designer), so a bid's "SW 0032 Needlepoint Navy" shows that color on the shop finish.
+let PAINTS = null, paintsLoading = null;
+function loadPaints() {
+  return paintsLoading || (paintsLoading = fetch('textures/paint-colors.json').then(r => (r.ok ? r.json() : {})).catch(() => ({})).then(d => (PAINTS = d && typeof d === 'object' ? d : {})));
+}
+if (typeof fetch === 'function' && typeof document !== 'undefined') setTimeout(() => { try { loadPaints(); } catch (_) {} }, 0);
+// '#rrggbb' for the paint color the words name (a code like SW 7008 / HC-154 first, then a full color name), or ''.
+function paintHex(text) {
+  const t = String(text || ''); if (!t.trim() || !PAINTS) return '';
+  const sw = PAINTS.sw || [], bm = PAINTS.bm || [], hex = x => '#' + x[2].toLowerCase();
+  const swc = /\bSW\s*-?\s*(\d{4})\b/i.exec(t); if (swc) { const x = sw.find(y => y[0] === swc[1]); if (x) return hex(x); }
+  const bmc = /\b((?:HC|OC|AF|CSP|CC|2\d{3})-\d{1,3})\b/i.exec(t); if (bmc) { const x = bm.find(y => y[0].toUpperCase() === bmc[1].toUpperCase()); if (x) return hex(x); }
+  const low = ' ' + t.toLowerCase().replace(/[^a-z0-9]+/g, ' ') + ' ';
+  // 0.64.336 (Covered Bridge): Farrow & Ball when the text names it ("F&B 19 Lichen", "Farrow & Ball French Gray No. 18"):
+  // one-word names count here (Lichen), and the number picks the color when no name does.
+  if (/\bf\s*&\s*b\b|farrow/i.test(t) && (PAINTS.fb || []).length) {
+    const fb = PAINTS.fb; let hit = null;
+    // The first color the words name ("P1 19 Lichen, P4 51 Sudbury Yellow" is Lichen), the longer name on the same spot.
+    fb.forEach(x => { const n = ' ' + x[1].toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' ', at = low.indexOf(n); if (at >= 0 && (!hit || at < hit[0] || (at === hit[0] && n.length > hit[1]))) hit = [at, n.length, x]; });
+    if (hit) return hex(hit[2]);
+    const no = /(?:no\.?|#|\bf\s*&\s*b|ball)\s*(cb\s*\d{1,2}|\d{1,4})\b/i.exec(t);
+    if (no) { const x = fb.find(y => y[0].toUpperCase() === no[1].replace(/\s+/g, '').toUpperCase()); if (x) return hex(x); }
+  }
+  let best = null;
+  [...(/\bbm\b|benjamin/i.test(t) ? [] : sw), ...bm].forEach(x => { const n = ' ' + x[1].toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' '; if (n.trim().includes(' ') && low.includes(n) && (!best || n.length > best[0])) best = [n.length, x]; });
+  return best ? hex(best[1]) : '';
 }
 // 0.58.21: sorted by tools/sort-textures.py (wood by species, paint by color family, melamine and metal on their own).
 const TEX_CATS = [['Wood', 'Wood'], ['Paint', 'Paint and colors'], ['Melamine', 'Melamine'], ['Tops', 'Countertops'], ['Backsplash', 'Backsplash'], ['Metal', 'Metal and glass']];
@@ -63,14 +96,14 @@ function pickTexture(i) {
   const t = TEXLIB && TEXLIB[i], tp = ui.texPick; if (!t || !tp) return;
   const path = 'textures/' + t.p;
   // From the Textures tab: the photo becomes that surface's look, no material is added.
-  if (tp.quick) { const [k, rid] = tp.quick.split(':'); closeTexPick(); txqSet(k, rid, path); return; }
+  if (tp.quick) { const [k, rid] = txqSplit(tp.quick); closeTexPick(); txqSet(k, rid, path); return; }
   if (tp.surf) { closeTexPick(); texSet(path); return; }
   if (tp.mat) {
-    mutate(() => { const m = mat(tp.mat); m.texture = path; if (t.col) m.color = t.col; if (typeof GRAIN_CATS !== 'undefined' && m.kind !== 'top') m.grain = GRAIN_CATS.includes(t.c) || t.s === 'Woodgrain'; if (t.c === 'Tops' && (m.texScale || 24) < 36) m.texScale = 48; });
+    mutate(() => { const m = mat(tp.mat); m.texture = path; if (t.col) m.color = t.col; if (typeof GRAIN_CATS !== 'undefined' && m.kind !== 'top') m.grain = GRAIN_CATS.includes(t.c) || t.s === 'Woodgrain'; if (t.in > 0) m.texScale = t.in; else if (t.c === 'Tops' && (m.texScale || 24) < 36) m.texScale = 48; });
     renderTexPick(); return;
   }
   const top = t.c === 'Tops', wood = t.c === 'Wood' || t.s === 'Woodgrain';
-  const m = { id: uid('m'), name: t.n, kind: top ? 'top' : 'sheet', thick: top ? 1.1875 : 0.75, sheetW: top ? 63 : 49, sheetL: top ? 120 : 97, grain: wood, cost: 0, color: t.col || '#d8cfc0', texture: path, procedural: null, texScale: top ? 48 : 24 };
+  const m = { id: uid('m'), name: t.n, kind: top ? 'top' : 'sheet', thick: top ? 1.1875 : 0.75, sheetW: top ? 63 : 49, sheetL: top ? 120 : 97, grain: wood, cost: 0, color: t.col || '#d8cfc0', texture: path, procedural: null, texScale: t.in > 0 ? t.in : top ? 48 : 24 };
   mutate(() => S.materials.push(m));
   closeTexPick(); flash(`Added ${t.n} to the material library`);
 }

@@ -94,26 +94,71 @@ function sampleCab(over = {}) {
 }
 
 /* ---------- Library ---------- */
+// 0.64.384 (Ayden 2026-12-14: "a slightly better library system"): Products is a picture grid. Buttons across the top pick
+// the classification (Base, Wall, Tall...), the grid shows its products as front drawings with their size and price each,
+// grouped by folder, and the picked one opens on the right with its big picture, numbers and settings. Find looks through
+// every classification at once.
 function renderLibrary() {
   const sl = String(ui.libSel || '').startsWith('shape:') ? shapeLibItem(ui.libSel.slice(6)) : null;
-  const l = sl ? null : libItem(ui.libSel), jp = S.job.params;
+  const l = sl ? null : libItem(ui.libSel);
   const fake = l ? { ...newCab(S, l, null, 1, 0), id: '_lib' } : null;
   $('#tab-library').innerHTML = `<div class="pagehead"><div><h2>Products${(S.libSet || 'main') !== 'main' ? ` <span class="muted">· ${esc((PRODUCT_LIBS.find(x => x.id === S.libSet) || {}).name || '')}</span>` : ''}</h2></div>
-    <div class="row-actions"><button class="btn primary" data-act="designer-new">${icon('plus')}Design a new cabinet</button></div></div>
-  <div class="plx">
-    <div class="card plx-list">${cardHead('Product list', `<span class="ln-n">${S.library.filter(x => x.cat !== 'Shape').length + (S.shapeLib || []).length}</span>`)}<div class="cardbody libtree">${productPageTree()}
-      <button class="btn sm" data-act="shape-new">${icon('plus')}Draw a new shape</button></div></div>
-    ${sl ? shapeLibCard(sl) : l ? `<div class="plx-main">
+    <div class="row-actions"><button class="btn" data-act="shape-new">${icon('plus')}Draw a new shape</button><button class="btn primary" data-act="designer-new">${icon('plus')}Design a new cabinet</button></div></div>
+  <div class="plg">${productGrid()}
+    ${sl ? `<div class="plg-side">${shapeLibCard(sl)}</div>` : l ? `<div class="plg-side">
       <div class="card plx-pic">${cardHead(esc(l.name), `<button class="btn sm primary" data-act="designer-load" data-id="${l.id}">${icon('edit')}Edit in Designer</button><button class="btn sm" data-act="lib-place" data-id="${l.id}">Place in room</button>${dupBtn('lib-dup', l.id)}${delBtn('lib-del', l.id)}`)}
-        <div class="plx-pv">${typeof edDimmed === 'function' ? edDimmed(fake, frontPreviewSVG(fake, 520)) : frontPreviewSVG(fake, 520)}</div>
-        ${libStats(l, fake)}</div>
+        <div class="plx-pv">${typeof edDimmed === 'function' ? edDimmed(fake, frontPreviewSVG(fake, 320)) : frontPreviewSVG(fake, 320)}</div>
+        ${libStats(l, fake)}${libPriceSplit(fake)}</div>
       <div class="card plx-props">${cardHead('Product', '')}<div class="cardbody">
           ${fld('Name', 'lib:' + l.id, 'name', l.name, 'text', { wide: true })}
           ${classFields('lib:' + l.id, l)}
           ${fld('Folder', 'lib:' + l.id, 'folder', l.folder || '', 'text', { wide: true, ph: libFolder({ ...l, folder: '' }) })}</div>
         ${cardHead('Size', '')}<div class="cardbody">${fld('Width', 'lib:' + l.id, 'w', l.w, 'len')}${fld('Height', 'lib:' + l.id, 'h', l.h, 'len')}${fld('Depth', 'lib:' + l.id, 'd', l.d, 'len')}${fld('Elevation', 'lib:' + l.id, 'elev', l.elev, 'len')}</div>
-      </div></div>` : '<div class="card cardbody">No templates yet.</div>'}
+      </div></div>` : '<div class="plg-side"><div class="card cardbody">Pick a product.</div></div>'}
   </div>`;
+}
+// What one of a library product costs on this job's price level, for the grid. Kept until the product, the level or the
+// job's own prices change, so the grid does not price every product again on each draw.
+const LIB_PX = new Map();
+function libPriceOf(l) {
+  try {
+    const ps = typeof priceSheet === 'function' && priceSheet(); if (!ps) return null;
+    const key = JSON.stringify([l, ps.id, DATA_STAMP]), was = LIB_PX.get(l.id);
+    if (was && was.S === S && was.key === key) return was.v;
+    const c = { ...newCab(S, l, null, 1, 0), id: '_libg' + l.id }, v = priceCab(c, ps).total;
+    LIB_PX.set(l.id, { S, key, v }); return v;
+  } catch (_) { return null; }
+}
+function productGrid() {
+  pickState(); const q = (ui.pickQ.prod || '').trim().toLowerCase();
+  const all = S.library.filter(x => x.cat !== 'Shape').map(x => ({ id: x.id, g: libGroup(x), f: libFolder(x), name: x.name, l: x }))
+    .concat((S.shapeLib || []).map(x => ({ id: 'shape:' + x.id, g: shapeGroup(x), f: shapeFolder(x), name: x.name, s: x })));
+  const gname = g => (LIB_GROUPS.find(([k]) => k === g) || [])[1] || '';
+  const hit = x => !q || x.name.toLowerCase().includes(q) || gname(x.g).toLowerCase().includes(q) || x.f.toLowerCase().includes(q);
+  const groups = LIB_GROUPS.filter(([g]) => all.some(x => x.g === g));
+  const sel = String(ui.libSel || ''), selG = (all.find(x => x.id === sel) || {}).g;
+  const grp = groups.some(([g]) => g === ui.libGrp) ? ui.libGrp : selG || (groups[0] || [])[0];
+  const chips = `<div class="plg-chips" role="tablist" aria-label="Product classifications">${groups.map(([g, gl]) => { const n = all.filter(x => x.g === g && hit(x)).length;
+    return `<button role="tab" class="plg-chip" data-act="lib-grp" data-id="${g}" aria-selected="${!q && g === grp}"${q && !n ? ' disabled' : ''}>${esc(gl.replace(/ Cabinets$/, ''))} <em>${n}</em></button>`; }).join('')}</div>`;
+  const list = all.filter(x => hit(x) && (q || x.g === grp));
+  const tile = x => { const on = x.id === sel;
+    if (x.s) return `<button class="plg-tile${on ? ' on' : ''}" data-act="lib-sel" data-id="${esc(x.id)}" title="${esc(x.name)}"><span class="plg-pic">${shapeLibButton(x.s, false).replace(/^[\s\S]*?(<svg[\s\S]*?<\/svg>)[\s\S]*$/, '$1')}</span><span class="nm">${esc(x.name)}</span><span class="dm">Shape</span></button>`;
+    const l = x.l, px = libPriceOf(l);
+    return `<button class="plg-tile${on ? ' on' : ''}" data-act="lib-sel" data-id="${esc(x.id)}" data-drag="lib:${esc(l.id)}" title="${esc(l.name)}"><span class="plg-pic">${miniFront(l)}</span><span class="nm">${esc(l.name)}</span><span class="dm"><span>${fmtLen(l.w)} × ${fmtLen(l.h)} × ${fmtLen(l.d)}</span>${px != null ? `<b>${money(px)}</b>` : ''}</span></button>`; };
+  const byGroup = q ? groups.map(([g]) => [g, list.filter(x => x.g === g)]).filter(([, xs]) => xs.length) : [[grp, list]];
+  const body = byGroup.map(([g, xs]) => { const folders = [...new Set(xs.map(x => x.f))];
+    // One grid, folder by folder: each tile names its folder (a folder of one no longer takes a whole row).
+    const tag = f => folders.length > 1 ? `<span class="fd">${esc(f)}</span>` : '';
+    return `${q ? `<h3 class="plg-gh">${esc(gname(g))}</h3>` : ''}<div class="plg-grid">${folders.map(f => xs.filter(x => x.f === f).map(x => tile(x).replace('<span class="nm">', tag(f) + '<span class="nm">')).join('')).join('')}</div>`; }).join('');
+  return `<div class="plg-main"><div class="plg-top"><input type="search" class="pick-find plg-find" data-key="prod" value="${esc(ui.pickQ.prod || '')}" placeholder="Find a product in every classification" aria-label="Find products">${chips}</div>
+    <div class="plg-body">${body || '<div class="note show">No products match.</div>'}</div><div class="plg-note">Prices are one of each at this job's price level (${esc((typeof priceSheet === 'function' && priceSheet() || {}).name || '')}).</div></div>`;
+}
+// The picked product's price each, split the way the Quote splits a cabinet.
+function libPriceSplit(fake) {
+  let k; try { const ps = typeof priceSheet === 'function' && priceSheet(); if (!ps) return ''; k = priceCab(fake, ps); } catch (_) { return ''; }
+  if (!k || k.own) return '';
+  const rows = [['Cabinet', k.box], ['Doors and fronts', k.doors], ['Drawers, shelves and inserts', k.extras], ['Panels and fillers', k.ends], ['Hardware', k.hardware], ['Materials', k.materials], ['Paint and edgebanding', (k.paint || 0) + (k.banding || 0)], ['Its own extras', (k.custom || 0) + (k.upcharge || 0)]].filter(([, v]) => Math.abs(v || 0) >= 0.005);
+  return `<div class="plg-split">${rows.map(([n, v]) => `<div><span>${n}</span><b>${money(v)}</b></div>`).join('')}<div class="tot"><span>Price each</span><b>${money(k.total)}</b></div><button class="linkbtn" data-act="lib-prices">Change these prices ${icon('chevr')}</button></div>`;
 }
 // Coloured tiles under the product picture: how it is built, how many are in this job, what one costs.
 function libStats(l, fake) {
@@ -125,22 +170,6 @@ function libStats(l, fake) {
   return `<div class="edx-stats plx-stats">${t('violet', 'door', n('door'), 'Doors')}${t('teal', 'shelf', n('drawer'), 'Drawers')}${t('amber', 'list', parts, 'Parts')}${t('blue', 'home', used, 'In this job')}${price ? t('green', 'tag', price, 'Price each') : ''}</div>`;
 }
 // Short name for the Small library: "Base 3 Drawer" → "Base 3-D", "Base 1 Door 1 Drawer" → "Base 1-DR 1-D".
-// The Products page list: the same folding groups and folders as the room's product tree, with a Find box.
-function productPageTree() {
-  pickState(); const q = (ui.pickQ.prod || '').trim().toLowerCase();
-  const all = S.library.filter(x => x.cat !== 'Shape').map(x => ({ id: x.id, g: libGroup(x), f: libFolder(x), name: x.name, html: libButton(x, 'lib-sel', x.id === ui.libSel) }))
-    .concat((S.shapeLib || []).map(x => ({ id: 'shape:' + x.id, g: shapeGroup(x), f: shapeFolder(x), name: x.name, html: shapeLibButton(x, 'shape:' + x.id === ui.libSel) })));
-  const gname = g => (LIB_GROUPS.find(([k]) => k === g) || [])[1] || '';
-  const list = all.filter(x => !q || x.name.toLowerCase().includes(q) || gname(x.g).toLowerCase().includes(q) || x.f.toLowerCase().includes(q));
-  const body = LIB_GROUPS.map(([g, gl]) => {
-    const items = list.filter(x => x.g === g); if (!items.length) return '';
-    const fk = 'prod/' + g, shut = !q && foldShut(fk), folders = [...new Set(items.map(x => x.f))];
-    const inner = folders.length === 1 ? `<div class="grp">${items.map(x => x.html).join('')}</div>`
-      : folders.map(f => { const k = fk + '/' + f, fs = !q && foldShut(k), fi = items.filter(x => x.f === f); return `<div class="lfold">${foldHead(k, esc(f), fi.length, fs, 'lfold-h')}${fs ? '' : `<div class="grp">${fi.map(x => x.html).join('')}</div>`}</div>`; }).join('');
-    return `<div class="lgrp lg-${g}">${foldHead(fk, gl, items.length, shut, 'lgrp-h')}${shut ? '' : inner}</div>`;
-  }).join('');
-  return `<label class="f pick-findf"><span>Find</span><input type="search" class="pick-find" data-key="prod" value="${esc(ui.pickQ.prod || '')}" placeholder="Type part of a name" aria-label="Find products"></label>${body || '<div class="note show">No products match.</div>'}`;
-}
 function libShort(name) {
   return String(name).replace(/(\d+)\s*doors?\b/gi, '$1-DR').replace(/(\d+)\s*drawers?\b/gi, '$1-D')
     .replace(/\bdoors?\b/gi, 'DR').replace(/\bdrawers?\b/gi, 'D').replace(/\s+/g, ' ').trim();
@@ -173,7 +202,8 @@ function miniFront(l) {
 // Whole job: every room adds to the totals.
 function materialUsage() {
   const use = {}, bom = {};
-  S.materials.forEach(m => use[m.id] = { area: 0, count: 0, edge: 0 });
+  // 0.64.335: sz = area by sheet (0 = the material's own sheet, i = its other sheet sizes), for useSheets.
+  S.materials.forEach(m => use[m.id] = { area: 0, count: 0, edge: 0, sz: {} });
   S.rooms.forEach(rm => withRoom(rm, () => {
     const N = roomN(rm); // 0.64.138: a room drawn once for N the same
     // 0.58.27: each cabinet is built once for both its parts and its hardware (it was built twice).
@@ -182,15 +212,27 @@ function materialUsage() {
       if (!c.noCut) b.parts.forEach(p => {
         const u = use[p.mat]; if (!u) return;
         u.area += p.L * p.W * p.qty * N; u.count += p.qty * N;
+        { const pm = mat(p.mat), sh = pm ? sheetFor(pm, p.L, p.W) : null, i = sh ? sh.i : 0; u.sz[i] = (u.sz[i] || 0) + p.L * p.W * p.qty * N; }
         u.edge += bandLen(p) * p.qty * N;
       });
       Object.entries(b.bom).forEach(([k, q]) => bom[k] = (bom[k] || 0) + q * N);
     });
-    countertopRuns().filter(r => r.on).forEach(r => { const u = use[r.tpl.mat]; if (u) { u.area += (r.area ?? r.len * r.depth) * N; u.count += N; } });
-    moldingRuns().forEach(r => { const u = use[r.m.mat]; if (u) { u.area += r.len * r.h * 1.1 * N; u.count += N; } });
+    countertopRuns().filter(r => r.on).forEach(r => { const u = use[r.tpl.mat]; if (u) { u.area += (r.area ?? r.len * r.depth) * N; u.count += N; u.sz[0] = (u.sz[0] || 0) + (r.area ?? r.len * r.depth) * N; } });
+    // 0.64.485: Cmold runs are cut parts (cmoldParts, the Mozaik C Mold filler + return), counted by their parts on the
+    // finish sheet like the fillers; other molding by its run.
+    moldingRuns().forEach(r => { if (r.lret > 0 && typeof cmoldParts === 'function') return; const u = use[r.m.mat], a = r.len * r.h * 1.1 * N; if (u) { u.area += a; u.count += N; u.sz[0] = (u.sz[0] || 0) + a; } });
+    if (typeof cmoldParts === 'function') cmoldParts().forEach(p => { const u = use[p.mat]; if (!u) return; u.area += p.L * p.W * p.qty * N; u.count += p.qty * N; const pm = mat(p.mat), sh = pm ? sheetFor(pm, p.L, p.W) : null, i = sh ? sh.i : 0; u.sz[i] = (u.sz[i] || 0) + p.L * p.W * p.qty * N; u.edge += bandLen(p) * p.qty * N; });
   }));
   return { use, bom };
 }
+// Sheets of one material to buy for its use in materialUsage: { n, cost, list } (list: [{ s, n }] by sheet size, 15% waste).
+// One sheet size: the area over the sheet, as always. More sizes (0.64.335): each size's parts over that sheet.
+function useSheets(m, u) {
+  if (!m || !u || !u.area) return { n: 0, cost: 0, list: [] };
+  if (!matHasSizes(m) && !Object.keys(u.sz || {}).some(k => +k)) { const n = Math.ceil(u.area * 1.15 / (m.sheetW * m.sheetL)); return { n, cost: n * (m.cost || 0), list: [{ s: matSheets(m)[0], n }] }; }
+  return sheetsToBuy(m, u.sz);
+}
+const sheetList = (r, m) => r.list.length > 1 || (m && matHasSizes(m)) || r.list.some(x => x.s && x.s.i) ? r.list.map(x => `${x.n} × ${sheetName(x.s)}`).join(', ') : '';
 // Materials page, Mozaik style: a grouped list with swatches on the left, one material's picture and boxes on the right.
 // Group names in the order shown: the saved order first, then any new ones A to Z, then No group.
 function matGroups() {
@@ -230,6 +272,14 @@ function matDrop(kind, from, to, toGrp, before) {
     else if (h.t.dataset.id !== d.id) matDrop('mat', d.id, h.t.dataset.id, h.t.dataset.mgrp, h.before);
   });
 })();
+// 0.64.335: the list says what other sizes a material comes in ("· also 1/4, 49 × 121"), or whose size it is.
+function famTag(x) {
+  if ((x.kind || 'sheet') !== 'sheet') return '';
+  const fam = matFamily(x);
+  if (x !== fam[0]) return ` · size of ${esc(fam[0].name)}`;
+  const more = [...fam.slice(1).map(y => fmtLen(y.thick)), ...matSheets(x).slice(1).map(sheetName)];
+  return more.length ? ` · also ${esc(more.join(', '))}` : '';
+}
 function matListHTML(use, sheetsOf) {
   // Your own order: groups in S.matGroupOrder (new ones after, A to Z), materials in library order. Drag to change either.
   pickState(); const fq = (ui.pickQ.mat || '').toLowerCase();
@@ -238,7 +288,7 @@ function matListHTML(use, sheetsOf) {
   matGroups().forEach(g => { const items = shown.filter(x => (x.group || '') === g); if (!items.length && fq) return; const fk = 'mat/' + g, shut = !fq && foldShut(fk); rows.push({ hdr: g || 'No group', g, fk, n: items.length, shut }); if (!shut) items.forEach(x => rows.push(x)); });
   const anyOpen = rows.some(x => x.hdr && !x.shut);
   const body = rows.map(x => x.hdr ? `<div class="lgrp mg" draggable="true" data-mdrag="grp" data-mgrp="${esc(x.g)}">${foldHead(x.fk, esc(x.hdr), x.n, x.shut, 'lgrp-h')}</div>`
-    : `<button class="mli${x.id === ui.matSel ? ' on' : ''}" draggable="true" data-mdrag="mat" data-mgrp="${esc(x.group || '')}" data-act="mat-sel" data-id="${x.id}">${swatch(x, 30)}<span><b>${esc(x.name)}</b><small>${x.costGuess ? '<span class="warn">Set its cost</span> · ' : ''}${esc(fmtLen(x.thick))}${(use[x.id] || {}).count ? ` · ${sheetsOf(x)} ${x.kind === 'top' ? 'tops' : 'sheets'}` : ''}</small></span></button>`).join('');
+    : `<button class="mli${x.id === ui.matSel ? ' on' : ''}" draggable="true" data-mdrag="mat" data-mgrp="${esc(x.group || '')}" data-act="mat-sel" data-id="${x.id}">${swatch(x, 30)}<span><b>${esc(x.name)}</b><small>${x.costGuess ? '<span class="warn">Set its cost</span> · ' : ''}${esc(fmtLen(x.thick))}${famTag(x)}${(use[x.id] || {}).count ? ` · ${sheetsOf(x)} ${x.kind === 'top' ? 'tops' : 'sheets'}` : ''}</small></span></button>`).join('');
   const q = (ui.pickQ || {}).mat || '';
   return `<div class="cardbody libtree"><label class="f pick-findf"><span>Find</span><input type="search" class="pick-find" data-key="mat" value="${esc(q)}" placeholder="Find a material" aria-label="Find materials"></label>
     <div class="mlx-tools"><button class="btn sm" data-act="mat-sort" title="Put the materials in each group thickest first, then by name. Drag to change it after.">${icon('sort')}Sort</button><button class="btn sm" data-act="lp-expall" data-id="mat" title="Save every material to a file">${icon('download')}Export</button><label class="btn sm" title="Add materials from a file">${icon('upload')}Import<input type="file" class="lp-imp" data-key="mat" accept=".json,application/json" hidden></label>${aiAskBtn('mat')}</div>
@@ -260,12 +310,13 @@ function matDetailHTML(m, u, sheets, kinds) {
     <div class="card plx-pic">${cardHead(esc(m.name), `${libRowBtns('mat', m.id)}<button class="btn sm danger" data-act="mat-del" data-id="${m.id}">${icon('trash')}Delete</button>`)}
       <div class="mlx-pv"><label class="mlx-sw" title="Click to upload a texture photo" style="background-color:${esc(m.color || '#ccc')}${tx ? `;background-image:url('${tx}')` : ''}"><input type="file" accept="image/*" data-tex="${m.id}" hidden><span class="mlx-up">${icon('upload')}Upload a photo</span></label>
         <div class="mlx-cap"><b>${esc(m.name)}</b><span>${esc((kinds.find(k => k.v === (m.kind || 'sheet')) || {}).l || '')} · ${fmtThick(m.thick)} thick${sheet ? ` · ${fmtLen(m.sheetW)} × ${fmtLen(m.sheetL)} sheet` : ''}</span></div></div>
-      <div class="edx-stats plx-stats mlx-stats">${t('amber', 'list', u.count, 'Parts in this job')}${t('blue', 'cube', (u.area / 144).toFixed(1), 'Square feet')}${t('violet', 'stack', sheets, m.kind === 'top' ? 'Tops' : 'Sheets with waste')}${t('green', 'tag', '$' + Math.round(sheets * (m.cost || 0)).toLocaleString(), 'Cost in this job')}</div></div>
+      <div class="edx-stats plx-stats mlx-stats">${t('amber', 'list', u.count, 'Parts in this job')}${t('blue', 'cube', (u.area / 144).toFixed(1), 'Square feet')}${t('violet', 'stack', sheets, m.kind === 'top' ? 'Tops' : 'Sheets with waste')}${t('green', 'tag', '$' + Math.round(useSheets(m, u).cost).toLocaleString(), 'Cost in this job')}</div></div>
     <div class="card plx-props mlx-props">
       ${cardHead('Material', '')}<div class="cardbody">${fld('Name', R, 'name', m.name, 'text', { wide: true })}${fld('Group', R, 'group', m.group || '', 'text', { ph: 'No group', list: 'matgroups' })}${fld('Kind', R, 'kind', m.kind || 'sheet', 'select', { options: kinds })}</div>
-      ${cardHead('Size', '')}<div class="cardbody">${fld('Thickness', R, 'thick', m.thick, 'len', { dec: true })}${sheet || m.kind === 'top' ? fld('Sheet width', R, 'sheetW', m.sheetW, 'len') + fld('Sheet length', R, 'sheetL', m.sheetL, 'len') : ''}<div class="mlx-checks">${fld('Has grain', R, 'grain', m.grain, 'bool')}${fld('Takes the room finish', R, 'dynamic', !!m.dynamic, 'bool')}</div></div>
+      ${cardHead('Size', '')}<div class="cardbody">${fld('Thickness', R, 'thick', m.thick, 'len', { dec: true })}${sheet || m.kind === 'top' ? fld('Sheet width', R, 'sheetW', m.sheetW, 'len') + fld('Sheet length', R, 'sheetL', m.sheetL, 'len') : ''}<div class="mlx-checks">${fld('Has grain', R, 'grain', m.grain, 'bool')}${fld('Takes the room finish', R, 'dynamic', !!m.dynamic, 'bool')}</div>${typeof matSizesHTML === 'function' ? matSizesHTML(m) : ''}</div>
       ${cardHead('Look', '')}<div class="cardbody">${fld('Color', R, 'color', m.color, 'color')}${fld('Texture size', R, 'texScale', m.texScale || 24, 'len')}<div class="mlx-tex"><button class="btn sm" data-act="tex-lib" data-id="${m.id}">${icon('palette')}Texture library</button>${m.texture ? `<button class="btn sm" data-act="tex-clear" data-id="${m.id}">Clear texture</button>` : ''}</div></div>
-      ${cardHead('Price and CNC', '')}<div class="cardbody">${m.costGuess ? `<div class="warnbox">Starting price only: the program made this sheet and guessed $${esc(String(m.cost))}. Type your real cost per sheet.</div>` : ''}${fld(m.kind === 'top' ? 'Cost per top' : 'Cost per sheet', R, 'cost', m.cost, 'num')}${m.kind === 'top' ? '' : fld('Finishing', R, 'fin', matFin(m), 'select', { options: [{ v: 'paint', l: 'Painted or stained' }, { v: 'pre', l: 'Prefinished, edgebanding only' }], wide: true })}${sheet ? fld('CNC feed %', R, 'feedRate', m.feedRate || 100, 'num') : ''}</div>
+      ${cardHead('Price and CNC', '')}<div class="cardbody">${m.costGuess ? `<div class="warnbox">${quarterBig(m) ? `No price typed yet: costs 65% of ${esc(quarterBig(m).name)}, $${esc(String(matLibCost(m)))}, and follows it.` : `Starting price only: the program made this sheet and guessed $${esc(String(m.cost))}.`} Type your real cost per sheet.</div>` : ''}${fld(m.kind === 'top' ? 'Cost per top' : 'Cost per sheet', R, 'cost', matLibCost(m), 'num')}${m.kind === 'top' ? '' : fld('Finishing', R, 'fin', matFin(m), 'select', { options: [{ v: 'paint', l: 'Painted or stained' }, { v: 'pre', l: 'Prefinished, edgebanding only' }], wide: true })}${sheet ? fld('Cost per linear foot (bought boards; blank = by the sheet)', R, 'lfCost', m.lfCost ?? '', 'num', { blank: true }) + fld('Board width', R, 'boardW', m.boardW ?? '', 'len') : ''}${m.kind === 'top' ? '' : fld('Waste % (blank = price sheet)', R, 'waste', m.waste ?? '', 'num', { blank: true })}${m.kind === 'top' ? '' : fld('No materials markup (price is our cost)', R, 'noMark', !!m.noMark, 'bool')}${m.kind === 'top' ? '' : fld('Labor $ per sq ft, supply and install', R, 'addSq', m.addSq ?? '', 'num', { blank: true })}${m.kind === 'top' ? '' : fld('Labor $ per sq ft, install only (owner supplies it)', R, 'instSq', m.instSq ?? '', 'num', { blank: true })}${sheet ? fld('CNC feed %', R, 'feedRate', m.feedRate || 100, 'num') : ''}</div>
+      ${m.id === TG_BACK_MAT.id && +m.addSq === TG_LAB_EST[0] && +m.instSq === TG_LAB_EST[1] ? `<div class="note">Labor $${TG_LAB_EST[0]} (supply and install) and $${TG_LAB_EST[1]} (install only) per sq ft are estimates until you type your own.</div>` : ''}
       ${sheet && m.doorBuy ? boughtDoorFields(m, R) : ''}
     </div><datalist id="matgroups">${[...new Set(S.materials.map(x => x.group).filter(Boolean))].sort().map(g => `<option value="${esc(g)}">`).join('')}</datalist></div>`;
 }
@@ -274,8 +325,8 @@ function renderMaterials() {
   const { use, bom } = materialUsage();
   let totalCost = 0, totalSheets = 0;
   const kinds = [{ v: 'sheet', l: 'Sheet' }, { v: 'top', l: 'Countertop' }, { v: 'solid', l: 'Solid wood' }];
-  S.materials.forEach(m => { const u = use[m.id], sheets = u.area ? Math.ceil(u.area * 1.15 / (m.sheetW * m.sheetL)) : 0; totalSheets += m.kind === 'top' ? 0 : sheets; totalCost += sheets * (m.cost || 0); });
-  const sheetsOf = m => { const u = use[m.id]; return u && u.area ? Math.ceil(u.area * 1.15 / (m.sheetW * m.sheetL)) : 0; };
+  S.materials.forEach(m => { const r = useSheets(m, use[m.id]); totalSheets += m.kind === 'top' ? 0 : r.n; totalCost += r.cost; });
+  const sheetsOf = m => useSheets(m, use[m.id]).n;
   if (!mat(ui.matSel)) ui.matSel = (S.materials[0] || {}).id;
   const view = ['mats', 'finishes', 'templates'].includes(ui.matView) ? ui.matView : 'mats';
   const mc = S.matTemplates.cabinet, md = S.matTemplates.drawer;
@@ -344,8 +395,15 @@ function doorRenderSVG(raw, w, h, o = {}) {
     if (fivePieceLook(ds)) s += frameGrainSVG(ds, lay, w, h, m, 0, 0, '', `stroke:#000;stroke-opacity:.35;stroke-width:${b * 0.25}`);
     lay.fields.forEach(fl => {
       const x = fl.x0, y = Y(fl.z1), fw = fl.x1 - fl.x0, fh = fl.z1 - fl.z0;
-      if (fl.pt === 'glass') {
-        s += rect(x, y, fw, fh, `fill="url(#${id}g)"`) + `<path d="M${x + fw * 0.12} ${y + fh * 0.4}L${x + fw * 0.5} ${y + fh * 0.08}M${x + fw * 0.2} ${y + fh * 0.55}L${x + fw * 0.68} ${y + fh * 0.15}" stroke="#fff" stroke-opacity=".7" stroke-width="${b * 0.6}" stroke-linecap="round"/>`;
+      // 0.64.280: a shaped opening (arch, circle, your own points): the frame fills round it, the fill takes its shape.
+      const FP = fieldPtsSVG(fl, 0, 0, h);
+      if (fl.out) {
+        s += seeThruPt(fl.pt) ? inlaySVG(fl.pt, FP, b * 0.25) : poly(FP, fillA(fl.pt === 'insert' ? im : pm)) + poly(FP, dark(0.06));
+        s += poly(FP, `fill="none" stroke="#000" stroke-opacity=".45" stroke-width="${b * 0.3}"`);
+        return;
+      }
+      if (isInlay(fl.pt)) {
+        s += inlaySVG(fl.pt, FP, b * 0.25);
       } else if (fl.pt === 'open') s += rect(x, y, fw, fh, 'fill="#1d2326" fill-opacity=".85"');
       else {
         s += `<rect ${fillA(fl.pt === 'insert' ? im : pm)} x="${x}" y="${y}" width="${fw}" height="${fh}"/>`;
@@ -363,7 +421,7 @@ function doorRenderSVG(raw, w, h, o = {}) {
     if (typeof archSVG === 'function') s += archSVG(ds, lay, w, h, m, 0, 0, 'ev-front', `stroke:#000;stroke-opacity:.45;stroke-width:${b * 0.3}`);
   }
   lay.fields.forEach(fl => {
-    if (framed && (fl.pt === 'glass' || fl.pt === 'open')) return;
+    if (framed && seeThruPt(fl.pt)) return;
     const fh = fl.z1 - fl.z0, fw = fl.x1 - fl.x0;
     designLines(ds, fl).forEach(l => {
       if (ds.design === 'xbrace') {
@@ -410,6 +468,7 @@ function doorSpecs(d) {
     if (d.midRailsF || d.midStilesF) out.push('Mid rails by formula');
     else if (d.midRails || d.midStiles) out.push([d.midRails ? `${d.midRails} mid rail${d.midRails > 1 ? 's' : ''}` : '', d.midStiles ? `${d.midStiles} mid stile${d.midStiles > 1 ? 's' : ''}` : ''].filter(Boolean).join(', '));
     out.push((d.fieldPanels || []).some(v => v && v !== d.panelType) ? 'Mixed panels' : lbl(PANEL_TYPES, d.panelType));
+    if (d.cutShape) out.push(cutShapeName(d) + ' openings');
   }
   if (d.design !== 'none') out.push(lbl(PANEL_DESIGNS, d.design));
   if (d.type !== 'slab' && d.insideProfile && d.insideProfile !== 'square') out.push(lbl(EDGE_PROFILES, d.insideProfile) + ' inside edge');
@@ -532,7 +591,7 @@ function doorTplView(styleOpts, pullOpts) {
       <div class="card plx-props mlx-props">
         ${cardHead('Template', '')}<div class="cardbody">${fld('Name', R, 'name', d.name, 'text', { wide: true })}${fld('Library', R, 'lib', doorLibOf(d), 'select', { options: doorLibs(), wide: true })}</div>
         ${cardHead('Doors', '')}<div class="cardbody">${fld('Doors', R, 'door', d.door, 'select', { options: styleOpts })}${fld('Wall cabinet doors', R, 'wallDoor', d.wallDoor || '', 'select', { options: same('', 'Same as doors') })}</div>
-        ${cardHead('Drawer fronts', '')}<div class="cardbody">${fld('Drawer fronts', R, 'drawer', d.drawer, 'select', { options: styleOpts })}${fld('Top drawer', R, 'drawerTop', d.drawerTop || '', 'select', { options: same('', 'Same as drawer fronts') })}${fld('Bottom drawer', R, 'drawerBot', d.drawerBot || '', 'select', { options: same('', 'Same as drawer fronts') })}${fld('Slab under', R, 'minFrameHeight', d.minFrameHeight, 'len')}${fld('False fronts', R, 'falseFront', d.falseFront, 'select', { options: styleOpts })}</div>
+        ${cardHead('Drawer fronts', '')}<div class="cardbody">${fld('Drawer fronts', R, 'drawer', d.drawer, 'select', { options: styleOpts })}${fld('Top drawer', R, 'drawerTop', d.drawerTop || '', 'select', { options: same('', slabTopMax() > 0 ? 'Slab (shop default)' : 'Same as drawer fronts') })}${fld('Bottom drawer', R, 'drawerBot', d.drawerBot || '', 'select', { options: same('', 'Same as drawer fronts') })}${fld('False fronts', R, 'falseFront', d.falseFront, 'select', { options: styleOpts })}</div>
         ${cardHead('Pulls', '')}<div class="cardbody">${fld('Door pull', R, 'pull', d.pull, 'select', { options: pullOpts })}${fld('Drawer pull', R, 'drawerPull', d.drawerPull, 'select', { options: pullOpts })}${fld('From edge', R, 'pullFromEdge', d.pullFromEdge, 'len')}${fld('From end', R, 'pullFromEnd', d.pullFromEnd, 'len')}${fld('Drawer from top', R, 'drawerPullFromTop', d.drawerPullFromTop, 'len', { title: '0 = centered' })}</div>
       </div></div></div>`;
 }
@@ -562,11 +621,13 @@ function dtplScene(t, pv) {
   const st = id => { const raw = S.doorStyles.find(x => x.id === id); return raw ? withFinish({ ...DOOR_DEFAULTS, ...raw }, null) : null; };
   const jg = jobGaps(), g = jg.frontGap, W = pv === 'drawers' ? 18 : 30, H = pv === 'wall' ? 30 : 30.75, toe = pv === 'wall' ? 0 : 4, k = 1;
   const fronts = [];
-  const drawerStyle = (id, h) => { const ds = st(id || t.drawer); return ds && ds.type !== 'slab' && h < (t.minFrameHeight || 0) ? { ...ds, type: 'slab' } : ds; };
+  const drawerStyle = (id, h) => { return st(id || t.drawer); };
+  // 0.64.207: the narrow top drawer is a slab unless the template picks its own top drawer style.
+  const topStyle = h => t.drawerTop || !(slabTopMax() > 0) || h > slabTopMax() ? drawerStyle(t.drawerTop, h) : (ds => ds && ds.type !== 'slab' ? { ...ds, type: 'slab' } : ds)(st(t.drawer));
   const sr = jg.frontSideReveal, tr = jg.frontTopReveal, br = jg.frontBottomReveal, fw = (W - 2 * sr - g) / 2, x2 = sr + fw + g;
   if (pv === 'wall') { const ds = st(t.wallDoor || t.door), h = H - tr - br; fronts.push({ x: sr, y: tr, w: fw, h, ds, pull: 'door', side: 'r', top: true }, { x: x2, y: tr, w: fw, h, ds, pull: 'door', side: 'l', top: true }); }
-  else if (pv === 'base') { const dh = 6, ds = st(t.door), dy = tr + dh + g; fronts.push({ x: sr, y: tr, w: W - 2 * sr, h: dh, ds: drawerStyle(t.drawerTop, dh), pull: 'drawer' }, { x: sr, y: dy, w: fw, h: H - br - dy, ds, pull: 'door', side: 'r' }, { x: x2, y: dy, w: fw, h: H - br - dy, ds, pull: 'door', side: 'l' }); }
-  else { const hs = [6, 10], rest = H - tr - br - hs[0] - hs[1] - 2 * g; let y = tr; [[hs[0], t.drawerTop], [hs[1], ''], [rest, t.drawerBot]].forEach(([h, id]) => { fronts.push({ x: sr, y, w: W - 2 * sr, h, ds: drawerStyle(id, h), pull: 'drawer' }); y += h + g; }); }
+  else if (pv === 'base') { const dh = 6, ds = st(t.door), dy = tr + dh + g; fronts.push({ x: sr, y: tr, w: W - 2 * sr, h: dh, ds: topStyle(dh), pull: 'drawer' }, { x: sr, y: dy, w: fw, h: H - br - dy, ds, pull: 'door', side: 'r' }, { x: x2, y: dy, w: fw, h: H - br - dy, ds, pull: 'door', side: 'l' }); }
+  else { const hs = [6, 10], rest = H - tr - br - hs[0] - hs[1] - 2 * g; let y = tr; [[hs[0], t.drawerTop, 1], [hs[1], ''], [rest, t.drawerBot]].forEach(([h, id, top]) => { fronts.push({ x: sr, y, w: W - 2 * sr, h, ds: top ? topStyle(h) : drawerStyle(id, h), pull: 'drawer' }); y += h + g; }); }
   const pullLen = id => { const p = hw(id); if (!id || !p) return 0; const m = String(p.name).match(/(\d+)\s*mm/); return m ? Math.min(12, +m[1] / 25.4 + 0.6) : 5; };
   const dp = pullLen(t.pull), wp = pullLen(t.drawerPull);
   const pullSVG = f => {
@@ -586,6 +647,18 @@ function miniTplSVG(t) {
   const ds = S.doorStyles.find(x => x.id === t.door);
   return `<span class="dtx-mini">${ds ? doorRenderSVG(ds, 15, 30, {}) : ''}</span>`;
 }
+// 0.64.380 (Ayden 2026-12-13): who makes this style's fronts, one pick for paint grade finishes (HDM/MDF) and one for
+// hardwood (any other finish), from the job's door makers (pricing.js doorMakers), plus that list to add to.
+function doorMakerFields(d, R) {
+  const L = doorMakers(), o = L.map(x => ({ v: x.id, l: x.name }));
+  const auto = hard => (doorMaker(makerDefault(d, hard)) || L[0]).name;
+  const rows = L.map(x => `<div class="mkrow">${fld('Name', 'dmk:' + x.id, 'name', x.name, 'text', { wide: true })}${x.id === 'shop' ? '<div class="note">Cut list and CNC.</div>'
+    : `${fld('Priced from', 'dmk:' + x.id, 'list', x.list || '', 'select', { options: [{ v: 'bywater', l: "Bywater's list by wood" }, { v: 'lewis', l: "Lewis's list by wood" }, { v: '', l: 'Its own price' }], wide: true })}${x.list ? '' : `${fld('Per front', 'dmk:' + x.id, 'each', x.each || 0, 'num')}${fld('Per sq ft', 'dmk:' + x.id, 'rate', x.rate || 0, 'num')}${fld('Minimum', 'dmk:' + x.id, 'min', x.min || 0, 'num')}`}${delBtn('dmk-del', x.id, false, 'Remove')}`}</div>`).join('');
+  return `${fld('Paint grade maker (HDM/MDF)', R, 'makerPaint', d.makerPaint || '', 'select', { options: [{ v: '', l: `Not picked · ${auto(false)}` }, ...o], wide: true })}
+        ${fld('Hardwood maker', R, 'makerHard', d.makerHard || '', 'select', { options: [{ v: '', l: `Not picked · ${auto(true)}` }, ...o], wide: true })}
+        <div class="note">The finish says which one: HDM/MDF finishes use the paint grade maker, every other finish the hardwood maker. The shop's fronts go on the cut list and CNC; a bought one goes on the door order.</div>
+        <details class="mklist"><summary>Door makers (${L.length})</summary>${rows}<button class="btn sm" data-act="dmk-add">Add a door maker</button></details>`;
+}
 function doorDesigner() {
   const libList = S.doorStyles.filter(inJobDoorLib), allLibs = !jobDoorLib();
   if (!libList.length) return `<div class="card cardbody note show">No door styles in ${esc(jobDoorLib())} yet. Pick a style to start from at the top and click New door style, or switch to All libraries, open a style and set its Library to ${esc(jobDoorLib())}.</div>`;
@@ -599,7 +672,7 @@ function doorDesigner() {
   let parts = [], bom = {};
   try { const b = buildParts(smp); parts = b.parts.filter(p => /^(Door|Drawer front)/.test(p.name)); bom = b.bom; } finally { S.doorTemplates.pop(); }
   const pvLay = doorLayout(d, pw, ph, d.type !== 'slab'), nFields = d.type !== 'slab' ? pvLay.fields.length : 1, ptUsed = new Set(pvLay.fields.map(f => f.pt));
-  const buyout = d.source === 'buyout', framedT = d.type !== 'slab', fp = d.type === 'fivepiece', two = d.type === 'twopiece', beadD = d.design === 'provincial' || d.design === 'beadline', usedIn = S.doorTemplates.filter(t => [t.door, t.drawer, t.falseFront].includes(d.id)).length;
+  const buyout = applyMaker(d).source === 'buyout', framedT = d.type !== 'slab', fp = d.type === 'fivepiece', two = d.type === 'twopiece', beadD = d.design === 'provincial' || d.design === 'beadline', usedIn = S.doorTemplates.filter(t => [t.door, t.drawer, t.falseFront].includes(d.id)).length;
   const glassKey = Object.keys(bom).filter(k => k.startsWith('Glass')), nOps = parts.reduce((a, p) => a + p.ops.length * p.qty, 0), m = mat(d.mat);
   return foldDsecs(`<div class="card doorshop">
   <div class="doordes">
@@ -623,7 +696,7 @@ function doorDesigner() {
         ${fld('Notes', R, 'libNote', d.libNote || '', 'text', { wide: true, ph: 'Only seen here, never printed' })}
         ${fld('Library', R, 'lib', doorLibOf(d), 'select', { options: doorLibs(), wide: true })}
         ${fld('Category', R, 'cat', d.cat || '', 'select', { options: [{ v: '', l: `Automatic · ${(DOOR_CATS.find(c => c.v === doorCat({ ...d, cat: '' })) || {}).l}` }, ...DOOR_CATS], wide: true })}
-        ${fld('Made by', R, 'source', d.source, 'select', { options: DOOR_SOURCES, wide: true })}${d.type !== 'slab' && d.source !== 'buyout' ? '<div class="note">The shop makes framed doors and panels only in HDM/MDF. In any other finish (Painted Maple, Alder, White Oak) they are bought.</div>' : ''}
+        ${doorMakerFields(d, R)}
         ${fld('Construction', R, 'type', d.type, 'select', { options: DOOR_TYPES, wide: true })}
         <div class="note">Material comes from the room's finish (${esc((finishOf(null) || {}).name || '')}), not the door style. Set finishes under Libraries › Materials.</div>
         ${fld('Outside edge', R, 'edgeProfile', d.edgeProfile, 'select', { options: EDGE_PROFILES })}
@@ -645,13 +718,19 @@ function doorDesigner() {
         ${fp ? fld('Tenon / groove', R, 'tenon', d.tenon, 'len') : two ? '' : fld('Pocket depth', R, 'pocketDepth', d.pocketDepth, 'len')}</div>
         ${fld('Mid rails by formula', R, 'midRailsF', d.midRailsF || '', 'text', { ph: 'like round(H/12) - 1', wide: true })}${fld('Mid stiles by formula', R, 'midStilesF', d.midStilesF || '', 'text', { ph: 'like floor(W/20)', wide: true })}
         ${fld('Inside edge', R, 'insideProfile', d.insideProfile, 'select', { options: EDGE_PROFILES })}${d.insideProfile === 'bevel' ? fld('Bevel width', R, 'bevelW', d.bevelW ?? 0.25, 'len') : ''}
-        ${d.type === 'fivepiece' ? fld('Arch', R, 'arch', d.arch || '', 'select', { options: DOOR_ARCHES }) + (railArchOf(d) ? `<div class="grid2">${fld('Arch rise', R, 'archRise', d.archRise ?? '', 'len', { blank: true, ph: '1' })}${fld('Arch curve length', R, 'archRun', d.archRun ?? '', 'len', { blank: true, ph: 'Auto' })}</div><div class="note">Rail widths are at the stiles. The arch is cut into the rail: the rise is how much narrower the rail is across the middle.</div>` : '') : ''}</div>
+        ${framedT ? fld('Arch', R, 'arch', d.arch || '', 'select', { options: DOOR_ARCHES }) + (railArchOf(d) ? `<div class="grid2">${fld('Arch rise', R, 'archRise', d.archRise ?? '', 'len', { blank: true, ph: '1' })}${fld('Arch curve length', R, 'archRun', d.archRun ?? '', 'len', { blank: true, ph: 'Auto' })}</div><div class="note">Rail widths are at the stiles. The arch is cut into the rail: the rise is how much narrower the rail is across the middle.</div>` : '') : ''}</div>
       ${(() => { const k = doorMids(d, pw, ph); return k.nR || k.nS ? splitFields(d, R, pw, ph) : ''; })()}
       ${splitRulesBox(d, R)}
       <div class="dsec">${secHead('shelf', 'Panel', 'teal')}
         ${fld(nFields > 1 ? 'Panels' : 'Panel type', R, 'panelType', d.panelType, 'select', { options: PANEL_TYPES, wide: true })}
         ${nFields > 1 ? `<div class="note">Swap any opening's panel. The numbers match the drawing, across then down from the top left.</div>${Array.from({ length: nFields }, (_, i) => fld(`Opening ${i + 1}`, `sub:fieldPanels|${R}`, String(i), (d.fieldPanels || [])[i] || '', 'select', { options: [{ v: '', l: 'Same as Panels' }, ...PANEL_TYPES], wide: true })).join('')}` : ''}
         ${ptUsed.has('raised') ? `<div class="grid2">${fld('Raise width', R, 'raiseW', d.raiseW, 'len')}</div>` : ''}
+        ${fld('Opening shape', R, 'cutShape', d.cutShape || '', 'select', { options: CUT_SHAPES, wide: true })}
+        ${d.cutShape ? `<div class="mlx-checks">${fld('Shape every opening (panels too), not only the see-through ones', R, 'cutAll', !!d.cutAll, 'bool')}</div>` : ''}
+        ${d.cutShape === 'arch' || d.cutShape === 'cathedral' ? fld('Arch rise', R, 'cutRise', d.cutRise ?? '', 'len', { blank: true, ph: 'Auto (a third of the height)' }) : ''}
+        ${d.cutShape === 'custom' ? `${fld('Points (across,up in % of the opening)', R, 'cutPts', d.cutPts || '', 'text', { wide: true, ph: '0,0 100,0 100,75 50,100 0,75' })}
+          <div class="note">Each point is how far across and how far up the opening it sits, in percent from its bottom left corner, with spaces between points. 0,0 100,0 100,75 50,100 0,75 is a peaked top. The CNC cuts on the line.</div>` : ''}
+        <div class="note">Glass, mesh, cane and open openings are cut through with a 3/8 rabbet on the back for what goes in. Any door or cabinet can swap its panels without a new style: Panel in the cabinet editor, or right-click › Door panels.</div>
         </div>` : ''}
       ${two ? `<div class="dsec">${secHead('box', 'Panel recess', 'teal')}
         <div class="grid2">${fld('Recess width', R, 'recessW', d.recessW, 'len')}${fld('Recess depth', R, 'recessD', d.recessD, 'len')}${fld('Panel clearance', R, 'panelGap', d.panelGap, 'len')}</div>
@@ -661,11 +740,11 @@ function doorDesigner() {
         <div class="note">Where door pulls go on this style, to the middle of the pull. Auto: on the latch stile of a framed door, inside the bead line (clear of its curves) on a bead door, else the door template's spots.</div></div>
       <div class="dsec">${secHead('ruler', 'Size rules', 'slate')}
         <div class="grid2">${fld('Min width', R, 'minW', d.minW, 'len', { blank: true, ph: 'none' })}${fld('Max width', R, 'maxW', d.maxW, 'len', { blank: true, ph: 'none' })}${fld('Min height', R, 'minH', d.minH, 'len', { blank: true, ph: 'none' })}${fld('Max height', R, 'maxH', d.maxH, 'len', { blank: true, ph: 'none' })}</div>
-        ${fld('Outside these, use', R, 'swap', d.swap || '', 'select', { options: [{ v: '', l: 'This style anyway' }, ...doorPickList(S.doorStyles, d.swap).filter(x => x.id !== d.id).map(x => ({ v: x.id, l: x.name }))], wide: true })}
-        <div class="note">A door or drawer front smaller or bigger than these limits is built with the style you pick here instead, like Mozaik's minimum and maximum sizes.</div>${typeof sizeRuleUse === 'function' && d.swap ? sizeRuleUse(d) : ''}</div>
+        <div class="grid2">${[['swapMin', 'Under the minimum, use'], ['swapMax', 'Over the maximum, use']].map(([k, l]) => fld(l, R, k, d[k] ?? d.swap ?? '', 'select', { options: [{ v: '', l: 'This style anyway' }, ...doorPickList(S.doorStyles, d[k] ?? d.swap).filter(x => x.id !== d.id).map(x => ({ v: x.id, l: x.name }))] })).join('')}</div>
+        <div class="note">A door or drawer front smaller than the minimum is built with the first style picked here, one bigger than the maximum with the second, like Mozaik's minimum and maximum sizes.</div>${typeof sizeRuleUse === 'function' && (d.swap || d.swapMin || d.swapMax) ? sizeRuleUse(d) : ''}</div>
       <div class="dsec">${secHead('tag', 'Price', 'teal')}
-        <div class="grid2">${fld('Price ($/sq ft)', R, 'rate', d.rate, 'num')}${fld('Per front ($)', R, 'each', d.each ?? '', 'num', { blank: true, ph: '0' })}${fld('Minimum per front', R, 'min', d.min, 'num')}${fld('Material ($/sq ft)', R, 'matCost', d.matCost, 'num', { blank: true, ph: doorMatRate({ ...d, matCost: '' }, priceSheet()).toFixed(2) })}</div>
-        <div class="note">Every door, drawer front, false front and applied end panel in this style costs its size times the price plus material, and never less than the minimum per front. Blank material uses the material's sheet price. A job can use its own price under Pricing › Edit prices.</div>
+        <div class="grid2">${fld('Price ($/sq ft)', R, 'rate', d.rate, 'num')}${fld('Per front ($)', R, 'each', d.each ?? '', 'num', { blank: true, ph: '0' })}${buyout ? fld('Minimum per front', R, 'min', d.min, 'num') : `${fld('Minimum per front', R, 'minOn', !!d.minOn, 'bool')}${d.minOn ? fld('Minimum ($)', R, 'min', d.min, 'num') : ''}`}${fld('Material ($/sq ft)', R, 'matCost', d.matCost, 'num', { blank: true, ph: doorMatRate({ ...d, matCost: '' }, priceSheet()).toFixed(2) })}</div>
+        <div class="note">Every door, drawer front, false front and applied end panel in this style costs its size times the price plus material, and never less than the minimum per front when it is turned on (a bought style always keeps its maker's minimum). Blank material uses the material's sheet price. A job can use its own price under Pricing › Edit prices.</div>
         ${fld('Bought fronts: price by wood', R, 'woodCost', d.woodCost || '', 'select', { options: [{ v: '', l: 'Auto (door maker list for this style)' }, { v: 'off', l: 'Off (use the price above)' }, ...DOOR_WOOD_TABLES], wide: true })}
         ${typeof doorWoodNote === 'function' ? doorWoodNote(d) : ''}</div>
       ${!framedT || d.panelType === 'flat' || d.panelType === 'raised' ? `<div class="dsec">${secHead('palette', 'Panel design', 'rose')}
@@ -737,7 +816,7 @@ function renderPanels() {
 /* ---------- Hardware ---------- */
 const HOLE_REFS = [{ v: 'set', l: 'Runner hole # (per length)' }, { v: 'front', l: 'From cabinet front' }, { v: 'mid32', l: 'Middle 32 mm hole' }, { v: 'rear32', l: 'Last 32 mm hole' }, { v: 'slideEnd', l: 'Back from slide end' }];
 // Hardware page, like Materials: a tab per kind, the list of that kind on the left, the picked one beside it.
-const HW_ICONS = { slide: ['shelf', 'teal'], hinge: ['door', 'violet'], pull: ['magnet', 'amber'], shelfpin: ['list', 'blue'], joint: ['join', 'rose'], leg: ['down', 'green'], other: ['box', 'slate'] };
+const HW_ICONS = { slide: ['shelf', 'teal'], hinge: ['door', 'violet'], pull: ['magnet', 'amber'], shelfpin: ['list', 'blue'], joint: ['join', 'rose'], leg: ['down', 'green'], rod: ['ruler', 'teal'], other: ['box', 'slate'] };
 function hwTabs(k) {
   return `<div class="mlx-tabs hw-tabs" role="tablist">${HW_KINDS.map(([kk, l]) => `<button role="tab" data-act="hw-kind" data-id="${kk}" aria-selected="${kk === k}">${icon(HW_ICONS[kk][0])}<span>${l}</span><span class="ct">${hwOf(kk).length}</span></button>`).join('')}</div>`;
 }
@@ -780,10 +859,11 @@ function hwTiles(k, h) {
   switch (k) {
     case 'slide': return T('teal', 'ruler', (h.lengths || []).join(', ') + '"', 'Lengths') + T('violet', 'ruler', mm(h.sideThickMM), 'Drawer sides') + T('amber', 'list', (h.cabHoles || []).length, 'Holes per side') + T('blue', 'home', n(c => cabSet(c, 'slide') === h.id), 'Cabinets in this job');
     case 'hinge': { const jp = { ...SHOP_PARAMS, ...S.job.params }; return T('violet', 'door', `${fmtLen(+jp.hingeInset)} / ${fmtLen(+(jp.hingeInsetB ?? jp.hingeInset))}`, 'From door top / bottom') + T('teal', 'ruler', mm(h.cupDiaMM), 'Cup') + T('amber', 'list', `${h.max2 ?? ''}" / ${h.max3 ?? ''}"`, '2 / 3 hinges up to') + T('blue', 'home', n(c => cabSet(c, 'hinge') === h.id), 'Cabinets in this job'); }
-    case 'pull': return T('amber', 'magnet', +h.ccMM ? mm(h.ccMM) : 'Knob', 'Hole spacing') + T('teal', 'ruler', mm(h.lengthMM), 'Length') + T('violet', 'ruler', mm(h.holeDiaMM), 'Hole') + T('blue', 'home', n(c => cabSet(c, 'pull') === h.id), 'Cabinets in this job');
+    case 'pull': return T('amber', 'magnet', h.notch ? 'U notch' : +h.ccMM ? mm(h.ccMM) : 'Knob', h.notch ? 'Cut in the front' : 'Hole spacing') + T('teal', 'ruler', mm(h.lengthMM), 'Length') + T('violet', 'ruler', mm(h.holeDiaMM), 'Hole') + T('blue', 'home', n(c => cabSet(c, 'pull') === h.id), 'Cabinets in this job');
     case 'shelfpin': return T('blue', 'list', mm(h.pinDiaMM), 'Hole') + T('teal', 'ruler', mm(h.pitchMM), 'Pitch') + T('violet', 'ruler', mm(h.pinSetbackMM), 'Row setback') + T('green', 'check', yes(S.job.defaults.shelfpin === h.id), 'Used for this job');
     case 'joint': return T('violet', 'join', money(+h.cost || 0), 'Each') + T('teal', 'ruler', (h.female || {}).dia ?? '', 'Female hole') + T('amber', 'ruler', (h.male || {}).dia ?? '', 'Male hole') + T('green', 'check', yes(S.job.defaults.jointU === h.id || S.job.defaults.jointF === h.id), 'Used for this job');
     case 'leg': return T('green', 'down', money(+h.cost || 0), 'Each') + T('teal', 'ruler', `${h.width ?? ''} × ${h.depth ?? ''}`, 'Leg size') + T('amber', 'ruler', h.inToe ?? '', 'Inset at toe') + T('blue', 'check', yes(S.job.defaults.leg === h.id), 'Used for this job');
+    case 'rod': return T('green', 'tag', +h.perFt > 0 ? money(+h.perFt) + '/ft' : 'No price', 'Cost per foot') + T('blue', 'check', yes((S.job.defaults.rod || (hwOf('rod')[0] || {}).id) === h.id), 'Used for this job');
     default: return T('blue', 'box', h.feet ? 'Feet' : (h.perCabinet ?? 1), h.feet ? 'Counted as cabinet feet' : 'Per cabinet') + T('green', 'tag', money(+h.cost || 0), 'Each') + T('teal', 'list', [].concat(h.cats || []).join(', ') || 'All', 'Cabinet types');
   }
 }
@@ -822,7 +902,10 @@ function renderHardware() {
       figs.push(['Placement', hingePlaceSVG(h), 'The plates on the cabinet side always line up with the hinges, on any door height']);
       if (door) figs.push(['Door', partSVG(door, 200), 'Sample 30" wall door']); if (side) figs.push(['Cabinet side', partSVG(side, 140), 'Mounting plate holes']);
     } else if (k === 'pull') {
-      inner = `<div class="autogrid">${num(R, 'ccMM', 'Hole spacing (0 = knob)', 'mm', h.ccMM)}${num(R, 'lengthMM', 'Overall length', 'mm', h.lengthMM)}${num(R, 'holeDiaMM', 'Hole Ø', 'mm', h.holeDiaMM)}<label class="f"><span>Finish</span>${ctl(R, 'finish', h.finish, 'color', { label: 'Finish' })}</label></div>
+      // 0.64.490: its shape and real size (pullshape.js), drawn that way in 3D, Walk, walk files and elevations.
+      const pd = typeof pullDims === 'function' ? pullDims(h) : { H: 0, P: 0 };
+      inner = `<div class="autogrid"><label class="f"><span>Shape</span>${ctl(R, 'shape', typeof pullShapeOf === 'function' ? pullShapeOf(h) : 'bar', 'select', { label: 'Shape', options: (typeof PULL_SHAPES !== 'undefined' ? PULL_SHAPES : []).map(([v, l]) => ({ v, l })) })}</label>${num(R, 'ccMM', 'Hole spacing (0 = knob)', 'mm', h.ccMM)}${num(R, 'lengthMM', 'Overall length (knob: Ø)', 'mm', h.lengthMM)}${num(R, 'hMM', 'Height', 'mm', +h.hMM || Math.round(pd.H * 25.4))}${num(R, 'projMM', 'Stands out', 'mm', +h.projMM || Math.round(pd.P * 25.4))}${num(R, 'holeDiaMM', 'Hole Ø', 'mm', h.holeDiaMM)}<label class="f"><span>Finish</span>${ctl(R, 'finish', h.finish, 'color', { label: 'Finish' })}</label></div>${h.maker || h.sku ? `<div class="note">${esc([h.maker, h.sku, h.finishName].filter(Boolean).join(' · '))}</div>` : ''}
+        <label class="checkrow">${ctl(R, 'notch', !!h.notch, 'bool', { label: 'U notch cut in the front' })} U notch cut in the front (no pull: Overall length is its width)</label>${h.notch ? `<div class="autogrid">${num(R, 'notchMM', 'Notch depth', 'mm', h.notchMM || Math.round((+h.lengthMM || 76) * 0.6))}<label><span>Notch shape</span>${ctl(R, 'notchShape', h.notchShape || '', 'select', { label: 'Notch shape', options: [{ v: '', l: 'Round bottom' }, { v: 'square', l: 'Square bottom' }] })}</label></div>` : ''}
         <div class="note">Where pulls land on each front is set in the door template (Doors tab).</div>`;
       const c = sampleCab({ doorT: S.doorTemplates[0].id, pull: h.id, w: 21 });
       const b = buildParts(c), df = b.parts.find(p => p.name === 'Drawer front');
@@ -859,6 +942,9 @@ function renderHardware() {
         <div class="note">${S.job.defaults.leg === h.id ? '<b>Used for this job.</b>' : `<button class="btn sm" data-act="leg-use" data-id="${h.id}">Use for this job</button>`} The hole size is a starting guess; check it against the leg's spec sheet.</div>`;
       const c = sampleCab({ w: 36, libParams: { shelfCount: 0 } }), bot = buildParts(c).parts.find(p => p.name === 'Bottom');
       if (bot) figs.push(['Bottom', partSVG(bot, 200), 'Sample 36" base, leg holes on the underside']);
+    } else if (k === 'rod') {
+      inner = `<div class="autogrid">${fld('Cost per foot', R, 'perFt', h.perFt, 'num')}</div>
+        <div class="note">Every closet rod (Closet rod inserts and Mozaik closet rods) is listed with its length and priced by the foot. Which rod a job or room uses: Settings › Templates and hardware › Cabinet and panels › Closet rods.</div>`;
     } else {
       inner = `<label class="checkrow">${ctl(R, 'feet', h.feet, 'bool', { label: 'Cabinet feet' })} These are the cabinet feet (counted from the Feet per cabinet setting)</label>${h.feet ? '' : `<div class="autogrid">${fld('Per cabinet', R, 'perCabinet', h.perCabinet, 'int')}</div>`}${fld('Cabinet types (Base, Wall, Tall)', R, 'cats', [].concat(h.cats || []).join(', '), 'text', { wide: true })}<div class="note">Counted into the hardware list for every matching cabinet.</div>`;
     }
@@ -872,7 +958,7 @@ function renderHardware() {
         <div class="hwx-pv">${figs.length ? `<div class="preview">${figs[fi][1]}</div><div class="hwx-cap">${esc(figs[fi][2] || '')}</div>` : prev || `<div class="hwx-ic">${icon(hic)}</div>`}</div>
         <div class="edx-stats plx-stats mlx-stats">${hwTiles(k, h)}</div></div>
       <div class="card hwcard hwx-props${ui.hwHelp ? ' help' : ''}">${cardHead('Settings', `<button class="btn sm${ui.hwHelp ? ' on' : ''}" data-act="hw-help" aria-pressed="${!!ui.hwHelp}" title="Show or hide the explanations">?</button>`)}
-        <div class="cardbody"><div class="stack">${fld('Name', R, 'name', h.name, 'text', { wide: true })}${inner}<div class="note">Hardware drives part sizes and drilling: change a hole here and every cabinet using it updates. Starting numbers are typical published values; check them against the maker's spec sheet.</div></div></div></div></div>`;
+        <div class="cardbody"><div class="stack">${fld('Name', R, 'name', h.name, 'text', { wide: true })}${k === 'joint' ? '' : `<label class="checkrow">${ctl(R, 'ownerFurnished', !!h.ownerFurnished, 'bool', { label: 'Owner supplies it' })} Owner supplies it (no cost on the job; still drilled and installed)</label>`}${inner}<div class="note">Hardware drives part sizes and drilling: change a hole here and every cabinet using it updates. Starting numbers are typical published values; check them against the maker's spec sheet.</div></div></div></div></div>`;
   }).join('');
   $('#tab-hardware').innerHTML = `<div class="pagehead"><div><h2>Hardware</h2></div><button class="btn primary" data-act="hw-add" data-id="${k}">${icon('plus')}Add ${HW_KINDS.find(x => x[0] === k)[1].toLowerCase().replace(/s$/, '').replace('pulls and knob', 'pull')}</button></div>
   ${hwTabs(k)}
@@ -1004,7 +1090,7 @@ function printTopsPage(room, head) {
 }
 // A countertop style drawn in section over a cabinet: thickness, front overhang and backsplash, with sizes.
 function topSectionSVG(t) {
-  const D = 24, H = 34.5, th = +t.thick || 1.25, ov = +t.frontOverhang || 0, bs = +t.backsplash || 0, m = mat(t.mat) || {};
+  const D = 24, H = 34.5, th = +t.thick || 1.25, ov = topOver(), bs = +t.backsplash || 0, m = mat(t.mat) || {};
   const col = m.color || '#e7e5e4', x0 = -ov - 7, x1 = D + 7, top = H + th + bs + 5;
   const dim = (xa, ya, xb, yb, l, tx, ty, anchor = 'middle') => `<g class="ctp-dim"><line x1="${xa}" y1="${ya}" x2="${xb}" y2="${yb}"/><line class="tk" x1="${xa}" y1="${ya}" x2="${xa}" y2="${ya}"/><text x="${tx}" y="${ty}" font-size="1.25" text-anchor="${anchor}" dominant-baseline="central">${esc(l)}</text></g>`;
   const cab = `M0 ${-H}H${D}V0H3V-4H0Z`;
@@ -1036,7 +1122,7 @@ function topTexRow(m) {
 }
 // 0.63.78 (Ayden 2026-11-25): which tops go in the price, and a top's own $/sq ft (blank = the room's rate).
 // 0.64.110: a wood top's placeholder is the shop's wood top price (topRateOf), not the room's countertop price.
-const topRoomRate = tpl => { const ps = typeof priceSheet === 'function' && priceSheet(); return !ps || typeof topSqFor !== 'function' ? '' : tpl && typeof woodTop === 'function' && woodTop(tpl) ? woodTopRate(jobSheet(ps)) : topSqFor(ps, curRoom()); };
+const topRoomRate = tpl => { const ps = typeof priceSheet === 'function' && priceSheet(); return !ps || typeof topSqFor !== 'function' ? '' : tpl && typeof topMakerFor === 'function' && numOr(topMakerFor(tpl).rate, null) != null ? +topMakerFor(tpl).rate : tpl && typeof woodTop === 'function' && woodTop(tpl) ? woodTopRateOf(jobSheet(ps), tpl) : topSqFor(ps, curRoom()); };
 const topPriceTds = (R, r) => `<td style="text-align:center">${ctl(R, 'price', r.priced !== false, 'bool', { label: 'In the price' })}</td><td style="width:76px">${r.priced === false ? '<span class="muted">–</span>' : ctl(R, 'rate', r.rate ?? '', 'num', { label: 'Dollars per square foot for this top', blank: true, ph: topRoomRate(r.tpl) })}</td>`;
 // 0.64.90 (Ayden 2026-11-30: "give me an option to cycle through rooms in the tops tab or like the same dropdown room
 // select"): the room dropdown (same list as the header's) with previous / next buttons, on the Tops page and the Room's
@@ -1045,7 +1131,7 @@ function roomCycleRow(cls = '') {
   if (!S.rooms.length) return '';
   const one = S.rooms.length < 2;
   return `<div class="roomcyc${cls ? ' ' + cls : ''}"><button class="btn sm icon-only" data-act="room-step" data-id="-1" title="Previous room" aria-label="Previous room"${one ? ' disabled' : ''}>${icon('chevl')}</button>`
-    + `<select data-roomcyc aria-label="Room">${S.rooms.map((r, i) => `<option value="${esc(r.id)}"${r.id === S.roomId ? ' selected' : ''}>${i + 1}. ${esc(roomLabel(r))}</option>`).join('')}</select>`
+    + `<select data-roomcyc aria-label="Room">${roomOptsHTML(false)}</select>`
     + `<button class="btn sm icon-only" data-act="room-step" data-id="1" title="Next room" aria-label="Next room"${one ? ' disabled' : ''}>${icon('chevr')}</button></div>`;
 }
 function roomStep(d) {
@@ -1055,7 +1141,7 @@ function roomStep(d) {
 }
 document.addEventListener('change', e => {
   const el = e.target; if (!el.matches || !el.matches('select[data-roomcyc]')) return;
-  ui.topRun = ''; switchRoom(el.value);
+  ui.topRun = ''; roomMenuPick(el.value);
 });
 function renderCountertops() {
   const runs = countertopRuns(), topOpts = opts(S.countertops), room = curRoom(), auto = room.autoTops !== false;
@@ -1067,7 +1153,7 @@ function renderCountertops() {
   const nP = on.filter(r => r.priced).length;
   const side = `${roomCycleRow('ctx-rooms')}<div class="prx-grand ctx-grand"><span>Countertops in ${esc(room.name)}</span><b>${sq.toFixed(1)} sq ft</b><small>${on.length} run${on.length === 1 ? '' : 's'} · ${lf.toFixed(1)} ft long${on.length && nP < on.length ? ` · ${nP ? nP + ' in the price' : 'none in the price'}` : ''}</small></div>
     <label class="cl-f"><span>Style for ${esc(room.name)}</span>${ctl('rset:' + room.id, 'countertop', room.settings.countertop || '', 'select', { options: setOpts('countertop', topOpts), label: 'Style for ' + room.name })}</label>
-    <div class="prx-navh">Countertop styles</div><div class="cl-mats">${S.countertops.map(x => { const n = usedRuns(x); return `<button class="cl-mat ctx-style${view === 'styles' && x.id === t.id ? ' on' : ''}" data-act="top-pick" data-id="${esc(x.id)}" style="--c:${topTone(x)}">${swatch(mat(x.mat) || {}, 26)}<span><b>${esc(x.name)}</b><small>${fmtLen(x.thick)} thick${n ? ` · ${n} run${n === 1 ? '' : 's'}` : ''}</small></span><i class="ctx-dot"></i></button>`; }).join('')}</div>`;
+    <div class="prx-navh">Countertop styles</div><div class="cl-mats">${S.countertops.map(x => { const n = usedRuns(x); return `<button class="cl-mat ctx-style${view === 'styles' && x.id === t.id ? ' on' : ''}" data-act="top-pick" data-id="${esc(x.id)}" style="--c:${topTone(x)}">${swatch(mat(x.mat) || {}, 26)}<span><b>${esc(x.name)}</b><small>${fmtLen(x.thick)} thick · ${esc(topMakerFor(x).name.replace(/ \(.*/, ''))}${n ? ` · ${n} run${n === 1 ? '' : 's'}` : ''}</small></span><i class="ctx-dot"></i></button>`; }).join('')}</div>`;
   const tabs = `<div class="setx-tabs prx-tabs" role="tablist">${[['runs', 'Runs', 'ruler'], ['styles', 'Styles', 'stack']].map(([k, l, ic]) => `<button role="tab" data-act="top-view" data-id="${k}" aria-selected="${view === k}">${icon(ic)}${l}</button>`).join('')}</div>`;
   // Middle, Runs: the plan, then one line per run (number matches the plan), then tops placed by hand.
   const autoRows = runs.map((r, i) => {
@@ -1084,17 +1170,34 @@ function renderCountertops() {
   const R = 'top:' + t.id, n = usedRuns(t), m = mat(t.mat) || {};
   const tile = (tone, ic, v, lb) => `<div class="edx-stat ${tone}">${icon(ic)}<b>${esc(String(v))}</b><span>${lb}</span></div>`;
   const stylesBody = `<div class="ctx-style-grid"><div class="psec box ctx-pic">${secHead('stack', esc(t.name), 'amber')}<div class="ctx-pv">${topSectionSVG(t)}</div>
-      <div class="edx-stats">${tile('amber', 'ruler', fmtLen(t.thick), 'Thickness')}${tile('teal', 'ruler', fmtLen(t.frontOverhang), 'Front overhang')}${tile('violet', 'ruler', fmtLen(t.endOverhang), 'Open end overhang')}${tile('blue', 'home', n, 'Runs using it')}</div></div>
+      <div class="edx-stats">${tile('amber', 'ruler', fmtLen(t.thick), 'Thickness')}${tile('teal', 'ruler', fmtLen(topOver()), 'Overhang (Product rules)')}${tile('blue', 'home', n, 'Runs using it')}</div></div>
     <div class="ctx-props"><div class="psec box">${secHead('edit', 'Style', 'amber')}${fld('Name', R, 'name', t.name, 'text', { wide: true })}<div class="ctx-matrow"><button class="ctx-swbtn" data-act="tex-lib" data-id="${esc(m.id || '')}" title="Swap this material's texture"${m.id ? '' : ' disabled'}>${swatch(m, 30)}</button>${fld('Material', R, 'mat', t.mat, 'select', { options: matOpts('top'), wide: true })}</div>${m.id ? topTexRow(m) : ''}</div>
-      <div class="psec box">${secHead('ruler', 'Size', 'teal')}<div class="grid2">${fld('Thickness', R, 'thick', t.thick, 'len')}${fld('Backsplash height', R, 'backsplash', t.backsplash, 'len')}${fld('Front overhang', R, 'frontOverhang', t.frontOverhang, 'len')}${fld('End overhang', R, 'endOverhang', t.endOverhang, 'len')}</div><div class="note help">Ends against a wall or a tall cabinet get no overhang; open ends get the end overhang.</div></div>${typeof topBuildBox === 'function' ? topBuildBox(t) : ''}</div></div>`;
+      <div class="psec box">${secHead('ruler', 'Size', 'teal')}<div class="grid2">${fld('Thickness', R, 'thick', t.thick, 'len')}${fld('Backsplash height', R, 'backsplash', t.backsplash, 'len')}</div><div class="note help">Every top overhangs its cabinets by ${esc(fmtLen(topOver()))} at the front and open ends (Settings › Product rules › Countertops); ends against a wall, a tall cabinet or an appliance get none.</div></div>${topMakerFields(t, R)}${typeof topBuildBox === 'function' ? topBuildBox(t) : ''}</div></div>`;
   const b = (act, ic, l, x = '', bid = '') => `<button class="btn${x}" data-act="${act}"${bid ? ` data-id="${esc(bid)}"` : ''}>${icon(ic)}${l}</button>`;
   const acts = `<div class="prx-acts">${auto ? b('tops-auto', 'check', 'Rebuild tops', ' primary') + b('tops-auto-off', 'close', 'Turn off auto tops') : b('tops-auto', 'check', 'Auto build countertops', ' primary')}
     ${b('tops-print', 'print', 'Print tops layout')}${b('gtop-add', 'plus', 'Add a top by hand')}${b('tab', 'home', 'Show in the room', '', 'room')}
     <span class="edx-sep"></span><div class="prx-acth">Styles</div>${b('top-add', 'plus', 'New style')}${b('lp-copy', 'copy', 'Copy this style', '', 'top')}${S.countertops.length > 1 ? b('top-del', 'trash', 'Delete this style', ' danger', t.id) : ''}</div>`;
   $('#tab-countertops').innerHTML = `<div class="prx ctx"><aside class="prx-side">${side}</aside>
-    <section class="prx-main"><div class="prx-top"><h2>Countertops</h2>${tabs}</div><div class="prx-body">${view === 'styles' ? stylesBody : runsBody}</div></section>${acts}</div>`;
+    <section class="prx-main"><div class="prx-top"><h2>Countertops</h2>${tabs}</div><div class="prx-body">${view === 'styles' ? stylesBody : view === 'ceiling' ? ceilBody : runsBody}</div></section>${acts}</div>`;
 }
 
+// 0.64.588 (Ayden 2026-12-19): who makes this countertop style, from the job's countertop makers (pricing.js topMakers), and
+// what each maker counts and charges, plus that list to add to. Like the door makers (doorMakerFields).
+function topMakerFields(t, R) {
+  const L = topMakers(), o = L.map(x => ({ v: x.id, l: x.name })), auto = (topMaker(topMakerDefault(t)) || L[0]).name, mk = topMakerFor(t), ps = typeof priceSheet === 'function' && priceSheet();
+  const kinds = [{ v: 'shop', l: 'We make it' }, { v: 'buy', l: 'We buy it (countertop company)' }, { v: 'others', l: 'By others (not on the bid)' }];
+  const rows = L.map(x => { const F = 'tmk:' + x.id, shop = x.kind === 'shop', oth = x.kind === 'others';
+    return `<div class="mkrow">${fld('Name', F, 'name', x.name, 'text', { wide: true })}${fld('Who', F, 'kind', x.kind || 'buy', 'select', { options: kinds, wide: true })}${oth ? '<div class="note">Drawn and on the drawings, $0 and left off the bid, the install counts and the cut list.</div>' : `
+      ${shop ? fld('Materials counted', F, 'count', x.count || '', 'select', { options: [{ v: '', l: 'None (the price per sq ft covers it)' }, { v: 'whole', l: 'Whole sheets or blanks it takes + labor' }, { v: 'used', l: 'Only the sq ft in the top + labor' }], wide: true }) : ''}
+      ${shop && (x.count === 'whole' || x.count === 'used') ? fld('Labor', F, 'lab', x.lab ?? '', 'num', { blank: true, ph: '35', label: 'Labor dollars per sq ft' }) : fld('Price per sq ft', F, 'rate', x.rate ?? '', 'num', { blank: true, ph: shop ? 'Price sheet' : ps ? String(topSqJob(jobSheet(ps))) : 'Price sheet', label: 'Dollars per square foot' })}
+      ${x.kind === 'buy' ? fld('Markup', F, 'mark', x.mark ?? '', 'num', { blank: true, ph: String(topMarkDef()), label: 'Markup percent on what this maker charges' }) : ''}
+      ${fld('On the bid', F, 'apart', x.apart || '', 'select', { options: [{ v: '', l: 'Not picked · wood tops with the cabinets, the rest apart' }, { v: 'apart', l: 'Apart: own Countertops section, no charges or markup' }, { v: 'with', l: 'With the cabinets: charges and markup on it' }], wide: true })}`}
+      ${['shop', 'fab', 'others'].includes(x.id) ? '' : delBtn('tmk-del', x.id, false, 'Remove')}</div>`; }).join('');
+  const what = mk.kind === 'others' ? 'Not on the bid ($0), nothing cut or counted.' : mk.kind === 'shop' ? `${(+t.layers | 0) > 0 || t.strips ? 'Its core layers go on the cut list and CNC. ' : ''}${topMatCount(t) === 'whole' ? 'Priced as the whole sheets or blanks of its material it takes, plus labor per sq ft.' : topMatCount(t) === 'used' ? 'Priced as the sq ft of its material in the top, plus labor per sq ft.' : 'Priced by the sq ft.'}` : `Bought: nothing goes on the cut list or CNC. Priced by the sq ft plus ${topMarkPct(mk)}% markup.`;
+  return `<div class="psec box">${secHead('tag', 'Who makes it', 'violet')}${fld('Maker', R, 'maker', t.maker && topMaker(t.maker) ? t.maker : '', 'select', { options: [{ v: '', l: `Not picked · ${auto}` }, ...o], wide: true })}
+    <div class="note">${esc(what)} ${topWithCabs(t) ? 'On the bid with the cabinets (charges and markup on it).' : mk.kind === 'others' ? '' : 'On the bid in its own Countertops section, no charges or markup.'}</div>
+    <details class="mklist"><summary>Countertop makers (${L.length})</summary>${rows}<button class="btn sm" data-act="tmk-add">Add a countertop maker</button></details></div>`;
+}
 // Automatic countertop runs of the open room, on the Tops tab and in the Room's Tops panel.
 function autoTopsCard(runs, topOpts) {
   return `<div class="card">${cardHead('Automatic runs in ' + esc(curRoom().name), curRoom().autoTops === false ? `<button class="btn primary" data-act="tops-auto">${icon('check')}Auto build countertops</button>` : `<button class="btn" data-act="tops-auto">Rebuild</button><button class="btn" data-act="tops-auto-off">Turn off</button>`)}<div class="tscroll"><table class="t"><thead><tr><th>Wall</th><th>Cabinets</th><th>Style</th><th>Length</th><th>Depth</th><th>Start overhang</th><th>End overhang</th><th>Leave off</th><th>In price</th><th>$/sq ft</th></tr></thead><tbody>${runs.filter(r => !r.generic).map(r => {
@@ -1128,6 +1231,7 @@ function genMoldsCard() {
 function autoMoldBox(runs) {
   return `<div class="qm-box"><div class="quick">
       <label class="f wide"><span>Molding</span><select class="qm-mold">${S.moldings.map(m => `<option value="${m.id}"${m.id === roomSet('molding') ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
+      ${typeof mgTsHTML === 'function' ? `<div class="f wide mg-tiers"><span>Tiers on it in ${esc(curRoom().name)} (the same list as Settings › Tops and molding)</span>${mgTsHTML('room:' + curRoom().id)}</div>` : ''}
       <label class="f"><span>Within this much of the ceiling (blank = every upper)</span><input type="text" class="num qm-gap" value="${esc(ui.qmGap === '' ? '' : fmtLen(ui.qmGap ?? 12))}"></label>
       <label class="checkrow"><input type="checkbox" class="qm-tall"${ui.qmTall !== false ? ' checked' : ''}> Include tall cabinets</label>
       <div class="row-actions"><button class="btn primary" data-act="mold-quick">Auto build molding</button><button class="btn" data-act="mold-clear">Remove from cabinets</button></div>
@@ -1195,21 +1299,21 @@ function moldPlanSVG(runs) {
 }
 function renderMoldings() {
   const runs = moldingRuns(), room = curRoom();
-  const view = ui.moldView === 'styles' ? 'styles' : 'runs';
+  const view = ['styles', 'ceiling'].includes(ui.moldView) ? ui.moldView : 'runs';
   const id = pickId('mold', S.moldings), m = S.moldings.find(x => x.id === id) || S.moldings[0];
   const tot = {}; runs.forEach(r => { tot[r.m.id] = (tot[r.m.id] || 0) + r.len; });
   const all = runs.reduce((a, r) => a + r.len, 0), sticks = Object.values(tot).reduce((a, L) => a + Math.ceil(L * 1.1 / 96), 0);
   const side = `<div class="prx-grand mdx-grand"><span>Molding in ${esc(room.name)}</span><b>${(all * 1.1 / 12).toFixed(1)} ft</b><small>${runs.length} run${runs.length === 1 ? '' : 's'} · ${sticks} stick${sticks === 1 ? '' : 's'} of 8 ft, with 10% waste</small></div>
     <div class="prx-navh">Auto build</div><div class="mdx-auto">${autoMoldBox(runs)}</div>
-    <div class="prx-navh">Moldings</div><div class="cl-mats">${S.moldings.map(x => { const n = usedBy(c => c.molding === x.id || c.baseMold === x.id); return `<button class="cl-mat ctx-style${view === 'styles' && x.id === m.id ? ' on' : ''}" data-act="mold-pick" data-id="${esc(x.id)}" style="--c:${moldTone(x)}" data-drag="mold:${x.id}"><span class="mdx-pic">${moldProfileSVG(x)}</span><span><b>${esc(x.name)}</b><small>${fmtLen(x.h)} high${n ? ` · ${nCab(n)}` : ''}</small></span><i class="ctx-dot"></i></button>`; }).join('')}</div>`;
-  const tabs = `<div class="setx-tabs prx-tabs" role="tablist">${[['runs', 'Runs', 'ruler'], ['styles', 'Moldings', 'stack']].map(([k, l, ic]) => `<button role="tab" data-act="mold-view" data-id="${k}" aria-selected="${view === k}">${icon(ic)}${l}</button>`).join('')}</div>`;
+    <div class="prx-navh">Moldings</div><div class="cl-mats">${S.moldings.map(x => { const n = usedBy(c => c.molding === x.id || c.baseMold === x.id || (c.moldTiers || []).some(t => t && t.mold === x.id)); return `<button class="cl-mat ctx-style${view === 'styles' && x.id === m.id ? ' on' : ''}" data-act="mold-pick" data-id="${esc(x.id)}" style="--c:${moldTone(x)}" data-drag="mold:${x.id}"><span class="mdx-pic">${moldProfileSVG(x)}</span><span><b>${esc(x.name)}</b><small>${fmtLen(x.h)} high${n ? ` · ${nCab(n)}` : ''}</small></span><i class="ctx-dot"></i></button>`; }).join('')}</div>`;
+  const tabs = `<div class="setx-tabs prx-tabs" role="tablist">${[['runs', 'Runs', 'ruler'], ['styles', 'Moldings', 'stack'], ['ceiling', 'Soffits and beams', 'home']].map(([k, l, ic]) => `<button role="tab" data-act="mold-view" data-id="${k}" aria-selected="${view === k}">${icon(ic)}${l}</button>`).join('')}</div>`;
   const rows = runs.map((r, i) => `<tr class="${ui.moldRun === i ? 'on' : ''}"><td><span class="ctx-num" style="background:${moldTone(r.m)}">${i + 1}</span></td><td>${wallName(wall(r.wall))}</td><td>${r.generic ? '<span class="muted">Placed by hand</span>' : r.cabs.map(cid => LBL[cid]).join(', ')}</td><td>${esc(r.m.name)}${r.base ? ' <span class="muted">base</span>' : ''}</td><td class="n">${fmtLen(r.h)}</td><td class="n">${fmtLen(r.front, 1)}</td><td class="n">${fmtLen(r.returns, 1)}</td><td class="n"><b>${fmtLen(r.len, 1)}</b></td></tr>`).join('');
   const totals = Object.entries(tot).map(([mid, L]) => { const x = molding(mid); return `<div class="mdx-tot" style="--c:${moldTone(x)}"><span class="mdx-pic">${moldProfileSVG(x)}</span><span><b>${esc(x.name)}</b><small>${(L * 1.1 / 12).toFixed(1)} ft with 10% waste</small></span><b class="mdx-st">${Math.ceil(L * 1.1 / 96)} × 8 ft</b></div>`; }).join('');
   const runsBody = `<div class="psec box ctx-plan">${secHead('home', `${esc(room.name)} from above`, 'violet')}${moldPlanSVG(runs)}</div>
     ${totals ? `<div class="psec box">${secHead('stack', 'To order', 'amber')}<div class="mdx-tots">${totals}</div></div>` : ''}
     <div class="psec box">${secHead('ruler', 'Runs', 'teal')}${rows ? `<div class="tscroll"><table class="t ctx-t"><thead><tr><th>#</th><th>Wall</th><th>Cabinets</th><th>Molding</th><th class="r">Height</th><th class="r">Front</th><th class="r">Returns</th><th class="r">Total</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="note show">No molding in ${esc(room.name)} yet. Auto build molding on the left puts it on every upper cabinet close to the ceiling, Auto build base molding puts it along the floor under the base cabinets, or drag a molding onto a cabinet in the Room.</div>`}</div>
     ${(S.genMolds || []).length ? genMoldsCard() : ''}`;
-  const R = 'mold:' + m.id, n = usedBy(c => c.molding === m.id || c.baseMold === m.id), ft = S.rooms.reduce((a, rm) => a + withRoom(rm, () => moldingRuns().filter(r => r.m.id === m.id).reduce((q, r) => q + r.len, 0)), 0) / 12;
+  const R = 'mold:' + m.id, n = usedBy(c => c.molding === m.id || c.baseMold === m.id || (c.moldTiers || []).some(t => t && t.mold === m.id)), ft = S.rooms.reduce((a, rm) => a + withRoom(rm, () => moldingRuns().filter(r => r.m.id === m.id).reduce((q, r) => q + r.len, 0)), 0) / 12;
   const tile = (tone, ic, v, lb) => `<div class="edx-stat ${tone}">${icon(ic)}<b>${esc(String(v))}</b><span>${lb}</span></div>`;
   const stylesBody = `<div class="ctx-style-grid"><div class="psec box ctx-pic">${secHead('stack', esc(m.name), 'violet')}<div class="ctx-pv mdx-pv">${moldProfileSVG(m, true)}</div>
       <div class="edx-stats">${tile('violet', 'ruler', fmtLen(m.h), 'Height')}${tile('teal', 'ruler', fmtLen(m.d), 'Projection')}${tile('amber', 'home', nCab(n), 'In this job')}${tile('blue', 'ruler', ft.toFixed(1) + ' ft', 'Length in this job')}</div></div>
@@ -1221,17 +1325,21 @@ function renderMoldings() {
         <label class="checkrow">${ctl(R, 'bottom', !!m.bottom, 'bool', { label: 'Light rail' })} Goes under the cabinet (light rail)</label>
         <label class="checkrow">${ctl(R, 'base', !!m.base, 'bool', { label: 'Base molding' })} Base molding (on the floor along the cabinet bottoms)</label></div></div></div>`;
   const b = (act, ic, l, x = '', bid = '') => `<button class="btn${x}" data-act="${act}"${bid ? ` data-id="${esc(bid)}"` : ''}>${icon(ic)}${l}</button>`;
+  // 0.64.444: soffits and ceiling beams for this room also here (Ayden looked for the beam material on this page); the same boxes as the Room's bottom Molding tab.
+  const ceilBody = `<div class="mdx-ceil">${typeof soffitBox === 'function' ? soffitBox() : ''}${typeof beamBox === 'function' ? beamBox() : ''}</div>`;
   const acts = `<div class="prx-acts">${b('gmold-draw', 'wall', 'Draw molding runs')}${b('gmold-add', 'plus', 'Add a run by hand')}${b('tab', 'home', 'Show in the room', '', 'room')}
     <span class="edx-sep"></span><div class="prx-acth">Moldings</div>${b('mold-add', 'plus', 'New molding')}${b('mold-add-shape', 'ruler', 'Draw a new profile')}${b('lp-copy', 'copy', 'Copy this molding', '', 'mold')}${S.moldings.length > 1 ? b('mold-del', 'trash', 'Delete this molding', ' danger', m.id) : ''}</div>`;
   $('#tab-moldings').innerHTML = `<div class="prx ctx mdx"><aside class="prx-side">${side}</aside>
-    <section class="prx-main"><div class="prx-top"><h2>Molding</h2>${tabs}</div><div class="prx-body">${view === 'styles' ? stylesBody : runsBody}</div></section>${acts}</div>`;
+    <section class="prx-main"><div class="prx-top"><h2>Molding</h2>${tabs}</div><div class="prx-body">${view === 'styles' ? stylesBody : view === 'ceiling' ? ceilBody : runsBody}</div></section>${acts}</div>`;
 }
 
 /* ---------- Part templates (edgebanding) ---------- */
 // Banded length per edgeband over the whole job, in inches.
 function bandUsage() {
   const use = {};
-  S.rooms.forEach(rm => withRoom(rm, () => allParts().forEach(p => EDGE_KEYS.forEach(k => { const id = p.band[k]; if (id) use[id] = (use[id] || 0) + (k[0] === 'L' ? p.L : p.W) * p.qty * roomN(rm); }))));
+  // 0.64.250: the Matching band is also counted by the color it is banded in (use['eb-match|<name>']), the way it is ordered.
+  S.rooms.forEach(rm => withRoom(rm, () => allParts().forEach(p => EDGE_KEYS.forEach(k => { const id = p.band[k]; if (!id) return; const n = (k[0] === 'L' ? p.L : p.W) * p.qty * roomN(rm); use[id] = (use[id] || 0) + n;
+    const b = edgeband(id); if (b && b.match) { const r = bandOf(p, k), key = id + '|' + r.name + '|' + r.color; use[key] = (use[key] || 0) + n; } }))));
   return use;
 }
 function ptMini(t) {
@@ -1246,6 +1354,11 @@ function ebRoll(b, big) {
   return `<svg viewBox="0 0 520 300" class="ebx-big" aria-hidden="true"><path d="M150 50 L500 50 L500 ${50 + Math.max(14, Math.min(60, (+b.width || 0.875) * 40))} L150 ${50 + Math.max(14, Math.min(60, (+b.width || 0.875) * 40))} Z" fill="${c}" stroke="#0004"/>
     <circle cx="150" cy="150" r="112" fill="${c}" stroke="#0004" stroke-width="2"/>${rings}<circle cx="150" cy="150" r="42" fill="var(--sunk)" stroke="#0004" stroke-width="2"/>
     <text x="330" y="150" class="ebx-t">${esc(b.code || b.name)}</text><text x="330" y="180" class="ebx-s">${r3(+b.thickMM || 0)} mm × ${esc(fmtLen(+b.width || 0))}</text></svg>`;
+}
+// The Matching band's feet by color, from bandUsage.
+function ebMatchRows(use, id) {
+  const rows = Object.entries(use).filter(([k]) => k.startsWith(id + '|')).map(([k, n]) => { const [, name, color] = k.split('|'); return { name, color, ft: n / 12 }; }).sort((a, b) => b.ft - a.ft);
+  return rows.length ? `<table class="t"><tbody>${rows.map(r => `<tr><td>${swatchBand({ color: r.color })} ${esc(r.name)}</td><td class="n">${r.ft.toFixed(1)} ft</td></tr>`).join('')}</tbody></table>` : '<div class="note">Not banded in this job yet.</div>';
 }
 function renderPartTemplates() {
   const el = $('#tab-parts'); if (!el) return;
@@ -1264,6 +1377,7 @@ function renderPartTemplates() {
         <div class="edx-stats plx-stats mlx-stats">${libTile('teal', 'ruler', r3(+b.thickMM || 0) + ' mm', 'Thickness')}${libTile('violet', 'ruler', fmtLen(+b.width || 0), 'Width')}${libTile('amber', 'tag', money(perFt) + '/ft', `${money(cost)} a roll`)}${libTile('blue', 'list', ft.toFixed(1) + ' ft', 'Banded in this job')}</div></div>
       <div class="card plx-props mlx-props">
         ${cardHead('Edgeband', '')}<div class="cardbody">${fld('Name', R, 'name', b.name, 'text', { wide: true })}${fld('Short code', R, 'code', b.code || '', 'text', { ph: 'PVC1' })}${fld('Group', R, 'group', b.group || '', 'text', { ph: 'No group' })}${fld('Color', R, 'color', b.color, 'color')}</div>
+        ${b.match ? `${cardHead('Banded colors in this job', '')}<div class="cardbody"><div class="note help">Matching banding takes the color or stain of the cabinet it is on: box edges the finish (the paint or stain the fronts show), a part cut from its own show material matches that part. Order it by these colors. To band something else, pick another band in the part template or on the part.</div>${ebMatchRows(use, b.id)}</div>` : ''}
         ${cardHead('Size', '')}<div class="cardbody">${fld('Thickness (mm)', R, 'thickMM', b.thickMM, 'num')}${fld('Width', R, 'width', b.width, 'len')}</div>
         ${cardHead('Price', '')}<div class="cardbody">${fld('Roll price', R, 'rollCost', cost, 'num')}${fld('Feet on a roll', R, 'rollFt', b.rollFt ?? EB_ROLL.ft, 'num')}<div class="note help">The quote charges banding by the foot: roll price over feet on a roll.</div></div>
       </div></div></div>`;
@@ -1316,7 +1430,7 @@ function showLabels() {
   parts.forEach(p => { for (let i = 1; i <= p.qty; i++) labels.push({ p, i }); });
   const short = p => EDGE_KEYS.filter(k => p.band[k]).join(' ') || 'none';
   // Edges that share a band are listed together: "PVC 1 mm: L1 L2 W1 W2".
-  const full = p => { const g = {}; EDGE_KEYS.filter(k => p.band[k]).forEach(k => { const n = bandCode(edgeband(p.band[k])); (g[n] = g[n] || []).push(k); }); return Object.entries(g).map(([n, ks]) => `${esc(n)}: ${ks.join(' ')}`).join('; ') || 'none'; };
+  const full = p => { const g = {}; EDGE_KEYS.filter(k => p.band[k]).forEach(k => { const n = bandCode(bandOf(p, k)); (g[n] = g[n] || []).push(k); }); return Object.entries(g).map(([n, ks]) => `${esc(n)}: ${ks.join(' ')}`).join('; ') || 'none'; };
   const el = $('#labelsheet');
   el.innerHTML = `<div class="lbbar"><b>${labels.length} labels</b><label class="f wide lz-pick"><span>Label size</span><select id="lblsize">${LABEL_SIZES.map(x => `<option value="${x.id}"${x.id === z.id ? ' selected' : ''}>${x.name}</option>`).join('')}</select></label>
     <span class="note">Shown at actual size. In the print window pick your label printer and this label size.</span>${typeof labelTplBox === 'function' ? labelTplBox() : ''}
@@ -1365,6 +1479,7 @@ function cutScope() {
     S.cabinets.forEach(c => { cabs.push({ c, room: rm }); if (!c.noCut) buildParts(c).parts.forEach(p => { if (cutKeep(cutPartKey(p))) parts.push(xN(p)); }); });
     shapeParts().forEach(p => { if (cutKeep(cutPartKey(p))) parts.push(xN(p)); });
     if (typeof topCoreParts === 'function') topCoreParts().forEach(p => { if (cutKeep(cutPartKey(p))) parts.push(xN(p)); });
+    if (typeof cmoldParts === 'function') cmoldParts().forEach(p => { if (cutKeep(cutPartKey(p))) parts.push(xN(p)); });
     countertopRuns().filter(r => r.on).forEach(r => tops.push({ ...r, room, n: N, wallN: wallName(wall(r.wall)) + (typeof ctjNote === 'function' ? ctjNote(r) : '') }));
     moldingRuns().forEach(r => molds.push({ ...r, room, n: N, wallN: wallName(wall(r.wall)) }));
   }));
@@ -1384,7 +1499,9 @@ function renderCutlist() {
   const shown = inCab.filter(p => !ui.cutMat || p.mat === ui.cutMat);
   const sel = shown.find(p => p.key === ui.partSel) || shown[0];
   const cnt = ps => ps.reduce((a, p) => a + p.qty, 0), area = ps => ps.reduce((a, p) => a + p.qty * p.L * p.W, 0) / 144;
-  const sheets = (m, ps) => { const M = mat(m); if (!M || !M.sheetW || !M.sheetL || M.kind === 'top') return 0; return Math.ceil(ps.reduce((a, p) => a + p.qty * p.L * p.W, 0) * 1.15 / (M.sheetW * M.sheetL)); };
+  // 0.64.335: a material with more sheet sizes counts each part on its own sheet (useSheets).
+  const sheetUse = (m, ps) => { const M = mat(m), u = { area: 0, sz: {} }; ps.forEach(p => { const a = p.qty * p.L * p.W, sh = M ? sheetFor(M, p.L, p.W) : null; u.area += a; u.sz[sh ? sh.i : 0] = (u.sz[sh ? sh.i : 0] || 0) + a; }); return useSheets(M, u); };
+  const sheets = (m, ps) => { const M = mat(m); if (!M || !M.sheetW || !M.sheetL || M.kind === 'top') return 0; return sheetUse(m, ps).n; };
   const byMat = {}; shown.forEach(p => (byMat[p.mat] = byMat[p.mat] || []).push(p));
   const allMat = {}; inCab.forEach(p => (allMat[p.mat] = allMat[p.mat] || []).push(p));
   const nSheets = Object.entries(allMat).reduce((a, [m, ps]) => a + sheets(m, ps), 0);
@@ -1398,13 +1515,15 @@ function renderCutlist() {
     <div class="prx-navh">Materials</div><div class="cl-mats"><button class="cl-mat all${ui.cutMat ? '' : ' on'}" data-act="cut-mat" data-id=""><span class="cl-allic">${icon('stack')}</span><span><b>All materials</b><small>${cnt(inCab)} parts</small></span></button>${Object.entries(allMat).map(([m, ps]) => matTile(m, ps)).join('')}</div>`;
   const tabs = `<div class="setx-tabs prx-tabs" role="tablist">${[['parts', 'Parts', 'list'], ['tops', 'Tops and molding', 'ruler'], ['cnc', 'Send to the CNC', 'download']].map(([k, l, ic]) => `<button role="tab" data-act="cut-view" data-id="${k}" aria-selected="${view === k}">${icon(ic)}${l}</button>`).join('')}</div>`;
   const tones = ['teal', 'amber', 'violet', 'blue', 'green', 'rose'];
-  const matBox = ([mid, ps], i) => `<div class="psec box">${secHead('stack', `${esc((mat(mid) || {}).name || mid)} · ${fmtLen(ps[0].T)}`, tones[i % tones.length])}<div class="prx-roomh"><span class="note">${cnt(ps)} parts · ${Math.round(area(ps) * 10) / 10} sq ft</span></div>
-    <div class="tscroll"><table class="t cl-t"><thead><tr><th class="r">Qty</th><th class="r">Width</th><th class="r">Length</th><th>Part</th><th>Edge</th><th>Cabinet</th><th class="r">Ops</th></tr></thead><tbody>
-    ${ps.map(p => `<tr class="click${sel && p.key === sel.key ? ' on' : ''}" data-act="part" data-id="${p.key}" title="Double-click to open the part editor"><td class="n">${p.qty}</td><td class="n">${fmtLen(p.W)}</td><td class="n">${fmtLen(p.L)}</td><td>${esc(p.report || p.name)}${p.report ? ` <span class="muted">(${esc(p.name)})</span>` : ''}</td><td>${p.edges}</td><td>${cabName(p)}</td><td class="n">${p.ops.length || ''}</td></tr>`).join('')}</tbody></table></div></div>`;
+  // 0.64.335: a material with more than one sheet size says which sheet each part is cut from, and how many of each.
+  const szOf = (mid, p) => { const M = mat(mid); return M ? sheetName(sheetFor(M, p.L, p.W)) : ''; };
+  const matBox = ([mid, ps], i) => { const many = matHasSizes(mat(mid)) || ps.some(p => sheetOther(mat(mid), p.L, p.W)), sl = many ? sheetList(sheetUse(mid, ps), mat(mid)) : ''; return `<div class="psec box">${secHead('stack', `${esc((mat(mid) || {}).name || mid)} · ${fmtLen(ps[0].T)}`, tones[i % tones.length])}<div class="prx-roomh"><span class="note">${cnt(ps)} parts · ${Math.round(area(ps) * 10) / 10} sq ft${sl ? ` · sheets: about ${esc(sl)}` : ''}</span></div>
+    <div class="tscroll"><table class="t cl-t"><thead><tr><th class="r">Qty</th><th class="r">Width</th><th class="r">Length</th>${many ? '<th>Sheet</th>' : ''}<th>Part</th><th>Edge</th><th>Cabinet</th><th class="r">Ops</th></tr></thead><tbody>
+    ${ps.map(p => `<tr class="click${sel && p.key === sel.key ? ' on' : ''}" data-act="part" data-id="${p.key}" title="Double-click to open the part editor"><td class="n">${p.qty}</td><td class="n">${fmtLen(p.W)}</td><td class="n">${fmtLen(p.L)}</td>${many ? `<td class="muted">${szOf(mid, p)}</td>` : ''}<td>${esc(p.report || p.name)}${p.report ? ` <span class="muted">(${esc(p.name)})</span>` : ''}</td><td>${p.edges}</td><td>${cabName(p)}</td><td class="n">${p.ops.length || ''}</td></tr>`).join('')}</tbody></table></div></div>`; };
   const detail = sel ? `<div class="psec box cl-detail">${secHead('ruler', `${cabName(sel)} · ${esc(sel.report || sel.name)}`, 'blue')}
       <div class="cl-dsize">${fmtLen(sel.L)} × ${fmtLen(sel.W)} × ${fmtLen(sel.T)} <span class="muted">${esc((mat(sel.mat) || {}).name || '')}</span></div>
       <div class="preview">${partSVG(sel)}</div>
-      ${EDGE_KEYS.some(k => sel.band[k]) ? `<table class="t"><thead><tr><th>Edge</th><th>Where</th><th>Edgeband</th></tr></thead><tbody>${EDGE_KEYS.filter(k => sel.band[k]).map(k => `<tr><td><b>${k}</b></td><td>${esc(partKind(sel.kind).edges[k])}</td><td>${swatchBand(edgeband(sel.band[k]))} ${esc(edgeband(sel.band[k]).name)}</td></tr>`).join('')}</tbody></table>` : '<div class="note">No edgebanding on this part.</div>'}
+      ${EDGE_KEYS.some(k => sel.band[k]) ? `<table class="t"><thead><tr><th>Edge</th><th>Where</th><th>Edgeband</th></tr></thead><tbody>${EDGE_KEYS.filter(k => sel.band[k]).map(k => `<tr><td><b>${k}</b></td><td>${esc(partKind(sel.kind).edges[k])}</td><td>${swatchBand(bandOf(sel, k))} ${esc(bandOf(sel, k).name)}</td></tr>`).join('')}</tbody></table>` : '<div class="note">No edgebanding on this part.</div>'}
       <details class="pe-more"><summary>Edge and origin key</summary><div class="note">Origin (orange dot) is the top-left corner as drawn. L1 is the top edge as drawn, L2 the bottom, W1 the left end and W2 the right end. Cabinet sides: x runs up from the floor, y back from the front edge. Fronts: x up from the bottom edge, y from the left edge as seen from the front.</div></details>
       <div class="tscroll" style="max-height:260px;overflow:auto"><table class="t"><thead><tr><th>Operation</th><th>For</th></tr></thead><tbody>${sel.ops.map(o => `<tr><td>${esc(opText(o))}</td><td class="muted">${esc(o.why || '')}</td></tr>`).join('') || '<tr><td colspan="2" class="muted">No machining on this part</td></tr>'}</tbody></table></div></div>` : '';
   const empty = `<div class="psec box">${secHead('list', 'Parts', 'teal')}<div class="note">${ui.cutPick ? 'Nothing picked to cut. Use What to cut on the left to pick cabinets, fillers and panels.' : 'No parts yet. Place cabinets in the Room tab.'}</div></div>`;
@@ -1414,7 +1533,7 @@ function renderCutlist() {
       ${sc.molds.map(r => `<tr><td>${esc(r.m.name)}${r.n > 1 ? ` × ${r.n}` : ''}</td><td>${multi ? esc(r.room) + ' · ' : ''}${r.wallN}</td><td class="n">${fmtLen(r.len)}</td><td class="n">${fmtLen(r.h)}</td><td>${esc((mat(r.m.mat) || {}).name || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No molding. Build it on the Molding tab.</td></tr>'}</tbody></table></div></div>`;
   const body = view === 'tops' ? tops : view === 'cnc' ? cncCard() : `<div class="cl-split"><div class="cl-list">${Object.entries(byMat).map(matBox).join('') || empty}</div><div class="cl-side">${detail}</div></div>`;
   const b = (act, ic, l, x = '', id = '') => `<button class="btn${x}" data-act="${act}"${id ? ` data-id="${esc(id)}"` : ''}>${icon(ic)}${l}</button>`;
-  const acts = `<div class="prx-acts">${inHub() ? b('cnc-save', 'check', 'Save CNC parts to Files', ' primary') + b('cnc-download', 'download', 'Download parts file') : b('cnc-download', 'download', 'Download parts file', ' primary')}
+  const acts = `<div class="prx-acts">${inHub() ? b('cnc-save', 'check', 'Save CNC parts to Files', ' primary') : b('cnc-download', 'download', 'Download parts file', ' primary')}
     ${b('labels', 'print', 'Print labels')}${b('sv-open', 'list', 'Shop view', '', cutOneCab())}${b('tab', 'stack', 'Other exports', '', 'export')}
     ${sel && view === 'parts' ? `<span class="edx-sep"></span><div class="prx-acth">Picked part</div>${sel.cabId && cab(sel.cabId) ? b('cut-edit-part', 'edit', 'Edit part', '', sel.cabId + '|' + peKeyOf(sel)) : ''}${b('rc-add', 'plus', 'Add to recut list', '', sel.key)}` : ''}</div>`;
   $('#tab-cutlist').innerHTML = `<div class="prx clx"><aside class="prx-side">${side}</aside>
@@ -1429,7 +1548,7 @@ function exportData(units) {
   const lenKeys = new Set(PARAM_DEFS.filter(d => d.type === 'len').map(d => d.k));
   const conv = o => { const out = {}; Object.entries(o).forEach(([k, v]) => out[k] = typeof v === 'number' && k !== 'qty' && k !== 'user' && k !== 'passes' ? r(v) : k === 'pts' && Array.isArray(v) ? v.map(q => ({ x: r(q.x), y: r(q.y) })) : v); return out; };
   const partEx = q => ({ name: q.report || q.name, ...(q.report ? { partName: q.name } : {}), kind: q.kind, material: q.mat, qty: q.qty * N, length: r(q.L), width: r(q.W), thickness: r(q.T), grain: q.grain, edges: q.edges,
-          edgebanding: Object.fromEntries(EDGE_KEYS.map(k => { const eb = edgeband(q.band[k]); return [k, eb ? { edge: partKind(q.kind).edges[k], band: eb.name, thicknessMM: eb.thickMM } : null]; })), ops: q.ops.map(conv), ...(q.note ? { comment: q.note } : {}), ...(q.cncGroup ? { cncGroup: q.cncGroup } : {}), ...(q.outline ? { outline: q.outline.map(o => ({ x: r(o.x), y: r(o.y) })) } : {}), ...(q.outline && q.outlineEdges ? { outlineEdges: q.outlineEdges.slice() } : {}) });
+          edgebanding: Object.fromEntries(EDGE_KEYS.map(k => { const eb = bandOf(q, k); return [k, eb ? { edge: partKind(q.kind).edges[k], band: eb.name, thicknessMM: eb.thickMM } : null]; })), ops: q.ops.map(conv), ...(q.note ? { comment: q.note } : {}), ...(q.cncGroup ? { cncGroup: q.cncGroup } : {}), ...(q.outline ? { outline: q.outline.map(o => ({ x: r(o.x), y: r(o.y) })) } : {}), ...(q.outline && q.outlineEdges ? { outlineEdges: q.outlineEdges.slice() } : {}) });
   // 0.64.138: a room standing for N the same says count: N, and its parts and hardware are N times (the CNC file, cut list
   // and labels follow the part qty).
   let N = 1;
@@ -1444,7 +1563,7 @@ function exportData(units) {
       return {
         label: LBL[c.id], name: c.name, template: c.libId, category: c.cat,
         width: r(c.w), height: r(c.h), depth: r(c.d), elevation: r(c.elev), wall: c.wall, side: c.side, positionAlongWall: r(c.off),
-        cabinetMaterials: cabMatT(cabSet(c, 'cabMatT')).name, drawerMaterials: cabDrawerMatT(c).name, doorTemplate: doorTpl(cabSet(c, 'doorT')).name,
+        cabinetMaterials: cabMatTOf(c).name, drawerMaterials: cabDrawerMatT(c).name, doorTemplate: doorTpl(cabSet(c, 'doorT')).name,
         drawerSlide: (hwPick(cabSet(c, 'slide'), 'slide') || {}).name, hinge: (hwPick(cabSet(c, 'hinge'), 'hinge') || {}).name,
         construction: c.construction, appliedPanels: { left: hasPanel(c, 'L'), right: hasPanel(c, 'R'), style: panelFor(c).door.name, fit: panelFor(c).name }, fillers: fillersOf(c).map(f => ({ end: f.end === 'L' ? 'left' : 'right', width: r3(f.gap) })), molding: c.molding ? (molding(c.molding) || {}).name : null, baseMolding: c.baseMold ? (molding(c.baseMold) || {}).name : null,
         frontLayout: c.rows.map(x => ({ ...x, h: x.h === '*' ? '*' : r(x.h) })),
@@ -1453,7 +1572,7 @@ function exportData(units) {
         warnings: b.warn, hardware: N > 1 ? Object.fromEntries(Object.entries(b.bom || {}).map(([k, v]) => [k, v * N])) : b.bom,
         parts: (c.noCut ? [] : b.parts).map(partEx),
       };
-    }).concat(typeof topExportCab === 'function' ? topExportCab(partEx) : []),
+    }).concat(typeof topExportCab === 'function' ? topExportCab(partEx) : [], typeof cmoldExportCab === 'function' ? cmoldExportCab(partEx) : []),
     shapes: S.shapes.map(s => { const b = shapeBox(s.pts); return { name: s.name, lies: s.plane, material: shapeMatId(s), wall: s.wall, side: s.side, positionAlongWall: r(s.off), outset: r(s.outset || 0), elevation: r(s.elev), thickness: r(s.thick), width: r(b.w), depth: r(b.h), points: s.pts.map(q => ({ x: r(q.x), y: r(q.y), ...(q.r ? { cornerRadius: r(q.r) } : {}), ...(q.b ? { bulge: r(q.b) } : {}) })), outline: shapeOutline(s.pts).map(q => [r(q.x - b.x0), r(q.y - b.y0)]) }; }),
     countertops: countertopRuns().filter(x => x.on).map(x => ({ wall: x.wall, style: x.tpl.name, material: x.tpl.mat, length: r(x.len), depth: r(x.depth), thickness: r(x.thick), cabinets: x.cabs.map(id => LBL[id]) })),
     moldings: moldingRuns().map(x => ({ wall: x.wall, molding: x.m.name, material: x.m.mat, height: r(x.h), front: r(x.front), returns: r(x.returns), total: r(x.len), cabinets: x.cabs.map(id => LBL[id]) })),
@@ -1461,7 +1580,7 @@ function exportData(units) {
   return {
     format: 'cabinet-designer.job', version: 3, units, exported: new Date().toISOString(),
     job: { name: S.job.name, customer: S.job.customer || '', notes: S.job.notes || '' },
-    materials: S.materials.map(m => ({ id: m.id, name: m.name, kind: m.kind, thickness: r(m.thick), sheetWidth: r(m.sheetW), sheetLength: r(m.sheetL), grain: m.grain })),
+    materials: S.materials.map(m => ({ id: m.id, name: m.name, kind: m.kind, thickness: r(m.thick), sheetWidth: r(m.sheetW), sheetLength: r(m.sheetL), grain: m.grain, ...(matHasSizes(m) ? { otherSheets: matSheets(m).slice(1).map(x => ({ width: r(x.w), length: r(x.l), cost: x.cost })) } : {}), ...(m.sizeOf ? { sizeOf: m.sizeOf } : {}) })),
     edgeNaming: 'L1 and L2 run along the part length (L1 at y = 0); W1 and W2 run across the width (W1 at x = 0).',
     edgebands: S.edgebands.map(b => ({ id: b.id, name: b.name, thicknessMM: b.thickMM, width: r(b.width) })),
     rooms: S.rooms.map(room),
@@ -1471,11 +1590,12 @@ const csvq = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s
 // File name for the format on screen; the Bywater file says Bywater so it is easy to find on upload.
 function exportFileName() {
   const job = S.job.name.replace(/[^\w -]/g, '').trim() || 'job', f = ui.exportFmt;
-  const what = f === 'buyout' && doorExportOf(S) === 'bywater' ? 'Bywater doors' : { cnc: 'parts', json: 'job', cut: 'cut list', labels: 'labels', ops: 'machining', doors: 'door order', buyout: 'buyout doors' }[f];
+  const what = f === 'mozbw' ? 'Bywater doors from Mozaik' : f === 'buyout' && doorExportOf(S) === 'bywater' ? 'Bywater doors' : { cnc: 'parts', json: 'job', cut: 'cut list', labels: 'labels', ops: 'machining', doors: 'door order', buyout: 'buyout doors' }[f];
   return `${job} ${what}.${f === 'cnc' || f === 'json' ? 'json' : 'csv'}`;
 }
 function exportText() {
   if (ui.exportFmt === 'cnc') return JSON.stringify(cncPartFile().file, null, 2);
+  if (ui.exportFmt === 'mozbw') return mozBywaterRead(ui.mozPaste).rows.map(r => r.map(csvq).join(',')).join('\n');
   const d = exportData(ui.exportUnits);
   if (ui.exportFmt === 'json') return JSON.stringify(d, null, 2);
   if (ui.exportFmt === 'cut') {
@@ -1491,6 +1611,7 @@ function exportText() {
   }
   if (ui.exportFmt === 'doors') return doorOrderCSV(d.units);
   if (ui.exportFmt === 'buyout') return doorExportOf(S) === 'bywater' ? bywaterCSV() : buyoutOrderCSV(d.units);
+  if (ui.exportFmt === 'mozbw') return mozBywaterRead(ui.mozPaste).rows.map(r => r.map(csvq).join(',')).join('\n');
   const rows = [['Room', 'Cabinet', 'Part', 'Op', 'X', 'Y', 'X2', 'Y2', 'W', 'H', 'Dia', 'Width', 'Depth', 'Face', 'For']];
   d.rooms.forEach(rm => rm.cabinets.forEach(c => c.parts.forEach(p => p.ops.forEach(o => rows.push([rm.name, c.label, p.name, o.type, o.x ?? o.x1, o.y ?? o.y1, o.x2, o.y2, o.w, o.h, o.dia, o.width, o.depth, o.face || o.edge, o.why])))));
   return rows.map(r => r.map(csvq).join(',')).join('\n');
@@ -1501,7 +1622,7 @@ function cncCard() {
   const f = cncPartFile(true).file, n = (f.parts || []).reduce((a, p) => a + (p.qty || 1), 0);
   const where = ui.cutRoom === 'all' ? 'the whole job' : esc((roomById(ui.cutRoom) || curRoom()).name);
   return `<div class="psec box cnccard">${secHead('download', 'Send to the CNC', 'blue')}<div class="pshead"><span class="cnc-count">${n} part${n === 1 ? '' : 's'} from ${ui.cutPick ? 'what is picked in ' : ''}${where}</span><span class="note">In millimeters, for CNC Cutlist</span></div>
-    <div class="row-actions">${inHub() ? `<button class="btn primary" data-act="cnc-save">${icon('check')}Save CNC parts to Files</button>` : ''}<button class="btn${inHub() ? '' : ' primary'}" data-act="cnc-download">Download parts file</button><button class="btn" data-act="tab" data-id="export">Other exports</button></div>
+    <div class="row-actions">${inHub() ? `<button class="btn primary" data-act="cnc-save">${icon('check')}Save CNC parts to Files</button>` : '<button class="btn primary" data-act="cnc-download">Download parts file</button>'}<button class="btn" data-act="tab" data-id="export">Other exports</button></div>
     ${typeof overlapsNote === 'function' ? overlapsNote() : ''}${cncSkippedNote()}</div>`;
 }
 function cncSkippedNote() {
@@ -1566,7 +1687,7 @@ function doorOrderCSV(units) {
     if (fr.type === 'open') return;
     const { ds, framed } = frontStyle(c, fr), w = r(fr.x1 - fr.x0), h = r(fr.z1 - fr.z0);
     const row = [TYPE[fr.type] || fr.type, ds.name, framed ? ({ slab: 'Slab', routed: 'Routed one-piece', twopiece: 'Two-piece', fivepiece: '5-piece' })[ds.type] || ds.type : 'Slab', (mat(ds.mat) || {}).name || '',
-      w, h, framed ? ds.panelType || '' : '', framed && ds.design !== 'none' ? ds.design : '', ds.edgeProfile || '', framed ? ds.insideProfile || '' : '',
+      w, h, framed ? (((PANEL_TYPES.find(p => p.v === ds.panelType) || {}).l || ds.panelType || '') + ((ds.fieldPanels || []).some(v => v && v !== ds.panelType) ? ', mixed openings' : '') + (ds.cutShape ? ', ' + cutShapeName(ds).toLowerCase() + ' openings' : '')) : '', framed && ds.design !== 'none' ? ds.design : '', ds.edgeProfile || '', framed ? ds.insideProfile || '' : '',
       framed ? r(ds.stile) : '', framed ? r(ds.rail) : '', fr.type === 'door' ? HINGE[fr.hinge] || '' : '',
       // Grain-matched fronts stay one line per cabinet so the shop can cut them from one panel in order.
       c.grainMatch ? `${c.grainMatch === 'h' ? 'Horizontal' : 'Vertical'} ${(S.rooms.length > 1 ? rm.name + ' ' : '') + LBL[c.id]}` : ''];
@@ -1593,7 +1714,10 @@ function buyoutOrderCSV(units) {
     if (fr.type === 'open') return;
     const { ds, framed } = frontStyle(c, fr); if (ds.source !== 'buyout') return;
     const w = (k, d) => framed ? r(+ds[k] || d) : '', bored = ds.vHinge === 'bored';
-    const row = [txt(ds.vName, ds.name) + (framed && ds.joint === 'miter' ? ' (mitered)' : ''), PT[fr.type] || fr.type, txt(ds.vWood, (mat(ds.mat) || {}).name), ds.grainH ? 'Horizontal grain' : txt(ds.vFace), txt(ds.vPanel, framed ? (mat(ds.type === 'fivepiece' ? ds.panelMat : ds.mat) || mat(ds.mat) || {}).name : ''),
+    // 0.64.286: glass in every opening = the door maker's glass prepped door (Lewis: its shape is the door style).
+    const g = framed && typeof glassPrepOf === 'function' ? glassPrepOf(ds, fr.x1 - fr.x0, fr.z1 - fr.z0) : null, lw = /lewis/i.test(ds.vendor || '');
+    const gName = g ? (lw ? `${g.lites > 1 ? 'Door - Mullion - Glass Prepped' : 'Door - Glass Prepped'} ${LEWIS_GLASS_SHAPES[g.shape] || LEWIS_GLASS_SHAPES['']}` : g.lites > 1 ? 'Glass Ready - Mullions' : 'Glass Ready') : '';
+    const row = [g ? gName : txt(ds.vName, ds.name) + (framed && ds.joint === 'miter' ? ' (mitered)' : ''), PT[fr.type] || fr.type, txt(ds.vWood, (mat(ds.mat) || {}).name), g ? '' : ds.grainH ? 'Horizontal grain' : txt(ds.vFace), g ? (g.lites > 1 ? `Glass prepped, ${g.wide} x ${g.high} lites` : 'Glass prepped') + (g.odd ? ', ' + cutShapeName(ds).toLowerCase() + ' opening (ask)' : '') : txt(ds.vPanel, framed ? (mat(ds.type === 'fivepiece' ? ds.panelMat : ds.mat) || mat(ds.mat) || {}).name : ''),
       txt(ds.vSR, framed && ds.insideProfile === 'bevel' ? 'Bevel' : ''), txt(ds.vEdge, (EDGE_PROFILES.find(x => x.v === ds.edgeProfile) || {}).l),
       w('topRail', ds.rail), w('botRail', ds.rail), w('leftStile', ds.stile), w('rightStile', ds.stile), w('horizRail', ds.midRailW || ds.rail), w('vertRail', ds.midStileW || ds.stile),
       bored ? 'Bored' : 'None', r(fr.x1 - fr.x0), r(fr.z1 - fr.z0), framed ? doorMids(ds, fr.x1 - fr.x0, fr.z1 - fr.z0).nS + 1 : 1, framed ? doorMids(ds, fr.x1 - fr.x0, fr.z1 - fr.z0).nR + 1 : 1, bored && fr.type === 'door' ? fr.hinge || 'N' : 'N'];
@@ -1626,8 +1750,13 @@ function bywaterWood(m) {
   return /maple/.test(n) ? (paint ? 'Maple Soft (Paint Grade)' : 'Maple') : /white oak/.test(n) && /rustic/.test(n) ? 'Oak White (Rustic)' : /oak/.test(n) && /rift/.test(n) ? (/red/.test(n) ? 'Oak Red (Rift)' : 'Oak White (Rift)') : /white oak/.test(n) ? 'Oak White' : /red oak/.test(n) ? 'Oak Red'
     : /alder/.test(n) ? (/rustic|knotty/.test(n) ? 'Alder (Rustic)' : 'Alder') : /walnut/.test(n) ? 'Black Walnut' : /cherry/.test(n) ? 'Cherry' : /hickory/.test(n) ? 'Hickory Calico' : /poplar/.test(n) ? 'Poplar' : /sapele/.test(n) ? 'Sapele' : '';
 }
-function bywaterStyle(ds, framed) {
+function bywaterStyle(ds, framed, w, h) {
   const slab = !framed || !!ds.bought, pick = (k, d) => String(ds['bw' + k] || '').trim() || d, wd = ds.mat && typeof mat === 'function' ? bywaterWood(mat(ds.mat)) : '';
+  // 0.64.286: a front with glass (or mesh, cane, open) in every opening is Bywater's Glass Ready (Mullions with more than one lite):
+  // no panel or panel face, panel profile Cut for Glass. The glass itself is bought here.
+  const g = !slab && w > 0 && typeof glassPrepOf === 'function' ? glassPrepOf(ds, w, h) : null;
+  if (g) return { product: g.lites > 1 ? 'Glass Ready - Mullions' : 'Glass Ready', folder: pick('Folder', BYWATER.folder[0]), wood: pick('Wood', wd || BYWATER.wood[0]), face: '',
+    profile: g.lites > 1 ? 'Glass Mullions' : 'Cut for Glass', panel: '', sr: pick('SR', ds.insideProfile === 'bevel' ? 'SR4- Bevel' : BYWATER.sr[0]), edge: pick('Edge', BYWATER.edge[0]), glass: g };
   return { product: pick('Product', slab ? 'Hardwood Slab' : BYWATER.product[0]), folder: pick('Folder', BYWATER.folder[0]), wood: pick('Wood', wd || BYWATER.wood[0]),
     face: ds.grainH ? 'Horizontal Grain' : pick('Face', slab ? 'Horizontal Grain' : BYWATER.face[0]),
     // Hardwood Slab has no panel or stile and rail fields, so those columns stay empty.
@@ -1639,7 +1768,7 @@ function bywaterRows() {
   S.rooms.forEach((rm, ri) => withRoom(rm, () => S.cabinets.forEach(c => computeFronts(c).forEach(fr => {
     if (fr.type === 'open') return;
     const { ds, framed } = frontStyle(c, fr); if (ds.source !== 'buyout') return;
-    const door = fr.type === 'door', b = bywaterStyle(ds, framed), w = fmtLen(fr.x1 - fr.x0), h = fmtLen(fr.z1 - fr.z0);
+    const door = fr.type === 'door', b = bywaterStyle(ds, framed, fr.x1 - fr.x0, fr.z1 - fr.z0), w = fmtLen(fr.x1 - fr.x0), h = fmtLen(fr.z1 - fr.z0);
     const row = [w, h, door ? 'Door' : 'Drawer Front', b.product, b.folder, b.wood, b.face, b.profile, b.panel, b.sr, b.edge, door ? '4" on center' : 'None'];
     const key = ri + '|' + row.join('|'), e = lines.get(key) || { row, qty: 0, room: rm.block || ri + 1, cabs: new Map(), order: door ? 0 : framed ? 1 : 2, W: fr.x1 - fr.x0, H: fr.z1 - fr.z0, ri };
     const cn = String(LBL[c.id] || '').replace(/^#/, '');
@@ -1656,6 +1785,49 @@ function bywaterRows() {
     .map(e => [e.qty, e.row[0], e.row[1], e.row[2], `R${e.room}:` + [...e.cabs].map(([n, q]) => q > 1 ? `${n}(${q})` : n).join(','), ...e.row.slice(3)]);
 }
 const bywaterCSV = () => bywaterRows().map(r => r.map(csvq).join(',')).join('\n');
+/* 0.64.288 (Ayden 2026-12-08: "i want to just send door styles and quantity and size from mozaik and have it work"). Mozaik's door
+   list, pasted a section at a time, becomes Bywater's CSV import. A section starts with its heading, "Slab Drawer - oak - vertical
+   grain - ", often on the same line as its first row; rows are "(qty)  a  x  b  {Drawer Front Size}  R6:602,604". Mozaik gives the
+   size across the grain first, so in a horizontal grain section the second number is the width. The style is found by its number
+   (#59S) or name among the door styles; "slab" is Hardwood Slab; the wood by name (plain oak = Oak Red). */
+function mozBywaterRead(txt) {
+  const rows = [], notes = new Set(); let sec = '';
+  const num = v => { v = String(v || '').trim(); const m = v.match(/^(\d+)\s+(\d+)\/(\d+)$/) || v.match(/^(\d+)\/(\d+)$/); if (m) return m.length === 4 ? +m[1] + m[2] / m[3] : m[1] / m[2]; return parseFloat(v); };
+  let pk = {};
+  String(txt || '').split(/\r?\n/).forEach(line => {
+    if (!line.replace(/[\t ]/g, '')) return;
+    // 0.64.288: the picks made beside the box for this paste (style, wood, grain), put in front of it on Read.
+    if (/^@pick /.test(line)) { try { pk = JSON.parse(line.slice(6)) || {}; } catch (e) { pk = {}; } sec = ''; return; }
+    // Mozaik's Cutlist › Door Sizes grid: "Door Sizes Style:Shaker Wood Buy out **" names the style; totals and the column row are skipped.
+    const st = line.match(/Door Sizes\s*Style:\s*(.*)$/i); if (st) { sec = st[1].replace(/\*+/g, '').trim(); return; }
+    if (/\(Total\)|^\s*Quan\b/i.test(line)) return;
+    const m = line.match(/^(.*?)\((\d+)\)\s+([\d.\/ ]+?)\s*x\s*([\d.\/ ]+?)\s+\{([^}]*)\}\s*(.*)$/i);
+    if (!m) { sec = line.replace(/[\t ]+/g, ' ').replace(/[\s-]+$/, '').trim(); return; }
+    if (m[1].trim()) sec = m[1].replace(/[\t ]+/g, ' ').replace(/[\s-]+$/, '').trim();
+    // Cab # can name more than one room: "R7:702(2) R8:802(2)".
+    const rest = m[6].trim(), cab = (rest.match(/^(R?\d+:\S+\s*)+/i) || [''])[0].trim(), extra = rest.slice(rest.indexOf(cab) + cab.length).replace(/^[\s-]+/, '');
+    const info = [sec, extra].filter(Boolean).join(' - '), lo = info.toLowerCase(), parts = info.split(/\s+-\s+/).map(x => x.trim()).filter(Boolean);
+    // Mozaik names horizontal slabs "Slab Drawer (Hor Grain)".
+    const horiz = pk.grain ? pk.grain === 'h' : /horizontal|\bhor\.?\s*grain/.test(lo), a = num(m[3]), b = num(m[4]);
+    const kind = /drawer/i.test(m[5]) ? 'Drawer Front' : /panel/i.test(m[5]) ? 'End Panel' : 'Door';
+    // The style: a number (#59S), else a door style named in the heading, else slab / shaker words.
+    const no = (info.match(/#[\w-]+/) || [''])[0].toUpperCase();
+    let ds = pk.style && S.doorStyles.find(d => d.id === pk.style);
+    if (!ds) ds = no && S.doorStyles.find(d => String(d.vName || '').toUpperCase() === no || d.name.toUpperCase().startsWith(no));
+    if (!ds) { const n0 = (parts[0] || '').toLowerCase(); ds = n0 && S.doorStyles.find(d => d.name.toLowerCase() === n0); }
+    const slab = ds ? ds.type === 'slab' : /slab/.test(lo);
+    // Any shaker is the shop's Shaker bevel (RULE), so "Shaker Wood Buy out" is Shaker bevel unless picked otherwise.
+    if (!ds) { ds = doorStyle(slab ? 'd-slab-wo' : /bevel|shaker/.test(lo) ? 'd-shbevel' : 'd-rshaker'); if (!slab && !/bevel|shaker/.test(lo)) notes.add(`"${parts[0] || info}" isn't a door style here: sent as ${ds.name}`); }
+    const wp = parts.find(x => /oak|maple|alder|walnut|cherry|hickory|poplar|sapele|ash|birch/i.test(x)) || '';
+    const wood = pk.wood || bywaterWood({ name: wp }) || (/oak/i.test(wp) ? 'Oak Red' : '') || (ds.mat ? bywaterWood(mat(ds.mat)) : '');
+    if (!pk.wood && wp && /^oak$/i.test(wp.trim())) notes.add('"oak" sent as Oak Red');
+    if (!wood) notes.add(`No wood for "${info}": pick the wood above and read it again`);
+    const b0 = bywaterStyle({ ...ds, bwWood: wood || ds.bwWood, bwPanel: ds.bwPanel || (wood ? (wood === 'Maple Soft (Paint Grade)' ? '1/4" MDF No Veneer' : `1/4" ${wood} Veneer`) : ''), bwFace: horiz ? 'Horizontal Grain' : pk.grain === 'v' || /vertical/.test(lo) || ('grain' in pk) ? 'Vertical Grain' : ds.bwFace, grainH: horiz }, !slab);
+    const W = horiz ? b : a, H = horiz ? a : b;
+    rows.push([+m[2], fmtLen(W), fmtLen(H), kind === 'End Panel' ? 'Door' : kind, cab, b0.product, b0.folder, b0.wood, b0.face, b0.profile, b0.panel, b0.sr, b0.edge, kind === 'Door' ? '4" on center' : 'None']);
+  });
+  return { rows, notes: [...notes] };
+}
 // Values that aren't on Bywater's dropdown lists, so Ayden can check them before uploading.
 function bywaterOddValues() {
   const cols = [[5, 'product'], [6, 'folder'], [7, 'wood'], [8, 'face'], [9, 'profile'], [10, 'panel'], [11, 'sr'], [12, 'edge']], out = new Set();
@@ -1688,7 +1860,7 @@ function scheduleSummary() {
     const n = Object.fromEntries(KEYS.map(k => [k, 0]));
     S.cabinets.forEach(c => {
       n.cabinets++;
-      n.fillers += fillersOf(c).length;
+      n.fillers += fillersMade(c).length;
       n.panels += ['L', 'R'].filter(e => hasPanel(c, e)).length;
       let paint = false;
       computeFronts(c).forEach(fr => {
@@ -1710,7 +1882,7 @@ function scheduleSummary() {
 function buyList() {
   const { use, bom } = materialUsage();
   const mats = S.materials.map(m => { const u = use[m.id]; if (!u || !u.area) return null; const top = m.kind === 'top';
-    return `<tr><td>${swatch(m, 18)} ${esc(m.name)}</td><td class="n">${top ? (u.area / 144).toFixed(1) + ' sq ft' : Math.ceil(u.area * 1.15 / (m.sheetW * m.sheetL)) + ' sheet' + (Math.ceil(u.area * 1.15 / (m.sheetW * m.sheetL)) === 1 ? '' : 's')}</td><td class="n">${u.edge ? Math.ceil(u.edge / 12) + ' ft' : ''}</td></tr>`; }).filter(Boolean).join('');
+    return `<tr><td>${swatch(m, 18)} ${esc(m.name)}</td><td class="n">${top ? (u.area / 144).toFixed(1) + ' sq ft' : ((r, l) => l ? esc(l) : r.n + ' sheet' + (r.n === 1 ? '' : 's'))(useSheets(m, u), sheetList(useSheets(m, u), m))}</td><td class="n">${u.edge ? Math.ceil(u.edge / 12) + ' ft' : ''}</td></tr>`; }).filter(Boolean).join('');
   const hw = Object.entries(bom).sort((a, b) => a[0].localeCompare(b[0])).map(([k, q]) => `<tr><td>${esc(k)}</td><td class="n">${q}</td></tr>`).join('');
   return `<div class="split2"><div class="card"><div class="cardhead"><h3>${icon('palette')}Materials to buy</h3></div><div class="tscroll"><table class="t"><thead><tr><th>Material</th><th class="r">Amount</th><th class="r">Edge</th></tr></thead><tbody>${mats || '<tr><td colspan="3" class="muted">Nothing yet.</td></tr>'}</tbody></table></div><div class="note show" style="padding:0 12px 10px">Sheets include 15% for waste. Edge is the banding on those parts.</div></div>
     <div class="card"><div class="cardhead"><h3>${icon('sliders')}Hardware to buy</h3></div><div class="tscroll"><table class="t"><thead><tr><th>Item</th><th class="r">Qty</th></tr></thead><tbody>${hw || '<tr><td colspan="2" class="muted">Nothing yet.</td></tr>'}</tbody></table></div></div></div>`;
@@ -1725,16 +1897,24 @@ let expFull = '';
 const EXP_SHOW = 60000;
 const expPreview = txt => txt.length <= EXP_SHOW ? txt : txt.slice(0, txt.lastIndexOf('\n', EXP_SHOW) > 0 ? txt.lastIndexOf('\n', EXP_SHOW) : EXP_SHOW) + '\n…';
 function exportHTML(withHead) {
-  const txt = expFull = exportText(), bw = ui.exportFmt === 'buyout' && doorExportOf(S) === 'bywater';
+  const txt = expFull = exportText(), bw = (ui.exportFmt === 'buyout' && doorExportOf(S) === 'bywater') || ui.exportFmt === 'mozbw';
   return `${withHead ? '' : '<h3 class="ordh">Files to send</h3>'}<div class="pagehead"${withHead ? '' : ' hidden'}><div><h2>Order and export</h2><p>CNC Cutlist parts is the file CNC Cutlist opens to nest the job and write the Rover programs. It is always in millimeters. The other formats are a neutral job file, the cut list, labels and machining.</p></div></div>
   <div class="card cardbody">
     <div class="row-actions">
-      <div class="seg" role="group" aria-label="Format">${[['cnc', 'CNC Cutlist parts'], ['json', 'Job JSON'], ['cut', 'Cut list CSV'], ['labels', 'Labels CSV'], ['ops', 'Machining CSV'], ['doors', 'Door order CSV'], ['buyout', 'Buyout doors CSV']].map(([k, l]) => `<button data-act="exp-fmt" data-id="${k}" aria-pressed="${ui.exportFmt === k}">${l}</button>`).join('')}</div>
+      <div class="seg" role="group" aria-label="Format">${[['cnc', 'CNC Cutlist parts'], ['json', 'Job JSON'], ['cut', 'Cut list CSV'], ['labels', 'Labels CSV'], ['ops', 'Machining CSV'], ['doors', 'Door order CSV'], ['buyout', 'Buyout doors CSV'], ['mozbw', 'Bywater from Mozaik']].map(([k, l]) => `<button data-act="exp-fmt" data-id="${k}" aria-pressed="${ui.exportFmt === k}">${l}</button>`).join('')}</div>
       ${bw ? '' : `<div class="seg" role="group" aria-label="Units">${[['in', 'Inches'], ['mm', 'Millimeters']].map(([k, l]) => `<button data-act="exp-units" data-id="${k}" aria-pressed="${ui.exportUnits === k}">${l}</button>`).join('')}</div>`}
-      <button class="btn primary" data-act="copy">Copy</button><button class="btn" data-act="exp-download">Download</button>${inHub() ? '<button class="btn" data-act="save-files">Save to hub Files</button>' : ''}<span class="note" id="copynote">${txt.length.toLocaleString()} characters</span>
+      <button class="btn primary" data-act="copy">Copy</button>${inHub() ? `<button class="btn" data-act="save-files">${ui.exportFmt === 'cnc' ? 'Save to Files › CNC' : 'Save to ' + saveWhere()}</button>` : '<button class="btn" data-act="exp-download">Download</button>'}<span class="note" id="copynote">${txt.length.toLocaleString()} characters</span>
     </div>
     ${ui.exportFmt === 'cnc' ? cncSkippedNote() : ''}
     ${ui.exportFmt === 'buyout' ? buyoutExportBar() : ''}
+    ${ui.exportFmt === 'mozbw' ? (() => { const r = mozBywaterRead(ui.mozPaste), q = r.rows.reduce((t, x) => t + x[0], 0); const pk = ui.mozPick || { wood: 'Oak White' }, o = (v, l, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`;
+      return `<div class="note">In Mozaik open Cutlist › Door Sizes, pick a Style, copy the grid and paste it here. Pick the door style, wood and grain for that paste, then Read. Do the next Mozaik style the same way; each paste adds to the list. The result below is Bywater's CSV import, ready to Copy or Download.</div>
+      <div class="row-actions"><label class="note">Door style <select id="mozpk-style">${o('', 'From Mozaik\'s style name', pk.style || '')}${S.doorStyles.filter(d => d.type !== 'open').map(d => o(d.id, d.name + (d.vName ? ' ' + d.vName : ''), pk.style || '')).join('')}</select></label>
+        <label class="note">Wood <select id="mozpk-wood">${o('', 'From the style', pk.wood || '')}${BYWATER.wood.map(w => o(w, w, pk.wood || '')).join('')}</select></label>
+        <label class="note">Grain <select id="mozpk-grain">${o('', 'From Mozaik\'s style name (Hor Grain = horizontal)', pk.grain || '')}${o('v', 'Vertical', pk.grain || '')}${o('h', 'Horizontal (Mozaik lists across the grain first)', pk.grain || '')}</select></label></div>
+      <textarea id="mozpaste" rows="6" spellcheck="false" aria-label="Mozaik door list" placeholder="Door Sizes Style:Shaker Wood Buy out **&#10;(2)	18	x	47.75	{Door Size}	 R6:611(2)"></textarea>
+      <div class="row-actions"><button class="btn primary" data-act="mozbw-read">Read and add</button><button class="btn" data-act="mozbw-clear"${ui.mozPaste ? '' : ' disabled'}>Clear</button><span class="note">${r.rows.length} line${r.rows.length === 1 ? '' : 's'}, ${q} piece${q === 1 ? '' : 's'}</span></div>
+      ${r.notes.length ? `<div class="warnbox">${r.notes.map(esc).join('<br>')}</div>` : ''}`; })() : ''}
     ${ui.exportFmt === 'doors' ? '<div class="note">Every door, drawer front and false front in the job, with identical ones grouped. Send this to your door supplier, or tell us their order format and we will add an export that matches it.</div>' : ''}
     ${txt.length > EXP_SHOW ? `<div class="note">Showing the start of the file. Copy, Download and Save use the whole file (${txt.split('\n').length.toLocaleString()} lines).</div>` : ''}<textarea class="out" id="exptext" readonly spellcheck="false" aria-label="Export output">${esc(expPreview(txt))}</textarea>
   </div>

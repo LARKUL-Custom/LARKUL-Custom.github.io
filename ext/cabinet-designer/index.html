@@ -24,6 +24,7 @@
       <div class="hdr-actions">
         <button class="btn iconbtn helpbtn" id="helpbtn" data-act="help-flip" title="Show help text" aria-label="Help text" aria-pressed="false"><svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M7.8 7.6a2.3 2.3 0 1 1 3.3 2.1c-.7.4-1.1.9-1.1 1.7v.4M10 14.3v.3"/></svg></button>
         <button class="btn" data-act="mp-open" title="Print drawings and lists: wall elevations, floor plan, 3D, cut list"><svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 7.5V3h8v4.5"/><rect x="3" y="7.5" width="14" height="6.5" rx="1"/><path d="M6 11.5h8V17H6z"/></svg>Print</button>
+        <button class="btn" data-act="ms-open" title="Mark a miss: drag a box round something wrong on the plan, an elevation or the 3D view (or click a spot) and say what went wrong. Saved with the job and its Plans &amp; Job › Marks folder, with a picture, for review and for Claude to fix; Bid Reader learns from it too. The number is how many marks are still open."><svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 17V3.5"/><path d="M4.5 4h10l-2.2 3.5 2.2 3.5h-10"/></svg>Mark a miss</button>
         <button class="btn" data-act="undo" title="Undo (Ctrl+Z)"><svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4L3 8l4 4"/><path d="M3.5 8H12a4.5 4.5 0 0 1 0 9H8"/></svg>Undo</button>
         <button class="btn" data-act="redo" title="Redo (Ctrl+Y)"><svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M13 4l4 4-4 4"/><path d="M16.5 8H8a4.5 4.5 0 0 0 0 9h4"/></svg>Redo</button>
         <button class="btn" data-act="job-close" title="Save and close this job"><svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg>Close job</button>
@@ -45,6 +46,7 @@
           <div class="seg drawctl" id="drawctl" role="group" aria-label="Walls"></div>
           <div class="seg" id="dimctl" role="group" aria-label="Dimensions"></div>
           <div class="seg" id="openctl" role="group" aria-label="Doors and drawers"></div>
+          <div class="seg" id="sheetctl" role="group" aria-label="Plan sheet"></div>
           <label class="itempick"><select id="itemsel" aria-label="Select item"></select></label>
           <div class="row-actions ctl3d">
             <div class="views3d" id="views3d"></div>
@@ -52,10 +54,13 @@
             <button class="btn sm" data-act="v3" data-id="fit">Fit</button>
             <details class="layers3d" id="layers3d"><summary class="btn sm">Layers</summary><div class="layerpop" id="layerpop"></div></details>
             <button class="btn sm" data-act="render3d" id="render3d" title="Realistic look: wood grain, soft shadows and reflections"></button>
-            <label class="sunpick" id="sunpick" title="Time of day for the Realistic look: the sun moves and comes in through the windows (top of the plan is north)" hidden><input type="range" id="sunhour" min="5" max="22" step="0.25" aria-label="Time of day"><span id="sunlbl"></span></label>
+            <label class="sunpick" id="sunpick" title="Time of day for the Realistic look: the sun moves and comes in through the windows, or from the real sky once north is set (the N arrow on the plan)" hidden><input type="range" id="sunhour" min="5" max="22" step="0.25" aria-label="Time of day"><span id="sunlbl"></span></label>
+            <button class="btn sm" data-act="steady3d" id="steady3d" title="Steady light: one fixed, even light that looks the same every time (no sun, time of day, windows or room lights to set). Just for looking: Walk, Photo render, Blender and prints keep the job's real light. Kept on this computer." hidden></button>
+            <button class="btn sm" data-act="lights-off3d" id="lightsoff3d" title="Turn the room's ceiling lights and LED strips off or on (Realistic). Saved with the job: Walk, walk files, Photo render and Blender follow it." hidden></button>
+            <button class="btn sm" data-act="blender3d" id="blender3d" title="Blender export: saves this room (materials, lights and your view as the camera) as a 3D file with a setup script, for a photo-quality picture in Blender (free)." hidden></button>
             <button class="btn sm" data-act="photo3d" id="photo3d" title="Photo render: works out how light really travels round the room (sun, sky, every light, bounces, soft shadows and reflections) and makes one still picture of this view. Takes a few seconds to a minute." hidden></button>
             <button class="btn sm" data-act="walk3d" id="walk3d" title="Walk through the room at eye height (5'6&quot;). Esc stops."></button>
-            <button class="btn sm" data-act="walkexp" title="Walk file: one file the client downloads and opens in a browser on a computer to turn and walk this job in 3D (a phone only previews an emailed file). It is saved to Files and copied, so Ctrl+V in an email attaches it. No prices or cut data go in."></button>
+            <button class="btn sm" data-act="walkexp" title="Walk file: one file the client downloads and opens in a browser on a computer to turn and walk this job in 3D (a phone only previews an emailed file). Also the iPhone AR file: the cabinets standing in their own kitchen through the iPhone camera. Saved to Files and copied, so Ctrl+V in an email attaches it. No prices or cut data go in."></button>
             <button class="btn sm" data-act="hidden3d" id="hidden3d" title="Hidden line: no colors or textures, just the outlines of every part (like Mozaik)"></button>
             <button class="btn sm" data-act="snap3d" title="Save a picture of this view for a presentation"></button>
             <button class="btn sm" data-act="co-open" title="Cutout card: print this view with the cabinets cut out, to hold over door samples"></button>
@@ -67,6 +72,7 @@
             <span class="note" id="elevnote"></span>
           </div>
         </div>
+        <div class="card sheetpane" id="sheet-card" aria-label="Plan sheet" hidden></div>
         <div class="card view pane" id="plan-card">
           <svg id="plan" preserveAspectRatio="none" aria-label="Plan view"></svg>
           <div class="viewctl">
@@ -124,17 +130,22 @@
 <div class="qe-back" id="texpick" hidden></div>
 <div class="qe-back" id="askclaude" hidden></div>
 <div class="qe-back" id="cutoutdlg" hidden></div>
+<div class="qe-back" id="missdlg" hidden></div>
 <div class="calcpop" id="calcpop" role="dialog" aria-label="Calculator" hidden></div>
 <div class="jobsheet" id="jobsheet" hidden></div>
 <script src="vendor/three.min.js"></script>
 <script src="vendor/qrcode.js"></script>
 <script src="vendor/OrbitControls.js"></script>
+<script src="js/preload.js"></script>
 <script src="js/icons.js"></script>
 <script src="js/core.js"></script>
 <script src="js/libamerican.js"></script>
 <script src="js/libdoll.js"></script>
 <script src="js/mozlib.js"></script>
 <script src="js/mozprod.js"></script>
+<script src="js/hoodrebuild.js"></script>
+<script src="js/hoodcurveddrop.js"></script>
+<script src="js/hood.js"></script>
 <script src="js/morph.js"></script>
 <script src="js/corner.js"></script>
 <script src="js/faceframe.js"></script>
@@ -146,29 +157,48 @@
 <script src="js/forms.js"></script>
 <script src="js/formulas.js"></script>
 <script src="js/views2d.js"></script>
+<script src="js/veneer.js"></script>
+<script src="js/pullshape.js"></script>
 <script src="js/view3d.js"></script>
 <script src="js/real3d.js"></script>
 <script src="js/photo.js"></script>
+<script src="js/export3d.js"></script>
+<script src="js/pano.js"></script>
 <script src="js/landscape.js"></script>
 <script src="js/shapes.js"></script>
 <script src="js/fixtures.js"></script>
+<script src="js/appltab.js"></script>
+<script src="js/footrail.js"></script>
+<script src="js/mirrors.js"></script>
+<script src="js/decor.js"></script>
 <script src="js/roomdoors.js"></script>
 <script src="js/models.js"></script>
 <script src="js/libpick.js"></script>
 <script src="js/askclaude.js"></script>
 <script src="js/cutout.js"></script>
 <script src="js/tabs.js"></script>
+<script src="js/matsizes.js"></script>
 <script src="js/cnc.js"></script>
 <script src="js/cutpick.js"></script>
 <script src="js/designer.js"></script>
 <script src="js/job.js"></script>
 <script src="js/jobs.js"></script>
+<script src="js/jobview.js"></script>
 <script src="js/shoplib.js"></script>
+<script src="js/shopset.js"></script>
 <script src="js/mozimport.js"></script>
 <script src="js/bidinbox.js"></script>
+<script src="js/libimport.js"></script>
 <script src="js/bidrules.js"></script>
+<script src="js/bidfit.js"></script>
+<script src="js/bidhinge.js"></script>
+<script src="js/bidpulls.js"></script>
+<script src="js/bidlooks.js"></script>
+<script src="js/deadcorner.js"></script>
 <script src="js/pricing.js"></script>
 <script src="js/whatif.js"></script>
+<script src="js/quotecheck.js"></script>
+<script src="js/quoteimp.js"></script>
 <script src="js/profit.js"></script>
 <script src="js/pricebook.js"></script>
 <script src="js/look.js"></script>
@@ -176,20 +206,31 @@
 <script src="js/texlib.js"></script>
 <script src="js/textures.js"></script>
 <script src="js/walldetail.js"></script>
+<script src="js/wrstyles.js"></script>
+<script src="js/trimstyle.js"></script>
+<script src="js/roomtrim.js"></script>
 <script src="wavewall/engine.js"></script>
 <script src="wavewall/wwmesh.js"></script>
 <script src="js/wwart.js"></script>
 <script src="js/lights.js"></script>
 <script src="js/cabshape.js"></script>
 <script src="js/multi.js"></script>
+<script src="js/cabgroups.js"></script>
+<script src="js/groupmove.js"></script>
 <script src="js/partedit.js"></script>
+<script src="js/partmove.js"></script>
+<script src="js/place3d.js"></script>
 <script src="js/ops.js"></script>
 <script src="js/quick.js"></script>
 <script src="js/fxmore.js"></script>
 <script src="js/joints2.js"></script>
 <script src="js/libs2.js"></script>
 <script src="js/print.js"></script>
+<script src="js/bestshots.js"></script>
+<script src="js/printblender.js"></script>
 <script src="js/printlayout.js"></script>
+<script src="js/printvisual.js"></script>
+<script src="js/printbid.js"></script>
 <script src="js/vmore.js"></script>
 <script src="js/dimtool.js"></script>
 <script src="vendor/clipper.js"></script>
@@ -198,7 +239,10 @@
 <script src="js/vclib.js"></script>
 <script src="js/mainui.js"></script>
 <script src="js/topitem.js"></script>
+<script src="js/topgrips.js"></script>
+<script src="js/moldgrips.js"></script>
 <script src="js/mozinserts.js"></script>
+<script src="js/woodins.js"></script>
 <script src="js/intlib.js"></script>
 <script src="js/facesec.js"></script>
 <script src="js/splitctx.js"></script>
@@ -211,14 +255,36 @@
 <script src="js/woodbox.js"></script>
 <script src="js/bidprod.js"></script>
 <script src="js/madeprod.js"></script>
+<script src="js/samplebox.js"></script>
+<script src="js/larkul-logo.js"></script>
+<script src="js/showpieces.js"></script>
 <script src="js/hoodmaker.js"></script>
+<script src="js/hoodstd.js"></script>
+<script src="js/verify.js"></script>
+<script src="js/hoodshape.js"></script>
+<script src="js/hoodsecs.js"></script>
 <script src="js/buildcheck.js"></script>
 <script src="js/helper.js"></script>
+<script src="js/missbids.js"></script>
+<script src="js/marks.js"></script>
+<script src="js/pop3d.js"></script>
 <script src="js/app.js"></script>
+<script src="js/plansheet.js"></script>
 <script src="js/walk3d.js"></script>
+<script src="js/walkbake.js"></script>
 <script src="js/walkexport.js"></script>
+<script src="js/arexport.js"></script>
 <script src="js/house.js"></script>
+<script src="js/compass.js"></script>
+<script src="js/site.js"></script>
 <script src="js/stairs.js"></script>
+<script src="js/floors.js"></script>
+<script src="js/furniture.js"></script>
+<script src="js/soffits.js"></script>
+<script src="js/beams.js"></script>
 <script src="js/clip.js"></script>
+<script src="js/planlean.js"></script>
+<script src="js/ghostplans.js"></script>
+<script src="js/queuerender.js"></script>
 </body>
 </html>

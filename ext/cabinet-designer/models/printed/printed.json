@@ -1,0 +1,7 @@
+{
+  "note": "The shop's own 3D prints drawn on showpieces (js/showpieces.js). Add one with tools/printed-models.py; a file listed here is models/printed/<file>.cdb.",
+  "files": [
+    "larkul-medallion-ring",
+    "larkul-octopus"
+  ]
+}

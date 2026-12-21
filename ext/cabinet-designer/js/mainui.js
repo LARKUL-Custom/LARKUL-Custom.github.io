@@ -9,6 +9,7 @@ const VIEW_ICONS = {
   Walls: '<path d="M3 16.5V5h14"/><circle class="dot" cx="17" cy="5" r="1.6"/><circle class="dot" cx="3" cy="16.5" r="1.6"/>',
   Molding: '<path d="M2.5 13.5l11-11 4 4-11 11z"/><path d="M6 10l1.5 1.5M8.5 7.5L10 9M11 5l1.5 1.5"/>',
   Tops: '<path d="M3 16.5V4h14v5H8.5v7.5z"/><circle class="dot" cx="17" cy="4" r="1.6"/>',
+  'Pop out': '<rect x="2.5" y="6.5" width="11" height="11" rx="1"/><path d="M10 2.5h7.5V10M17.5 2.5L9.5 10.5"/>',
   'Open all': '<path d="M4 3.5h7v13H4z"/><path d="M11 3.5l5 2v11l-5-1"/><circle class="dot" cx="9" cy="10" r=".6"/>',
 };
 const vic = k => `<svg class="vic${['Walls', 'Molding', 'Tops'].includes(k) ? ' teal' : ''}" viewBox="0 0 20 20" aria-hidden="true">${VIEW_ICONS[k] || ''}</svg>`;
@@ -26,27 +27,32 @@ function openGap(c, end) {
   const toWall = dir < 0 ? c.off - lo : hi - (c.off + c.w);
   return Math.max(0, n ? Math.min(n.gap, toWall) : toWall);
 }
-// Nothing but the wall on that side: the opening is the wall, so it works like From left / From right.
-const gapIsWall = (c, end) => Math.abs(openGap(c, end) - fromEnd(c, end)) < 0.01;
-function setOpenGap(c, end, v) { c.off = r3(c.off - gapDir(c, end) * (v - openGap(c, end))); }
 
-// Item bar: the selected cabinet's position on its wall, its size, and the automatic fillers and panels.
-function itemBar(c) {
-  const L = lay(), id = c && c.id, onWall = !!(c && c.wall);
-  const posOk = onWall, pos = (label, ref, end, val) => `<label class="ib-f"><span>${label}</span>${posOk ? ctl(ref + id, end, r3(val), 'len', { label }) : `<input type="text" disabled aria-label="${label}">`}</label>`;
+// The place-on-the-wall tools (Left / Right opening, From left / right wall, push, center, slider) for cabinet c, or for
+// the group it is picked in (0.64.429, groupmove.js): then every distance is from the group's outer edges and the whole
+// group moves. off: why the tools are greyed out ('' = they work).
+function posBlock(c, off = '') {
+  const id = c && c.id, posOk = !!(c && c.wall) && !off, grp = posOk && isGroupMove(c), it = grp ? 'them' : 'it';
+  const pos = (label, ref, end, val) => `<label class="ib-f"><span>${label}</span>${posOk ? ctl(ref + id, end, r3(val), 'len', { label: grp ? label + ' (the picked group)' : label }) : `<input type="text" disabled aria-label="${label}"${off ? ` title="${esc(off)}"` : ''}>`}</label>`;
   // Push left, center, push right: small drawn arrows that say what they do (Mozaik's |<- T ->| buttons).
   const PUSH = {
     L: '<path d="M3 3v14M17 10H7m4-4-4 4 4 4"/>', R: '<path d="M17 3v14M3 10h10m-4-4 4 4-4 4"/>',
     O: '<path d="M2 4v12M18 4v12M10 5v10M6 10H4m12 0h-2"/>', U: '<path d="M3 3h14M10 17V7m-4 4 4-4 4 4"/>', W: '<path d="M2 3v14M18 3v14M5 10h10m-7-3-3 3 3 3m4-6 3 3-3 3"/>'
   };
-  const ctr = (act, k, t) => `<button class="ib-ctr" data-act="${act}" data-id="${id || ''}" title="${t}" aria-label="${t}"${posOk ? '' : ' disabled'}><svg viewBox="0 0 20 20" aria-hidden="true">${PUSH[k]}</svg></button>`;
-  let slide = '';
-  if (posOk) {
-    const { lo, hi } = runLimits(c), span = Math.max(0, r3(hi - lo - c.w));
-    slide = `<input type="range" class="ib-slide" data-slide="${id}" min="0" max="${span}" step="0.125" value="${r3(fromEnd(c, 'L'))}" aria-label="Slide along the wall" title="Slide it along the wall">`;
-  } else slide = '<input type="range" class="ib-slide" disabled aria-label="Slide along the wall">';
+  const ctr = (act, k, t) => `<button class="ib-ctr" data-act="${act}" data-id="${grp && act === 'cab-shift-up' ? '' : id || ''}" title="${t}" aria-label="${t}"${posOk ? '' : ' disabled'}><svg viewBox="0 0 20 20" aria-hidden="true">${PUSH[k]}</svg></button>`;
+  const slide = posOk ? `<input type="range" class="ib-slide" data-slide="${id}" min="0" max="${r3(setSlideSpan(c))}" step="0.125" value="${r3(setFromEndOf(c, 'L'))}" aria-label="Slide along the wall" title="Slide ${it} along the wall">`
+    : '<input type="range" class="ib-slide" disabled aria-label="Slide along the wall">';
+  return `<div class="ib-pos">
+      ${pos('Left opening', 'cabgap:', 'L', posOk ? setGapOf(c, 'L') : 0)}<span class="ib-ctrs ib-ctrs-row1">${ctr('cab-push-L', 'L', `Push ${it} left, against the neighbour`)}${ctr('cab-shift-up', 'U', `Shift up to the ceiling line (${fmtLen(ceilGap())}&quot; off the ceiling, Off ceiling box under Size)`)}${ctr('cab-push-R', 'R', `Push ${it} right, against the neighbour`)}</span>${pos('Right opening', 'cabgap:', 'R', posOk ? setGapOf(c, 'R') : 0)}
+      ${pos('From left wall', 'cabpos:', 'L', posOk ? setFromEndOf(c, 'L') : 0)}<span class="ib-ctrs ib-ctrs-row2">${ctr('cab-center-open', 'O', `Center ${it} in the opening`)}${ctr('cab-center', 'W', `Center ${it} on the whole wall`)}</span>${pos('From right wall', 'cabpos:', 'R', posOk ? setFromEndOf(c, 'R') : 0)}
+      <div class="ib-slidewrap">${slide}</div>
+    </div>`;
+}
+// Item bar: the selected cabinet's position on its wall, its size, and the automatic fillers and panels.
+function itemBar(c) {
+  const L = lay(), id = c && c.id;
   const R = c ? 'cab:' + id : '';
-  const sz = (label, f) => `<label class="ib-f"><span>${label}</span>${c ? ctl(R, f, f === 'outset' ? c.outset || 0 : c[f], 'len', { label }) : `<input type="text" disabled aria-label="${label}">`}</label>`;
+  const sz = (label, f) => `<label class="ib-f"><span>${label}</span>${c ? ctl(R, f, f === 'outset' ? c.outset || 0 : f === 'elev' ? r3(c.elev - (+c.flr || 0)) : c[f], 'len', { label }) : `<input type="text" disabled aria-label="${label}">`}</label>`;
   // 0.63.66 (Ayden 2026-11-25: "i cant change the width on the corner cabinet to what it needs to be ... it only increases
   // the door not the other side"): a corner cabinet shows each of its sides as its own box. 45° and 90°: the side on this
   // wall (Width) and the side on the other wall (Depth). Blind: the whole width and the blind side, so either can be set.
@@ -67,21 +73,21 @@ function itemBar(c) {
   </div>`;
   }
   return `<div class="itembar">
-    <div class="ib-pos">
-      ${pos('Left opening', 'cabgap:', 'L', c ? openGap(c, 'L') : 0)}<span class="ib-ctrs ib-ctrs-row1">${ctr('cab-push-L', 'L', 'Push it left, against its neighbour')}${ctr('cab-shift-up', 'U', `Shift up to the ceiling line (${fmtLen(ceilGap())}&quot; off the ceiling, Off ceiling box under Size)`)}${ctr('cab-push-R', 'R', 'Push it right, against its neighbour')}</span>${pos('Right opening', 'cabgap:', 'R', c ? openGap(c, 'R') : 0)}
-      ${pos('From left wall', 'cabpos:', 'L', c ? fromEnd(c, 'L') : 0)}<span class="ib-ctrs ib-ctrs-row2">${ctr('cab-center-open', 'O', 'Center it in the opening')}${ctr('cab-center', 'W', 'Center it on the whole wall')}</span>${pos('From right wall', 'cabpos:', 'R', c ? fromEnd(c, 'R') : 0)}
-      <div class="ib-slidewrap">${slide}</div>
-    </div>
+    ${posBlock(c)}
     <div class="ib-size">${cornerSz ? cornerSz[0] : sz('Width', 'w')}${sz('Height', 'h')}${sz('Elevation', 'elev')}${ceilCell()}${cornerSz ? cornerSz[1] : sz('Depth', 'd') + sz('Outset', 'outset')}${finEndsCell(c)}</div>
     ${c && typeof endRows === 'function' && !(typeof noAutoEnds === 'function' && noAutoEnds(c)) ? `<div class="ib-ends">${endRows(c)}</div>` : ''}
     <div class="ib-acts">${c ? `<button class="ib-edit" data-act="ed-open" data-id="${id}" title="Open this cabinet in the cabinet editor (Enter)">${icon('edit')}<span>Edit ${esc(LBL[c.id] || '')}</span></button>
-      <div class="ib-small"><button data-act="cab-dup" data-id="${id}" title="Copy (duplicate it)">${icon('copy')}Copy</button><button data-act="cab-autofill" data-id="${id}" title="Autofill: fill the empty space on this wall with cabinets like this one, split evenly">${icon('ends')}Autofill</button>${cornerBtn(c)}${typeof topBtn === 'function' ? topBtn(c) : ''}${finIntBtn(c)}${falseBtn(c)}${typeof pocketBtn === 'function' ? pocketBtn(c) : ''}<button data-act="cab-flip" data-id="${id}" title="Flip: move it to the other side of the wall">${icon('flip')}Flip</button>${rehingeable(c) ? `<button data-act="cab-rehinge" data-id="${id}" title="Rehinge: swap the door hinges to the ${hingeNow(c) === 'L' ? 'right' : 'left'} side, so it swings the other way (H)">${icon('door')}Rehinge</button>` : ''}<button class="danger" data-act="cab-del" data-id="${id}" title="Delete (Del)">${icon('trash')}Delete</button></div>${c.wall && conflicts(c) ? `<div class="ib-ovl" title="It runs into a wall or another piece. It shows red in the plan and is listed on Print, the CNC card and the quote until it's fixed.">${icon('hint')}Overlaps.<span class="ib-ovl2"> Fix before sending.</span></div>` : ''}`
+      <div class="ib-small"><button data-act="cab-dup" data-id="${id}" title="Copy (duplicate it)">${icon('copy')}Copy</button><button data-act="cab-autofill" data-id="${id}" title="Autofill: fill the empty space on this wall with cabinets like this one, split evenly">${icon('ends')}Autofill</button>${cornerBtn(c)}${typeof topBtn === 'function' ? topBtn(c) : ''}${finIntBtn(c)}${c.falseFront === 'on' ? falseBtn(c) : ''}${c.pocket === 'on' && typeof pocketBtn === 'function' ? pocketBtn(c) : ''}${rehingeable(c) ? `<button data-act="cab-rehinge" data-id="${id}" title="Rehinge: swap the door hinges to the ${hingeNow(c) === 'L' ? 'right' : 'left'} side, so it swings the other way (H)">${icon('door')}Rehinge</button>` : ''}<button class="danger" data-act="cab-del" data-id="${id}" title="Delete (Del)">${icon('trash')}Delete</button></div>${c.wall && conflicts(c) ? `<div class="ib-ovl" title="It runs into a wall or another piece. It shows red in the plan and is listed on Print, the CNC card and the quote until it's fixed.">${icon('hint')}Overlaps.<span class="ib-ovl2"> Fix before sending.</span></div>` : ''}`
       : `<div class="ib-name">${multiIds().length > 1 ? `${multiIds().length} items picked. Edit them together in the side panel.` : 'Pick a cabinet to size, place and edit it here.'}</div>`}</div>
   </div>`;
 }
 
 // Finished interior on/off for the picked cabinet (Ayden 2026-11-19): the parts you see inside are cut from the
 // room's Finish material (build.js), never from the door style. Same switch as the editor's Interior tab.
+// 0.64.523 (Ayden 2026-12-17: "make these bigger and lose some of the bad ones like flip to the other side of the wall or
+// pocket doors and false front", "we need rehinge, finished interior"): the cabinet's small buttons are Copy, Autofill,
+// Corner, Top, Fin. inside, Rehinge and Delete. Flip stays in the cabinet editor; Pocket is in the editor's Pocket doors
+// box; False front and Pocket show here only on a cabinet that has them on, so they can be turned off.
 function finIntBtn(c) {
   const on = !!c.finInt, fm = typeof finishMat === 'function' ? mat(finishMat(c)) : null, fn = fm ? fm.name : 'the finish material';
   return `<button data-act="cab-finint" data-id="${c.id}" aria-pressed="${on}" title="Fin. inside: ${on ? `Finished interior is on: the inside is cut from ${esc(fn)}. Click to turn it off.` : `Make the inside finished: sides, top, bottom, shelves, dividers and the back are cut from ${esc(fn)} (the back from the finish's 1/4 panel sheet).`}">${icon('shelf')}Fin. inside</button>`;
@@ -104,19 +110,20 @@ function itemBarX(x) {
   if (x.k === 'top') return topItemBar(x.r);
   const o = x.o, id = o.id, fx = x.k === 'fixt', R = (fx ? 'fixt:' : 'shp:') + id, P = (fx ? 'fixtpos:' : 'shppos:') + id, w = wall(o.wall);
   const px = w ? xProxy(o) : null, { lo, hi } = px ? runLimits(px) : { lo: 0, hi: 0 };
-  const box = (label, ref, f, val) => `<label class="ib-f"><span>${label}</span>${ctl(ref, f, val, 'len', { label })}</label>`;
+  const box = (label, ref, f, val) => `<label class="ib-f"><span>${label}</span>${ctl(ref, f, f === 'elev' ? r3(val - (+o.flr || 0)) : val, 'len', { label })}</label>`;
   const pos = (label, end) => `<label class="ib-f"><span>${label}</span>${px ? ctl(P, end, r3(fromEnd(px, end)), 'len', { label }) : `<input type="text" disabled aria-label="${label}">`}</label>`;
   const span = px ? Math.max(0, r3(hi - lo - px.w)) : 0;
   const ctr = `<span class="ib-ctrs"><button class="ib-ctr" data-act="x-center" data-id="${x.k}:${id}" title="Center it on the wall" aria-label="Center it on the wall"${px ? '' : ' disabled'}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 3v14M18 3v14M5 10h10m-7-3-3 3 3 3m4-6 3 3-3 3"/></svg></button></span>`;
-  const sizes = fx && typeof isStair === 'function' && isStair(o) ? stairBar(o, R) : fx ? `${box('Width', R, 'w', o.w)}${fixtSink(o) ? box('Front to back', R, 'd', o.d) : box('Height', R, 'h', o.h)}${fixtSink(o) && !o.cooktop ? box('Height', R, 'h', o.h) + box('Elevation', R, 'selev', sinkElev(o)) : ''}${fixtHole(o) ? box(o.kind === 'window' ? 'Bottom of casing' : 'Off the floor', R, 'elev', o.elev || 0) : ''}${doorType(o) ? `<label class="ib-f ib-wide"><span>Door type</span>${ctl(R, 'dtype', doorType(o), 'select', { options: ROOM_DOOR_TYPES.map(({ v, l }) => ({ v, l })), label: 'Door type' })}</label>${(d => d ? `<label class="ib-f"><span>${d.label}</span>${ctl(R, 'swing', doorSideVal(o), 'select', { options: d.options, label: d.label })}</label>` : '')(doorSideOpts(o))}${roomDoorStyleOpts(o).length ? `<label class="ib-f"><span>Style</span>${ctl(R, 'dstyle', roomDoorStyle(o), 'select', { options: roomDoorStyleOpts(o), label: 'Door style' })}</label>` : ''}` : ''}${fixtFloor(o) ? box('Depth', R, 'd', o.d) : ''}${fixtLoose(o) || fixtHung(o) ? box(fixtHung(o) ? 'Bottom off floor' : 'Off the floor', R, 'elev', o.elev || 0) : ''}`
-    : `${box(o.plane === 'flat' ? 'Bottom height' : 'Off the floor', R, 'elev', o.elev || 0)}${box('Out from wall', R, 'outset', o.outset || 0)}${typeof shapeLeg === 'function' && shapeLeg(o) ? `${box('Width', R, 'legW', r3(shapeBox(o.pts).w))}${box('Depth', R, 'thick', o.thick)}${box('Height', R, 'legH', r3(shapeBox(o.pts).h))}` : box('Thickness', R, 'thick', o.thick)}${o.plane === 'upright' && typeof postDoorOpts === 'function' ? `<label class="ib-f"><span>Leg door style</span>${ctl(R, 'postDoor', o.postDoor || '', 'select', { options: postDoorOpts(o), label: 'Leg door style (miter-folded)' })}</label>${o.postDoor && typeof postSidesCtl === 'function' ? `<label class="ib-f"><span>Sides</span>${postSidesCtl(o, true)}</label>` : ''}` : ''}`;
+  const sizes = fx && typeof isStair === 'function' && isStair(o) ? stairBar(o, R) : fx ? `${box('Width', R, 'w', o.w)}${fixtSink(o) ? box('Front to back', R, 'd', o.d) : box('Height', R, 'h', o.h)}${fixtSink(o) && !o.cooktop ? box('Height', R, 'h', o.h) + box('Elevation', R, 'selev', sinkElev(o)) : ''}${fixtHole(o) ? box(o.kind === 'window' ? 'Bottom of casing' : 'Elevation', R, 'elev', o.elev || 0) : ''}${doorType(o) ? `<label class="ib-f ib-wide"><span>Door type</span>${ctl(R, 'dtype', doorType(o), 'select', { options: ROOM_DOOR_TYPES.map(({ v, l }) => ({ v, l })), label: 'Door type' })}</label>${(d => d ? `<label class="ib-f"><span>${d.label}</span>${ctl(R, 'swing', doorSideVal(o), 'select', { options: d.options, label: d.label })}</label>` : '')(doorSideOpts(o))}${roomDoorStyleOpts(o).length ? `<label class="ib-f"><span>Style</span>${ctl(R, 'dstyle', roomDoorStyle(o), 'select', { options: roomDoorStyleOpts(o), label: 'Door style' })}</label>` : ''}` : ''}${fixtFloor(o) ? box('Depth', R, 'd', o.d) : ''}${fixtLoose(o) || fixtHung(o) || o.kind === 'decor' ? box('Elevation', R, 'elev', o.elev || 0) : ''}${fixtHasOut(o) ? box('Outset', R, fixtOutKey(o), +o[fixtOutKey(o)] || 0) : ''}`
+    : `${box(o.plane === 'flat' ? 'Bottom height' : 'Elevation', R, 'elev', o.elev || 0)}${box('Outset', R, 'outset', o.outset || 0)}${typeof shapeLeg === 'function' && shapeLeg(o) ? `${box('Width', R, 'legW', r3(shapeBox(o.pts).w))}${box('Depth', R, 'thick', o.thick)}${box('Height', R, 'legH', r3(shapeBox(o.pts).h))}` : box('Thickness', R, 'thick', o.thick)}${o.plane === 'upright' && typeof postDoorOpts === 'function' ? `<label class="ib-f"><span>Leg door style</span>${ctl(R, 'postDoor', o.postDoor || '', 'select', { options: postDoorOpts(o), label: 'Leg door style (miter-folded)' })}</label>${o.postDoor && typeof postSidesCtl === 'function' ? `<label class="ib-f"><span>Sides</span>${postSidesCtl(o, true)}</label>` : ''}` : ''}`;
   const name = fx ? fixtName(o) : o.name || 'Shape', kind = fx ? ((fixtPreset(o.lib) || {}).folder || fixtDef(o).name) : 'Shape';
   const sb = (act, ic, l, t, cls = '') => `<button class="${cls}" data-act="${act}" data-id="${id}" title="${t}">${icon(ic)}${l}</button>`;
   return `<div class="itembar xbar">
     <div class="ib-pos">${pos('From left wall', 'L')}${ctr}${pos('From right wall', 'R')}
       <div class="ib-slidewrap"><input type="range" class="ib-slide" data-xslide="${x.k}:${id}" min="0" max="${span}" step="0.125" value="${px ? r3(fromEnd(px, 'L')) : 0}" aria-label="Slide along the wall" title="Slide it along the wall"${px ? '' : ' disabled'}></div></div>
     <div class="ib-size">${sizes}</div>
-    <div class="ib-acts"><div class="ib-name"><span class="chip shape">${esc(kind)}</span> <b>${esc(name)}</b></div>
+    <div class="ib-acts"><div class="ib-name"><span class="chip shape">${esc(kind)}</span> ${(fx && typeof applSwapSelect === 'function' && applSwapSelect(o)) || `<b>${esc(name)}</b>`}</div>
+      ${fx && typeof wtEditable === 'function' && wtEditable(o) ? `<button class="ib-edit" data-act="wt-doors" data-id="${id}" title="Change the walk-through's doors: style, panels, pulls, mid rails">${icon('edit')}<span>Edit doors</span></button>` : ''}
       ${fx ? '' : `<button class="ib-edit" data-act="shape-edit" data-id="${id}" title="Change its outline in the shape editor">${icon('edit')}<span>Edit shape</span></button>`}
       <div class="ib-small">${fx ? (fixtSink(o) ? sb('fixt-center', 'ends', 'Center', 'Center on the cabinet under it') : sb('fixt-flip', 'flip', doorHasLeaf(o) && !['pocket', 'bypass'].includes(doorType(o)) ? 'Swing' : 'Flip', 'Flip it to the other side')) + (PANEL_KINDS.includes(o.kind) ? sb('fixt-panels', 'door', o.panels ? 'Panels on' : 'Panels', 'Panel fronts in the room\'s door style, cut from the Finish', o.panels ? 'on' : '') : '') + (o.panels && rehingeable(fixtPanelCab(o)) ? `<button data-act="cab-rehinge" data-fixt="${id}" title="Swap its panel door's hinge to the other side">${icon('door')}Rehinge</button>` : '') + sb('fixt-dup', 'copy', 'Copy', 'Duplicate') + sb('fixt-del', 'trash', 'Delete', 'Delete')
         : sb('shape-flip', 'flip', 'Flip', 'Flip it to the other side') + sb('shape-dup', 'copy', 'Copy', 'Duplicate') + sb('shape-del', 'trash', 'Delete', 'Delete')}</div></div>
@@ -139,20 +146,22 @@ document.addEventListener('change', e => {
   mutate(() => { const px = xProxy(o); setFromEnd(px, 'L', v); o.off = px.off; });
 });
 
-// Sliding: the cabinet follows the slider live, and one undo step is saved when it is let go.
+// Sliding: the cabinet (or the picked group) follows the slider live, and one undo step is saved when it is let go.
 let slideWas = null;
+const slideAt = (c, v) => shiftSet(moveAll(moveSet(c)), endSign(c, 'L') * (v - setFromEndOf(c, 'L')));
 document.addEventListener('input', e => {
   const el = e.target; if (!el.matches || !el.matches('.ib-slide[data-slide]')) return;
   const c = cab(el.dataset.slide); if (!c) return;
-  if (!slideWas || slideWas.id !== c.id) slideWas = { id: c.id, off: c.off };
-  setFromEnd(c, 'L', +el.value);
+  if (!slideWas || slideWas.id !== c.id) slideWas = { id: c.id, offs: moveAll(moveSet(c)).map(k => [k, k.off, k.autoSig]) };
+  slideAt(c, +el.value);
   if (ui.viewMode === 'plan') renderPlan(); else if (ui.viewMode === 'elev') renderElev();
 });
 document.addEventListener('change', e => {
   const el = e.target; if (!el.matches || !el.matches('.ib-slide[data-slide]')) return;
   const c = cab(el.dataset.slide); if (!c) return;
-  const v = +el.value; if (slideWas && slideWas.id === c.id) c.off = slideWas.off; slideWas = null;
-  mutate(() => { setFromEnd(c, 'L', v); const want = c.off; if (!settle(c)) { c.off = want; const n = overlapSay(c); if (n) flash(n); } });
+  const v = +el.value; if (slideWas && slideWas.id === c.id) slideWas.offs.forEach(([k, off, sg]) => { k.off = off; if (sg !== undefined) k.autoSig = sg; }); slideWas = null;
+  let r; mutate(() => { r = moveSetFromEnd(c, 'L', v); });
+  const n = moveNote(c, r); if (n && !r.free) flash(n);
 });
 // The job name box wraps over two lines; Enter saves it instead of starting a new line.
 document.addEventListener('keydown', e => { if (e.target.id === 'jobname' && e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
@@ -305,7 +314,8 @@ document.addEventListener('input', e => {
 });
 
 /* ----- Ceiling gap: uppers and talls stay this far below the ceiling (room standard, 3" to start). ----- */
-function ceilGap(rm) { const g = ((rm || curRoom()).ceiling || {}).gap; return g === undefined || g === '' ? 3 : Math.max(0, +g || 0); }
+// 0.64.213: a room with no gap of its own uses the shop's (Settings › Shop, 3" unless changed there).
+function ceilGap(rm) { const g = ((rm || curRoom()).ceiling || {}).gap; return g === undefined || g === '' ? (typeof shopVal === 'function' ? Math.max(0, +shopVal('ceilGap') || 0) : 3) : Math.max(0, +g || 0); }
 // The lowest the ceiling gets over a cabinet's footprint, following a sloped ceiling.
 function ceilOver(c) {
   const w = wall(c.wall); if (!w) return Infinity;
@@ -327,11 +337,13 @@ function ceilOver(c) {
   return Math.min(...poly.map(at));
 }
 // Highest a cabinet's top may go.
-function ceilMax(c) { return ceilOver(c) - ceilGap(); }
+// 0.64.430: under a soffit (soffits.js), its bottom less its own gap (0 unless set), whichever is lower.
+function ceilMax(c) { const m = ceilOver(c) - ceilGap(); return typeof soffitMax === 'function' ? Math.min(m, soffitMax(c)) : m; }
 // Keep a cabinet under the line: uppers move down, cabinets on the floor get shorter.
+// 0.64.359: "the floor" is the raised floor area it stands on, if any (c.flr, floors.js).
 function keepOffCeiling(c) {
-  const max = ceilMax(c); if (!(c.elev + c.h > max + 0.001)) return false;
-  if (c.elev > 0 && c.cat !== 'Tall') c.elev = r3(Math.max(0, max - c.h));
+  const max = ceilMax(c), fl = +c.flr || 0; if (!(c.elev + c.h > max + 0.001)) return false;
+  if (c.elev > fl + 0.001 && c.cat !== 'Tall') c.elev = r3(Math.max(fl, max - c.h));
   if (c.elev + c.h > max + 0.001) c.h = r3(Math.max(6, max - c.elev));
   return true;
 }
@@ -369,13 +381,14 @@ function roomLookFields(rm) {
   const fo = [{ v: '', l: `Default · ${jn}` }, ...FLOORS.map(f => ({ v: 'fl:' + f.k, l: f.n, g: f.g }))];
   if (fp && !fp.startsWith('fl:')) fo.push({ v: fp, l: texName(fp) + ' (Textures)', last: true });
   return fld('Floor', 'rfloor', 'f', fp, 'select', { options: fo }) + fld('Outside', 'room', 'land', landOf(rm), 'select', { options: LAND_KINDS, title: 'Realistic 3D and Walk' })
-    + (typeof SUN_FACES === 'object' ? fld('Sun', 'room', 'sun', (rm || {}).sun || '', 'select', { options: SUN_FACES, title: 'Where the sun comes from in Realistic 3D and Walk. Through the windows: it always shines in through the biggest window. Or set which way the top of the plan really faces.' }) : '');
+    + (typeof SUN_FACES === 'object' ? fld('Sun', 'room', 'sun', (rm || {}).sun || '', 'select', { options: sunFaceOpts(), title: 'Where the sun comes from in this room (Realistic 3D, Walk, walk files, Photo render, Blender). Follow the house: from the real sky, by the house\'s North. Through the windows: it always shines in through the biggest window. Or set which way the top of this plan faces.' }) : '')
+    + (typeof compassFields === 'function' ? compassFields() : '') + (typeof siteFields === 'function' ? siteFields() : '');
 }
 // Bottom panel Room tab: the ceiling (height, slope, gap above the cabinets) and the walls.
 function roomDockBody() {
   const rm = curRoom(), ws = S.walls;
-  return `<div class="roomdock">${typeof ceilingBox === 'function' ? ceilingBox(rm) : ''}
-    <div class="psec box">${secHead('wall', 'Walls', 'teal')}<div class="autogrid">${fld('Wall height', 'rwalls', 'h', wallsHeight(), 'len', { blank: true, ph: 'Mixed' })}${roomLookFields(rm)}</div><div class="note show">Wall height sets every wall in this room. Change the room's corners and wall lengths point by point.</div><div class="row-actions"><button class="btn sm" data-act="walls-shape"${ws.length ? '' : ' disabled'}>${icon('edit')}Edit walls in the shape editor</button></div></div></div>`;
+  return `<div class="roomdock">${typeof ceilingBox === 'function' ? ceilingBox(rm) : ''}${typeof floorBox === 'function' ? floorBox() : ''}
+    <div class="psec box">${secHead('wall', 'Walls', 'teal')}<div class="autogrid">${fld('Wall height', 'rwalls', 'h', wallsHeight(), 'len', { blank: true, ph: 'Mixed' })}${roomLookFields(rm)}</div><div class="note show">Wall height sets every wall in this room. Change the room's corners and wall lengths point by point.</div><div class="row-actions"><button class="btn sm" data-act="walls-shape"${ws.length ? '' : ' disabled'}>${icon('edit')}Edit walls in the shape editor</button></div></div>${typeof furnBox === 'function' ? furnBox() : ''}${typeof gplRoomBox === 'function' ? gplRoomBox() : ''}${typeof planLeanBox === 'function' ? planLeanBox() : ''}</div>`;
 }
 
 /* ----- Edit the room's walls in the shape editor: each point is a corner, each edge a wall. ----- */

@@ -1,0 +1,1177 @@
+{
+"source": "White River product pages, read on the shop PC 2026-12-18 (sizes in inches: w across, h up the panel, d off it; prices per card)",
+"rows": [
+{
+"id": "wr-crv5038l",
+"sku": "CRV5038L",
+"title": "Grapevine Medallion Left, 6\"w x 14 1/4\"h x 1\"d",
+"url": "https://www.whiteriver.com/products/grapevine-medallion-left-6-w-x-14-1-4-h-x-1-d",
+"w": 6.0,
+"h": 14.25,
+"d": 1.0,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+79.82,
+"CRV5038L-LINDENWOOD"
+],
+[
+"Maple",
+147.48,
+"CRV5038L-MAPLE"
+],
+[
+"Cherry",
+170.36,
+"CRV5038L-CHERRY"
+]
+]
+},
+{
+"id": "wr-crv5038r",
+"sku": "CRV5038R",
+"title": "Grapevine Medallion Left, 6\"w x 14 1/4\"h x 1\"d",
+"url": "https://www.whiteriver.com/products/copy-of-grapevine-medallion-left-6-w-x-14-1-4-h-x-1-d",
+"w": 6.0,
+"h": 14.25,
+"d": 1.0,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Maple",
+147.48,
+"CRV5038R-MAPLE"
+],
+[
+"Cherry",
+170.36,
+"CRV5038R-CHERRY"
+]
+]
+},
+{
+"id": "wr-acan6250",
+"sku": "ACAN6250",
+"title": "Acanthus Center, 6 1/2\" x 5 5/8\" x 13/16\", Pair, Ships: In 8 -12 Business Days",
+"url": "https://www.whiteriver.com/products/acanthus-center-6-1-2-x-5-5-8-x-13-16-pair-resin",
+"w": 6.5,
+"h": 5.625,
+"d": 0.8125,
+"pack": 2,
+"material": "Resin",
+"prices": [
+[
+"Resin",
+93.5,
+"ACAN6250-RESIN"
+]
+]
+},
+{
+"id": "wr-car1014",
+"sku": "CAR1014",
+"title": "Acanthus Cartouche, Resin, 9\"W x 12 1/4\"H x 13/16\"D",
+"url": "https://www.whiteriver.com/products/9w-x-12-1-4h-x-13-16d-acanthus-cartouche-resin",
+"w": 9.0,
+"h": 12.25,
+"d": 0.8125,
+"pack": 1,
+"material": "Resin",
+"prices": [
+[
+"Resin",
+175.0,
+"CAR1014"
+]
+]
+},
+{
+"id": "wr-cnr146",
+"sku": "CNR146",
+"title": "Reed & Cross Ribbon Center Pair, 3 1/4\"w x 1 1/8\"h x 9/16\"d",
+"url": "https://www.whiteriver.com/products/reed-cross-ribbon-center-pair-3-1-4w-x-1-1-8h-x-9-16d",
+"w": 3.25,
+"h": 1.125,
+"d": 0.5625,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Beech",
+76.16,
+"CNR146-95-Beech"
+]
+]
+},
+{
+"id": "wr-crv5030",
+"sku": "CRV5030",
+"title": "Flower Center with Clusters, 15 3/4\" w x 3 1/2\" h x 13/16\" d",
+"url": "https://www.whiteriver.com/products/flower-center-with-clusters-15-3-4-w-x-3-1-2-h-x-13-16-d",
+"w": 15.75,
+"h": 3.5,
+"d": 0.8125,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+112.31,
+"CRV5030-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5051",
+"sku": "CRV5051",
+"title": "Small Rosette with Scrolls, 12''w x 3 1/4''h x 5/8''d",
+"url": "https://www.whiteriver.com/products/small-rosette-with-scrolls-12w-x-3-1-4h-x-5-8d",
+"w": 12.0,
+"h": 3.25,
+"d": 0.625,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+69.75,
+"CRV5051-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5053",
+"sku": "CRV5053",
+"title": "Laurel Center, 8''w x 8 1/4''h x 3/4''d",
+"url": "https://www.whiteriver.com/products/laurel-center-8w-x-8-1-4h-x-3-4d",
+"w": 8.0,
+"h": 8.25,
+"d": 0.75,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+66.9,
+"CRV5053-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5055",
+"sku": "CRV5055",
+"title": "Shell Center, 7 1/2''w x 8''h x 1''d",
+"url": "https://www.whiteriver.com/products/shell-center-7-1-2w-x-8h-x-1d",
+"w": 7.5,
+"h": 8.0,
+"d": 1.0,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+74.48,
+"CRV5055-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5090",
+"sku": "CRV5090",
+"title": "Flower Rosette, 1 7/8''w x 1 7/8''h x 3/8''d, Petite Square (Sold 4 per card)",
+"url": "https://www.whiteriver.com/products/1-7-8w-x-1-7-8h-x-3-8d-petite-square-sold-4-per-card",
+"w": 1.875,
+"h": 1.875,
+"d": 0.375,
+"pack": 4,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+40.01,
+"CRV5090-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5093",
+"sku": "CRV5093",
+"title": "Petite Round Rosettes (Sold 4 per card), 1 7/8''w x 1 7/8''h x 3/8''d",
+"url": "https://www.whiteriver.com/products/petite-round-rosettes-sold-4-per-card-1-7-8w-x-1-7-8h-x-3-8d-lindenwood",
+"w": 1.875,
+"h": 1.875,
+"d": 0.375,
+"pack": 4,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+40.36,
+"CRV5093-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5160",
+"sku": "CRV5160",
+"title": "Large Square Rosette (Sold 2 per card), 5''w x 5''h x 5/8''d, Lindenwood",
+"url": "https://www.whiteriver.com/products/large-square-rosette-sold-2-per-card-5w-x-5h-x-5-8d-lindenwood",
+"w": 5.0,
+"h": 5.0,
+"d": 0.625,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Maple",
+59.45,
+"CRV5160-MAPLE"
+],
+[
+"Cherry",
+72.02,
+"CRV5160-CHERRY"
+],
+[
+"Lindenwood",
+50.06,
+"CRV5160-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5164",
+"sku": "CRV5164",
+"title": "Medium Square Rosette (Sold 2 per card), 3 1/2''w x 3/8''h x 3 1/2''d",
+"url": "https://www.whiteriver.com/products/medium-square-rosette-sold-2-per-card-3-1-2w-x-3-8h-x-3-1-2d-lindenwood",
+"w": 3.5,
+"h": 3.5,
+"d": 0.375,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Maple",
+48.02,
+"CRV5164-MAPLE"
+],
+[
+"Cherry",
+61.74,
+"CRV5164-CHERRY"
+],
+[
+"Lindenwood",
+44.9,
+"CRV5164-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5166",
+"sku": "CRV5166",
+"title": "X-Large Round Rosette, 7\" dia. x 7/8\" d",
+"url": "https://www.whiteriver.com/products/x-large-round-rosette-7-dia-x-7-8-d-lindenwood",
+"w": 7.0,
+"h": 7.0,
+"d": 0.875,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+53.84,
+"CRV5166-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5168",
+"sku": "CRV5168",
+"title": "Large Round Rosette (Sold 2 per card),  5\"w x 5\"h x 5/8\"d",
+"url": "https://www.whiteriver.com/products/large-round-rosette-sold-2-per-card-5w-x-5h-x-3-4d-lindenwood",
+"w": 5.0,
+"h": 5.0,
+"d": 0.625,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Maple",
+130.74,
+"CRV5168-MAPLE"
+],
+[
+"Cherry",
+128.52,
+"CRV5168-CHERRY"
+],
+[
+"Lindenwood",
+127.43,
+"CRV5168-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5169",
+"sku": "CRV5169",
+"title": "Medium Round Rosette (Sold 2 per card), 3 1/2''w x 3 1/2''h x 5/8''d",
+"url": "https://www.whiteriver.com/products/medium-round-rosette-sold-2-per-card-3-1-2w-x-3-1-2h-x-5-8d-lindenwood",
+"w": 3.5,
+"h": 3.5,
+"d": 0.625,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Cherry",
+73.35,
+"CRV5169-CHERRY"
+],
+[
+"Maple",
+73.74,
+"CRV5169-MAPLE"
+],
+[
+"Lindenwood",
+62.44,
+"CRV5169-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5172",
+"sku": "CRV5172",
+"title": "Medium Rectangular Rosette (Sold 2 per card), 3 1/2''w x 5 1/2''h x 3/4''d",
+"url": "https://www.whiteriver.com/products/medium-rectangular-rosette-sold-2-per-card-3-1-2w-x-5-1-2h-x-3-4d-lindenwood",
+"w": 3.5,
+"h": 5.5,
+"d": 0.75,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+55.07,
+"CRV5172-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5173",
+"sku": "CRV5173",
+"title": "Small Rectangular Rosette (Sold 2 per card), 2 3/4''w x 4 1/2''h x 5/8''d",
+"url": "https://www.whiteriver.com/products/small-rectangular-rosette-sold-2-per-card-2-3-4w-x-4-1-2h-x-5-8d-lindenwood",
+"w": 2.75,
+"h": 4.5,
+"d": 0.625,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+46.52,
+"CRV5173-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5177",
+"sku": "CRV5177",
+"title": "Large Oval Rosette, 4 1/2''w x 6 1/2''h x 7/8''d",
+"url": "https://www.whiteriver.com/products/large-oval-rosette-4-1-2w-x-6-1-2h-x-7-8d-lindenwood",
+"w": 4.5,
+"h": 6.5,
+"d": 0.875,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+60.66,
+"CRV5177-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5178",
+"sku": "CRV5178",
+"title": "Medium Oval Rosette (Sold 2 per card), 3 1/2''w x 5''h x 3/4''d",
+"url": "https://www.whiteriver.com/products/medium-oval-rosette-sold-2-per-card-3-1-2w-x-5h-x-3-4d-lindenwood",
+"w": 3.5,
+"h": 5.0,
+"d": 0.75,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Cherry",
+77.57,
+"CRV5178-CHERRY"
+],
+[
+"Maple",
+78.55,
+"CRV5178-MAPLE"
+],
+[
+"Lindenwood",
+77.02,
+"CRV5178-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5179",
+"sku": "CRV5179",
+"title": "Small Oval Rosette (Sold 2 per card), 2 3/4''w x 4''h x 5/8''d",
+"url": "https://www.whiteriver.com/products/small-oval-rosette-sold-2-per-card-2-3-4w-x-4h-x-5-8d-lindenwood",
+"w": 2.75,
+"h": 4.0,
+"d": 0.625,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Cherry",
+54.92,
+"CRV5179-CHERRY"
+],
+[
+"Maple",
+55.04,
+"CRV5179-MAPLE"
+],
+[
+"Lindenwood",
+54.83,
+"CRV5179-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5191",
+"sku": "CRV5191",
+"title": "Medium Acanthus Center (Sold 4 per card), 4 3/4''w x 1 1/4''h x 1/2''d",
+"url": "https://www.whiteriver.com/products/medium-acanthus-center-sold-4-per-card-4-3-4w-x-1-1-4h-x-1-2d-lindenwood",
+"w": 4.75,
+"h": 1.25,
+"d": 0.5,
+"pack": 4,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+57.11,
+"CRV5191-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5192",
+"sku": "CRV5192",
+"title": "Small Acanthus Center (Sold 4 per card), 3 3/4 w x 1 h x 3/8 d",
+"url": "https://www.whiteriver.com/products/small-acanthus-center-sold-4-per-card-3-3-4-w-x-1-h-x-3-8-d-lindenwood",
+"w": 3.75,
+"h": 1.0,
+"d": 0.375,
+"pack": 4,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+53.66,
+"CRV5192-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5195",
+"sku": "CRV5195",
+"title": "Lion's Head Rosette, 6 1/2''w x 7''h x 1 1/2''d",
+"url": "https://www.whiteriver.com/products/lions-head-rosette-6-1-2w-x-7h-x-1-1-2d-lindenwood",
+"w": 6.5,
+"h": 7.0,
+"d": 1.5,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+186.15,
+"CRV5195-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5197",
+"sku": "CRV5197",
+"title": "Medium Star Rosette (Sold 2 per card, accepts 13/16\" casing, star is 4), 5 1/2''w x 5 1/2''h x 1 3/8''d",
+"url": "https://www.whiteriver.com/products/medium-star-rosette-rosette-accepts-13-16-casings-sold-2-per-card-5-1-2w-x-5-1-2h-x-1-3-8d-lindenwood",
+"w": 5.5,
+"h": 5.5,
+"d": 1.375,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+50.9,
+"CRV5197-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5198",
+"sku": "CRV5198",
+"title": "Small Star Rosette (Sold 2 per card, accepts 13/16\" casing, star is 2 1/2), 3 1/2''w x 3 1/2''h x 1 3/8''d",
+"url": "https://www.whiteriver.com/products/medium-star-rosette-rosette-accepts-13-16-casings-sold-2-per-card-3-1-2w-x-3-1-2h-x-1-3-8d-lindenwood",
+"w": 3.5,
+"h": 3.5,
+"d": 1.375,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+44.55,
+"CRV5198-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv5590",
+"sku": "CRV5590",
+"title": "Extra Large Acanthus Rosette (Rosettes have sculpted profiles), 5 1/2 '' dia. x 1 3/4''",
+"url": "https://www.whiteriver.com/products/extra-large-acanthus-rosette-rosettes-have-sculpted-profiles-5-1-2-dia-x-1-3-4-maple",
+"w": 5.5,
+"h": 5.5,
+"d": 1.75,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Maple",
+90.32,
+"CRV5590-MAPLE"
+],
+[
+"Cherry",
+101.75,
+"CRV5590-CHERRY"
+]
+]
+},
+{
+"id": "wr-crv5592",
+"sku": "CRV5592",
+"title": "Large Acanthus Rosette (Rosettes have sculpted profiles), 4 1/2'' dia. x 1 5/8''",
+"url": "https://www.whiteriver.com/products/large-acanthus-rosette-rosettes-have-sculpted-profiles-4-1-2-dia-x-1-5-8-maple",
+"w": 4.5,
+"h": 4.5,
+"d": 1.625,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Maple",
+74.31,
+"CRV5592-MAPLE"
+],
+[
+"Cherry",
+90.32,
+"CRV5592-CHERRY"
+]
+]
+},
+{
+"id": "wr-crv5594",
+"sku": "CRV5594",
+"title": "Medium Acanthus Rosette (Rosettes have sculpted profiles, sold 2 per card), 3 1/2'' dia. x 1 3/8''",
+"url": "https://www.whiteriver.com/products/medium-acanthus-rosette-rosettes-have-sculpted-profiles-3-1-2-dia-x-1-3-8-maple",
+"w": 3.5,
+"h": 3.5,
+"d": 1.375,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Maple",
+113.18,
+"CRV5594-MAPLE"
+],
+[
+"Cherry",
+116.61,
+"CRV5594-CHERRY"
+]
+]
+},
+{
+"id": "wr-crv5596",
+"sku": "CRV5596",
+"title": "Small Acanthus Rosette (Rosettes have sculpted profiles, sold 2 per card), 2 1/2'' dia. x 7/8''",
+"url": "https://www.whiteriver.com/products/small-acanthus-rosette-rosettes-have-sculpted-profiles-2-1-2-dia-x-7-8-maple",
+"w": 2.5,
+"h": 2.5,
+"d": 0.875,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Maple",
+90.32,
+"CRV5596-MAPLE"
+],
+[
+"Cherry",
+101.75,
+"CRV5596-CHERRY"
+]
+]
+},
+{
+"id": "wr-crv5614",
+"sku": "CRV5614",
+"title": "Rosette Plate(Accepts up to 2 3/4 dia. X 3/4), Sold 2 per card, 3 3/4'' dia. x 5/8''",
+"url": "https://www.whiteriver.com/products/rosette-plateaccepts-up-to-2-3-4-dia-x-3-4-sold-2-per-card-3-3-4-dia-x-5-8-maple",
+"w": 3.75,
+"h": 3.75,
+"d": 0.625,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Maple",
+86.89,
+"CRV5614-MAPLE"
+],
+[
+"Cherry",
+98.32,
+"CRV5614-CHERRY"
+]
+]
+},
+{
+"id": "wr-crv5618",
+"sku": "CRV5618",
+"title": "Flower Rosette (Fits Rosette Plate CRV5614), Sold 2 per card, 2 3/4'' dia. x 3/4''",
+"url": "https://www.whiteriver.com/products/flower-rosettefits-rosette-plate-crv5614-sold-2-per-card-2-3-4-dia-x-3-4-maple",
+"w": 2.75,
+"h": 2.75,
+"d": 0.75,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Cherry",
+68.6,
+"CRV5618-CHERRY"
+],
+[
+"Maple",
+65.75,
+"CRV5618-MAPLE"
+]
+]
+},
+{
+"id": "wr-crv5620",
+"sku": "CRV5620",
+"title": "Acanthus Rosette (Fits Rosette Plate CRV5614), Sold 2 per card, 2 3/4'' dia. x 3/4''",
+"url": "https://www.whiteriver.com/products/acanthus-rosettefits-rosette-plate-crv5614-sold-2-per-card-2-3-4-dia-x-3-4-maple",
+"w": 2.75,
+"h": 2.75,
+"d": 0.75,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Cherry",
+85.76,
+"CRV5620-CHERRY"
+],
+[
+"Maple",
+80.03,
+"CRV5620-MAPLE"
+]
+]
+},
+{
+"id": "wr-crv6050",
+"sku": "CRV6050",
+"title": "Medium Acanthus Medallion, 12\"w x 12\"h x 1 1/2\"d",
+"url": "https://www.whiteriver.com/products/medium-acanthus-medallion-12w-x-12h-x-1-1-2d",
+"w": 12.0,
+"h": 12.0,
+"d": 1.5,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+203.42,
+"CRV6050-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv6052",
+"sku": "CRV6052",
+"title": "Small Acanthus Medallion, 8\"w x 8\"h x 1 1/2\"d",
+"url": "https://www.whiteriver.com/products/medium-acanthus-medallion-8w-x-8h-x-1-1-2d",
+"w": 8.0,
+"h": 8.0,
+"d": 1.5,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+113.81,
+"CRV6052-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv6087",
+"sku": "CRV6087",
+"title": "Med Ceiling Cartouche, 13 7/8\"w x 13 7/8\"h x 13/16\"d, Lindenwood",
+"url": "https://www.whiteriver.com/products/med-ceiling-cartouche-13-7-8w-x-13-7-8h-x-13-16d-lindenwood",
+"w": 13.875,
+"h": 13.875,
+"d": 0.8125,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+190.82,
+"CRV6087-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv6089",
+"sku": "CRV6089",
+"title": "Small Ceiling Cartouche, 12\"w x 12 5/8\"h x 13/16\"d, Lindenwood",
+"url": "https://www.whiteriver.com/products/small-ceiling-cartouche-10-3-8w-x-10-3-8h-x-13-16d-lindenwood",
+"w": 12.0,
+"h": 12.625,
+"d": 0.8125,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+140.62,
+"CRV6089-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv6091",
+"sku": "CRV6091",
+"title": "Large Petal Rosette, 7\"w x 7\"h x 1 1/2\"d",
+"url": "https://www.whiteriver.com/products/large-petal-rosette-7w-x-7h-x-1-1-2d",
+"w": 7.0,
+"h": 7.0,
+"d": 1.5,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+75.29,
+"CRV6091-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv6092",
+"sku": "CRV6092",
+"title": "Medium Petal Rosette, 5\"w x 5\"h x 1\"d, 1 pair",
+"url": "https://www.whiteriver.com/products/medium-petal-rosette-5w-x-5h-x-1d-1-pair-lindenwood",
+"w": 5.0,
+"h": 5.0,
+"d": 1.0,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+82.73,
+"CRV6092-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv6093",
+"sku": "CRV6093",
+"title": "Small Petal Rosette, 3 1/2\"w x 3 1/2\"h x 13/16\"d, 1 pair",
+"url": "https://www.whiteriver.com/products/small-petal-rosette-3-1-2w-x-3-1-2h-x-13-16d-1-pair",
+"w": 3.5,
+"h": 3.5,
+"d": 0.8125,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+75.53,
+"CRV6093-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv6097",
+"sku": "CRV6097",
+"title": "Large Lamb's Tongue Rosette, 7\"w x 7\"h x 7/8\"d",
+"url": "https://www.whiteriver.com/products/large-lambs-tongue-rosette-7-w-x-7-h-x-7-8-d",
+"w": 7.0,
+"h": 7.0,
+"d": 0.875,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+55.55,
+"CRV6097-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv6098",
+"sku": "CRV6098",
+"title": "Med Lamb's Tongue Rosette, 5\"w x 5\"h x 3/4\"d, 1 pair",
+"url": "https://www.whiteriver.com/products/med-lambs-tongue-rosette-5w-x-5h-x-3-4d-1-pair",
+"w": 5.0,
+"h": 5.0,
+"d": 0.75,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+68.95,
+"CRV6098-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv6099",
+"sku": "CRV6099",
+"title": "Small Lamb's Tongue Rosette, 3 1/2\"w x 3 1/2\"h x 5/8\"d, 1 pair",
+"url": "https://www.whiteriver.com/products/small-lambs-tongue-rosette-3-1-2w-x-3-1-2h-x-5-8d-1-pair",
+"w": 3.5,
+"h": 3.5,
+"d": 0.625,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+50.17,
+"CRV6099-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv6110",
+"sku": "CRV6110",
+"title": "Med Panel Cartouche, 16\"w x 12 3/4\"h x 13/16\"d",
+"url": "https://www.whiteriver.com/products/med-panel-cartouche-16w-x-12-3-4h-x-13-16d",
+"w": 16.0,
+"h": 12.75,
+"d": 0.8125,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+201.46,
+"CRV6110-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-crv6112",
+"sku": "CRV6112",
+"title": "Small Panel Cartouche, 12 1/8\"w x 9 1/2\"h x 13/16\"d",
+"url": "https://www.whiteriver.com/products/small-panel-cartouche-12-1-8w-x-9-1-2h-x-13-16d",
+"w": 12.125,
+"h": 9.5,
+"d": 0.8125,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Lindenwood",
+143.15,
+"CRV6112-LINDENWOOD"
+]
+]
+},
+{
+"id": "wr-mid200",
+"sku": "MID200",
+"title": "Acanthus Panel Center Pair, 6 1/8\"w x 2 3/4\"h x 13/16\"d",
+"url": "https://www.whiteriver.com/products/acanthus-panel-centerpair-6-1-8w-x-2-3-4h-x-13-16d",
+"w": 6.125,
+"h": 2.75,
+"d": 0.8125,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Beech",
+153.59,
+"MID200-2-Beech"
+]
+]
+},
+{
+"id": "wr-mid202",
+"sku": "MID202",
+"title": "Acanthus Panel Center Pair, 7 1/4\"w x 3 1/8\"h x 13/16\"d",
+"url": "https://www.whiteriver.com/products/acanthus-panel-centerpair-7-1-4w-x-3-1-8h-x-13-16d",
+"w": 7.25,
+"h": 3.125,
+"d": 0.8125,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Beech",
+207.79,
+"MID202-3-Beech"
+]
+]
+},
+{
+"id": "wr-mid204",
+"sku": "MID204",
+"title": "Shell Panel Center Pair, 11 1/8\"w x 5\"h x 1\"d",
+"url": "https://www.whiteriver.com/products/shell-panel-centerpair-11-1-8w-x-5h-x-1d",
+"w": 11.125,
+"h": 5.0,
+"d": 1.0,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Beech",
+335.49,
+"MID204-3-Beech"
+]
+]
+},
+{
+"id": "wr-mid206",
+"sku": "MID206",
+"title": "Acanthus Panel Center Pair, 4 1/4\"w x 1 7/8’h x 1/2\"d",
+"url": "https://www.whiteriver.com/products/acanthus-panel-centerpair-4-1-4w-x-1-7-8-h-x-1-2d",
+"w": 4.25,
+"h": 1.875,
+"d": 0.5,
+"pack": 2,
+"material": "Wood",
+"prices": [
+[
+"Beech",
+87.77,
+"MID206-4-Beech"
+]
+]
+},
+{
+"id": "wr-midgv120",
+"sku": "MIDGV120",
+"title": "Vineyard Center, 9 5/8\"w x 8\"h x 1 1/8\"d, SPECIAL ORDER (3-6 Weeks)",
+"url": "https://www.whiteriver.com/products/grape-center-9-5-8w-x-8h-x-1-1-8d-special-order",
+"w": 9.625,
+"h": 8.0,
+"d": 1.125,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Beech",
+344.01,
+"MIDGV120-Beech"
+]
+]
+},
+{
+"id": "wr-midgv122",
+"sku": "MIDGV122",
+"title": "Vineyard Center, 15 3/8\"w x 12 5/8\"h x 1 7/8\"d, SPECIAL ORDER (3-6 Weeks)",
+"url": "https://www.whiteriver.com/products/grape-center-15-3-8w-x-12-5-8h-x-1-7-8d-special-order",
+"w": 15.375,
+"h": 12.625,
+"d": 1.875,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Beech",
+605.79,
+"MIDGV122-Beech"
+]
+]
+},
+{
+"id": "wr-midgv124",
+"sku": "MIDGV124",
+"title": "Vineyard Center, 6 1/8\"w x 4 3/4\"h x 1\"d, SPECIAL ORDER (3-6 Weeks)",
+"url": "https://www.whiteriver.com/products/grape-center-6-1-8w-x-4-3-4h-x-1d-special-order",
+"w": 6.125,
+"h": 4.75,
+"d": 1.0,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Beech",
+151.36,
+"MIDGV124-Beech"
+]
+]
+},
+{
+"id": "wr-midgv126",
+"sku": "MIDGV126",
+"title": "Vineyard Center, 9 3/4\"w x 7 1/2\"h x 1 1/2\"d, SPECIAL ORDER (3-6 Weeks)",
+"url": "https://www.whiteriver.com/products/grape-center-9-3-4w-x-7-1-2h-x-1-1-2d-special-order",
+"w": 9.75,
+"h": 7.5,
+"d": 1.5,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Beech",
+301.22,
+"MIDGV126-Beech"
+]
+]
+},
+{
+"id": "wr-onl10035c",
+"sku": "ONL10035C",
+"title": "Colonial Circle Rosette Onlay, 3 7/16\"w x 3 7/16\"h x 3/8\"d, Made To Order, Minimum Order Amount $300",
+"url": "https://www.whiteriver.com/products/colonial-circle-rosette-onlay-3-7-16w-x-3-7-16h-x-3-8d-composition",
+"w": 3.4375,
+"h": 3.4375,
+"d": 0.375,
+"pack": 1,
+"material": "Plaster",
+"prices": [
+[
+"Composition",
+38.32,
+"ONL10035C-Composition"
+]
+]
+},
+{
+"id": "wr-onl10036c",
+"sku": "ONL10036C",
+"title": "Empire Rosette Medallion, 15\"w x 15\"h x 1/2\"d, Made To Order, Minimum Order Amount $300",
+"url": "https://www.whiteriver.com/products/empire-rosette-medallion-15w-x-15h-x-1-2d-composition",
+"w": 15.0,
+"h": 15.0,
+"d": 0.5,
+"pack": 1,
+"material": "Plaster",
+"prices": [
+[
+"Composition",
+517.49,
+"ONL10036C-Composition"
+]
+]
+},
+{
+"id": "wr-onl10046c",
+"sku": "ONL10046C",
+"title": "Circle Rosette, 10\"w x 10\"h x 1\"d, Made To Order, Minimum Order Amount $300",
+"url": "https://www.whiteriver.com/products/circle-rosette-10w-x-10h-x-1d-composition",
+"w": 10.0,
+"h": 10.0,
+"d": 1.0,
+"pack": 1,
+"material": "Plaster",
+"prices": [
+[
+"Composition",
+274.81,
+"ONL10046C-Composition"
+]
+]
+},
+{
+"id": "wr-onl10097c",
+"sku": "ONL10097C",
+"title": "French Renaissance Cartouche, 14\"w x 6 1/4\"h x 3/8\"d, Made To Order, Minimum Order Amount $300",
+"url": "https://www.whiteriver.com/products/french-renaissance-cartouche-14w-x-6-1-4h-x-3-8d-composition",
+"w": 14.0,
+"h": 6.25,
+"d": 0.375,
+"pack": 1,
+"material": "Plaster",
+"prices": [
+[
+"Composition",
+228.35,
+"ONL10097C-Composition"
+]
+]
+},
+{
+"id": "wr-onl900",
+"sku": "ONL900",
+"title": "Acanthus Plume Center, 15 3/4\"w x 10 5/8\"h x 1\"d",
+"url": "https://www.whiteriver.com/products/acanthus-plume-center-15-3-4w-x-10-5-8h-x-1d",
+"w": 15.75,
+"h": 10.625,
+"d": 1.0,
+"pack": 1,
+"material": "Wood",
+"prices": [
+[
+"Beech",
+688.73,
+"ONL900-Beech"
+]
+]
+},
+{
+"id": "wr-ros6290",
+"sku": "ROS6290",
+"title": "Rosette, 2 1/2\" x 2 1/2\" x 1/2\", Set of 6, Resin, Ships: In 8 -12 Business Days",
+"url": "https://www.whiteriver.com/products/rosette-2-1-2-x-2-1-2-x-1-2-set-of-4-resin-ships-in-7-10-business-days-plus-shop-time",
+"w": 2.5,
+"h": 2.5,
+"d": 0.5,
+"pack": 6,
+"material": "Resin",
+"prices": [
+[
+"Resin",
+99.0,
+"ROS6290-RESIN"
+]
+]
+}
+]
+}

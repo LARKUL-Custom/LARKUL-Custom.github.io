@@ -146,7 +146,8 @@ async function readSource(src){
   // names for door styles and materials come from the job open in Cabinet Designer (or the one an older version kept in storage)
   let job = null;
   try { const cur = await extStorage("cabinet-designer", "current"); const path = cur && (cur.value || cur);
-    if (typeof path === "string") { const r = await fetch(`${Hub.baseUrl || ""}/api/ext/cabinet-designer/files/raw?path=${encodeURIComponent(path)}`); if (r.ok) job = await r.json(); } } catch {}
+    // Cabinet Designer 0.64.175 keeps its jobs in Files › Cabinet Designer (before: its private folder).
+    if (typeof path === "string") for (const u of [`/api/files/raw?ext=cabinet-designer&path=${encodeURIComponent("Cabinet Designer/" + path)}`, `/api/ext/cabinet-designer/files/raw?path=${encodeURIComponent(path)}`]) { const r = await fetch(`${Hub.baseUrl || ""}${u}`); if (r.ok) { job = await r.json(); break; } } } catch {}
   if (!job) try { job = await extStorage("cabinet-designer", "job"); } catch {}
   const entries = cdEntries(ps, job);
   return { name: ps.name, sheets: sheets.map(s => ({ id: s.id, name: s.name })), sheetId: ps.id, entries, stamp: J(entries.map(e => [e.key, e.value])) };

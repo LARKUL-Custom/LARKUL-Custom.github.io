@@ -18,7 +18,7 @@ function woodRefTpl(ref) {
 // Solid wood the shop added by hand (no species) is listed by its own name. Sorted A to Z.
 function woodOpts(thick, cur) {
   const t = +thick || woodThick(drawerMatT(S.job.defaults.drawerMatT)), seen = new Set(), out = [];
-  const own = S.materials.filter(m => m.wood || m.kind === 'solid');
+  const own = S.materials.filter(m => (m.wood || m.kind === 'solid') && !m.beam);
   const names = [...WOOD_SPECIES.map(x => x.n), ...own.filter(m => m.wood).map(m => m.wood)];
   names.forEach(n => { const k = n.toLowerCase(); if (seen.has(k)) return; seen.add(k);
     const m = own.find(x => (x.wood || '').toLowerCase() === k && Math.abs(+x.thick - t) < 0.02);

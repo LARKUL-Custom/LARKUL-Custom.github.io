@@ -123,6 +123,7 @@ function applyPartEdits(c, parts, warn, ptT) {
     if (e.grain !== undefined) q.grain = !!e.grain;
     if (e.name) q.name = e.name;
     if (e.note) q.note = e.note;
+    if (e.paint) q.paint = { ...e.paint, edges: { ...(e.paint.edges || {}) } };   // 0.64.401 paint legend (paintLegendSq, pricing.js)
     vars = partVars(c, q);
     const P = pt => peXY(pt, vars, q.L, q.W, bad);
     if (e.pts && e.pts.length >= 3) {
@@ -206,8 +207,21 @@ function addedParts3d(c, grp, M) {
     const P = q.pos, v = vars0(q), n = x => { const r = peNum(x, v); return isFinite(r) ? r : 0; };
     const dims = P.face === 'side' ? [q.T, q.L, q.W] : P.face === 'front' ? [q.L, q.W, q.T] : [q.L, q.T, q.W];
     // X from the cabinet's left, Y from the back, Z up from the floor; the point is the part's left, back, bottom corner.
-    const m0 = mat(q.mat) || S.materials[0], m1 = q.tex ? { ...m0, texture: q.tex } : m0;
-    const x = n(P.x), y = n(P.y), z = n(P.z), me = box3(dims[0], dims[1], dims[2], M(m1), x + dims[0] / 2, z + dims[1] / 2, y + dims[2] / 2);
+    // 0.64.460 (Ayden 2026-12-16, Covered Bridge pantry: "the bottom and top wood horizontal ... would follow the tongue and
+    // groove look, its just one piece put there to break up the pattern"): an added part wears its look the way the
+    // cabinet's own parts do. A picked look goes through skinOf (Realistic built the look from the material's id and
+    // dropped the picked picture, so the boards showed plain pale oak); with no pick, a back piece (or one laid flat
+    // against the back) wears the cabinet's back look, anything else the box look.
+    const m0 = mat(q.mat) || S.materials[0], bkLike = q.kind === 'back' || P.face === 'front';
+    const m1 = q.tex && typeof skinOf === 'function' ? skinOf(q.tex, m0) || m0 : typeof inLook === 'function' ? inLook(m0, bkLike ? 'inside' : boxKey(c), c) : m0;
+    // 0.64.447 (Ayden 2026-12-15, horizontal T&G boards on the pantry shelving backs): grain runs along the part's
+    // length, like beams and floating shelves (grainLong3), so a board laid long across a back shows level grain.
+    // 0.64.476 (Ayden 2026-12-16): a piece whose look is a picture of boards (the T&G back) is ONE board of it, turned to run
+    // the piece's long way (oneBoardUV3), like a strip of the T&G laid across under the standing boards.
+    const brd = typeof texBoards === 'function' && typeof oneBoardUV3 === 'function' ? texBoards(m1) : 0;
+    let mm = M(m1); if (!brd && q.grain && typeof grainLong3 === 'function') { if (P.face === 'front') mm = q.L > q.W ? grainAcross3(mm) : mm; else if (P.face !== 'side') mm = grainLong3(mm, q.L, q.W); }
+    const x = n(P.x), y = n(P.y), z = n(P.z), me = box3(dims[0], dims[1], dims[2], mm, x + dims[0] / 2, z + dims[1] / 2, y + dims[2] / 2);
+    if (brd) oneBoardUV3(me.geometry, dims[0], dims[1], dims[2], brd, (mm.userData && mm.userData.texScale) || m1.texScale || 24);
     const d2r = Math.PI / 180; me.rotation.set(n(P.rx) * d2r, n(P.rz) * d2r, n(P.ry) * d2r);
     me.userData.part = q.name; me.userData.addedPart = q.editKey; grp.add(me);
   });
@@ -559,6 +573,7 @@ function peTable(c, q, e, s) {
     if (!rows.length) return '<div class="note show">No operations yet. Click a button on the left to add one.</div>';
     return `<table class="t pe-tab"><thead><tr><th>Type</th><th>Name</th><th>X</th><th>Y</th><th>Width</th><th>Length</th><th>Depth</th><th>Qty</th><th>Hide</th></tr></thead><tbody>${rows.map(x => `<tr class="${x.key === s.sel ? 'on' : ''}${x.own ? ' own' : ''}${x.hide ? ' off' : ''}"${x.key[0] === 'h' ? '' : ` data-act="pe-pick" data-id="${x.key}"`}><td>${esc(x.r[0])}</td><td class="muted">${esc(x.name)}</td>${x.r.slice(1, 7).map(v => `<td>${f(v)}</td>`).join('')}<td><input type="checkbox" class="pe-hidecb" data-id="${x.key}"${x.hide ? ' checked' : ''} aria-label="Hide this operation"></td></tr>`).join('')}</tbody></table>`;
   }
+  if (s.tab === 'paint') return pePaintTable(q, e);
   if (s.tab === 'band') {
     const k = partKind(q.kind), eb = [{ v: '', l: 'From the part template' }, { v: 'none', l: 'No banding' }, ...opts(S.edgebands || [])];
     return `<table class="t pe-tab"><thead><tr><th>Edge</th><th>Edge type</th><th>Current band</th><th></th></tr></thead><tbody>${EDGE_KEYS.map(x => { const cur = q.band && q.band[x]; return `<tr><td><b>${x}</b></td><td>${esc(k.edges[x])}</td><td><i class="pe-sw" style="--bc:${cur ? peBandColor(cur) : 'transparent'}"></i>${esc((edgeband(cur) || {}).name || 'None')}</td><td><select class="pe-in" data-path="band.${x}" aria-label="Band for ${x}">${eb.map(o => `<option value="${esc(o.v)}"${String((e.band || {})[x] || '') === String(o.v) ? ' selected' : ''}>${esc(o.l)}</option>`).join('')}</select></td></tr>`; }).join('')}</tbody></table>`;
@@ -584,6 +599,22 @@ function peShapePanel(c, q, e, s) {
     <div class="row-actions"><button class="btn sm" data-act="pe-xf" data-id="rot" aria-pressed="${!!(xf.mx && xf.my)}">Rotate 180°</button><button class="btn sm" data-act="pe-xf" data-id="mx" aria-pressed="${!!xf.mx}">Flip left–right</button><button class="btn sm" data-act="pe-xf" data-id="my" aria-pressed="${!!xf.my}">Flip top–bottom</button><button class="btn sm" data-act="pe-xf" data-id="face" aria-pressed="${!!xf.face}">Machine the other face</button>${e.pts ? '<button class="btn sm" data-act="pe-shape-reset">Plain part</button>' : ''}</div>
     <details class="pe-more"${ui.peMore ? ' open' : ''}><summary data-act="pe-more">Stretch test, library, DXF and tracing</summary>${peShapeTab(c, q, e, s)}</details>`;
 }
+// 0.64.401: the Paint tab, the part's paint legend (paintLegendSq, pricing.js): each face whole, a strip or not finished, and
+// each edge. Nothing set = the product's own paint rules (finished ends, applied panels, finished interior...).
+const PE_FACES = [['f1', 'Face 1 (the face that shows)'], ['f2', 'Face 2 (the other face)']];
+function pePaintTable(q, e) {
+  const p = e.paint;
+  if (!p) return '<div class="note show">This part is painted by the product\'s rules. Click "Set this part\'s finish" on the right to say which faces and edges are finished.</div>';
+  const k = partKind(q.kind), f = v => esc(peShow(v));
+  const faces = PE_FACES.map(([id, l]) => `<tr><td><b>${l}</b></td><td><select class="pe-in" data-path="paint.${id}" aria-label="${l}">${[['', 'Not finished'], ['all', 'Whole face'], ['strip', 'A strip of it']].map(([v, t]) => `<option value="${v}"${(p[id] || '') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></td><td>${p[id] === 'strip' ? `<input class="pe-in" data-path="paint.${id}w" value="${f(p[id + 'w'] ?? '')}" placeholder="width" aria-label="${l} strip width" style="width:7em"> wide, along its ${f(q.L)} length` : ''}</td></tr>`).join('');
+  const edges = EDGE_KEYS.map(x => `<tr><td><b>Edge ${x}</b></td><td><label class="checkrow"><input type="checkbox" class="pe-in" data-path="paint.edges.${x}"${(p.edges || {})[x] ? ' checked' : ''} aria-label="Finish edge ${x}"> <span>Finished</span></label></td><td class="muted">${esc(k.edges[x] || '')}, ${f(x[0] === 'L' ? q.L : q.W)} long</td></tr>`).join('');
+  return `<table class="t pe-tab"><thead><tr><th>Face or edge</th><th>Finish</th><th></th></tr></thead><tbody>${faces}${edges}</tbody></table>`;
+}
+function pePaintPanel(c, q, e) {
+  const sq = e.paint ? paintLegendSq({ ...q, paint: e.paint }) : null;
+  return `<div class="pe-empty">${e.paint ? `This part's finish is set here: <b>${sqft(sq)} sq ft</b> painted (or edgebanded when its material is prefinished). It replaces the product's paint rules for this part.` : 'Painted by the product\'s rules (finished ends, applied panels, finished interiors). Set it here to say exactly which faces, strips and edges are finished, like banding.'}</div>
+    <div class="row-actions">${e.paint ? '<button class="btn sm" data-act="pe-paint-reset">Back to the product\'s rules</button>' : '<button class="btn sm primary" data-act="pe-paint-set">Set this part\'s finish</button>'}</div>`;
+}
 function peBandPanel(c, q, e) {
   const paint = ui.pePaint === undefined ? ((S.edgebands || [])[0] || {}).id || 'none' : ui.pePaint, pb = edgeband(paint);
   return `<div class="pe-empty">Pick a band on the left, then click edges in the drawing to put it on. <b>${paint === 'none' ? 'None' : paint === 'tpl' ? 'From the template' : esc((pb || {}).name || '')}</b> is picked.</div>
@@ -596,17 +627,19 @@ function renderPartEdit() {
   const r = pePart(); if (!r || !r.q) { closePartEdit(); return; }
   const { c, q, b } = r, e = (c.partEdits || {})[s.key] || {};
   if (!el) { el = document.createElement('div'); el.id = 'partedit'; el.className = 'pe-back'; document.body.appendChild(el); }
-  const T = [['shape', 'Shape'], ['ops', 'Operations'], ['band', 'Banding'], ['details', 'Details']];
+  const T = [['shape', 'Shape'], ['ops', 'Operations'], ['band', 'Banding'], ['paint', 'Paint'], ['details', 'Details'], ...(typeof pmPanel === 'function' ? [['pos', 'Position']] : [])];
+  const pos = s.tab === 'pos' && typeof pmPanel === 'function';
   const warn = b.warn.filter(w => w.startsWith(q.name + ':'));
-  const rail = peRail(c, q, e, s), table = peTable(c, q, e, s);
-  const panel = s.tab === 'shape' ? peShapePanel(c, q, e, s) : s.tab === 'details' ? peDetailsTab(c, q, e, s) : s.tab === 'band' ? peBandPanel(c, q, e) : peOpsTab(c, q, e, s);
+  const rail = pos ? '' : peRail(c, q, e, s), table = pos ? '' : peTable(c, q, e, s);
+  const panel = pos ? pmPanel(c, q, e, s) : s.tab === 'shape' ? peShapePanel(c, q, e, s) : s.tab === 'details' ? peDetailsTab(c, q, e, s) : s.tab === 'band' ? peBandPanel(c, q, e) : s.tab === 'paint' ? pePaintPanel(c, q, e) : peOpsTab(c, q, e, s);
   const keep = el.querySelector('.pe-tablewrap'), keepTop = keep ? keep.scrollTop : 0;
   el.innerHTML = `<div class="pe-win mz" role="dialog" aria-label="Part editor">
     <div class="pe-top"><span class="pill">${esc(LBL[c.id] || '')}</span><b>${esc(q.name)}</b>${q.out || (b.removed || []).includes(q) ? '<span class="pill warn">Left out</span>' : ''}<span class="muted">${fmtLen(q.L, 1)} × ${fmtLen(q.W, 1)} × ${fmtLen(q.T, 1)}</span>
       <div class="pe-tabs" role="tablist">${T.map(([k, l]) => `<button role="tab" data-act="pe-tab" data-id="${k}" aria-selected="${s.tab === k}">${l}</button>`).join('')}</div><span class="grow"></span><button class="btn sm" data-act="pe-undo" title="Undo (Ctrl Z)">↶ Undo</button><button class="btn sm" data-act="pe-redo" title="Redo (Ctrl Y)">↷ Redo</button><button class="btn primary" data-act="pe-close">Done</button></div>
-    <div class="pe-body${rail ? '' : ' norail'}">${rail ? `<div class="pe-rail">${rail}</div>` : ''}<div class="pe-left"><div class="pe-view">${peViewBar()}</div><div id="pe-drawwrap">${peDrawing(c, q, e, s)}</div>${table ? `<div class="pe-tablewrap">${table}</div>` : ''}<div class="pe-hint muted">Mouse wheel zooms the page; drag points to move them.</div></div>
+    <div class="pe-body${rail ? '' : ' norail'}">${rail ? `<div class="pe-rail">${rail}</div>` : ''}<div class="pe-left">${pos ? pmLeft() : `<div class="pe-view">${peViewBar()}</div><div id="pe-drawwrap">${peDrawing(c, q, e, s)}</div>${table ? `<div class="pe-tablewrap">${table}</div>` : ''}<div class="pe-hint muted">Mouse wheel zooms the page; drag points to move them.</div>`}</div>
     <div class="pe-right">${warn.map(w => `<div class="warnbox">${esc(w)}</div>`).join('')}
       <div class="pe-pane">${panel}</div></div></div></div>`;
+  if (pos) pmView3D();
   const tw = el.querySelector('.pe-tablewrap'); if (tw) { tw.scrollTop = keepTop; const on = tw.querySelector('tr.on'); if (on && (on.offsetTop < tw.scrollTop || on.offsetTop > tw.scrollTop + tw.clientHeight - 30)) tw.scrollTop = on.offsetTop - 40; }
 }
 
@@ -646,6 +679,8 @@ function peChange(path, raw, isSelect) {
     // A new anchor keeps the point where it is: its value is measured again from the new end or edge.
     const am = path.match(/^(.*)\.(ax|ay)$/);
     if (am) { const pt = peGetPath(e, am[1]); if (!pt) return; const z = peXY(pt, vars, q.L, q.W); if (raw) pt[am[2]] = raw; else delete pt[am[2]]; peStore(pt, z.x, z.y, q.L, q.W); return; }
+    if (path.startsWith('paint.edges.')) { peSetPath(e, path, raw ? true : undefined); return; }
+    if (/^paint\.f[12]$/.test(path)) { peSetPath(e, path, raw || undefined); return; }
     if (/\.(ri|clean)$/.test(path)) { peSetPath(e, path, raw ? true : undefined); return; }
     if (/^ops\.\d+\.(text|at)$/.test(path)) { peSetPath(e, path, String(raw).trim()); return; }
     if (/^ops\.\d+\.(count|angle)$/.test(path)) { const t = String(raw).trim(); peSetPath(e, path, t === '' ? undefined : isFinite(+t) ? +t : t.replace(/^=/, '')); return; }
@@ -739,6 +774,8 @@ function peAct(a, id) {
     case 'pe-shape-reset': edit(e => { delete e.pts; }); return true;
     case 'pe-reset-all': mutate(() => { delete c.partEdits[s.key]; }); renderPartEdit(); return true;
     case 'pe-band-reset': edit(e => { delete e.band; }); return true;
+    case 'pe-paint-set': edit(e => { e.paint = { f1: 'all' }; }); return true;
+    case 'pe-paint-reset': edit(e => { delete e.paint; }); return true;
     case 'pe-seg': s.pt = +id; s.seg = +id; renderPartEdit(); return true;
     case 'pe-preset': { const sh = PE_SHAPES.find(x => x[0] === id); if (sh) edit(e => { e.pts = sh[2](q.L, q.W); s.pt = -1; }); return true; }
     case 'pe-xf': edit(e => { const x = e.xf = e.xf || {}; if (id === 'rot') { const on = !(x.mx && x.my); x.mx = on; x.my = on; } else x[id] = !x[id]; ['mx', 'my', 'face'].forEach(k => { if (!x[k]) delete x[k]; }); if (!Object.keys(x).length) delete e.xf; }); return true;
@@ -752,7 +789,7 @@ function peAct(a, id) {
     }
     case 'pe-lib-load': { const it = PART_SHAPES.find(x => x.id === ($('#partedit .pe-lib-pick') || {}).value); if (it) edit(e => { e.pts = clone(it.pts); if ((it.ops || []).length) e.ops = [...(e.ops || []), ...clone(it.ops)]; s.pt = -1; }); return true; }
     case 'pe-lib-del': { const v = ($('#partedit .pe-lib-pick') || {}).value; PART_SHAPES = PART_SHAPES.filter(x => x.id !== v); savePartShapes(); renderPartEdit(); return true; }
-    case 'pe-dxf-out': { const name = `${fileSafe(S.job.name) || 'job'} ${fileSafe(LBL[c.id] || '')} ${fileSafe(q.name)}.dxf`.replace(/\s+/g, ' '); saveFile(new Blob([peDXF(c, q, (c.partEdits || {})[s.key] || {})], { type: 'application/dxf' }), name, 'Cabinet Designer/DXF'); return true; }
+    case 'pe-dxf-out': { const name = `${fileSafe(S.job.name) || 'job'} ${fileSafe(LBL[c.id] || '')} ${fileSafe(q.name)}.dxf`.replace(/\s+/g, ' '); saveFile(new Blob([peDXF(c, q, (c.partEdits || {})[s.key] || {})], { type: 'application/dxf' }), name, 'Cabinet Designer/DXF', 'files'); return true; }
     case 'pe-trace': s.trace = !s.trace; renderPartEdit(); return true;
     case 'pe-trace-new': if (s.tab === 'shape') edit(e => { e.pts = []; s.trace = true; s.pt = -1; }); return true;
     case 'pe-img-off': ui.peImg = null; s.trace = false; renderPartEdit(); return true;
@@ -764,6 +801,7 @@ function peAct(a, id) {
     }
     case 'pe-del-added': mutate(() => { c.addParts = (c.addParts || []).filter(a => peKey(a.name) !== s.key); if (c.partEdits) delete c.partEdits[s.key]; }); closePartEdit(); return true;
   }
+  if (a.startsWith('pm-') && typeof pmAct === 'function') return pmAct(a, id);
   return false;
 }
 document.addEventListener('click', ev => {
@@ -839,6 +877,7 @@ function peBadges(e) {
   if ((e.ops || []).length || (e.hide || []).length) t.push(['ops', 'Operations']);
   if (e.band) t.push(['band', 'Banding']);
   if (e.xf) t.push(['shape', 'Mirrored']);
+  if (typeof pmHas === 'function' && pmHas(e.mv)) t.push(['pos', 'Moved']);
   if (['L', 'W', 'qty', 'grain', 'name', 'note', 'report', 'kind', 'mat', 'tex', 'fin'].some(k => e[k] !== undefined && e[k] !== '')) t.push(['det', 'Details']);
   return t.map(([k, l]) => ` <span class="pe-tag ${k}">${l}</span>`).join('');
 }
@@ -868,6 +907,7 @@ function partsTabAct(a, id) {
     }
     case 'pe-del-part': { const k = id || sel(); mutate(() => { c.addParts = (c.addParts || []).filter(x => peKey(x.name) !== k); if (c.partEdits) delete c.partEdits[k]; }); renderQuick(); return true; }
     case 'pe-open-name': { const k = id || sel(); if (k) openPartEdit(c.id, k); return true; }
+    case 'pe-open-pos': { const k = id || sel(); if (k) openPartEdit(c.id, k, 'pos'); return true; }
     case 'pe-rebuild': { const k = id || sel(); if (k && c.partEdits) mutate(() => { delete c.partEdits[k]; }); renderQuick(); return true; }
     case 'pe-rebuild-all':
       if (!ui.edRebuildAll) { ui.edRebuildAll = true; renderQuick(); setTimeout(() => { if (ui.edRebuildAll) { ui.edRebuildAll = false; if (peHost()) renderQuick(); } }, 4000); return true; }
@@ -920,7 +960,7 @@ function partDrag3d(v, e) {
     d.np = np; d.moved = true; o.position.copy(np); v.requestRender();
   };
   const up = () => {
-    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); unhook();
+    W.removeEventListener('pointermove', move); W.removeEventListener('pointerup', up); W.removeEventListener('pointercancel', up); unhook();
     v.controls.enabled = true; v.renderer.domElement.style.cursor = '';
     if (!d.moved) return;
     const cc = cab(d.cid), a = cc && peAdded(cc, d.key); if (!a) return;
@@ -929,7 +969,7 @@ function partDrag3d(v, e) {
     mutate(() => { a.pos = { ...P, x: r3(n(P.x) + dd.x), z: r3(n(P.z) + dd.y), y: r3(n(P.y) + dd.z) }; });
     if (ui.partEdit) renderPartEdit();
   };
-  window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+  const W = win3(v); W.addEventListener('pointermove', move); W.addEventListener('pointerup', up); W.addEventListener('pointercancel', up);
   const unhook = onAllFingersUp(up);
 }
 

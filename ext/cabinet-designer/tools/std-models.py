@@ -50,8 +50,9 @@ def slug(n):
 def pad4(b, fill=b'\0'):
   return b + fill * (-len(b) % 4)
 
-def pack(src, name):
-  j = json.load(open(os.path.join(src, name + '.cdm.json')))
+def pack(src, name, j=None):
+  # j: the model already read (and changed, e.g. turned by tools/furniture-pack.py); textures still come from src.
+  if j is None: j = json.load(open(os.path.join(src, name + '.cdm.json')))
   x0, y0, z0, x1, y1, z1 = j['box']
   sx, sy, sz = max(x1 - x0, 1e-6), max(y1 - y0, 1e-6), max(z1 - z0, 1e-6)
   q = lambda v, a, s: max(0, min(65535, round((v - a) / s * 65535)))
@@ -68,6 +69,7 @@ def pack(src, name):
     if not idx: continue
     i32 = n > 65535
     mm = { 'c': m.get('c', '#cccccc'), 'o': m.get('o', 1), 'n': n, 'ni': len(idx), 'i32': i32 }
+    if m.get('g'): mm['g'] = m['g']   # 0.64.502: a light's shade (1) or diffuser (2), lights.js modelShades3
     mm['p'] = add(qpts(m['p']))
     mm['i'] = add(struct.pack('<%d%s' % (len(idx), 'I' if i32 else 'H'), *idx))
     if m.get('t') and m.get('u'):
@@ -83,6 +85,8 @@ def pack(src, name):
   if j.get('e'):
     e = [add(qpts(j['e'])), len(j['e']) // 3]
   head = { 'name': name, 'box': j['box'], 'mats': mats, 'e': e }
+  # 0.64.508: where the model stands across its width (models.js modelBaseX), when its foot is not the middle of its base.
+  if j.get('baseX') is not None: head['baseX'] = j['baseX']
   hb = pad4(json.dumps(head, separators=(',', ':')).encode(), b' ')
   base = 8 + len(hb)
   # Offsets become counted from the start of the file.

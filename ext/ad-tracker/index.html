@@ -59,6 +59,7 @@ h3{font-family:var(--f-body);font-weight:800;font-size:12px;letter-spacing:.18em
 .note{font-size:14px;color:var(--muted);margin:0}
 .btn{border:1px solid var(--line);background:var(--surface);padding:8px 16px;border-radius:3px;cursor:pointer;font-weight:700}
 .btn:hover{border-color:var(--muted)}
+a.btn{text-decoration:none;color:inherit;display:inline-block}
 .btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 .btn.sm{padding:3px 10px;font-size:14px}
 .btn.danger{color:var(--bad)} .btn.danger.armed{background:var(--bad);color:#fff;border-color:var(--bad)}
@@ -154,6 +155,7 @@ table.nums th button[aria-pressed="true"]{color:var(--ink);text-decoration:under
   <div class="brand"><span class="word">LARKUL</span><span class="tag">Advertising · <b>Experimental</b></span></div>
   <nav role="tablist" id="tabs">
     <button role="tab" data-tab="overview">Overview</button>
+    <button role="tab" data-tab="gameplan">Gameplan</button>
     <button role="tab" data-tab="ads">Ads</button>
     <button role="tab" data-tab="stats">Stats</button>
     <button role="tab" data-tab="ideas">Ideas</button>
@@ -164,6 +166,7 @@ table.nums th button[aria-pressed="true"]{color:var(--ink);text-decoration:under
 </div></header>
 <div class="wrap"><main id="app"><p class="note">Loading your ads…</p></main></div>
 <div id="toast" class="toast" role="status" hidden></div>
+<script src="gameplan.js"></script>
 
 <script>
 'use strict';
@@ -198,10 +201,10 @@ const KEY='larkul-ads-v1';
 const HUB=typeof window.Hub!=='undefined'&&!!Hub.id;
 let state=freshState(),tab='overview',openAd=null,armed=null,q='',af='active',pf='',importText='';
 let period='90',statBy='place',statSort='cpl',planBudget=null,chatText='',thinking=false,aiStatus=null,ideaFilter='new';
-const TABS=['overview','ads','stats','ideas','places','settings'];
+const TABS=['overview','gameplan','ads','stats','ideas','places','settings'];
 let undoStack=[],lastJSON='',saveTimer=null,savePending=false;
 
-function freshState(){return{v:1,settings:{monthlyBudget:0,warnAt:80,quietDays:21,snoozeDays:14},places:[],ads:[],ideas:[],chat:[],dismissed:{}}}
+function freshState(){return{v:1,settings:{monthlyBudget:0,warnAt:80,quietDays:21,snoozeDays:14},places:[],ads:[],ideas:[],chat:[],dismissed:{},plan:{loaded:'',version:'',builders:{}}}}
 function normIdea(i){return{id:i.id||uid('i'),title:String(i.title||'Untitled idea').slice(0,200),place:String(i.place||'').slice(0,100),what:String(i.what||'').slice(0,3000),
   why:String(i.why||'').slice(0,1000),cost:Math.max(0,num(i.cost)),status:['new','tried','skip'].includes(i.status)?i.status:'new',starred:!!i.starred,added:isDate(i.added)?i.added:TODAY,adId:i.adId||''}}
 function normPlace(p){return{id:p.id||uid('p'),name:String(p.name||'New place'),kind:KINDS.includes(p.kind)?p.kind:'Other',link:String(p.link||''),notes:String(p.notes||''),
@@ -212,6 +215,8 @@ function normAd(a,places){return{id:a.id||uid('a'),title:String(a.title||'Untitl
   runs:(Array.isArray(a.runs)?a.runs:[]).filter(r=>r&&isDate(r.date)).map(r=>({id:r.id||uid('r'),date:r.date,cost:Math.max(0,num(r.cost)),views:optNum(r.views),clicks:optNum(r.clicks)})),
   wins:(Array.isArray(a.wins)?a.wins:[]).filter(w=>w&&isDate(w.date)).map(w=>({id:w.id||uid('w'),date:w.date,amount:Math.max(0,num(w.amount))})),
   leads:(Array.isArray(a.leads)?a.leads:[]).filter(isDate)}}
+function normPlan(p){p=p&&typeof p==='object'?p:{};const b=p.builders&&typeof p.builders==='object'?p.builders:{};
+  return{loaded:isDate(p.loaded)?p.loaded:'',version:String(p.version||''),builders:Object.fromEntries(Object.entries(b).filter(([,v])=>v&&typeof v==='object').map(([k,v])=>[String(k).slice(0,120),{status:String(v.status||'').slice(0,20),date:isDate(v.date)?v.date:''}]))}}
 function normalize(st){
   const f=freshState();st=st&&typeof st==='object'?st:{};
   const places=(Array.isArray(st.places)?st.places:[]).filter(p=>p&&typeof p==='object').map(normPlace);
@@ -221,6 +226,7 @@ function normalize(st){
   return{v:1,settings:s,places,ads:(Array.isArray(st.ads)?st.ads:[]).filter(a=>a&&typeof a==='object').map(a=>normAd(a,places)),
     ideas:(Array.isArray(st.ideas)?st.ideas:[]).filter(i=>i&&typeof i==='object').map(normIdea),
     chat:(Array.isArray(st.chat)?st.chat:[]).filter(m=>m&&(m.role==='user'||m.role==='assistant')).slice(-40).map(m=>({role:m.role,text:String(m.text||''),deck:!!m.deck,ideas:(Array.isArray(m.ideas)?m.ideas:[]).map(normIdea)})),
+    plan:normPlan(st.plan),
     dismissed:Object.fromEntries(Object.entries(st.dismissed&&typeof st.dismissed==='object'?st.dismissed:{}).filter(([,d])=>isDate(d)&&daysBetween(d,TODAY)<90))};
 }
 
@@ -401,6 +407,7 @@ function suggestions(){
   const missing=COMMON.filter(([n])=>!have.has(n.toLowerCase())).slice(0,4);
   if(state.places.length&&missing.length)add('common-'+missing.map(m=>m[0]).join(),'',`Places you aren't tracking yet: ${missing.map(m=>esc(m[0])).join(', ')}.`,missing.slice(0,3).map(m=>({act:'addcommon',id:m[0],label:'+ '+esc(m[0])})));
   if(!S.monthlyBudget&&state.ads.some(a=>a.runs.some(r=>r.cost>0)))add('setbudget','',`Set a monthly ad budget to get a warning before you spend too much.`,[{act:'tab',id:'settings',label:'Set budget'}]);
+  gpSuggestions(add);
   const order={bad:0,warn:1,'':2,ok:3};
   return out.sort((a,b)=>order[a.lvl]-order[b.lvl]);
 }
@@ -448,7 +455,7 @@ function viewStart(){
     <p class="note">This tab is <b>experimental</b>. It keeps a list of where you advertise and what you put there, what each one costs and how many leads it brings. Set limits per place (money per month, posts per week, live ads at once) and it warns you before you go over, and suggests what to do next.</p>
     <h3>Pick the places you use</h3>
     <div class="chips">${COMMON.map(([n])=>btn('addcommon','+ '+esc(n),{id:n,cls:'sm'})).join('')}</div>
-    <div class="row">${btn('tab','Add your own place',{id:'places'})}${btn('examples','Try it with example ads')}</div>
+    <div class="row">${GP?btn('tab','Start from the LARKUL gameplan',{id:'gameplan',cls:'primary'}):''}${btn('tab','Add your own place',{id:'places'})}${btn('examples','Try it with example ads')}</div>
   </section>`;
 }
 function adFacts(a){
@@ -628,13 +635,139 @@ function viewPlan(){
   </section>`;
 }
 
+/* ---------- gameplan (gameplan.js) ---------- */
+const GP=window.GAMEPLAN||null;
+const BSTATUS={'':'Not contacted',called:'Called / visited',plans:'Asked for plans',quoting:'Quoting',won:'Sent a job',no:'Not now'};
+const gpLoaded=()=>!!(GP&&state.plan.loaded);
+const gpPeriod=(d=TODAY)=>GP?GP.periods.find(p=>d>=p.from&&d<=p.to)||null:null;
+const gpPlaces=()=>GP?state.places.filter(p=>GP.places.some(g=>g.name.toLowerCase()===p.name.toLowerCase())):[];
+const gpAds=()=>{const ids=new Set(gpPlaces().map(p=>p.id));return state.ads.filter(a=>ids.has(a.placeId))};
+const gpSince=()=>state.plan.loaded||(GP?GP.periods[0].from:'');
+/* turns the gameplan into places, limits and ads. Never puts anything out: every ad is "not out yet". */
+function loadGameplan(){
+  let places=0,ads=0;
+  for(const g of GP.places){
+    const had=state.places.some(p=>p.name.toLowerCase()===g.name.toLowerCase()&&!p.archived);
+    const p=addPlace(g.name,g.kind);if(!p)continue;if(!had)places++;
+    if(!p.budget&&g.budget)p.budget=g.budget;
+    if(!p.perWeek&&g.perWeek)p.perWeek=g.perWeek;
+    if(!p.link&&g.link)p.link=g.link;
+    if(!p.notes&&g.notes)p.notes=g.notes;
+    if(p.kind==='Other')p.kind=g.kind;
+  }
+  for(const g of GP.ads.slice().reverse()){
+    if(state.ads.some(a=>a.title.toLowerCase()===g.title.toLowerCase()))continue;
+    const p=state.places.find(x=>x.name.toLowerCase()===g.place.toLowerCase());
+    state.ads.unshift(normAd({title:g.title,body:g.body,link:g.link,notes:[g.notes,'From the '+GP.name+' gameplan.'].filter(Boolean).join(' '),cost:g.cost,placeId:p?p.id:'',status:'draft',start:g.start||'',end:g.end||''},state.places));
+    ads++;
+  }
+  const mb=GP.monthBudgets[MONTH];if(mb&&!state.settings.monthlyBudget)state.settings.monthlyBudget=mb;
+  if(!state.plan.loaded)state.plan.loaded=TODAY;
+  state.plan.version=GP.version;
+  return{places,ads};
+}
+/* the stop-loss rules, checked against what has been tracked since the gameplan was loaded */
+function gpChecks(){
+  if(!gpLoaded())return[];
+  const S=GP.stop,from=gpSince(),out=[];
+  const all=tally(gpAds(),from);
+  const add=(key,lvl,rule,now,acts=[])=>out.push({key,lvl,rule,now,acts});
+  for(const p of gpPlaces()){
+    const t=tally(adsAt(p),from);
+    if(!t.spent)continue;
+    if(t.leads>=S.cplAfterLeads&&t.cpl>S.cplMax)add('gp-cpl-'+p.id,'bad',`Over ${money(S.cplMax)} a lead after ${S.cplAfterLeads} leads: pause it`,`<b>${esc(p.name)}</b>: ${money(Math.round(t.cpl))} a lead over ${plural(t.leads,'lead')}. Pause it.`,[{act:'place',id:p.id,label:'See ads'}]);
+    else if(t.leads>=3&&t.cpl>S.cplMax)add('gp-cplw-'+p.id,'warn',`Over ${money(S.cplMax)} a lead after ${S.cplAfterLeads} leads: pause it`,`<b>${esc(p.name)}</b>: ${money(Math.round(t.cpl))} a lead so far (${plural(t.leads,'lead')}). Watch it; the rule kicks in at ${S.cplAfterLeads} leads.`,[{act:'place',id:p.id,label:'See ads'}]);
+    const first=adsAt(p).flatMap(a=>a.runs).filter(r=>r.date>=from&&r.cost>0).map(r=>r.date).sort()[0];
+    if(first&&daysBetween(first,TODAY)>=S.channelDays&&(t.wins?t.spent/t.wins:t.spent)>S.channelPerKitchenMax)
+      add('gp-60-'+p.id,'bad',`After ${S.channelDays} days, over ${money(S.channelPerKitchenMax)} per kitchen sold: stop that channel`,`<b>${esc(p.name)}</b>: ${money(t.spent)} in ${daysBetween(first,TODAY)} days for ${plural(t.wins,'kitchen')}. Stop it and move the money to the winner.`,[{act:'place',id:p.id,label:'See ads'}]);
+  }
+  if(!all.wins&&all.spent>=S.noSaleSpend)add('gp-nosale','bad',`No kitchen sold after ${money(S.noSaleSpend)} of ads: stop all ads, fix the offer`,`${money(all.spent)} spent and no kitchen sold yet. Stop all ads and fix the offer before spending more.`,[{act:'gppause',label:'Pause all paid ads'}]);
+  else if(!all.wins&&all.spent>=S.noSaleSpend*0.6)add('gp-nosalew','warn',`No kitchen sold after ${money(S.noSaleSpend)} of ads: stop all ads, fix the offer`,`${money(all.spent)} of ${money(S.noSaleSpend)} spent with no kitchen sold yet. Follow up every ad lead this week.`);
+  if(TODAY>=S.perKitchenFrom&&all.wins&&all.spent/all.wins>S.perKitchenMax)add('gp-cpj','warn',`From February, ad cost per kitchen over ${money(S.perKitchenMax)}: cut back to the winner only`,`Ads cost ${money(Math.round(all.spent/all.wins))} per kitchen sold. Keep only the cheapest channel running.`,[{act:'tab',id:'stats',label:'See stats'}]);
+  return out;
+}
+/* what the Overview adds when the gameplan is loaded */
+function gpSuggestions(add){
+  if(!gpLoaded())return;
+  for(const c of gpChecks())add(c.key+MONTH,c.lvl,`<b>Stop-loss:</b> ${c.now}`,c.acts);
+  const mb=GP.monthBudgets[MONTH];
+  if(mb&&state.settings.monthlyBudget!==mb)add('gp-budget-'+MONTH+'-'+state.settings.monthlyBudget,'',`The gameplan budget for ${esc(monthName)} is ${money(mb)}${state.settings.monthlyBudget?` (yours is set to ${money(state.settings.monthlyBudget)})`:''}.`,[{act:'gpbudget',label:`Use ${money(mb)}`}]);
+  const end=GP.offer.ends,live=state.ads.filter(a=>a.status==='live'&&/dec(ember)? 31/i.test(a.title+' '+a.body));
+  if(TODAY>end&&live.length)add('gp-offer-over','warn',`The ${esc(GP.offer.title)} offer has ended, but ${plural(live.length,'live ad')} still mention${live.length===1?'s':''} it.`,live.slice(0,2).map(a=>({act:'setstatus',id:a.id,n:'ended',label:`End “${esc(a.title)}”`})));
+  else if(TODAY<=end&&daysBetween(TODAY,end)<=10)add('gp-offer-soon-'+TODAY,'',`${daysBetween(TODAY,end)} days left on <b>${esc(GP.offer.title)}</b>. Call every open quote before ${fmt(end)}.`);
+  const d=parse(TODAY).getDay();
+  if(d===1)add('gp-monday-'+TODAY,'',`Monday check: log last week's spend, views and clicks, add leads and jobs won, then read the stop-loss checks.`,[{act:'tab',id:'gameplan',label:'Open gameplan'}]);
+  const week=Object.values(state.plan.builders).filter(b=>b.status&&b.date>=WEEK_START).length;
+  if(week<5)add('gp-builders-'+WEEK_START,'',`${week} of 5 builder calls this week. The A list is on the Gameplan tab.`,[{act:'tab',id:'gameplan',label:'Builder list'}]);
+}
+function gpText(){
+  if(!gpLoaded())return'';
+  const per=gpPeriod();
+  return[`Campaign "${GP.name}". Tagline: ${GP.tagline} ${GP.line}`,GP.idea,
+    `Offer: ${GP.offer.title}. ${GP.offer.text} ${GP.offer.after}`,
+    'Budget schedule (from cash flow only, no loans): '+GP.periods.map(p=>`${p.label}: ${p.budget?money(p.budget):'self-funding'}; ${p.split} Rule: ${p.rule}`).join(' | '),
+    per?`Right now: ${per.label}.`:'',
+    'Funding: '+GP.funding.join(' '),
+    'Honest claims. OK to say: '+GP.claims.say.join('; ')+'. Never say or suggest: '+GP.claims.never.join('; ')+'.',
+    'Ad links use ?from= names: '+GP.tracking[1],
+    'Builder outreach pitch: '+GP.builders.pitch+' '+GP.builders.offer].filter(Boolean).join('\n');
+}
+function viewGameplan(){
+  if(!GP)return`<section class="panel"><h2>Gameplan</h2><p class="note">The gameplan file (gameplan.js) is missing from this extension.</p></section>`;
+  const per=gpPeriod(),from=gpSince(),all=tally(gpAds(),from),checks=gpChecks();
+  const spentIn=p=>tally(gpAds(),p.from,p.to).spent;
+  const B=state.plan.builders,bl=GP.builders.list,contacted=bl.filter(([,n])=>B[n]&&B[n].status).length;
+  return`
+  <section class="panel">
+    <div class="row spread"><div class="grow"><h3>Ad gameplan · Nov 2026 to Feb 2027</h3><h2>${esc(GP.name)}</h2></div>
+      ${gpLoaded()?btn('loadplan','Add anything missing',{cls:'sm'}):btn('loadplan','Load the gameplan',{cls:'primary'})}</div>
+    <p style="margin:0"><b>${esc(GP.tagline)}</b> ${esc(GP.line)}</p>
+    <p class="note">${esc(GP.idea)}</p>
+    ${gpLoaded()?`<p class="note">Loaded ${fmt(state.plan.loaded)}. Stop-loss checks and stats count from that day.</p>`:`<div class="hint">Loading adds the ad places, their monthly limits, this month's budget and ${GP.ads.length} ready-to-go ads, all marked <b>not out yet</b>. Nothing is posted or paid for: you put each one out yourself in Google Ads or Meta, then press <b>Put out again</b> here to log it.</div>`}
+    <div class="row">${GP.docs.map(([t,u])=>`<a class="btn sm" href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>`).join('')}</div>
+  </section>
+  ${gpLoaded()?`<section class="panel"><h2>Stop-loss checks</h2>
+    ${checks.length?`<ul class="alerts">${checks.map(c=>`<li class="${c.lvl}"><span>${c.now}<br><small class="muted">Rule: ${esc(c.rule)}</small></span><span class="acts">${c.acts.map(a=>btn(a.act,a.label,{cls:'sm',id:a.id})).join('')}</span></li>`).join('')}</ul>`
+      :`<p class="note">All clear. ${money(all.spent)} spent since ${fmt(from)}, ${plural(all.leads,'lead')}, ${plural(all.wins,'kitchen')} sold${all.wins?`, ${money(Math.round(all.spent/all.wins))} per kitchen`:''}.</p>`}
+  </section>`:''}
+  <section class="panel"><h2>Budget by month</h2>
+    <div class="scroll"><table class="nums"><thead><tr><th>When</th><th>Budget</th>${gpLoaded()?'<th>Spent</th>':''}<th style="white-space:normal">Split</th><th style="white-space:normal">Stop or scale</th></tr></thead><tbody>
+    ${GP.periods.map(p=>`<tr${p===per?' class="total"':''}><td>${esc(p.label)}${p===per?' <span class="pill ok">now</span>':''}</td><td>${p.budget?money(p.budget):'—'}</td>${gpLoaded()?`<td>${p.from<=TODAY?money(spentIn(p)):'—'}</td>`:''}<td style="white-space:normal">${esc(p.split)}</td><td style="white-space:normal">${esc(p.rule)}</td></tr>`).join('')}
+    </tbody></table></div>
+    <p class="note">${esc(GP.reserve)}</p>
+    <h3>Paying for it</h3><ul class="small" style="margin:0;padding-left:20px">${GP.funding.map(f=>`<li>${esc(f)}</li>`).join('')}</ul>
+  </section>
+  <section class="panel"><h2>The offer</h2>
+    <p style="margin:0"><b>${esc(GP.offer.title)}</b> ${TODAY<=GP.offer.ends?`<span class="pill warn">${plural(daysBetween(TODAY,GP.offer.ends),'day')} left</span>`:'<span class="pill done">ended</span>'}</p>
+    <p class="note">${esc(GP.offer.text)}</p><p class="note">${esc(GP.offer.after)}</p>
+  </section>
+  <section class="panel"><h2>Every Monday</h2>
+    <ol class="small" style="margin:0;padding-left:20px">${GP.weekly.map(w=>`<li>${esc(w)}</li>`).join('')}</ol>
+    <h3>Tracking</h3><ul class="small" style="margin:0;padding-left:20px">${GP.tracking.map(w=>`<li>${esc(w)}</li>`).join('')}</ul>
+  </section>
+  <section class="panel"><h2>Say it honestly</h2>
+    <div class="places"><div class="pcard"><span class="nm">OK to say</span><ul class="small" style="margin:0;padding-left:20px">${GP.claims.say.map(w=>`<li>${esc(w)}</li>`).join('')}</ul></div>
+    <div class="pcard bad"><span class="nm">Never</span><ul class="small" style="margin:0;padding-left:20px">${GP.claims.never.map(w=>`<li>${esc(w)}</li>`).join('')}</ul></div></div>
+  </section>
+  <section class="panel"><div class="row spread"><h2>Builder outreach</h2><span class="pill ${contacted?'ok':'done'}">${contacted} of ${bl.length} contacted</span></div>
+    <p class="note">${esc(GP.builders.target)}</p>
+    <div class="hint"><b>Pitch:</b> ${esc(GP.builders.pitch)}<br><b>First-job offer:</b> ${esc(GP.builders.offer)}<br><b>Follow-up:</b> ${esc(GP.builders.rhythm)}</div>
+    <div class="scroll"><table><thead><tr><th>List</th><th>Builder</th><th>What's known</th><th>Status</th><th>Last touch</th></tr></thead><tbody>
+    ${bl.map(([t,n,k])=>{const b=B[n]||{};return`<tr><td>${esc(t)}</td><td><b>${esc(n)}</b></td><td class="small muted">${esc(k)}</td>
+      <td><select data-builder="${esc(n)}" aria-label="Status for ${esc(n)}" style="width:auto">${Object.entries(BSTATUS).map(([v,l])=>`<option value="${v}"${(b.status||'')===v?' selected':''}>${l}</option>`).join('')}</select></td>
+      <td class="small">${b.date?fmt(b.date):'—'}</td></tr>`}).join('')}
+    </tbody></table></div>
+    <p class="note">${esc(GP.builders.skip)}</p>
+  </section>`;
+}
+
 /* ---------- ideas ---------- */
 /* used by "Surprise me", which works without Claude */
 const IDEA_DECK=[
   ['Before & after slider','Facebook','Post the same kitchen from the same spot, before and after, as a two-photo slide. First line: "Same kitchen. Same walls. New everything."',0,'Before/after is the easiest thing to stop a scroll.'],
   ['Guess the price','Instagram','Show a finished built-in and ask people to guess what it cost in the comments. Reveal the range the next day with a "free measure" offer.',0,'A question gets comments, and comments push the post to more people.'],
   ['Shop sounds','Instagram','A 15-second clip of the CNC cutting, edgebander running and a door getting sprayed. Caption: "Your kitchen, starting Monday."',0,'Shop videos show the work is made here, not shipped in a box.'],
-  ['The drawer that closes itself','Facebook','Slow-motion video of a soft-close drawer full of pots. "Your drawers could do this."',20,'Small details sell upgrades.'],
+  ['The drawer that closes itself','Facebook','Slow-motion video of a soft-close drawer full of pots. "Every LARKUL drawer does this. Standard."',20,'Soft-close is standard on every LARKUL cabinet, and showing it sells the quality.'],
   ['Neighbor discount','Nextdoor','"We just finished a kitchen on your street. Neighbors get a free design visit this month." Include one photo from that job.',0,'People trust work they can walk past.'],
   ['Thank-you yard sign','Yard signs','Ask finished customers to keep a "Cabinets by LARKUL" sign out for two weeks, with a small gift card as thanks.',40,'A sign at a finished house is a reference that works all day.'],
   ['Pantry makeover contest','Facebook','Ask people to post their messiest pantry. Pick a winner for a free pantry pull-out. Boost the winner post.',150,'Contests get shares, and every entry is a warm lead.'],
@@ -659,7 +792,7 @@ async function aiContext(){
   return{today:TODAY,business,
     places:state.places.filter(p=>!p.archived).map(p=>({name:p.name,kind:p.kind,stats:'last 90 days: '+say(tally(adsAt(p),from))})),
     ads:state.ads.slice(0,25).map(a=>({title:a.title,place:placeName(a),what:a.body,stats:`${STATUS[a.status].toLowerCase()}, ${say(tally([a]))}`})),
-    saved:state.ideas.map(i=>i.title),budgetLeft:tl?Math.max(0,tl.limit-tl.used):null};
+    gameplan:gpText(),saved:state.ideas.map(i=>i.title),budgetLeft:tl?Math.max(0,tl.limit-tl.used):null};
 }
 async function loadAi(force){
   if(!HUB){aiStatus={ok:false,error:'Brainstorming with Claude works when this tab runs inside the hub.'};return}
@@ -802,7 +935,7 @@ function renderNow(){
   document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===tab));
   const sy=window.scrollY;
   if(tab==='ideas'&&!aiStatus)loadAi();
-  document.getElementById('app').innerHTML=tab==='ads'?viewAds():tab==='stats'?viewStats():tab==='ideas'?viewIdeas():tab==='places'?viewPlaces():tab==='settings'?viewSettings():viewOverview();
+  document.getElementById('app').innerHTML=tab==='gameplan'?viewGameplan():tab==='ads'?viewAds():tab==='stats'?viewStats():tab==='ideas'?viewIdeas():tab==='places'?viewPlaces():tab==='settings'?viewSettings():viewOverview();
   window.scrollTo(0,sy);
   if(aid){const el=document.getElementById(aid);if(el&&el!==document.activeElement){el.focus({preventScroll:true});try{if(sel)el.setSelectionRange(sel[0],sel[1])}catch(_){}}}
 }
@@ -842,6 +975,7 @@ document.addEventListener('change',e=>{
   const el=e.target;
   if(el.id==='qa-place'){quick.placeId=el.value;const last=state.ads.filter(a=>a.placeId===el.value).sort((a,b)=>lastRun(b)>lastRun(a)?1:-1)[0];if(last&&quick.cost==='')quick.cost=String(last.cost||'');render(true);if(el.value==='__new')document.getElementById('qa-newplace')?.focus();return}
   if(el.id==='qa-status'){quick.status=el.value;return}
+  if(el.dataset.builder){const k=el.dataset.builder;if(el.value)state.plan.builders[k]={status:el.value,date:TODAY};else delete state.plan.builders[k];commit(el.value?`${esc(k)}: ${BSTATUS[el.value].toLowerCase()}`:'');render(true);return}
   if(!el.dataset.path)return;
   const before=limitSnap(),r=applyField(el);if(!r)return;
   /* an ad going live: count its first run today if it never went out */
@@ -911,6 +1045,9 @@ document.addEventListener('click',async e=>{
     case 'starter':sendChat(n);return;
     case 'chatsend':sendChat(chatText);return;
     case 'surprise':surprise();break;
+    case 'loadplan':{if(!GP)break;const r=loadGameplan();commit(r.places||r.ads?`Gameplan loaded: ${plural(r.places,'place')} and ${plural(r.ads,'ad')} added, all not out yet`:'Everything in the gameplan is already here');break}
+    case 'gpbudget':{const mb=GP&&GP.monthBudgets[MONTH];if(mb){state.settings.monthlyBudget=mb;commit(`${monthName} budget set to ${money(mb)}`)}break}
+    case 'gppause':{let k=0;for(const a of gpAds())if(a.status==='live'&&a.cost>0){a.status='paused';k++}commit(`Paused ${plural(k,'paid ad')}. Turn them off in Google Ads and Meta too.`);break}
     case 'clearchat':if(armed==='chat'){state.chat=[];armed=null;commit('Chat cleared')}else armed='chat';break;
     case 'aicheck':aiStatus={checking:true};loadAi(true);break;
     case 'saveidea':{const i=chatIdea(id);if(i){saveIdea(i);commit(`Saved “${esc(i.title)}”`)}break}

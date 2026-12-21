@@ -48,7 +48,10 @@ function inAutoK(p, t, h) { const gap = +p.shelfMinSep; return gap > 0 ? Math.ma
 // partitions between side-by-side parts, all in cabinet coordinates. Null when no opening is split.
 function innerTree(c, p, lay, t) {
   const rows = c.rows || []; if (!rows.some(r => r.inner)) return null;
-  const out = { rows: [], zones: [], shelves: [], parts: [] };
+  // 0.64.446 (Ayden 2026-12-15, Covered Bridge pantry shelving "not adj shelves"): a fixed shelf between stacked parts is
+  // as thick as the cabinet's own shelf material (2" W1 oak), the same as its cut list part and its adjustable shelves;
+  // it was spaced and drawn at the box thickness, so 2" shelves overlapped the openings above them.
+  const sT = inShelfT(c, t), out = { rows: [], zones: [], shelves: [], parts: [], sT };
   const walk = (node, key, x0, x1, z0, z1, depth) => {
     const sp = node.inner, n = sp && Array.isArray(sp.parts) ? sp.parts.length : 0;
     if (n < 2 || depth > 6) { const h = z1 - z0, k = node.k !== undefined && node.k !== '' ? Math.max(0, node.k | 0) : inAutoK(p, t, h); out.zones.push(Object.assign([r3(z0), r3(z1)], { key, x0: r3(x0), x1: r3(x1), k })); return; }
@@ -59,10 +62,10 @@ function innerTree(c, p, lay, t) {
         if (j < n - 1) { out.parts.push({ key, j, x: r3(x), z0: r3(z0), z1: r3(z1) }); x += t; }
       });
     } else {
-      const hs = inSizes(sp.parts, z1 - z0 - (n - 1) * t); let z = z1;
+      const hs = inSizes(sp.parts, z1 - z0 - (n - 1) * sT); let z = z1;
       sp.parts.forEach((q, j) => {
         walk(q, key + IN_SEP + j, x0, x1, z - hs[j], z, depth + 1); z -= hs[j];
-        if (j < n - 1) { z -= t; out.shelves.push({ key, j, x0: r3(x0), x1: r3(x1), z: r3(z), adj: (sp.types || [])[j] === 'adj' }); }
+        if (j < n - 1) { z -= sT; out.shelves.push({ key, j, x0: r3(x0), x1: r3(x1), z: r3(z), t: sT, adj: (sp.types || [])[j] === 'adj' }); }
       });
     }
   };
@@ -72,6 +75,8 @@ function innerTree(c, p, lay, t) {
   });
   return out.rows.length ? out : null;
 }
+// A shelf's thickness in cabinet c: its own shelf material's (c.shelfMat), else the box thickness t.
+function inShelfT(c, t) { const m = c && c.shelfMat && typeof mat === 'function' ? mat(c.shelfMat) : null; return (m && +m.thick > 0) ? +m.thick : t; }
 // Adjustable shelf heights (bottom face) in an inside opening.
 // Where an opening's adjustable shelves are wanted (even spread); with p, where they are drawn: resting on the pins
 // drilled for them (pinRest in build.js, 0.64.19).
@@ -101,25 +106,26 @@ function innerParts(c, x) {
     return q ? { ops: q.pt.ops, face: right ? 'left' : 'right', z0: q.z0 } : null;
   };
   if (!pin) return out;
-  const pitch = pin.pitchMM * MM, ys = [pin.pinSetbackMM * MM, inD - pin.pinSetbackMM * MM], n = Math.max(1, p.shelfHoles | 0);
+  const pitch = pin.pitchMM * MM, ys = [pin.pinSetbackMM * MM, inD - pin.pinSetbackMM * MM], n = Math.max(1, p.shelfHoles | 0), iT0 = typeof insetT === 'function' ? insetT(c) : 0;
   const drill = (zs, x0, x1) => {
     const sides = [vert(x0, false), vert(x1, true)].filter(Boolean);
-    zs.forEach(z => ys.forEach(y => sides.forEach(sd => {
-      const xx = sd.z0 !== undefined ? r3(z - sd.z0) : z;
+    zs.forEach(z => ys.forEach(y0 => sides.forEach(sd => {
+      // 0.64.185: an inset cabinet's sides are measured from the box front, iT ahead of the inside.
+      const xx = sd.z0 !== undefined ? r3(z - sd.z0) : z, y = sd.z0 !== undefined || !iT0 ? y0 : r3(y0 + iT0);
       const clash = sd.ops.some(o => o.why !== 'shelf pin' && o.type === 'bore' && Math.hypot(o.x - xx, o.y - y) < 12 * MM) || plateZones.some(pz => pz.ops === sd.ops && xx > pz.z0 && xx < pz.z1 && y > pz.y0 && y < pz.y1);
       if (!clash) sd.ops.push({ type: 'bore', x: xx, y, dia: pin.pinDiaMM * MM, depth: sd.z0 !== undefined ? Math.min(pin.pinDepthMM * MM, t * 0.4) : pin.pinDepthMM * MM, face: sd.face, why: 'shelf pin' });
     })));
   };
   inr.zones.filter(zn => zn.k > 0).forEach(zn => {
     drill(pinHoleZs(p, pin, zn[0], zn[1], inLeafShelves(zn)), zn.x0, zn.x1);
-    part(`Adjustable shelf (${inLabel(c, zn.key, L)})`, sm, r3(zn.x1 - zn.x0 - 0.0625), r3(inD - p.shelfFrontSetback), { qty: zn.k, kind: 'shelf' });
+    part(`Adjustable shelf (${inLabel(c, zn.key, L)})`, sm, r3(zn.x1 - zn.x0 - 0.0625), r3(inD - p.shelfFrontSetback), { qty: zn.k, kind: 'shelf', adj: true });
     addB(pin.name, 4 * zn.k);
   });
   // A split set to an adjustable shelf: the shelf rests on pins at that height.
   inr.shelves.filter(q => q.adj).forEach(q => {
     const g = []; for (let i = -Math.floor(n / 2); i < n - Math.floor(n / 2); i++) g.push(r3(q.z + i * pitch));
     drill(g, q.x0, q.x1);
-    part(`Adjustable shelf (${inBetween(c, q, L)})`, sm, r3(q.x1 - q.x0 - 0.0625), r3(inD - p.shelfFrontSetback), { kind: 'shelf' });
+    part(`Adjustable shelf (${inBetween(c, q, L)})`, sm, r3(q.x1 - q.x0 - 0.0625), r3(inD - p.shelfFrontSetback), { kind: 'shelf', adj: true });
     addB(pin.name, 4);
   });
   return out;
@@ -133,7 +139,7 @@ function innerJoints(c, b, x) {
   // What a partition's bottom (atTop false) or top edge meets: [host part, x of the host's left end, depth, face].
   const hostH = (q, atTop) => {
     const z = atTop ? q.z1 : q.z0, mid = q.x + t / 2;
-    const s = b.shelves.find(f => mid > f.x0 && mid < f.x1 && Math.abs((atTop ? f.z : f.z + t) - z) < e);
+    const s = b.shelves.find(f => mid > f.x0 && mid < f.x1 && Math.abs((atTop ? f.z : f.z + (f.t || t)) - z) < e);
     if (s) return [s.pt, s.x0, s.pt.W, atTop ? 'bottom' : 'top'];
     const rs = rails.shelves.find(f => Math.abs(f.z + (atTop ? -t / 2 : t / 2) - z) < e), rp = rs && mine(`Fixed shelf ${rs.row + 1}`);
     if (rp) return [rp, t, rp.W, atTop ? 'bottom' : 'top'];
@@ -153,9 +159,9 @@ function innerJoints(c, b, x) {
   // Fixed shelves: an end at a cabinet side joins like any fixed shelf; an end at a partition screws through it.
   b.shelves.forEach(s => ['L', 'R'].forEach(end => {
     const xx = end === 'L' ? s.x0 : s.x1, pq = b.parts.find(v => end === 'L' ? Math.abs(v.x + t - xx) < e : Math.abs(v.x - xx) < e);
-    if (!pq) { if (Math.abs(xx - (end === 'L' ? t : c.w - t)) < e) joinSides('shelf', s.pt, r3(s.z + t / 2), null, 0, backY, end); return; }
+    if (!pq) { if (Math.abs(xx - (end === 'L' ? t : c.w - t)) < e) joinSides('shelf', s.pt, r3(s.z + (s.t || t) / 2), null, typeof insetT === 'function' ? insetT(c) : 0, backY, end); return; }
     const fem = []; jx.a = 0; jx.b = s.pt.W; jx.type = 'divider'; jx.side = null; jx.off = 0; jx.zr = undefined;
-    jtFasten(J, fem, s.pt, end === 'L' ? 0 : r3(s.pt.L), end === 'L' ? 'W1' : 'W2', jtSpots(J, 'divider', 0, s.pt.W, spots, t).map(y => ({ x: r3(s.z + t / 2 - pq.z0), y: r3(y), m: y })), `${J.name} (fixed shelf)`, jx);
+    jtFasten(J, fem, s.pt, end === 'L' ? 0 : r3(s.pt.L), end === 'L' ? 'W1' : 'W2', jtSpots(J, 'divider', 0, s.pt.W, spots, t).map(y => ({ x: r3(s.z + (s.t || t) / 2 - pq.z0), y: r3(y), m: y })), `${J.name} (fixed shelf)`, jx);
     pq.pt.ops.push(...fem.map(o => ({ ...o, face: end === 'L' ? 'right' : 'left' })));
   }));
 }
@@ -175,7 +181,7 @@ function inPickParts(c) {
   (lay.colZones || []).forEach(zn => colWants(zn).map(z => pinRest(p, zn[0], zn[1], z)).forEach((z, j) => out.push({ key: `cs|${zn.cell}|${j}`, kind: 'cs', name: `Adjustable shelf, section ${L[zn.cell] || ''}`, x0: zn.x0, x1: zn.x1, z0: z, z1: z + t, open: zn.cell })));
   if (lay.inner) {
     lay.inner.zones.forEach(zn => inLeafShelves(zn, p).forEach((z, j) => out.push({ key: `adj|${zn.key}|${j}`, kind: 'adj', name: `Adjustable shelf, opening ${inLabel(c, zn.key, L)}`, x0: zn.x0, x1: zn.x1, z0: z, z1: z + t, open: zn.key })));
-    lay.inner.shelves.forEach(q => out.push({ key: `bd|${q.key}|${q.j}`, kind: q.adj ? 'bdadj' : 'bdfix', name: `${q.adj ? 'Adjustable' : 'Fixed'} shelf under ${inLabel(c, q.key + IN_SEP + q.j, L)}`, x0: q.x0, x1: q.x1, z0: q.z, z1: q.z + t, open: q.key + IN_SEP + q.j }));
+    lay.inner.shelves.forEach(q => out.push({ key: `bd|${q.key}|${q.j}`, kind: q.adj ? 'bdadj' : 'bdfix', name: `${q.adj ? 'Adjustable' : 'Fixed'} shelf under ${inLabel(c, q.key + IN_SEP + q.j, L)}`, x0: q.x0, x1: q.x1, z0: q.z, z1: q.z + (q.t || t), open: q.key + IN_SEP + q.j }));
     lay.inner.parts.forEach(q => out.push({ key: `bd|${q.key}|${q.j}`, kind: 'bdpart', name: `Partition right of ${inLabel(c, q.key + IN_SEP + q.j, L)}`, x0: q.x, x1: q.x + t, z0: q.z0, z1: q.z1, open: q.key + IN_SEP + q.j }));
   }
   // Fixed shelves and stretchers between rows (automatic or set by hand). Microwave shelves and the ones that hold
@@ -235,7 +241,7 @@ function inJoin(c, key, j) {
 function inShelvesToFixed(c, key, js) {
   const node = inNode(c, key); if (!node || node.inner) return;
   const k = inShelfCount(c, key); js = [...new Set(js)].filter(j => j >= 0 && j < k).sort((a, b) => a - b); if (!js.length) return;
-  const p = effParams(c), lay = interiorLayout(c, p), t = lay.t;
+  const p = effParams(c), lay = interiorLayout(c, p), t = inShelfT(c, lay.t);
   const zn = inIsInner(key) ? lay.inner.zones.find(z => z.key === key) : lay.zones.find(z => z.row === +key); if (!zn) return;
   // 0.64.19: each fixed shelf stays where the adjustable one was drawn (on its pins).
   const h = zn[1] - zn[0], at = j => pinRest(p, zn[0], zn[1], zn[0] + h * (j + 1) / (k + 1)) - zn[0];
@@ -436,6 +442,6 @@ document.addEventListener('keydown', e => {
 function inDrawParts(lay) {
   const inr = lay.inner, t = lay.t; if (!inr) return [];
   return [...inr.parts.map(q => ({ x0: q.x, x1: q.x + t, z0: q.z0, z1: q.z1, kind: 'part' })),
-    ...inr.shelves.map(q => ({ x0: q.x0, x1: q.x1, z0: q.z, z1: q.z + t, kind: q.adj ? 'adj' : 'fixed' })),
-    ...inr.zones.flatMap(zn => inLeafShelves(zn, lay.p).map(z => ({ x0: zn.x0, x1: zn.x1, z0: z, z1: z + t, kind: 'adj' })))];
+    ...inr.shelves.map(q => ({ x0: q.x0, x1: q.x1, z0: q.z, z1: q.z + (q.t || t), kind: q.adj ? 'adj' : 'fixed' })),
+    ...inr.zones.flatMap(zn => inLeafShelves(zn, lay.p).map(z => ({ x0: zn.x0, x1: zn.x1, z0: z, z1: z + (inr.sT || t), kind: 'adj' })))];
 }

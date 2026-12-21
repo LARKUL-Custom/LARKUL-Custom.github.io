@@ -261,7 +261,7 @@ function mozBuild(def, size, opts = {}) {
         ops.push({ type: 'path', pts: mozOutline(np, closed), closed, pocket: o.t === 'pocket', depth, tool: o.tool, face, id, ...(o.tg ? { tg: o.tg } : {}), ...(o.prof ? { prof: o.prof } : {}) });
       } else warn.push(`${def.n} · ${name}: a Mozaik ${o.tag} operation isn't brought in yet.`);
     });
-    out.push({ name, type: p.t, group: mozGroup(p.t), layer: p.lay, qty, L, W: Wd, T, pos, ang, axes: p.r, outline, ops, note: p.note || '' });
+    out.push({ name, type: p.t, group: mozGroup(p.t), layer: p.lay, qty, L, W: Wd, T, pos, ang, axes: p.r, outline, ops, note: p.note || '' , ...(p.drop ? { drop: String(p.drop) } : {}) });
   });
   return { parts: out, warn };
 }
@@ -347,6 +347,19 @@ function mozDefFor(c) {
   Object.assign(P[1], { x: nx, y: ny + th, w: [76.2, String(+nx.toFixed(4))], l: ht });
   Object.assign(P[2], { x: 0, y: D - 6.35, w: [P[2].w[0], `${+(D - ny).toFixed(4)}-PanelizedEnd.th+TongueDado`] });
   Object.assign(P[3], { x: nx, y: 0, w: [603.25, String(+(W - nx - 6.35).toFixed(4))], l: ht });
+  // 0.64.243 (Ayden 2026-12-04, Covered Bridge pantry shelving: "look at how bad"): a corner filler up off the floor (on a
+  // counter, between uppers) has no toe, so its faces and back run its full height instead of stopping 4" short of the bottom.
+  if ((+c.elev || 0) > 0) {
+    const H = c.h * 25.4, full = [+H.toFixed(4), String(+H.toFixed(4))];
+    [P[0], P[1], P[3]].forEach(q => {
+      Object.assign(q, { l: full, z: 0 });
+      if (q.sh && q.sh.p) q.sh.p.forEach(pt => { if (Math.abs(+pt.x - 774.7) < 0.01) pt.x = +H.toFixed(4); });
+    });
+    const fe = P.find(q => q.t === 'FEND');
+    if (fe && fe.sh && fe.sh.p) fe.sh.p.forEach(pt => ['x', 'y'].forEach(k => {
+      if (Array.isArray(pt[k]) && /toe[hr]/i.test(pt[k][1])) pt[k] = /toeh/i.test(pt[k][1]) ? [12.7, 'fscribe'] : [fe.w[0], 'PartW'];
+    }));
+  }
   return cp;
 }
 // Part kinds for the cut list, from Mozaik's part types.
@@ -357,7 +370,7 @@ const mozKind = t => MOZ_KIND[t] || 'filler';
 // box parts from the carcass, backs from the back material. When Mozaik cut a part from a different thickness
 // (1/4" back, 1" strapping), the sheet material closest to that thickness is used instead.
 function mozMatFor(c, q) {
-  const mt = cabMatT(cabSet(c, 'cabMatT')), cm = mat(mt.carcass) || S.materials[0];
+  const mt = cabMatTOf(c), cm = mat(mt.carcass) || S.materials[0];
   const g = mozGroup(q.t), m = g === 'back' ? mat(mt.back) || cm : g === 'show' || (c.finished && g === 'box') ? mat(finishMat(c)) || cm : cm;
   const want = (q.mt || 19.05) / 25.4;
   if (!m || Math.abs(m.thick - want) <= 0.06) return m;
@@ -434,8 +447,11 @@ function mozUncross(P) {
   return P;
 }
 function mozRun(c) {
+  // 0.64.564: a to-the-floor base filler beside toe-skinned cabinets is built as the toe-height one (fillerToeH, layout.js).
+  const ftk = typeof fillerToeH === 'function' ? fillerToeH(c) : 0, bth = ftk > 0 && mozDef(c.moz.replace('-btf-', '-bth-'));
+  if (bth) c = { ...c, moz: bth.key, mozPrm: { ...(c.mozPrm || {}), ToeH: ftk } };
   const def = mozDefFor(c); if (!def) return null;
-  const mats = def.parts.map(q => mozMatFor(c, q)), key = [c.moz, c.w, c.h, c.d, JSON.stringify(c.mozPrm || {}), isCornerFiller(c) ? cfNotch(c).join('x') : '', c.mozFinR ? 'R' : '', mats.map(m => m && m.id + ':' + m.thick).join(',')].join('|');
+  const mats = def.parts.map(q => mozMatFor(c, q)), key = [c.moz, c.w, c.h, c.d, JSON.stringify(c.mozPrm || {}), isCornerFiller(c) ? cfNotch(c).join('x') : '', c.mozFinR ? 'R' : '', typeof fillerBetween === 'function' && fillerBetween(c) ? 'btw' : '', mats.map(m => m && m.id + ':' + m.thick).join(','), typeof hoodLayerKey === 'function' ? hoodLayerKey(c) : ''].join('|');
   let r = mozCache.get(key); if (r) return r;
   const thByType = {}; def.parts.forEach((q, i) => { if (mats[i] && !(q.t in thByType)) thByType[q.t] = mats[i].thick * 25.4; });
   const prm = {}; Object.entries(c.mozPrm || {}).forEach(([k, v]) => { prm[k] = +v * 25.4; });
@@ -449,6 +465,18 @@ function mozRun(c) {
     thickPart: q => { const m = mats[def.parts.indexOf(q)]; return m ? m.thick * 25.4 : q.mt; },
   });
   r.mats = mats; r.def = def;
+  // 0.64.196: a filler between two cabinets has a face its own width, starting at its left end (not Mozaik's 3" scribe face
+  // reaching over the cabinet beside it). Slots in the face keep their place on the box; any off the narrower face go.
+  if (def.group === 'filler' && typeof fillerBetween === 'function' && fillerBetween(c)) {
+    const W = c.w * 25.4;
+    r.parts.forEach(q => {
+      if (!(q.qty > 0) || q.axes !== 'YZ' || !q.pos || q.W <= W + 0.5) return;
+      const dx = 0 - q.pos.x; q.pos = { ...q.pos, x: 0 }; q.W = W;
+      q.outline = [{ x: 0, y: 0 }, { x: q.L, y: 0 }, { x: q.L, y: W }, { x: 0, y: W }];
+      q.ops = (q.ops || []).map(o => o.type === 'groove' ? { ...o, y1: o.y1 - dx, y2: o.y2 - dx } : o.type === 'bore' ? { ...o, y: o.y - dx } : o)
+        .filter(o => o.type === 'groove' ? Math.min(o.y1, o.y2) >= 0 && Math.max(o.y1, o.y2) <= W : o.type === 'bore' ? o.y >= 0 && o.y <= W : true);
+    });
+  }
   // 0.64.133 (Ayden 2026-12-01: "the inside supports go through the front, i want that gone"): some of Mozaik's hood
   // formulas only hold near the hood's own settings. Delta's ribs keep their inside corner where it was when the Bottom
   // band is made shorter than 9", so each rib folds over itself and its tip pokes out through the skin. A hood part that
@@ -470,6 +498,11 @@ function mozRun(c) {
   // so for the right it is the same part turned end for end (outline and every slot and hole mirrored along its length).
   const en = c.mozFinR && mozEnds(c);
   if (en && en.now === 'R') r.parts.forEach(q => { if (q.qty > 0 && q.group !== 'metal') mozMirrorL(q); });
+  // 0.64.548: a laminate mitre fold shelf (or mantel) is built from flat pieces, as the shop makes it (mozLamBox).
+  mozLamBox(r);
+  // A hood's front (its door-style pieces in place of its own front, 0.64.263), any product's skirt and its bend to a drawn
+  // shape (0.64.284, 0.64.287): hood.js, as parts of this run.
+  if (typeof hoodLayer === 'function') hoodLayer(r, c);
   if (mozCache.size > 200) mozCache.clear();
   mozCache.set(key, r); return r;
 }
@@ -485,8 +518,19 @@ function mozBuildParts(c) {
   const r = mozRun(c), lbl = LBL[c.id] || c.name, parts = [], bom = {}, warn = r ? r.warn.slice(0, 6) : ['This Mozaik product is not in the library any more.'];
   if (!r) return { parts, bom, warn, fronts: [], inD: c.d, inW: c.w, removed: [] };
   const ptT = partTpl(cabSet(c, 'partT')), I = v => r3(v / 25.4), tools = typeof peTools === 'function' ? peTools() : [];
+  // 0.64.385 (Ayden 2026-12-14, Argil closet drawers: the pulls had no price): the pull on a Mozaik drawer is drawn as the
+  // job's drawer pull (mozPull3d), so the hardware list counts the job's pull for it too. It is priced and drilled like
+  // every other pull, not listed as Mozaik's own metal plate at no cost. Other metal (rods, hangers) stays as Mozaik names it.
+  const pullIx = new Set(mozDrawers(c).flatMap(d => d.pulls)), jobPull = pullIx.size ? hwPick(cabSet(c, 'pull') || doorTpl(cabSet(c, 'doorT')).drawerPull, 'pull') : null;
   r.parts.forEach((q, i) => {
     if (!(q.qty > 0)) return;
+    if (q.group === 'metal' && jobPull && pullIx.has(i)) { bom[jobPull.name] = (bom[jobPull.name] || 0) + q.qty; return; }
+    // A hood's door-style front piece: cut like the room's applied panels, or bought (hood.js).
+    if (q.front) { const pt = hoodFrontPart(q, r.mats[i], lbl, c, i, bom, warn); if (pt) parts.push(pt); return; }
+    // 0.64.395 (Ayden 2026-12-14, Argil (2) Master Closet ClosetRod at $0): Mozaik's closet rod is the job's Closet rods pick,
+    // at its length, priced by the foot like every closet rod (closetRod, core.js).
+    const rod = q.group === 'metal' && /closet\s*rod/i.test(q.name) ? closetRod(c) : null;
+    if (rod) { const k = rodBomName(rod, I(q.L)); bom[k] = (bom[k] || 0) + q.qty; return; }
     if (q.group === 'metal') { const k = `${q.name} (metal, ${fmtLen(I(q.L))} × ${fmtLen(I(q.W))})`; bom[k] = (bom[k] || 0) + q.qty; return; }
     const m = r.mats[i] || S.materials[0], kind = mozKind(q.type), L = I(q.L), W = I(q.W), T = m.thick;
     // A part whose size works out to nothing (a 0 wide trim band) is not cut in Mozaik either.
@@ -495,8 +539,10 @@ function mozBuildParts(c) {
     const rect = outline.length === 4 && outline.every(p => (Math.abs(p.x) < 0.01 || Math.abs(p.x - L) < 0.01) && (Math.abs(p.y) < 0.01 || Math.abs(p.y - W) < 0.01));
     // Edge banding from Mozaik's banded edges: first edge along the bottom (L2), then the right end, top, left end.
     const tplBand = partBands(ptT, kind), eb = Object.values(tplBand).find(Boolean) || (S.edgebands[0] || {}).id || '';
-    const def = r.def.parts[i], band = { L1: '', L2: '', W1: '', W2: '' };
+    const def = (!q.lam && r.def.parts[i]) || { n: q.name, sh: { t: 1, p: [] } }, band = { L1: '', L2: '', W1: '', W2: '' };
     if (rect && def.sh.t !== 1) def.sh.p.forEach((p, k) => { if (p.eb && k < 4) band[['L2', 'W2', 'L1', 'W1'][k]] = eb; });
+    // A laminate fold's flat pieces (mozLamBox) band the edges that show.
+    if (q.lamBand) Object.keys(band).forEach(k => { if (q.lamBand[k]) band[k] = eb; });
     const Y = y => r3(W - I(y)), why = 'Mozaik ' + (def.n || q.type), ops = [];
     q.ops.forEach(o => {
       const face = o.face, depth = I(o.depth), through = !(depth > 0 && depth < T - 0.001);
@@ -517,13 +563,27 @@ function mozBuildParts(c) {
       }
     });
     const pt = { cab: lbl, cabId: c.id, name: q.name, kind, mat: m.id, L, W, T, qty: q.qty, grain: !!m.grain, band, edges: edgeSummary(kind, band), ops, moz: i };
+    if (q.finBottom) { pt.finIn = true; pt.name += ' (finished)'; }
     if (!rect) pt.outline = outline;
     if (q.note) pt.note = q.note;
     parts.push(pt);
   });
-  if (c.addParts && c.addParts.length && typeof addedParts === 'function') addedParts(c, parts, warn, (name, m, L, Wd, o = {}) => { const q = { cab: lbl, cabId: c.id, name, kind: o.kind || '', mat: m.id, L, W: Wd, T: m.thick, qty: o.qty || 1, grain: !!m.grain, band: partBands(ptT, o.kind), edges: '', ops: o.ops || [] }; parts.push(q); return q; }, mat(cabMatT(cabSet(c, 'cabMatT')).carcass) || S.materials[0]);
+  if (c.addParts && c.addParts.length && typeof addedParts === 'function') addedParts(c, parts, warn, (name, m, L, Wd, o = {}) => { const q = { cab: lbl, cabId: c.id, name, kind: o.kind || '', mat: m.id, L, W: Wd, T: m.thick, qty: o.qty || 1, grain: !!m.grain, band: partBands(ptT, o.kind), edges: '', ops: o.ops || [] }; parts.push(q); return q; }, mat(cabMatTOf(c).carcass) || S.materials[0]);
   const removed = (c.partEdits && typeof applyPartEdits === 'function') ? applyPartEdits(c, parts, warn, ptT) : [];
   return { parts, bom, warn, fronts: [], inD: c.d, inW: c.w, removed };
+}
+// 0.64.507 (Ayden 2026-12-17, "copy that exactly, literally exactly"): a cabinet's filler (fillersOf) as his Mozaik library's
+// filler product for its kind, built by mozBuildParts like a placed one: Wall cabinet = Wall Filler; Base / Tall with a toe
+// kick = BTH / TTH (toe height, Mozaik's ToeH set to the cabinet's toe), without = BTF / TTF (to the floor). The cabinet's
+// L end takes the Left product (return on the face's right, against the cabinet), R the Right. Depth = the product's own
+// (4"). Parts are in the cabinet's filler material. o: { H, tk, w, fm }. null when the library has no such product.
+const MOZ_FILL_D = 4;
+function mozFillerParts(c, fl, o) {
+  const kind = c.cat === 'Wall' ? 'wall' : (c.cat === 'Tall' ? 't' : 'b') + 't' + (o.tk > 0 ? 'h' : 'f'), key = `moz-frost-${kind}-${fl.end === 'L' ? 'left' : 'right'}`;
+  if (!mozDef(key)) return null;
+  const t = { ...c, id: c.id, moz: key, w: o.w, h: o.H, d: MOZ_FILL_D, wall: undefined, mozPrm: o.tk > 0 ? { ToeH: o.tk } : {}, mozFinR: undefined, partEdits: undefined, addParts: undefined, made: undefined };
+  const b = mozBuildParts(t);
+  return b.parts.map(pt => ({ ...pt, mat: o.fm && Math.abs((o.fm.thick || 0) - pt.T) < 0.06 ? o.fm.id : pt.mat, kind: 'filler', moz: undefined }));
 }
 // Mozaik's tool numbers (from Ayden's Mozaik machine setup) matched to this shop's CNC bits. Until they are
 // matched, a tool path uses the CNC's usual straight bit; the Mozaik number stays on the operation.
@@ -696,7 +756,7 @@ function mozRevealGeo(o, T) {
 }
 // 3D: every part as its real outline, cut to its thickness, turned and placed as Mozaik places it.
 function mozMeshes(c, opts = {}) {
-  const grp = new THREE.Group(), r = mozRun(c); if (!r) return grp;
+  const grp = new THREE.Group(), grp0 = grp, r = mozRun(c); if (!r) return grp;
   const D = c.d;
   // A mitre fold part is drawn flat in Mozaik's file; once folded it is the product's box, so that is what is shown.
   if (mozFolded(r)) {
@@ -704,10 +764,20 @@ function mozMeshes(c, opts = {}) {
     if (F) { mozFold3d(F, r, c, opts).forEach(o => grp.add(o)); grp.traverse(o => { o.userData.cabId = c.id; }); return grp; }
     const m = texLook(r.mats.find(Boolean), 'finished', c); grp.add(box3(c.w, c.h, c.d, mat3(m, opts), c.w / 2, c.h / 2, c.d / 2)); grp.traverse(o => { o.userData.cabId = c.id; }); return grp;
   }
+  // 0.64.180: each drawer in its own group, so it slides out when the cabinet opens (view3d.js moveFront).
+  const drw = mozDrawers(c), dOf = mozDrawerOf(c), dg = drw.map(d => { const g = new THREE.Group(); g.userData.open = { kind: 'drawer' }; grp.add(g); const pl = mozPull3d(c, d, r, D); if (pl) g.add(pl); return g; });
+  const pullIdx = new Set(drw.flatMap(d => d.pulls));
+  // 0.64.629 (Ayden 2026-12-20: "spice racks that drop down ... push to open on the bottom, they just slow glide down and
+  // can be pushed back up and lock"): a product's parts tagged with the same drop name (part.drop in its definition) are
+  // one pull-down unit: they move as one group, down as far as the unit is tall (moveFront kind 'drop', dropY in walk3d.js),
+  // each on its own with a tap in Walk / right-click Open this front, all with Open Cabinet, in the app and walk files.
+  const drops = {}, dropG = k => drops[k] || (drops[k] = (() => { const g = new THREE.Group(); grp0.add(g); return g; })());
   r.parts.forEach((q, i) => {
-    if (!(q.qty > 0) || q.outline.length < 3) return;
+    if (!(q.qty > 0) || q.outline.length < 3 || pullIdx.has(i)) return;
+    const grp = dOf.has(i) ? dg[dOf.get(i)] : q.drop ? dropG(q.drop) : grp0;
+    if (q.front) { grp.add(hoodFrontMesh(q, c, D, opts)); return; }
     const m0 = r.mats[i], T = q.group === 'metal' ? q.T : (m0 ? m0.thick * 25.4 : q.T);
-    const M = q.group === 'metal' ? (typeof metal3 === 'function' && R3 ? metal3('#8a9096') : flat3('#8a9096')) : mat3((s => c.finInt && (s === 'inside' || s === boxKey(c)) && !(q.group === 'back' && !finBack(c)) ? inLook(m0, s, c) : texLook(m0, s, c))(mozSurf(q, c)), opts);
+    const M = q.group === 'metal' ? (typeof metal3 === 'function' && R3 ? metal3('#8a9096') : flat3('#8a9096')) : mat3((s => (q.type || q.t) === 'TOP' && typeof topLook === 'function' ? topLook(m0, c) : c.finInt && (s === 'inside' || s === boxKey(c)) && !(q.group === 'back' && !finBack(c)) ? inLook(m0, s, c) : texLook(m0, s, c))(mozSurf(q, c)), opts);
     const kf = q.group === 'metal' ? null : mozKerf(r, q, c.w * 25.4, D * 25.4);
     if (kf) {
       const g = mozKerfGeo(kf, D), Md = M.clone(); Md.side = THREE.DoubleSide;
@@ -718,9 +788,22 @@ function mozMeshes(c, opts = {}) {
     if (look) look.holes.forEach(o => sh.holes.push(new THREE.Path(o.pts.map(p => new THREE.Vector2(p.x, p.y)))));
     const g = new THREE.ExtrudeGeometry(sh, { depth: T, bevelEnabled: false, curveSegments: 1 });
     const k = ((M.userData && M.userData.texScale) || 24) * 25.4, uv = g.attributes.uv;
-    if (uv) for (let j = 0; j < uv.count; j++) uv.setXY(j, uv.getX(j) / k, uv.getY(j) / k);
+    // 0.64.178 (Ayden 2026-12-02, WTC: "fillers are going the wrong grain direction - vertical is default like the
+    // cabinets"): the grain runs along the part's length (the outline's x, Mozaik's L, as the cut list has it). The wood
+    // pictures run their grain up the picture (v), so u and v swap: a filler or gable standing up shows its grain upright.
     // Mozaik's frame (X right, Y back from the front, Z up, mm) into the cabinet group's (x right, y up, z out to the front, inches).
     const mtx = mozMtx(mozRot(q.ang, q.axes), q.pos, D);
+    // 0.64.197 (Ayden 2026-12-03, Covered Bridge hood: "hood bottom skirt all has to go the same direction and thats
+    // horizontal"): on a hood, a skirt or band piece (12" tall or less) whose length stands upright (the fin ends on the
+    // sides of the skirt) has its grain turned to run across, level with the front skirt.
+    const xs = q.outline.map(p => p.x), lenU = Math.max(...xs) - Math.min(...xs), up = new THREE.Vector3(1, 0, 0).transformDirection(mtx);
+    // 0.64.441 RULE (Ayden 2026-12-15: floating shelves' grain "always runs long unless i specify, long meaning horizontal"):
+    // on a floating shelf every board runs its grain level: a piece whose length stands up turns; a flat piece runs along its
+    // longer side. c.grain 'short' turns them all the other way.
+    const ys = q.outline.map(p => p.y), lenV = Math.max(...ys) - Math.min(...ys), vAx = new THREE.Vector3(0, 1, 0).transformDirection(mtx);
+    const shelfX = r.def.group === 'shelf' ? (Math.abs(up.y) > 0.7 ? true : Math.abs(vAx.y) > 0.7 ? false : lenV > lenU) !== (c.grain === 'short') : null;
+    const across = shelfX !== null ? shelfX : r.def.group === 'hood' && q.group === 'show' && Math.abs(up.y) > 0.7 && lenU <= 12 * 25.4;
+    if (uv) for (let j = 0; j < uv.count; j++) { const u0 = uv.getX(j), v0 = uv.getY(j); if (across) uv.setXY(j, u0 / k, v0 / k); else uv.setXY(j, v0 / k, u0 / k); }
     const mesh = new THREE.Mesh(g, M); mesh.applyMatrix4(mtx);
     if (!R3) mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), edgeMat3()));
     mesh.userData.part = q.name; grp.add(mesh);
@@ -733,9 +816,66 @@ function mozMeshes(c, opts = {}) {
     const g = mozKerfGeo(kf, D), mesh = new THREE.Mesh(g, M); if (!R3) mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), edgeMat3()));
     mesh.userData.part = q.name; grp.add(mesh);
   });
+  Object.keys(drops).forEach(k => { const g = drops[k], b = new THREE.Box3().setFromObject(g); if (b.isEmpty()) return;
+    g.userData.open = { kind: 'drop', fk: 'drop' + k + ':0:drop', down: b.max.y - b.min.y, pace: DROP_DUR }; });
   if (c.addParts && c.addParts.length && typeof addedParts3d === 'function') addedParts3d(c, grp, m => mat3(m, opts));
   grp.traverse(o => { o.userData.cabId = c.id; });
   return grp;
+}
+// 0.64.629: does this Mozaik product have pull-down units (part.drop)? Its opening then takes their slow pace.
+function mozDropsOf(c) { const r = c && c.moz && typeof mozRun === 'function' && mozRun(c); return !!(r && r.parts && r.parts.some(q => q.drop && q.qty > 0)); }
+/* 0.64.180 (Ayden 2026-12-02, Tracy Argyle closet: "cant open these two cabinets ... and they have different handles"):
+   a Mozaik product's drawers. Mozaik saves each drawer as loose parts (the face's stiles, rails and panel, the box's
+   sides, front, back and bottom, and a flat metal plate for the pull), so the product was one fixed block. The face parts
+   that touch each other make one drawer front; the box parts behind it and the pull on it go with it, and the whole drawer
+   slides out when the cabinet is opened, like the program's own drawers. The pull is drawn as the job's drawer pull.
+   Gives [{ x0, x1, z0, z1, yF, parts: Set of part indexes, pulls: [part indexes] }] in the cabinet's inches, or []. */
+const MOZ_DRW_FACE = /^(DRAWERFRAME|DRAWERPANEL|DRAWERFACE)$/, MOZ_DRW_BOX = /^(DRAWERSIDE|DRAWERBACK|DRAWERFRONT|DRAWERBOTTOM|DRAWERSUB)$/;
+function mozDrawers(c) {
+  const r = c && c.moz && typeof mozRun === 'function' && mozRun(c); if (!r || mozFolded(r)) return [];
+  if (r.drw) return r.drw;
+  const bx = r.parts.map((q, i) => {
+    if (!(q.qty > 0) || !q.outline || q.outline.length < 3) return null;
+    const m0 = r.mats[i], T = q.group === 'metal' ? q.T : (m0 ? m0.thick * 25.4 : q.T), at = mozPlace(q), b = { x0: 1e9, x1: -1e9, y0: 1e9, y1: -1e9, z0: 1e9, z1: -1e9 };
+    q.outline.forEach(p => [0, T].forEach(z => { const v = at(p.x, p.y, z); b.x0 = Math.min(b.x0, v.x); b.x1 = Math.max(b.x1, v.x); b.y0 = Math.min(b.y0, v.y); b.y1 = Math.max(b.y1, v.y); b.z0 = Math.min(b.z0, v.z); b.z1 = Math.max(b.z1, v.z); }));
+    return b;
+  });
+  // Face parts that touch (stile to rail to panel) are one front; a 1/8" reveal keeps the next drawer apart.
+  const tol = 0.03, touch = (a, b) => a.x0 <= b.x1 + tol && b.x0 <= a.x1 + tol && a.z0 <= b.z1 + tol && b.z0 <= a.z1 + tol;
+  const out = [];
+  r.parts.forEach((q, i) => {
+    if (!bx[i] || !MOZ_DRW_FACE.test(q.type)) return;
+    const hits = out.filter(d => d.boxes.some(b => touch(b, bx[i])));
+    const d = hits[0] || { boxes: [], parts: new Set(), pulls: [] }; if (!hits.length) out.push(d);
+    hits.slice(1).forEach(o => { d.boxes.push(...o.boxes); o.parts.forEach(k => d.parts.add(k)); out.splice(out.indexOf(o), 1); });
+    d.boxes.push(bx[i]); d.parts.add(i);
+  });
+  out.forEach(d => { const B = d.boxes; Object.assign(d, { x0: Math.min(...B.map(b => b.x0)), x1: Math.max(...B.map(b => b.x1)), z0: Math.min(...B.map(b => b.z0)), z1: Math.max(...B.map(b => b.z1)), yF: Math.min(...B.map(b => b.y0)) }); delete d.boxes; });
+  // A box part rides with the front its middle height is behind; a pull with the front it is on.
+  const within = (d, x, z) => x >= d.x0 - 0.1 && x <= d.x1 + 0.1 && z >= d.z0 - 0.1 && z <= d.z1 + 0.1;
+  r.parts.forEach((q, i) => {
+    const b = bx[i]; if (!b) return;
+    const box = MOZ_DRW_BOX.test(q.type), pull = q.group === 'metal' && (/pull|knob|handle/i.test(q.name) || b.y0 < Math.min(...out.map(d => d.yF), 1e9) - 0.05);
+    if (!box && !pull) return;
+    const d = out.find(o => within(o, (b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2)); if (!d) return;
+    d.parts.add(i); if (pull) d.pulls.push(i);
+  });
+  return (r.drw = out.filter(d => d.z1 - d.z0 > 1 && d.x1 - d.x0 > 1));
+}
+// The part index -> drawer it slides with.
+function mozDrawerOf(c) { const m = new Map(); mozDrawers(c).forEach((d, k) => d.parts.forEach(i => m.set(i, k))); return m; }
+// The job's drawer pull for a Mozaik drawer: across the middle of the face, at the height Mozaik put its pull (Mozaik's
+// pull is saved as a flat 10 x 127 mm plate that came in turned on its side, sticking into the drawer).
+function mozPull3d(c, d, r, D) {
+  const dt = doorTpl(cabSet(c, 'doorT')), hwp = hwPick(cabSet(c, 'pull') || dt.drawerPull, 'pull'); if (!hwp) return null;
+  // 0.64.196: the Drawer pulls setting (centred / near the top), when picked, wins over where Mozaik put the pull.
+  const dn = typeof drawerPullDown === 'function' ? drawerPullDown(c, null, dt) : +dt.drawerPullFromTop || 0, own = !!(effParams(c) || {}).drawerPullAt;
+  let px = (d.x0 + d.x1) / 2, pzz = dn > 0 ? d.z1 - Math.min(dn, (d.z1 - d.z0) / 2) : (d.z0 + d.z1) / 2;
+  const q = !own && d.pulls.length && r.parts[d.pulls[0]];
+  if (q) { const at = mozPlace(q), v = q.outline.flatMap(p => [at(p.x, p.y, 0), at(p.x, p.y, q.T)]), mid = k => (Math.min(...v.map(p => p[k])) + Math.max(...v.map(p => p[k]))) / 2; pzz = mid('z'); }
+  const L = Math.max(hwp.lengthMM * MM, 1), pm = pullMat3(pullColor(c, hwp)), pz = D - d.yF + 0.55;
+  const o = pullMesh3(hwp, false, pm, px, pzz, pz - 0.55);
+  o.userData.layer = 'pulls'; o.userData.part = 'Pull'; return o;
 }
 // Each part's box in the cabinet's own inches (x from its left, y back from the front, z up), for a Mozaik product
 // with no doors or drawers. 0.64.101 (Ayden 2026-11-30, Argil island: the doors under the seating overhang opened
@@ -878,16 +1018,100 @@ function mozFold3d(F, r, c, opts) {
   return out;
 }
 const area2 = P => P.reduce((a, p, k) => { const n = P[(k + 1) % P.length]; return a + p.x * n.y - n.x * p.y; }, 0);
-const mozFolded = r => r.def.group === 'shelf' || r.def.group === 'mantel';
+const mozFolded = r => (r.def.group === 'shelf' || r.def.group === 'mantel') && !r.lam;
+/* 0.64.548 (Ayden 2026-12-18: "they arent all miterfolded, the top and bottom are cut out flat the sides are 3/4 off from
+   the front so the other laminate will cover it, if they are not finished both sides then we just do the front"):
+   laminate, HPL, TFM and melamine (lamMat) can't be mitre folded, so a folded product in one of those is made of flat
+   pieces instead of the one V-grooved blank:
+     Front: the whole width and height, covering the top's and bottom's front edges ("front covers top and bottom");
+            its top and bottom edges banded, its ends banded where an end is finished (that corner shows).
+     Top and Bottom: cut flat, the whole width, the depth behind the front; any finished end banded.
+     Ends: only where the folded product has a finished end; between the top and the bottom, set back behind the front
+           (the front's thickness, 3/4") so the front covers its edge. An end on a cleat gets no piece ("just the front").
+     Back: only if the folded product has one; between top and bottom, behind the ends.
+   Which pieces there are comes from folding the blank (mozFoldModel), so every folded product (Sheppard shelf at any
+   finished-ends pick, mantel, a Mozaik job's own fold) is built by the same rule. The blank's cuts (rod slots, back
+   grooves, cleat dados) move onto the flat piece they land on, on its inside face; its fold V lines and edge bevels go.
+   The pieces replace the blank in r.parts, so the cut list, the CNC file, 3D, the elevation and the price all have them. */
+function mozLamBox(r) {
+  if (!(r.def.group === 'shelf' || r.def.group === 'mantel') || typeof THREE === 'undefined' || typeof lamMat !== 'function') return;
+  const i = r.parts.findIndex(q => q.qty > 0 && q.outline.length >= 3 && q.group !== 'metal'); if (i < 0 || !lamMat(r.mats[i])) return;
+  const F = mozFoldModel(r, null); delete r._fold; if (!F || !F.pieces.length) return;
+  const q0 = F.q, T = F.T, tol = 1, Wb = F.size.x, Db = F.size.y, Hb = F.size.z;
+  // Each folded piece's box (product frame, mm) and the face it covers.
+  const boxOf = pc => { const b = new THREE.Box3(); pc.P.forEach(p => [0, T].forEach(z => b.expandByPoint(new THREE.Vector3(p.x, p.y, z).applyMatrix4(pc.M)))); return b; };
+  const has = { L: false, R: false, back: false, front: false };
+  F.pieces.forEach(pc => {
+    const b = boxOf(pc), s = b.getSize(new THREE.Vector3());
+    if (s.x <= T + tol && s.y > T + tol && s.z > T + tol) has[b.min.x < tol ? 'L' : 'R'] = true;
+    else if (s.y <= T + tol && s.x > T + tol && s.z > T + tol) has[b.min.y < tol ? 'front' : 'back'] = true;
+  });
+  // A new piece: Mozaik frame turn (ang/axes) and place, outline length x width, inside face = 'top' (z = T).
+  const mk = (name, L, W, ang, axes, pos, band) => ({ name, type: q0.type, group: q0.group, layer: q0.layer, qty: q0.qty, L, W, T, pos, ang, axes, outline: [{ x: 0, y: 0 }, { x: L, y: 0 }, { x: L, y: W }, { x: 0, y: W }], ops: [], note: '', lamBand: band, lam: true });
+  const tF = has.front ? T : 0, tB = has.back ? T : 0, hIn = Hb - 2 * T, xL = has.L ? T : 0, xR = has.R ? T : 0;
+  // Ayden 2026-12-18: "front covers top and bottom": the front runs the whole height; top and bottom stop behind it.
+  const out = [
+    mk('Bottom', Wb, Db - tF, [0, 0, 0], '', { x: 0, y: tF, z: 0 }, { W1: has.L, W2: has.R }),
+    mk('Top', Wb, Db - tF, [180, 0, 0], 'X', { x: 0, y: Db, z: Hb }, { W1: has.L, W2: has.R }),
+  ];
+  if (has.front) out.push(mk('Front', Wb, Hb, [-90, 0, 0], 'X', { x: 0, y: 0, z: Hb }, { L1: true, L2: true, W1: has.L, W2: has.R }));
+  if (has.back) out.push(mk('Back', Wb - xL - xR, hIn, [90, 0, 0], 'X', { x: xL, y: Db, z: T }, {}));
+  if (has.L) out.push(mk('Left end', Db - tF - tB, hIn, [90, 90, 0], 'XZ', { x: 0, y: tF, z: T }, {}));
+  if (has.R) out.push(mk('Right end', Db - tF - tB, hIn, [90, -90, 0], 'XZ', { x: Wb, y: Db - tB, z: T }, {}));
+  // Each new piece's turn, and its box, to take the blank's cuts.
+  out.forEach(p => { p.R = mozRot(p.ang, p.axes); const b = new THREE.Box3(); p.outline.forEach(o => [0, T].forEach(z => b.expandByPoint(new THREE.Vector3(...[0, 1, 2].map(k => p.R[k][0] * o.x + p.R[k][1] * o.y + p.R[k][2] * z + [p.pos.x, p.pos.y, p.pos.z][k]))))); p.box = b; });
+  const toLocal = (p, v) => { const d = [v.x - p.pos.x, v.y - p.pos.y, v.z - p.pos.z]; return { x: p.R[0][0] * d[0] + p.R[1][0] * d[1] + p.R[2][0] * d[2], y: p.R[0][1] * d[0] + p.R[1][1] * d[1] + p.R[2][1] * d[2] }; };
+  const inPoly = (pt, P) => { let c = false; for (let a = 0, b = P.length - 1; a < P.length; b = a++) { if ((P[a].y > pt.y) !== (P[b].y > pt.y) && pt.x < (P[b].x - P[a].x) * (pt.y - P[a].y) / (P[b].y - P[a].y) + P[a].x) c = !c; } return c; };
+  // The 3D point of a spot on the blank (on the face the cut is made from), and the new piece it lands in.
+  const at = (pc, pt, face) => new THREE.Vector3(pt.x, pt.y, face === 'bottom' ? 0 : T).applyMatrix4(pc.M);
+  // The one it lands in that faces the same way (a slot on the bottom's inside face is not on the end standing on it).
+  const thin = b => { const s = b.getSize(new THREE.Vector3()); return ['x', 'y', 'z'].reduce((a, k) => s[k] < s[a] ? k : a, 'x'); };
+  const pieceAt = (v, pc) => { const ax = thin(boxOf(pc)), hit = out.filter(p => p.box.clone().expandByScalar(0.5).containsPoint(v)); return hit.find(p => thin(p.box) === ax) || hit[0]; };
+  // A straight cut split where it crosses from one folded piece into the next (a cleat dado runs over top, front and bottom).
+  const segParts = (a, b) => {
+    const cuts = [0, 1];
+    F.pieces.forEach(pc => pc.P.forEach((e0, k) => {
+      const e1 = pc.P[(k + 1) % pc.P.length], dx = b.x - a.x, dy = b.y - a.y, ex = e1.x - e0.x, ey = e1.y - e0.y, den = dx * ey - dy * ex; if (Math.abs(den) < 1e-9) return;
+      const t = ((e0.x - a.x) * ey - (e0.y - a.y) * ex) / den, u = ((e0.x - a.x) * dy - (e0.y - a.y) * dx) / den;
+      if (t > 1e-6 && t < 1 - 1e-6 && u >= -1e-6 && u <= 1 + 1e-6) cuts.push(t);
+    }));
+    cuts.sort((x, y) => x - y);
+    return cuts.slice(1).map((t1, k) => [cuts[k], t1]).filter(([t0, t1]) => t1 - t0 > 1e-4).map(([t0, t1]) => [{ x: a.x + (b.x - a.x) * t0, y: a.y + (b.y - a.y) * t0 }, { x: a.x + (b.x - a.x) * t1, y: a.y + (b.y - a.y) * t1 }]);
+  };
+  q0.ops.forEach(o => {
+    if (o.type === 'path' && !o.closed && !o.pocket && o.pts.length === 2) return; // fold V lines and edge bevels
+    if (o.type === 'groove') {
+      segParts({ x: o.x1, y: o.y1 }, { x: o.x2, y: o.y2 }).forEach(([a, b]) => {
+        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, pc = F.pieces.find(z => inPoly(mid, z.P)); if (!pc) return;
+        const p = pieceAt(at(pc, mid, o.face), pc); if (!p) return;
+        const A = toLocal(p, at(pc, a, o.face)), B = toLocal(p, at(pc, b, o.face));
+        p.ops.push({ ...o, x1: A.x, y1: A.y, x2: B.x, y2: B.y });
+      });
+      return;
+    }
+    const pts = o.type === 'bore' ? [{ x: o.x, y: o.y }] : o.pts || [];
+    if (!pts.length) return;
+    const mid = pts.reduce((s, v) => ({ x: s.x + v.x / pts.length, y: s.y + v.y / pts.length }), { x: 0, y: 0 }), pc = F.pieces.find(z => inPoly(mid, z.P)); if (!pc) return;
+    const p = pieceAt(at(pc, mid, o.face), pc); if (!p) return;
+    const L = pts.map(v => toLocal(p, at(pc, v, o.face)));
+    p.ops.push(o.type === 'bore' ? { ...o, x: L[0].x, y: L[0].y } : { ...o, pts: L });
+  });
+  out.forEach(p => { delete p.R; delete p.box; });
+  const m = r.mats[i];
+  r.parts = out; r.mats = out.map(() => m); r.lam = { has, blank: { L: q0.L, W: q0.W }, sq: out.reduce((a, p) => a + p.L * p.W, 0) / 645.16 / 144 };
+}
 // Elevation: each part's outline seen from the front, back parts first, so the drawing has the product's real shape.
 function mozFrontSVG(c, ex, by, opts = {}) {
   const r = mozRun(c), mats = []; let s = '';
   if (!r) { s = `<rect class="ev-box" x="${ex}" y="${by - c.h}" width="${c.w}" height="${c.h}"/>`; return opts.withDefs ? { svg: s, mats } : s; }
-  if (mozFolded(r)) { const m = texLook(r.mats.find(Boolean), 'finished', c); mats.push(m && m.id); s = `<rect ${fillFor(m, 'ev-box')} x="${ex}" y="${by - c.h}" width="${c.w}" height="${c.h}"/>`; return opts.withDefs ? { svg: s, mats } : s; }
-  const faces = [];
+  if (mozFolded(r) || r.lam) { const m = texLook(r.mats.find(Boolean), 'finished', c); mats.push(m && m.id); s = `<rect ${fillFor(m, 'ev-box')} x="${ex}" y="${by - c.h}" width="${c.w}" height="${c.h}"/>`; return opts.withDefs ? { svg: s, mats } : s; }
+  const faces = [], fronts = [];
   r.parts.forEach((q, i) => {
     if (!(q.qty > 0) || q.outline.length < 3) return;
-    const m0 = r.mats[i], m = texLook(m0, mozSurf(q, c), c), T = m0 ? m0.thick * 25.4 : q.T, kf = q.group === 'metal' ? null : mozKerf(r, q, c.w * 25.4, c.d * 25.4), f = mozPlace(q, T);
+    const m0 = r.mats[i], m = texLook(m0, mozSurf(q, c), c), T = m0 ? m0.thick * 25.4 : q.T;
+    // A hood's door-style front piece: drawn last, over the hood, as its door (hood.js).
+    if (q.front) { fronts.push([q, T]); return; }
+    const kf = q.group === 'metal' ? null : mozKerf(r, q, c.w * 25.4, c.d * 25.4), f = mozPlace(q, T);
     if (kf) { const pts = mozKerfFace(kf); faces.push({ y: Math.min(...pts.map(p => p.y)), pts, m }); return; }
     [0, T].forEach(z => {
       const pts = q.outline.map(p => f(p.x, p.y, z)), ys = pts.map(p => p.y);
@@ -896,7 +1120,7 @@ function mozFrontSVG(c, ex, by, opts = {}) {
       const look = mozLook(r, q), ls = [];
       // The hood's window and reveal show on the face that looks out to the front.
       if (look && z === (f(0, 0, 0).y < f(0, 0, T).y ? 0 : T)) [...look.holes, ...look.lines].forEach(o => { if ((o.face === 'top' ? T : 0) === z || look.holes.includes(o)) ls.push({ pts: o.pts.map(p => f(p.x, p.y, z)), hole: look.holes.includes(o) }); });
-      faces.push({ y: ys.reduce((a, b) => a + b, 0) / ys.length, pts, m, metal: q.group === 'metal', ls });
+      faces.push({ y: ys.reduce((a, b) => a + b, 0) / ys.length, pts, m, metal: q.group === 'metal', ls, i });
     });
   });
   mozVirtSkins(r, c.w * 25.4, c.d * 25.4).forEach(q => { const kf = mozKerf(r, q, c.w * 25.4, c.d * 25.4); if (!kf) return; const [m0, q0] = mozVirtMat(r), pts = mozKerfFace(kf); faces.push({ y: Math.min(...pts.map(p => p.y)), pts, m: texLook(m0, mozSurf(q0, c), c) }); });
@@ -906,11 +1130,21 @@ function mozFrontSVG(c, ex, by, opts = {}) {
   const top = mozTopShape(c), front = top ? Math.max(...top.pts.map(p => c.d - p.y).filter(v => v < c.d / 2)) : 0;
   faces.forEach(F => {
     if (front > 0.1 && F.y < front - 0.1) { s += `<polygon class="nss" style="fill:none;stroke:#8a8f98;stroke-width:0.25;stroke-dasharray:1.5 1" points="${F.pts.map(p => `${r3(ex + p.x)},${r3(by - p.z)}`).join(' ')}"/>`; return; }
-    mats.push(F.m && F.m.id); s += `<polygon ${F.metal ? 'class="ev-box nss" style="fill:#9aa0a6"' : fillFor(F.m, 'ev-box')} points="${F.pts.map(p => `${r3(ex + p.x)},${r3(by - p.z)}`).join(' ')}"/>`;
+    // 0.64.284: on the hood's Face tab each part can be clicked (opts.pick: the picked part's index).
+    const pk = opts.pick && F.i !== undefined ? `<g data-act="hood-pick" data-id="${c.id}:${F.i}" class="hood-pk${opts.pick.i === F.i ? ' on' : ''}">` : '';
+    mats.push(F.m && F.m.id); s += `${pk}<polygon ${F.metal ? 'class="ev-box nss" style="fill:#9aa0a6"' : fillFor(F.m, 'ev-box')} points="${F.pts.map(p => `${r3(ex + p.x)},${r3(by - p.z)}`).join(' ')}"/>`;
     (F.ls || []).forEach(L => { s += `<polygon class="nss" style="fill:${L.hole ? 'rgba(0,0,0,.12)' : 'none'};stroke:#3b3833;stroke-width:${L.hole ? 0.25 : 0.4}" points="${L.pts.map(p => `${r3(ex + p.x)},${r3(by - p.z)}`).join(' ')}"/>`; });
+    if (pk) s += '</g>';
   });
+  if (fronts.length) { let hs = ''; fronts.forEach(([q, T]) => { const hf = hoodFrontSVG(q, c, T, ex, by); hs += hf.svg; mats.push(hf.m); }); s += opts.pick ? `<g data-act="hood-pick" data-id="${c.id}:front" class="hood-pk${opts.pick.front ? ' on' : ''}">${hs}</g>` : hs; }
+  // 0.64.562 (Ayden 2026-12-18, Covered Bridge scullery filler #424 drawn as a tall bar past the top, below the floor and
+  // over the doors beside it): a Mozaik filler's parts are cut with scribe stock (Mozaik's own formulas: at least 3x the
+  // thickness wide, ScribeWall, ScribeFloor), which is ripped off on site. The elevation shows the filler as it is
+  // installed: its parts kept inside its own box (w x h). The cut list keeps the stock sizes.
+  if ((mozDef(c.moz) || {}).group === 'filler') { const id = 'mzf' + (++mozFillClipN); s = `<clipPath id="${id}"><rect x="${ex}" y="${by - c.h}" width="${c.w}" height="${c.h}"/></clipPath><g clip-path="url(#${id})">${s}</g>`; }
   return opts.withDefs ? { svg: s, mats } : s;
 }
+let mozFillClipN = 0;
 
 // Mozaik products that come in versions picked by their own settings. The mitre fold shelves: both ends finished,
 // one finished (left or right) and one cleated, or both cleated (Mozaik's 1Fin and BothFin, 1" meaning yes; the right
@@ -939,9 +1173,41 @@ const shelfEnds = c => (c && isMoz(c) ? mozEnds(c) : null);
 function mozBox(c) {
   if (!isMoz(c)) return ''; const e = mozEnds(c), b = mozBracket(c); let s = '';
   if (e) s += `<div class="psec box">${secHead('plan', 'Finished ends', 'violet')}${mozEndsSeg(c, e)}<div class="note">${MOZ_ENDS_SAY[e.now]}.</div></div>`;
-  if (b) s += `<div class="psec box">${secHead('plan', 'Bracket', 'violet')}<select data-act="moz-bracket" data-id="${c.id}" aria-label="Bracket size"><option value="auto"${b.auto ? ' selected' : ''}>Auto (${b.fit}")</option>${SHEPPARD_SIZES.map(z => `<option value="${z}"${!b.auto && b.now === z ? ' selected' : ''}>${z}"${z > c.w - 2 ? ' (too long)' : ''}</option>`).join('')}</select></div>`;
+  if (b) s += `<div class="psec box">${secHead('plan', 'Bracket', 'violet')}${shelfHoldSeg(c)}<select data-act="moz-bracket" data-id="${c.id}" aria-label="Bracket size"><option value="auto"${b.auto ? ' selected' : ''}>Auto (${b.fit}")</option>${SHEPPARD_SIZES.map(z => `<option value="${z}"${!b.auto && b.now === z ? ' selected' : ''}>${z}"${z > c.w - 2 ? ' (too long)' : ''}</option>`).join('')}</select></div>`;
   return s;
 }
+// 0.64.473 (Ayden 2026-12-16: "for the Sheppard bracket shelf we need to have an option in the pricing of the product to
+// deselect the metal bracket and select the wood ladder that cost $30"): what holds a Sheppard (rod bracket) shelf up.
+//   metal (default): one Sheppard metal bracket of the shelf's bracket size (Auto or picked), on the hardware list as
+//          "Sheppard metal bracket 34\"" and priced like any hardware (Edit prices › Hardware, each size its own line;
+//          blank = the hardware library's price for that size, none until Ayden gives them, so Quote check names it);
+//   ladder: one wood ladder bracket in its place, $30 (hardware library, Wood ladder bracket; Edit prices › Hardware).
+// The shelf's own Concealed brackets count (from a bid) is what its Sheppard bracket is, so a Sheppard shelf lists its
+// holder instead of those. The parts are built the same either way.
+const SHEPPARD_HW = 'Sheppard metal bracket', LADDER_HW = 'Wood ladder bracket', LADDER_COST = 30;
+const shelfHold = c => c && c.shelfHold === 'ladder' ? 'ladder' : 'metal';
+// 0.64.493 (Ayden 2026-12-16: "they are based on depth of the shelf, the the shelf is 12 i buy like 9s"): the support rods
+// follow the shelf's depth, Sheppard's chart: 4" rods for shelves up to 9" deep, 9" rods from 10" (6" and 9" cost the same).
+// The line names both, "Sheppard metal bracket 34", 9" rods", and is priced from that rod's price list (hwLibCost).
+const sheppardRod = c => { const D = [+c.w || 0, +c.h || 0, +c.d || 0].sort((a, b) => b - a)[1]; return D < 10 ? 4 : 9; };
+const sheppardLine = (n, c) => `${SHEPPARD_HW} ${n}"${c ? `, ${sheppardRod(c)}" rods` : ''}`;
+function shelfHoldLine(c) { const b = mozBracket(c); if (!b) return ''; return shelfHold(c) === 'ladder' ? LADDER_HW : sheppardLine(b.now, c); }
+function shelfHoldSeg(c) {
+  const b = c && c.moz && mozBracket(c); if (!b) return '';
+  const ps = typeof priceSheet === 'function' && priceSheet() ? jobSheet(priceSheet()) : null, px = n => ps && typeof hwItemCost === 'function' ? hwItemCost(ps, n) : 0;
+  const pm = px(sheppardLine(b.now, c)), pl = px(LADDER_HW), now = shelfHold(c);
+  return `<div class="seg" role="group" aria-label="What holds the shelf up"><button data-act="shelf-hold" data-id="${c.id}:metal" aria-pressed="${now === 'metal'}">Sheppard metal bracket ${b.now}", ${sheppardRod(c)}" rods${pm > 0 ? ` (${money(pm)})` : ''}</button><button data-act="shelf-hold" data-id="${c.id}:ladder" aria-pressed="${now === 'ladder'}">Wood ladder (${money(pl)})</button></div>
+    <div class="note">${now === 'ladder' ? 'A wood ladder holds this shelf up in place of the metal bracket.' : pm > 0 ? `One ${b.now}" Sheppard bracket.` : `One ${b.now}" Sheppard bracket. <b>No price set for it yet</b>: type it in Pricing › Edit prices › Hardware.`}</div>`;
+}
+function setShelfHold(c, v) {
+  if (!mozBracket(c) || shelfHold(c) === v) return;
+  mutate(() => { if (v === 'ladder') c.shelfHold = 'ladder'; else delete c.shelfHold; if (typeof cabLog === 'function') cabLog(c, 'Held up by: ' + (v === 'ladder' ? 'wood ladder' : 'Sheppard metal bracket')); });
+}
+if (typeof document !== 'undefined') document.addEventListener('click', ev => {
+  const b = ev.target.closest && ev.target.closest('[data-act="shelf-hold"]'); if (!b) return;
+  ev.stopPropagation(); const [id, v] = b.dataset.id.split(':'), c = cab(id); if (c) setShelfHold(c, v);
+  if (ui.quick && typeof renderQuick === 'function') renderQuick();
+}, true);
 function setMozBracket(c, v) {
   const b = mozBracket(c); if (!b) return;
   mutate(() => { const p = { ...(c.mozPrm || {}) }; if (v === 'auto') delete p[b.k]; else p[b.k] = +v; c.mozPrm = p; if (typeof cabLog === 'function') cabLog(c, 'Bracket: ' + (v === 'auto' ? 'Auto' : v + '"')); });
@@ -970,7 +1236,7 @@ if (typeof document !== 'undefined') document.addEventListener('click', ev => {
 // so a 45" Delta ran 3" through a 96" ceiling and a 30" hood sat 18" over the range. Those now go 30" over a 36" range
 // (66", the shop's insert height) or as high as a 96" ceiling lets them, never under 54"; one taller than 60" (a hood wall
 // with shelves either side) stands on the counter (36"); microwave hoods stay with the uppers (54").
-const mozHoodElev = d => { const I = v => v / 25.4, h = I(d.H); if (h > 60) return 36; if (/microwave/i.test(d.name)) return 54; return r3(Math.max(54, Math.min(66, 96 - h))); };
+const mozHoodElev = d => { const I = v => v / 25.4, h = I(d.H); if (h > 60) return 36; if (/microwave/i.test(d.name)) return 54; return r3(Math.max(54, Math.min(HOOD_BOTTOM, 96 - h))); };
 // 0.64.132 (Ayden 2026-12-01, going through the hoods): hoods that are not kept in the library. test delta "is wrong";
 // Square Hood is the same as Tango; Square Vaulted Hood "should be unnecessary with the hood designer" (any hood can be
 // sized up); New Sloped Hood and Range Hood - Compound Curve Step are almost the same (the Compound Curve Step stays);

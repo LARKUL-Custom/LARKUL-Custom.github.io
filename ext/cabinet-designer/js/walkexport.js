@@ -5,11 +5,13 @@
 // Doors and drawers still open with a tap, and the time of day can be changed.
 'use strict';
 const WX = { busy: false, maxTex: 1024, floorTex: 2048 };
+// 0.64.500: where interior designers open the designer file (viewer/ in this repo, published with the phone app).
+const VIEWER_URL = 'https://larkul-custom.github.io/viewer/';
 
 async function walkExport(opt = {}) {
   if (WX.busy) return;
   if (typeof CompressionStream === 'undefined') { flash('This browser cannot make a walk file (it needs a newer Chrome or Edge)'); return; }
-  WX.busy = true; WX.phone = !!opt.phone;
+  WX.busy = true; WX.phone = !!opt.phone; WX.designer = !!opt.designer && !opt.phone;
   const keep = { tab: ui.tab, view: ui.viewMode, room: S.roomId, render: ui.render3d, hidden: ui.hidden3d, cut: ui.cutaway, op: ui.wallOp, layers: ui.layers, open: ui.open, house: ui.house3d, cam: null };
   const openWas = { ...openT };
   if (typeof WALK !== 'undefined' && WALK.on) walkStop();
@@ -41,31 +43,39 @@ async function walkExport(opt = {}) {
       const L0 = S.job.layout;
       let sc;
       try {
-        S.job.layout = { ...(L0 || {}), winOnly: false };
+        S.job.layout = { ...(L0 || {}), winOnly: false, noDay: false, lightsOff: false };
+        // 0.64.504: the real ground round the house (site.js) is in before the scene is taken.
+        if (typeof siteReady === 'function' && siteOf()) await siteReady();
         buildRoom3D(); await wxModels(); buildRoom3D(); v.fitShadow(); await wxFrames(1);
         sc = await wxScene(v, ctx, scenes.length);
-        S.job.layout = { ...(L0 || {}), winOnly: true }; buildRoom3D();
+        S.job.layout = { ...(L0 || {}), winOnly: true, noDay: false, lightsOff: false }; buildRoom3D();
         const wo = await wxWinOnly(v, ctx); if (wo) sc.children.push(wo);
       } finally { S.job.layout = L0; }
       const k = scenes.length; scenes.push(sc);
       H.forEach(h => { if (list.includes(h.r)) rooms.push(withRoom(h.r, () => wxRoom(h.r, k, h.M, h.r.id === keep.room && h.r.id === r.id ? keep.cam : null))); });
     }
     if (!rooms.length) throw new Error('this job has no rooms to walk');
+    // 0.64.503: the designer file has each room's floor plan and wall elevations (the Print drawings, no prices).
+    if (WX.designer) WX.draw = wxDrawings(list);
     const html = await wxFile(rooms, scenes, ctx);
     const clean = t => String(t || '').replace(/[^\w -]/g, '').trim();
-    const name = `${clean(S.job.name) || 'Job'} walkthrough${WX.phone ? ' (phone)' : ''}.html`, blob = new Blob([html], { type: 'text/html' });
+    // 0.64.500: the designer file (Send to designer) is the same file with the viewer's extras, named .cdview so it opens
+    // in LARKUL Viewer (the web link or the Windows app), see viewer/README.md.
+    const name = WX.designer ? `${clean(S.job.name) || 'Job'} for designers.cdview` : `${clean(S.job.name) || 'Job'} walkthrough${WX.phone ? ' (phone)' : ''}.html`, blob = new Blob([html], { type: 'text/html' });
     const mb = (blob.size / 1048576).toFixed(1);
     // In the hub: saved to the job's Walk Files folder (0.64.89) and put on the clipboard as a file, so Ctrl+V in an email attaches it.
     if (inHub()) {
       const where = await saveToJob(new File([blob], name, { type: 'text/html' }), 'walk');
       const clip = await fetch(`/api/ext/cabinet-designer/walk/clip?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'Content-Type': 'text/html' }, body: blob }).then(r => r.ok).catch(() => false);
-      flash(clip ? `Walk file copied (${mb} MB). Paste it into an email with Ctrl+V. Also saved to ${where}.` : `Walk file saved to ${where} (${mb} MB). Send it to the client; it opens in any browser.`);
+      const what = WX.designer ? 'Designer file' : 'Walk file';
+      flash(WX.designer ? `${what} ${clip ? 'copied' : 'saved'} (${mb} MB)${clip ? ', paste it into an email with Ctrl+V. Also saved to ' + where : ' to ' + where}. They open it in LARKUL Viewer: ${VIEWER_URL}` : clip ? `Walk file copied (${mb} MB). Paste it into an email with Ctrl+V. Also saved to ${where}.` : `Walk file saved to ${where} (${mb} MB). Send it to the client; it opens in any browser.`);
     }
-    else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); flash(`Walk file downloaded (${mb} MB)`); }
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); flash(`${WX.designer ? 'Designer' : 'Walk'} file downloaded (${mb} MB)`); }
     return blob;
   } catch (e) {
-    flash('Could not make the walk file: ' + (e && e.message || e)); console.error(e);
+    flash('Could not make the ' + (WX.designer ? 'designer' : 'walk') + ' file: ' + (e && e.message || e)); console.error(e);
   } finally {
+    WX.designer = false; WX.draw = null;
     S.roomId = keep.room; ui.house3d = keep.house; ui.render3d = keep.render; ui.hidden3d = keep.hidden; ui.cutaway = keep.cut; ui.wallOp = keep.op; ui.layers = keep.layers; ui.open = keep.open;
     Object.assign(openT, openWas);
     WX.busy = false;
@@ -86,6 +96,10 @@ async function wxModels() {
     calm = busy ? 0 : calm + 1;
     await new Promise(r => setTimeout(r, 120));
   }
+  // 0.64.450: and every picture the room is still reading (a reclaimed plank top's boards, a stone): a file made right
+  // after opening the job packed those pieces before their picture came in, plain white, and the room is built again
+  // just after this with them in.
+  if (typeof loadsSettled === 'function') await new Promise(r => loadsSettled(r, 30000 - (performance.now() - t0)));
 }
 
 /* ---------- The scene, packed small ---------- */
@@ -148,7 +162,8 @@ async function wxImage(tex, ctx) {
   if (typeof HTMLImageElement !== 'undefined' && d instanceof HTMLImageElement && !d.complete) { try { await d.decode(); } catch (_) { return false; } }
   const w = d.naturalWidth || d.videoWidth || d.width, h = d.naturalHeight || d.videoHeight || d.height; if (!w || !h) return false;
   const floor = typeof realFloor3 === 'function' && realFloor3.m && realFloor3.m.map === tex || !!(tex.userData && (tex.userData.floor || tex.userData.land));
-  const k = Math.min(1, (floor ? WX.floorTex : WX.maxTex) / Math.max(w, h)), cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(h * k));
+  // 0.64.540: a photo background (pano.js) keeps 4096 px across: it is the whole view round the room, 2048 reads soft.
+  const k = Math.min(1, (tex.userData && tex.userData.pano ? 4096 : floor ? WX.floorTex : WX.maxTex) / Math.max(w, h)), cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(h * k));
   const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch; const g = cv.getContext('2d');
   try {
     if (d.data && !d.getContext && !(d instanceof HTMLImageElement)) { const t = document.createElement('canvas'); t.width = w; t.height = h; t.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(d.data.buffer, d.data.byteOffset, w * h * 4), w, h), 0, 0); g.drawImage(t, 0, 0, cw, ch); }
@@ -162,35 +177,54 @@ async function wxImage(tex, ctx) {
 async function wxPrepMats(v, ctx) {
   const mats = new Set();
   v.root.traverse(o => { if (o.material) [].concat(o.material).forEach(m => m && mats.add(m)); });
-  for (const m of mats) for (const k of WX_TEX) { const t = m[k]; if (t && t.isTexture && !(await wxImage(t, ctx))) ctx.badTex.add(t); }
+  // 0.64.169: the phone file leaves out the grain surface and shine maps (realSurf3), to stay light.
+  for (const m of mats) for (const k of WX_TEX) { const t = m[k]; if (t && t.isTexture && ((WX.phone && t.userData && t.userData.surf) || !(await wxImage(t, ctx)))) ctx.badTex.add(t); }
 }
 function wxMat(m, ctx) {
   if (!m) return undefined;
   if (ctx.meta.materials[m.uuid]) return m.uuid;
   const off = []; WX_TEX.forEach(k => { if (m[k] && ctx.badTex.has(m[k])) { off.push([k, m[k]]); m[k] = null; } });
+  const r1 = m.roughness; if (off.some(([k]) => k === 'roughnessMap') && m.userData && m.userData.rough0 != null) m.roughness = m.userData.rough0;
   try {
     const j = m.toJSON(ctx.meta);
     if (typeof realCeil3 === 'function' && realCeil3.m === m) j.userData = { ...(j.userData || {}), ceil: 1 };
     ctx.meta.materials[m.uuid] = j;
-  } finally { off.forEach(([k, t]) => { m[k] = t; }); }
+  } finally { off.forEach(([k, t]) => { m[k] = t; }); if (r1 !== undefined) m.roughness = r1; }
   return m.uuid;
 }
 // What the walk file keeps from each object's notes: what blocks the way, what opens, and nothing about parts.
 function wxUserData(o) {
   const u = o.userData || {}, out = {};
+  // 0.64.464: light switches (lg, lgName) too, so the file's Walk bar has the room's switches.
+  // 0.64.528: ghost options (gpl, ghostplans.js) too, so the file's Walk bar shows or hides each one.
   // 0.64.57: ceiling cans (puck, k0: they ease off as daylight comes up, and Lights off reaches them) and the window sky
   // lights (winSky, winBounce) keep their notes, as in the app.
-  ['noBounds', 'cut', 'layer', 'fixtId', 'wall', 'land', 'noAO', 'wallDetail', 'room', 'hw', 'hwHide', 'puck', 'k0', 'winSky', 'winBounce', 'walkOn'].forEach(k => { if (u[k] !== undefined && typeof u[k] !== 'object') out[k] = u[k]; });
+  ['noBounds', 'cut', 'layer', 'fixtId', 'wall', 'land', 'noAO', 'wallDetail', 'room', 'hw', 'hwHide', 'puck', 'k0', 'winSky', 'winBounce', 'walkOn', 'doorBlack', 'lg', 'lgName', 'gpl', 'gplSub', 'shadeGlow', 'shKind', 'bounceRoom', 'panoSun'].forEach(k => { if (u[k] !== undefined && typeof u[k] !== 'object') out[k] = u[k]; });
   // 0.64.21: hinge links and guide middle members follow their door or drawer (hwFollow) in the file too.
   if (u.hwLink) out.hwLink = u.hwLink; if (u.hwP) out.hwP = u.hwP; if (u.hwHalf) out.hwHalf = true;
   if (u.cabId) out.cabId = u.cabId;
+  // 0.64.470: a mirror's glass and the room's box its reflection lines up with (real3d.js).
+  if (Array.isArray(u.mir)) out.mir = u.mir.slice();
   if (u.open && u.cabId) {
     const op = u.open;
     if (op.kind === 'door') out.open = { kind: 'door', sign: op.sign, swing: doorSwing(o), ...(op.lead ? { lead: op.lead } : {}) };
+    else if (op.kind === 'lid') out.open = { kind: 'lid', max: op.max };
     else if (op.kind === 'pocket') out.open = { kind: 'pocket', sign: op.sign, base: { x: op.base.x, z: op.base.z }, dx: op.dx, dz: op.dz };
+    else if (op.kind === 'rollout') out.open = { kind: 'rollout', out: op.out, ...(op.own ? { own: 1 } : {}) };
+    else if (op.kind === 'drop') out.open = { kind: 'drop', down: op.down, pace: op.pace };   // 0.64.629: a pull-down unit
     else out.open = { kind: 'drawer', travel: drawerOut(o) };
+    if (op.fk && op.kind !== 'pocket') out.open.fk = op.fk;   // 0.64.349: opens on its own (frontToggle, walk3d.js)
+    // 0.64.357: the cabinet's open order (fronts opening after others, frontOrder in build.js) goes with it.
+    if (op.fk && typeof frontOrder === 'function') { const c = cab(u.cabId), ord = c && frontOrder(c); if (ord) out.open.order = ord; }
   }
+  // 0.64.249: a curtain's or blind's moving part (softMove, plain numbers) and the fixture it opens with.
+  if (u.open && u.open.kind === 'soft' && u.openId) { out.openId = u.openId; out.open = { ...u.open }; }
+  // 0.64.606: a lift-up lid (view3d.js lidHinge3) opens on a tap too.
+  if (u.open && u.open.kind === 'lid' && u.openId && !u.cabId) { out.openId = u.openId; out.open = { kind: 'lid', max: u.open.max }; }
   if (u.doorLeaf) out.doorLeaf = JSON.parse(JSON.stringify(u.doorLeaf));
+  // 0.64.500: the designer file's Photo render and Blender (photo.js photoScene) need to know the ceiling and where the
+  // floor stops under the walls. Look only, nothing about parts or prices.
+  if (WX.designer) { if (u.isCeil) out.isCeil = true; if (u.floorIn && typeof u.floorIn === 'object') out.floorIn = JSON.parse(JSON.stringify(u.floorIn)); }
   return Object.keys(out).length ? out : null;
 }
 function wxNode(o, ctx) {
@@ -198,8 +232,14 @@ function wxNode(o, ctx) {
   // 0.64.30 (Ayden 2026-11-27: "remove the hinges guides and locks and remove the background outside"): the Phone walk
   // file (0.64.38) carries no hinges, plates, drawer guides or locks and no outside landscape (sky dome, ground, trees);
   // the Computer one keeps them, like the app.
-  if (WX.phone && (o.userData.hw || o.userData.land)) return null;
-  if (o.visible === false && !o.userData.cut) return null;
+  // 0.64.540: Pure black stays (one plain dome, nothing to slow a phone down), so the phone sees black past the room too.
+  if (WX.phone && (o.userData.hw || (o.userData.land && o.userData.land !== 'root' && o.userData.land !== 'black'))) return null;
+  // 0.64.522: a room's own bounce light, hidden until Walk stands in that room (walk3d.js walkCullRooms), goes in too.
+  // 0.64.586 (Ayden 2026-12-18: "walk file when loaded doesnt show any pullouts or cabinet interior parts", "no drawers",
+  // "no shelves"): hardware, drawer boxes and insides of a shut cabinet (hwHide) are hidden by the 3D view while it is
+  // shut (hwCull3, since 0.64.365; the insides since 0.64.454), so the room was packed without them and the file had
+  // nothing to show when a cabinet opened. They go in: the file hides and shows them itself (walkHwCull).
+  if (o.visible === false && !o.userData.cut && !o.userData.hwHide && !o.userData.gplSub && !(o.isLight && o.userData.bounceRoom)) return null;
   let j;
   if (o.isLight) { j = o.toJSON().object; delete j.children; }
   else {
@@ -217,6 +257,8 @@ function wxNode(o, ctx) {
   if (o.renderOrder) j.renderOrder = o.renderOrder;
   if (o.frustumCulled === false) j.frustumCulled = false;
   const ud = wxUserData(o); if (ud) j.userData = ud; else delete j.userData;
+  // 0.64.595: the job's pieces a ghost option stands in for start hidden (the option starts shown); the Walk bar brings them back.
+  if (o.userData.gplSub) j.visible = false;
   // 0.64.57: a spot light's aim (ceiling cans shine straight down, window sky lights into the room). The aim point is
   // not packed on its own, so the cans in the file all pointed at one spot on the floor.
   if (o.isSpotLight && o.target && o.target.parent === o.parent) j.userData = { ...(j.userData || {}), tgt: o.target.position.toArray() };
@@ -234,10 +276,22 @@ async function wxScene(v, ctx, k) {
 }
 // 0.64.57: what Only through windows adds to the room just built (winSeal3 shell, windowSky3 lights), in one group the
 // walk file shows only with that light picked.
+// 0.64.586: only the shell and the window lights themselves. A joined room has its shell inside the room's group, and the
+// whole room group went in here, so the file carried every joined room twice (the second copy, built without the 3D
+// view's hidden insides, sat in this group, shown only with Only through windows).
 async function wxWinOnly(v, ctx) {
   v.root.updateMatrixWorld(true);
-  const seal = c => { let s = false; c.traverse(x => { if (x.userData.seal) s = true; }); return s; };
-  const kids = v.root.children.filter(c => (c.isLight && (c.userData.winSky || c.userData.winBounce)) || (!c.isLight && seal(c))).map(c => wxNode(c, ctx)).filter(Boolean);
+  const own = o => o.userData.seal || (o.isLight && (o.userData.winSky || o.userData.winBounce));
+  const pick = o => {
+    if (own(o)) return wxNode(o, ctx);
+    if (o.isLight || o.visible === false || (!o.isGroup && o.type !== 'Object3D')) return null;
+    const kids = o.children.map(pick).filter(Boolean); if (!kids.length) return null;
+    o.updateMatrix();
+    const j = { uuid: o.uuid, type: 'Group', matrix: o.matrix.toArray().map(n => Math.round(n * 1e5) / 1e5), children: kids };
+    const ud = wxUserData(o); if (ud) { delete ud.open; j.userData = ud; }
+    return j;
+  };
+  const kids = v.root.children.map(pick).filter(Boolean);
   return kids.length ? { uuid: THREE.MathUtils.generateUUID(), type: 'Group', matrix: new THREE.Matrix4().toArray(), userData: { winOnly: 1 }, children: kids } : null;
 }
 // One room as the Walk needs it (the open room's own plan), in scene k at place M.
@@ -260,6 +314,38 @@ function wxFixt(f) {
   return out;
 }
 
+/* ---------- Drawings (designer file) ---------- */
+// 0.64.500 (Ayden 2026-12-16): each room's floor plan and wall elevations, drawn by Print's own pages (print.js
+// printPlanPage / printElevPage: the Builder drawings, dimensions and cabinet numbers, no prices), only the drawing
+// kept. The styles they use go with them: every rule of the app's stylesheets that matches something in them.
+function wxDrawings(list) {
+  if (typeof printPlanPage !== 'function' || typeof printElevPage !== 'function') return null;
+  const head = () => '', svgOf = h => { const m = /<svg class="mp-svg"[\s\S]*<\/svg>/.exec(h || ''); return m ? m[0] : ''; };
+  const rooms = {};
+  list.forEach(r => {
+    const out = [];
+    try { const p = svgOf(printPlanPage(r, head)); if (p) out.push({ name: 'Floor plan', svg: p }); } catch (e) { console.warn('designer plan', e); }
+    try { printWallSides(r).forEach(ws => { const e = svgOf(printElevPage(r, ws, head)); if (e) out.push({ name: ws.name, svg: e }); }); } catch (e) { console.warn('designer elevations', e); }
+    if (out.length) rooms[r.id] = out;
+  });
+  if (!Object.keys(rooms).length) return null;
+  const box = document.createElement('div'); box.className = 'mp-page mp-draw'; box.style.cssText = 'position:fixed;left:-10000px;top:0;width:800px;height:600px';
+  box.innerHTML = Object.values(rooms).flat().map(d => d.svg).join(''); document.body.appendChild(box);
+  let css = '';
+  try {
+    for (const sh of document.styleSheets) {
+      let rules; try { rules = sh.cssRules; } catch (_) { continue; }
+      for (const r of rules || []) {
+        if (r.type !== 1 || !r.selectorText) continue;
+        if (/(^|,)\s*:root\b/.test(r.selectorText) && /--/.test(r.cssText)) { css += r.cssText.replace(/:root/g, '.wxd-draw') + '\n'; continue; }
+        let hit = false; try { hit = !!box.querySelector(r.selectorText) || box.matches(r.selectorText); } catch (_) {}
+        if (hit) css += r.cssText + '\n';
+      }
+    }
+  } finally { box.remove(); }
+  return { css, rooms };
+}
+
 /* ---------- The file ---------- */
 async function wxText(url) { const r = await fetch(url); if (!r.ok) throw new Error('could not read ' + url); return r.text(); }
 async function wxDataUrl(url) { const b = await (await fetch(url)).blob(); return new Promise(res => { const f = new FileReader(); f.onload = () => res(f.result); f.readAsDataURL(b); }); }
@@ -270,49 +356,95 @@ async function wxGzip(parts) {
 // The Walk's own styles from the app, so the walk file looks like Walk in the 3D view.
 function wxWalkCss() {
   let out = '';
-  for (const sh of document.styleSheets) { let rules; try { rules = sh.cssRules; } catch (_) { continue; } for (const r of rules || []) if (r.selectorText && /walk/.test(r.selectorText)) out += r.cssText + '\n'; }
+  for (const sh of document.styleSheets) { let rules; try { rules = sh.cssRules; } catch (_) { continue; } for (const r of rules || []) if ((r.selectorText && /walk/.test(r.selectorText)) || (r.type === 7 && /walk/.test(r.name))) out += r.cssText + '\n'; }  // 0.64.467: with the spinner's turn (@keyframes walkspin)
   return out;
 }
+// 0.64.424 (Ayden 2026-12-15, walk file "aoNormalOf is not defined"): the Realistic look (js/real3d.js: corner shading,
+// sun, lights) goes in as the WHOLE file, like walk3d.js, instead of a hand-picked list of its functions: 0.64.405 added
+// aoNormalOf there and the list never got it, so every walk file stopped at the first frame. Anything still picked one
+// by one below (from other files) is checked by the cabinet guard (guard/cabinets/walkfile.js): a name the file's code
+// uses that the file doesn't carry fails the check.
+// 0.64.500 (Ayden 2026-12-16): the designer file also carries the app's Photo render (js/photo.js) and Blender export
+// (js/export3d.js) whole, the path tracer, and the Blender add-on, with WXD_SHIM answering the names they use.
 function wxPlayerCode(lib) {
-  const fns = [Viewer3D, aoSetup, aoTargets, realAO, sunAt, sunTurn, realLight, landSun, pocketMove, wg, roomViewDir, hwLinkSet, hwFollow].map(f => f.toString()).join('\n');
-  const consts = `const AO = { on: true };\nconst aoCoarse = ${aoCoarse.toString()};\nconst AO_VERT = ${JSON.stringify(AO_VERT)};\nconst AO_FRAG = ${JSON.stringify(AO_FRAG)};\nconst AO_BLUR = ${JSON.stringify(AO_BLUR)};\nconst sunLabel = ${sunLabel.toString()};\nconst mixHex = ${mixHex.toString()};\nconst ease = ${ease.toString()};\nconst CASE = ${JSON.stringify(CASE)};\nconst fixtInner = ${fixtInner.toString()};\n${doorType.toString()}\n${doorHasLeaf.toString()}\nconst fixtList = () => S.fixtures || [];\nconst fixtById = id => fixtList().find(f => f.id === id);\n`;
-  return [lib.three, lib.orbit, lib.icons, WX_SHIM, consts, fns, lib.walk, wxPlayer.toString(), 'wxPlayer(WXDATA);'].join('\n;\n');
+  const dz = lib.photo ? [lib.photo, lib.ex3, wallPt.toString(), `const WXD_PT = ${JSON.stringify(lib.pt)};\nconst BLEND_ADDON = ${JSON.stringify(lib.addon || '')};\n${WXD_SHIM}`] : [];
+  const fns = [Viewer3D, progExt3, progPrep3, progReady3, progGate3, texWarm3, shadowKeep3, hwCull3, lightRig3, lightRigOff3, keepLooks3, sunTurn, landSun, pocketMove, wg, roomViewDir, hwLinkSet, hwFollow, softMove].map(f => f.toString()).join('\n');
+  const consts = `const BEVEL3 = ${JSON.stringify(BEVEL3)};\nconst surfLate3 = new WeakMap(), surfOf3 = ${surfOf3.toString()};\nconst ease = ${ease.toString()};\nconst CASE = ${JSON.stringify(CASE)};\nconst fixtInner = ${fixtInner.toString()};\n${doorType.toString()}\n${doorHasLeaf.toString()}\nconst fixtList = () => S.fixtures || [];\nconst fixtById = id => fixtList().find(f => f.id === id);\n`;
+  return [lib.three, lib.orbit, lib.icons, WX_SHIM, lib.real, consts, fns, lib.walk, ...dz, wxPlayer.toString(), 'wxPlayer(WXDATA);'].join('\n;\n');
 }
 async function wxFile(rooms, scenes, ctx) {
-  const [three, orbit, icons, walk, logo] = await Promise.all([wxText('vendor/three.min.js'), wxText('vendor/OrbitControls.js'), wxText('js/icons.js'), wxText('js/walk3d.js'), wxDataUrl('img/logo.png')]);
+  const [three, orbit, icons, walk, real, logo, bake] = await Promise.all([wxText('vendor/three.min.js'), wxText('vendor/OrbitControls.js'), wxText('js/icons.js'), wxText('js/walk3d.js'), wxText('js/real3d.js'), wxDataUrl('img/logo.png'), wxText('js/walkbake.js')]);
+  const dz = WX.designer ? await Promise.all([wxText('js/photo.js'), wxText('js/export3d.js'), wxText('vendor/pt/pathtracer.min.js'), wxText('blender/cabinet_designer_blender.py')]) : null;
   const meta = ctx.meta, vals = o => Object.values(o);
   const data = {
-    v: 1, phone: !!WX.phone, name: S.job.name || 'Your job', made: new Date().toISOString().slice(0, 10), sun: typeof SUN === 'object' ? SUN.hour : 15, winOnly: typeof lay === 'function' && !!lay().winOnly,
+    v: 1, phone: !!WX.phone, designer: WX.designer ? 1 : 0, ...(WX.designer && WX.draw ? { draw: WX.draw } : {}), name: S.job.name || 'Your job', made: new Date().toISOString().slice(0, 10), sun: typeof SUN === 'object' ? SUN.hour : 15, sky: typeof sunSkyNow === 'function' ? sunSkyNow() : null, winOnly: typeof winOnlyNow === 'function' && winOnlyNow(), noDay: typeof noDayNow === 'function' && noDayNow(), lightsOff: typeof lightsOffNow === 'function' && lightsOffNow(),
+    // 0.64.464: the light switches that are off (lights.js), as in the app; the file's Walk bar switches them.
+    lgOff: typeof lightGroupsSync === 'function' ? lightGroupsSync() : {},
+    // 0.64.477: the rooms whose lights are off seen from the other rooms of the house (lights.js lightAwaySync).
+    lgAway: typeof lightAwaySync === 'function' ? lightAwaySync() : {},
     rooms,
     scene: { metadata: { version: 4.5, type: 'Object', generator: 'Cabinet Designer walk file' }, geometries: vals(meta.geometries), materials: vals(meta.materials), textures: vals(meta.textures), images: vals(meta.images), object: { uuid: THREE.MathUtils.generateUUID(), type: 'Group', matrix: new THREE.Matrix4().toArray(), children: scenes } },
   };
-  const enc = new TextEncoder(), code = enc.encode(wxPlayerCode({ three, orbit, icons, walk })), json = enc.encode(JSON.stringify(data));
+  const enc = new TextEncoder(), code = enc.encode(wxPlayerCode({ three, orbit, icons, walk: walk + '\n;\n' + bake, real, ...(dz ? { photo: dz[0], ex3: dz[1], pt: dz[2], addon: dz[3] } : {}) })), json = enc.encode(JSON.stringify(data));
   const head = new Uint32Array([code.length, json.length]), pad = new Uint8Array((4 - (8 + code.length + json.length) % 4) % 4);
   const gz = await wxGzip([head, code, json, pad, ...ctx.chunks]);
   const b64 = await new Promise(res => { const f = new FileReader(); f.onload = () => res(String(f.result).split(',')[1]); f.readAsDataURL(gz); });
   const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+  // 0.64.355 (Ayden 2026-12-11: "can it detect when its opened without downloading it and just tell them they need to
+  // download the file"): a preview (email, Google Drive, OneDrive, a phone's file viewer) runs no code, so the file says
+  // it in plain words that need no code: a note at the very top for viewers that show the file as text, and the card
+  // below, readable even when the preview drops the styles. Running code hides it; see WX_BOOT for framed previews.
+  return `<!doctype html>
+<!-- DOWNLOAD THIS FILE FIRST. This is a 3D walkthrough of your job from LARKUL Custom. A preview (email, Google Drive,
+     OneDrive, a phone's file viewer) can't show it. Download or save the file, then open it in Chrome, Safari or Edge. -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <title>${esc(data.name)} · Walkthrough</title><meta name="description" content="3D walkthrough by LARKUL Custom">
 <style>${wxWalkCss()}\n${WX_CSS}</style></head><body>
 <div class="wx-wrap view3d-wrap" id="wxwrap"><div class="wx-host" id="wxhost"></div></div>
-<div class="wx-load" id="wxload"><img src="${logo}" alt="LARKUL Custom"><b>${esc(data.name)}</b><span id="wxmsg">This is only a preview, which can’t run the 3D walkthrough. Open the file in a web browser (Chrome, Safari or Edge) to walk through it.</span></div>
+<div class="wx-load" id="wxload"><img src="${logo}" alt="LARKUL Custom" width="160" height="80" style="height:80px;width:auto"><b>${esc(data.name)}</b>
+<p class="wx-dl" style="font-size:20px;font-weight:700;margin:6px 0 0">Please download this file to see your 3D walkthrough</p>
+<span id="wxmsg">You’re looking at a preview, and a preview can’t show the 3D. Download or save the file, then open it in Chrome, Safari or Edge. It works best on a computer.</span>
+<a id="wxhere" class="btn link" href="#" hidden>Try it here anyway</a><i class="wxbar"><em></em></i></div>
+<script>${WX_EARLY}</script>
 <img id="wxlogo" src="${logo}" alt="" hidden>
 <script id="wxd" type="application/octet-stream">${b64}</script>
 <script>${WX_BOOT}</script></body></html>`;
 }
+// 0.64.607 (Ayden 2026-12-19: "a tiny loading screen with my logo on the front ... so they know their walkthrough is
+// loading"): runs as soon as the browser reaches it, before it reads the packed block (megabytes, seconds on a phone),
+// so a downloaded file shows the logo card saying it is opening from the first moment instead of "Please download this
+// file". A preview that runs no code keeps the download words; one in a frame is left to WX_BOOT ("Try it here anyway").
+const WX_EARLY = `(function () { try { if (window.self !== window.top) return; } catch (_) { return; }
+  var l = document.getElementById('wxload'), m = document.getElementById('wxmsg'); if (!l || !m) return;
+  l.className = 'wx-load run'; m.textContent = 'Opening your 3D walkthrough…'; })();`;
 // Unpacks the file: the code and the room come gzipped in one block (about a quarter of the size).
 const WX_BOOT = `(async function () {
   var msg = function (t) { var m = document.getElementById('wxmsg'); if (m) m.textContent = t; };
   // 0.64.27: the card's own words are for a viewer that runs no code (a phone's file preview); running code says so.
   // Anything that goes wrong while opening is written on the card, so a phone shows why instead of waiting forever.
-  var ld = document.getElementById('wxload'); if (ld) ld.className += ' run';
+  var ld = document.getElementById('wxload');
+  var DL = ' If you opened it from an email or a preview, download the file first, then open it in Chrome, Safari or Edge.';
+  window.WXDL = DL;
+  // 0.64.424 (Ayden 2026-12-15): a mistake in the file's own code (a name it doesn't carry, like "aoNormalOf is not
+  // defined") is not fixed by downloading, so it no longer says to; it says the file needs making again.
+  var FIX = ' This is a problem in the file itself, not your computer or browser. Please let LARKUL Custom know so they can send you a new one.';
+  var tip = function (e, t) { return (e && /^(Reference|Type|Syntax|Range)Error$/.test(e.name)) || /\\b(Reference|Type|Syntax|Range)Error\\b/.test(String(t)) ? FIX : DL; };
+  window.WXTIP = tip;
+  // 0.64.355: a preview that runs code inside a frame (some mail and file sites) keeps the download card up, with a
+  // way to try anyway. Opened from a download (file://) or a link, the page is never in a frame.
+  var framed = false; try { framed = window.self !== window.top; } catch (_) { framed = true; }
+  if (framed) {
+    var here = document.getElementById('wxhere');
+    if (here) { here.hidden = false; await new Promise(function (r) { here.onclick = function (e) { e.preventDefault(); here.remove(); r(); }; }); }
+  }
+  if (ld && !/\\brun\\b/.test(ld.className)) ld.className += ' run';
   msg('Opening your 3D walkthrough…');
-  var fail = function (t) { if (document.getElementById('wxload')) { msg('This walkthrough could not open: ' + t); if (ld) ld.className = 'wx-load'; } };
-  window.addEventListener('error', function (e) { fail(e.message || 'an error'); });
-  window.addEventListener('unhandledrejection', function (e) { fail((e.reason && e.reason.message) || String(e.reason)); });
-  setTimeout(function () { var m = document.getElementById('wxmsg'); if (m && document.getElementById('wxload') && / …$|…$/.test(m.textContent)) m.textContent += ' (taking a while: if nothing changes, close other apps and tabs and open the file again)'; }, 30000);
+  var fail = function (t, e) { if (document.getElementById('wxload')) { msg('This walkthrough could not open: ' + t + '.' + tip(e, t)); if (ld) ld.className = 'wx-load err'; } };
+  window.addEventListener('error', function (e) { fail(e.message || 'an error', e.error); });
+  window.addEventListener('unhandledrejection', function (e) { fail((e.reason && e.reason.message) || String(e.reason), e.reason); });
+  setTimeout(function () { var m = document.getElementById('wxmsg'); if (m && document.getElementById('wxload') && / …$|…$/.test(m.textContent)) m.textContent += ' (taking a while: if nothing changes, close other apps and tabs and open the file again.' + DL + ')'; }, 30000);
   try {
-    if (typeof DecompressionStream === 'undefined') { msg('Please open this file in an up to date Chrome, Safari, Edge or Firefox.'); return; }
+    if (typeof DecompressionStream === 'undefined') { msg('Please open this file in an up to date Chrome, Safari, Edge or Firefox.' + DL); if (ld) ld.className = 'wx-load err'; return; }
     // 0.64.26: the browser's own base64 reader (fetch of a data: link) is many times quicker on a phone than a loop.
     var el0 = document.getElementById('wxd'), t = el0.textContent, blob; el0.remove();
     try { blob = await (await fetch('data:application/octet-stream;base64,' + t)).blob(); }
@@ -324,7 +456,7 @@ const WX_BOOT = `(async function () {
     var json = JSON.parse(dec.decode(new Uint8Array(buf, 8 + head[0], head[1]))), at = 8 + head[0] + head[1]; at += (4 - at % 4) % 4;
     window.WXDATA = { data: json, bin: buf.slice(at) };
     var el = document.createElement('script'); el.textContent = code; document.body.appendChild(el);
-  } catch (e) { fail(e && e.message || e); }
+  } catch (e) { fail(e && e.message || e, e); }
 })();`;
 
 // Names the Walk and the 3D view expect from the app, answered by the walk file.
@@ -332,11 +464,10 @@ const WX_SHIM = `
 const ui = { viewMode: '3d', tab: 'room', sel: null, render3d: true, hidden3d: false, open: {}, layers: {} };
 const S = { walls: [], fixtures: [], rooms: [], roomId: null, cabinets: [], shapes: [] };
 let roomViewer = null, openAnim = 0, R3 = true;
-const openT = {}, plain3 = {}, metal3 = {}, matCache3 = {}, viewers = [], AUTO_CEIL = { n: 0 };
-const SUN = { hour: 15 };
+const openT = {}, plain3 = {}, pullPlain3 = {}, metal3 = {}, matCache3 = {}, viewers = [], AUTO_CEIL = { n: 0 };
 const $ = s => document.querySelector(s);
 const has3D = () => typeof THREE !== 'undefined';
-const WXP = { scenes: {}, shown: null, opens: new Set(), lamps: false, ceil: null };
+const WXP = { scenes: {}, shown: null, opens: new Set(), order: {}, lamps: false, ceil: null };
 function setView() {} function select() {} function fixSel() {} function save() {} function view3dPreset() {} function render() {}
 function ensureRoomViewer() {} function renderRoom() {} function fitView() {}
 function flash(t) { const f = document.getElementById('wxflash'); if (!f) return; f.textContent = t; f.hidden = false; clearTimeout(flash.t); flash.t = setTimeout(() => { f.hidden = true; }, 2600); }
@@ -353,10 +484,10 @@ function buildRoom3D() {
   v.requestRender();
 }
 function wall(id) { return S.walls.find(w => w.id === id); }
-function cab(id) { return WXP.opens.has(id) ? { id } : null; }
+function cab(id) { return WXP.opens.has(id) ? { id, order: WXP.order[id] || null } : null; }
 function openable(c) { return !!c && WXP.opens.has(c.id); }
 function clearDoorLimits() {}
-function setOpen(ids, v) { ids.forEach(id => { if (v === undefined ? !ui.open[id] : v) ui.open[id] = true; else delete ui.open[id]; }); wxAnimateOpen(); }
+function setOpen(ids, v) { ids.forEach(id => { const was = !!ui.open[id]; if (v === undefined ? !ui.open[id] : v) ui.open[id] = true; else delete ui.open[id]; frontPartReset(id, was); }); wxAnimateOpen(); }
 function roomLights() { return WXP.lamps ? [{ kind: 'ceiling' }] : []; }
 // 0.64.57: the light picked in the walk file (Daylight + lights, Lights only, Window light only).
 function winOnlyNow() { return !!WXP.winOnly; }
@@ -382,6 +513,67 @@ function wxShrinkTex(t, max) {
 }
 `;
 
+// 0.64.500 (Ayden 2026-12-16): what the designer file adds to the walk file: Look around as well as Walk, the time of
+// day, and the app's own Photo render and Blender export (js/photo.js and js/export3d.js, carried whole). These answer
+// the names those two use from the app.
+const WXD_SHIM = `
+S.job = { name: (WXDATA.data && WXDATA.data.name) || 'Job' };
+function inHub() { return false; }
+function lightsOffNow() { return typeof WALK === 'object' && !!WALK.dark; }
+function noDayNow() { return !!WXP.noDay; }
+function lightMode() { return WXP.mode || 'day'; }
+function steadyNow() { return false; }
+// 0.64.504: the real site (site.js) is already baked into the file's scene; export3d.js only asks whether it is loaded.
+const SITE = { data: true };
+// The path tracer comes in the file (WXD_PT), loaded the first time a photo or Blender file is made.
+photoLoad = function () {
+  if (!photoLib) photoLib = import(URL.createObjectURL(new Blob([WXD_PT], { type: 'text/javascript' }))).catch(e => { photoLib = null; throw e; });
+  return photoLib;
+};
+// The room's drawings (made by Print in Cabinet Designer, see wxDrawings), one at a time, fitted to the screen.
+function wxdDraw() {
+  const D = WXDATA.data.draw, list = D && D.rooms[S.roomId]; if (!list) { flash('No drawings for this room'); return; }
+  if (!document.getElementById('wxdcss')) { const st = document.createElement('style'); st.id = 'wxdcss'; st.textContent = D.css; document.head.appendChild(st); }
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const box = document.createElement('div'); box.className = 'wxd-draw';
+  box.innerHTML = '<div class="wxd-dhead"><b>' + esc((curRoom() || {}).name || '') + '</b><span class="wxd-dtabs">' + list.map((d, i) => '<button class="btn sm" data-i="' + i + '" aria-pressed="' + (i === 0) + '">' + esc(d.name) + '</button>').join('') + '</span><button class="btn sm" data-x="1">' + icon('close') + 'Close</button></div><div class="wxd-dpic mp-page mp-draw"></div>';
+  document.body.appendChild(box);
+  const pic = box.querySelector('.wxd-dpic'), show = i => { pic.innerHTML = list[i].svg; box.querySelectorAll('[data-i]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.i === i))); };
+  show(0);
+  box.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.x) box.remove(); else show(+b.dataset.i); });
+  const esc2 = e => { if (e.key === 'Escape') { box.remove(); removeEventListener('keydown', esc2, true); } }; addEventListener('keydown', esc2, true);
+}
+// Photo and Blender in the Walk bar too (they shoot from where you stand), and Look around in the bar at the bottom.
+function wxdUI(v, bar) {
+  document.body.classList.add('wx-dz');
+  const tools = '<button class="btn" data-wxd="photo" title="A photo-quality picture of this view (takes a minute or two)">' + icon('camera') + 'Photo</button>'
+    + '<button class="btn" data-wxd="blender" title="Open this view in Blender (free from blender.org) for a photo">' + icon('cube') + 'Blender</button>';
+  const draw = WXDATA.data.draw ? '<button class="btn" data-wxd="draw" title="The floor plan and wall elevations of this room">' + icon('elev') + 'Drawings</button>' : '';
+  const box = document.createElement('span'); box.className = 'wxd-tools';
+  box.innerHTML = '<button class="btn primary" data-wxd="walk" title="Walk through the rooms">' + icon('walk') + 'Walk</button>'
+    + '<label class="wx-sun" title="Time of day">' + icon('sun') + '<input id="wxsun" type="range" min="5" max="22" step="0.25" value="' + SUN.hour + '" aria-label="Time of day"><span id="wxsunl">' + sunLabel(SUN.hour) + '</span></label>' + tools + draw;
+  bar.appendChild(box);
+  box.querySelector('#wxsun').addEventListener('input', e => walkSunSet(v, +e.target.value));
+  const go = (k, b) => {
+    if (b) b.blur();
+    if (k === 'walk') { walkStart(); return; }
+    // A full screen walk is left first, so the picture's window shows.
+    if (WALK.on) walkFull(false);
+    if (k === 'photo') photoOpen(); else if (k === 'blender') blenderExport(); else if (k === 'draw') wxdDraw();
+  };
+  bar.addEventListener('click', e => { const b = e.target.closest('[data-wxd]'); if (b) go(b.dataset.wxd, b); });
+  const ui0 = walkUI;
+  walkUI = function (v2, on) {
+    ui0(v2, on);
+    const st = on && WALK.ui && WALK.ui.querySelector('[data-walk=stop]'); if (!st) return;
+    const t = document.createElement('span'); t.className = 'wxd-tools'; t.innerHTML = tools.replace(/class="btn"/g, 'class="btn sm"');
+    st.before(t);
+    t.addEventListener('pointerdown', e => e.stopPropagation());
+    t.addEventListener('click', e => { e.stopPropagation(); const b = e.target.closest('[data-wxd]'); if (b) go(b.dataset.wxd, b); });
+  };
+}
+`;
+
 // The walk file's page: everything below runs in the client's browser, not in Cabinet Designer.
 function wxPlayer(W) {
   const D = W.data, bin = W.bin;
@@ -398,7 +590,8 @@ function wxPlayer(W) {
   let v;
   try { v = new Viewer3D(host); } finally { HTMLCanvasElement.prototype.getContext = gc0; }
   roomViewer = v; viewers.push(v);
-  if (!v.ok) { document.getElementById('wxmsg').textContent = 'This browser could not start 3D. Try Chrome or Safari.'; document.getElementById('wxload').className = 'wx-load'; return; }
+  // 0.64.355: no 3D at all is what most previews that do run code give; the download card says what to do.
+  if (!v.ok) { document.getElementById('wxmsg').textContent = 'This viewer can’t show 3D. Download or save the file, then open it in Chrome, Safari or Edge. It works best on a computer.'; document.getElementById('wxload').className = 'wx-load'; return; }
   // 0.64.28: a phone that runs out of graphics memory drops the 3D; it's noted on screen and brought back when the
   // browser allows (every look and picture is sent to the graphics chip again).
   const el3 = v.renderer.domElement;
@@ -407,7 +600,7 @@ function wxPlayer(W) {
     v.scene.traverse(o => [].concat(o.material || []).forEach(m => { if (!m) return; m.needsUpdate = true; for (const k in m) if (m[k] && m[k].isTexture) m[k].needsUpdate = true; }));
     v.renderer.shadowMap.needsUpdate = true; v.requestRender(); wxLog('3D back.');
   });
-  v.setReal(true); SUN.hour = D.sun || 15;
+  v.setReal(true); SUN.hour = D.sun || 15; SUN.sky = D.sky || null;
   S.rooms = D.rooms;
   // 0.64.28 (Ayden 2026-11-27: the link "loads once then freezes after running like 7 frames"): phones and tablets run a
   // safe mode. One picture pixel per screen pixel, never changed while walking (changing the picture's size makes the
@@ -447,13 +640,16 @@ function wxPlayer(W) {
   };
   // 0.64.33 (Ayden 2026-11-27: "that share link looks so bad there is no point of it, could we do a 3d preview that they
   // can rotate maybe at near full quality"): the walkthrough opens at the full look (shadows, soft shading, smooth edges,
-  // shiny surfaces) and draws only when something moves. While the view turns or you walk, the picture is drawn smaller
-  // with no soft shading (its size follows how fast this computer keeps up); a moment after it stops, one full picture.
-  // A computer drawing without its graphics card only draws the small picture while moving, so turning stays smooth.
+  // shiny surfaces) and draws only when something moves; a moment after it stops, one full picture.
   // Phones keep their safe mode (one size, no soft shading). ?lite=1 on the link still gives the old simple look.
   walkRes = function () {};
-  const D2 = WXP.draft = { full: v.renderer.getPixelRatio(), pr: 0, ft: 0, at: 0, movedAt: 0, last: 0, t: 0 };
-  const capW = soft ? 640 : 1100;
+  // 0.64.426 (Ayden 2026-12-15: "get really blurry when you move even a little ... its rebuilding the lighting every
+  // time i even shift my head"): moving starts at full sharpness and only gets smaller when this computer really
+  // can't keep up (moveQ3, the same check as the app's Walk); a computer drawing without its graphics card may still go
+  // down to 20%. The shadows are kept while you look round and walk and on the still picture after it, and drawn again
+  // only when something changes (a door or drawer, the light, the time of day): before, every stop drew every light's
+  // shadow again, the pause and the light "rebuilding" after each little move.
+  const D2 = WXP.draft = { full: v.renderer.getPixelRatio(), movedAt: 0, t: 0, q: {} };
   v.controls.addEventListener('change', () => { D2.movedAt = performance.now(); });
   const movedAt = () => Math.max(D2.movedAt, (typeof WALK === 'object' && WALK.movedAt) || 0);
   v.beforeDraw = () => {
@@ -469,25 +665,17 @@ function wxPlayer(W) {
     if (phone) { AO.on = false; r.shadowMap.autoUpdate = false; return; }
     const now = performance.now(), moving = now - movedAt() < 200, anim = typeof openAnim !== 'undefined' && !!openAnim;
     const w = v.host.clientWidth, h = v.host.clientHeight; if (!w || !h) return;
-    if (!D2.pr) D2.pr = Math.min(D2.full, capW / w);
-    if (moving) {
-      // How long frames take while moving; every half second the moving picture gets smaller or bigger to keep up.
-      const gap = now - D2.last; if (gap < 300) D2.ft = D2.ft ? D2.ft * 0.8 + gap * 0.2 : gap;
-      if (now - D2.at > 500 && D2.ft) {
-        D2.at = now;
-        if (D2.ft > 40) D2.pr = Math.max(0.2, D2.pr * 0.8);
-        else if (D2.ft < 22) D2.pr = Math.min(D2.full, capW / w, D2.pr * 1.15);
-      }
-    } else D2.ft = 0;
-    D2.last = now;
-    const pr = moving ? D2.pr : D2.full;
+    const lv = moveQ3(D2.q, moving, now, soft ? MOVE_Q.length - 1 : 4);
+    // No graphics card: the moving picture starts at about 640 px wide, as before.
+    const pr = moving ? Math.min(D2.full, soft ? 640 / w : D2.full) * MOVE_Q[lv].s : D2.full;
     if (Math.abs(r.getPixelRatio() - pr) > 0.001) { r.setPixelRatio(pr); r.setSize(w, h, false); }
-    AO.on = !moving;
-    // Shadows don't change when only the view turns or you walk; worked out again for the still picture and while
-    // doors swing.
-    r.shadowMap.autoUpdate = !moving || anim;
+    v.aoMove = moving ? moveAO3(lv, soft) : '';
+    r.shadowMap.autoUpdate = false;
+    // 0.64.454: a door or drawer moving redraws the shadows a light or two a frame (walkShadowsSoon), not all every frame.
+    if (anim) walkShadowsSoon(v); else if (v.shDirty !== false) r.shadowMap.needsUpdate = true;
+    v.shDirty = false;
     // The full picture a moment after the last move.
-    if (moving) { clearTimeout(D2.t); D2.t = setTimeout(() => v.requestRender(), 230); }
+    if (moving) { clearTimeout(D2.t); D2.t = setTimeout(() => v.requestRender(true), 230); }
   };
   // A picture that takes over 1.5 s to draw is noted on screen (what the phone was doing helps find what froze it).
   const draw0 = v.draw.bind(v);
@@ -504,7 +692,8 @@ function wxPlayer(W) {
   // the room's lights off with any of them.
   const sunAt0 = sunAt;
   sunAt = h => sunAt0(WXP.noDay ? 2 : h);
-  WXP.mode = D.winOnly ? 'win' : 'day';
+  // 0.64.191: the file opens with the light picked in the app's 3D view (Lights only, Window light, lights off).
+  WXP.mode = D.noDay ? 'night' : D.winOnly ? 'win' : 'day';
   window.wxLightMode = m => {
     WXP.mode = m; WXP.winOnly = m === 'win'; WXP.noDay = m === 'night';
     Object.values(WXP.scenes).flat().forEach(o => { if (o.userData.winOnly) o.visible = WXP.winOnly; });
@@ -527,37 +716,52 @@ function wxPlayer(W) {
   };
   // Walk only: no Stop walking (the button is hidden, Esc only leaves full screen); a room picked from the list is
   // walked from its own start.
+  // 0.64.500: the designer file also has Look around (turn the room like the 3D view), so Stop walking works there.
   const walkStop0 = walkStop;
-  walkStop = () => { if (WXP.switching) walkStop0(); };
+  if (!D.designer) walkStop = () => { if (WXP.switching) walkStop0(); };
   window.wxGoRoom = id => {
     const dark = !!WALK.dark;
-    WXP.switching = true; try { walkStop0(); wxShow(id); walkStart(); } finally { WXP.switching = false; }
-    if (dark) { WALK.dark = true; walkLights(v); walkLightsBtn(); v.requestRender(); }
+    const was = !!WALK.on;
+    WXP.switching = true; try { walkStop0(); wxShow(id); if (was || !D.designer) walkStart(); } finally { WXP.switching = false; }
+    if (WALK.on || dark || walkLgAny()) { WALK.dark = dark; walkLights(v); walkLightsBtn(); walkGroupBtns(); v.requestRender(); }
   };
   const say = t => { const m = document.getElementById('wxmsg'); if (m) m.textContent = t; };
   new THREE.ObjectLoader().parseAsync(D.scene).then(all => {
+    // 0.64.450: the pieces that never move joined into one per look (walkBatch, walk3d.js), before the rooms are listed.
+    try { WXP.batch = walkBatch(all); } catch (e) { wxLog('Could not join pieces: ' + (e && e.message || e)); }
     all.children.forEach(g => { WXP.scenes[g.userData.scene] = g.children.slice(); });
     // 0.64.57: spot lights aimed where they were in the app.
     all.traverse(x => { const t = x.userData.tgt; if (x.isSpotLight && t && x.parent) { x.target.position.fromArray(t); x.parent.add(x.target); } });
     Object.values(WXP.scenes).flat().forEach(o => o.traverse(x => {
-      if (x.userData.open && x.userData.cabId) WXP.opens.add(x.userData.cabId);
+      if (x.userData.open && x.userData.cabId) { WXP.opens.add(x.userData.cabId); if (x.userData.open.order) WXP.order[x.userData.cabId] = x.userData.open.order;
+        if (x.userData.open.kind === 'drop') (WXP.slow || (WXP.slow = {}))[x.userData.cabId] = x.userData.open.pace; }
+      // 0.64.249: curtains and blinds start as they were drawn.
+      if (x.userData.open && x.userData.openId && x.userData.open.kind !== 'soft') WXP.opens.add(x.userData.openId);
+      else if (x.userData.open && x.userData.openId) { const id = x.userData.openId; WXP.opens.add(id); (WXP.cloth || (WXP.cloth = new Set())).add(id); if (x.userData.open.start) { ui.open[id] = true; openT[id] = 1; } softMove(x, openT[id] || 0); }
       if (x.material) [].concat(x.material).forEach(m => { if (m && m.userData && m.userData.ceil) WXP.ceil = m; });
+      // 0.64.470: mirrors reflect the room here too (real3d.js mirOn3).
+      if (Array.isArray(x.userData.mir) && x.isMesh && typeof MIR3 !== 'undefined') MIR3.add(x);
       if (phone && x.isLight && x.castShadow) x.castShadow = false;
       if (phone && x.material) [].concat(x.material).forEach(m => { if (m) for (const k in m) if (m[k] && m[k].isTexture) wxShrinkTex(m[k], 1024); });
     }));
+    WALK.lgOff = { ...(D.lgOff || {}) }; WALK.lgAway = { ...(D.lgAway || {}) };
     wxUI();
     wxShow(D.rooms[0].id, true);
     say('Getting the picture ready…');
-    // The first picture builds every look the room needs (slow on a phone); done behind the loading card.
+    // 0.64.467: the looks are built by Walk's own loading screen (walkReady: a step at a time, spinner and bar moving),
+    // not all at once here first (that froze the page, spinner and all, for as long as it took).
     requestAnimationFrame(() => setTimeout(() => {
-      try { v.renderer.compile(v.scene, v.cam); } catch (_) {}
-      v.draw(); WXP.shownOnce = true;
+      WXP.shownOnce = true;
       // 0.64.57 (Ayden 2026-11-30: "it still asks if you want to look around in 3d like a pan camera instead of the walk
       // only option"): the file opens straight into Walk; there is no turn-around view to pick.
-      try { walkStart(); } catch (e) { wxLog('Walk could not start: ' + (e && e.message || e)); }
+      // 0.64.500: the designer file opens in Look around (Walk is a button away).
+      // 0.64.607: Walk's loading screen is the file's logo card (walk3d.js walkLoadScreen), so it carries straight on.
+      WALK.loadHead = `<img src="${logo}" alt="LARKUL Custom" style="height:80px;width:auto"><b>${String(D.name || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))}</b>`;
+      if (!D.designer) try { walkStart(); } catch (e) { wxLog('Walk could not start: ' + (e && e.message || e)); }
+      if (WALK.on) { WALK.dark = !!D.lightsOff; walkLights(v); walkLightsBtn(); walkGroupBtns(); v.requestRender(); }
       const l = document.getElementById('wxload'); if (l) l.remove();
     }, 0));
-  }).catch(e => { say('This walkthrough could not open: ' + (e && e.message || e)); const l = document.getElementById('wxload'); if (l) l.className = 'wx-load'; });
+  }).catch(e => { say('This walkthrough could not open: ' + (e && e.message || e) + '.' + (window.WXTIP ? window.WXTIP(e, e && e.message) : window.WXDL || '')); const l = document.getElementById('wxload'); if (l) l.className = 'wx-load err'; });
 
   window.wxShow = (id, first) => {
     const r = roomById(id); if (!r) return;
@@ -584,15 +788,22 @@ function wxPlayer(W) {
       new Set([...Object.keys(openT), ...Object.keys(ui.open)]).forEach(id => {
         const goal = ui.open[id] ? 1 : 0, cur = openT[id] || 0;
         if (Math.abs(goal - cur) < 1e-3) { openT[id] = goal; return; }
-        openT[id] = cur + Math.sign(goal - cur) * Math.min(Math.abs(goal - cur), dt / 0.45); moving = true;
+        openT[id] = cur + Math.sign(goal - cur) * Math.min(Math.abs(goal - cur), dt / (WXP.cloth && WXP.cloth.has(id) ? 1 : WXP.slow && WXP.slow[id] || 0.45)); moving = true;
       });
-      v.root.traverse(o => { const op = o.userData.open; if (!op || !o.userData.cabId) return; const t = openT[o.userData.cabId] || 0;
+      frontShownT.moving = false; frontShownT.fr = (frontShownT.fr || 0) + 1;
+      v.root.traverse(o => { const op = o.userData.open, oid = o.userData.cabId || o.userData.openId; if (!op || !oid) return; let t = openT[oid] || 0;
+        if (op.kind === 'soft') { softMove(o, t); return; }
+        if (op.fk) t = frontShownT(o, oid, t, dt);   // 0.64.349: one front at a time
         if (op.kind === 'pocket') { const m = pocketMove(o, t); o.rotation.y = op.sign * m.a; o.position.set(op.base.x + m.dx, 0, op.base.z + m.dz); }
+        else if (op.kind === 'lid') o.rotation.x = -ease(t) * op.max;
         else if (op.kind === 'door') o.rotation.y = op.sign * (op.lead ? ease(t) * ease(t) : ease(t)) * op.swing;
+        else if (op.kind === 'rollout') o.position.z = (op.own ? ease(t) : rollOut3(t)) * op.out;
+        else if (op.kind === 'drop') o.position.y = dropY(t, op.down);
         else o.position.z = ease(t) * op.travel;
         hwFollow(o);
       });
       v.requestRender();
+      moving = moving || frontShownT.moving;
       openAnim = moving ? requestAnimationFrame(step) : 0;
       // Safe mode draws shadows only on a change: once the door or drawer stops.
       if (!moving) v.renderer.shadowMap.needsUpdate = true;
@@ -612,11 +823,26 @@ function wxPlayer(W) {
     const fl = document.createElement('div'); fl.className = 'wx-flash'; fl.id = 'wxflash'; fl.hidden = true;
     wrap.append(top, bar, fl);
     const rs = bar.querySelector('#wxroom'); if (rs) rs.addEventListener('change', () => { rs.blur(); wxGoRoom(rs.value); });
+    if (D.designer && typeof wxdUI === 'function') wxdUI(v, bar);
   }
   window.wxBtn = () => { if (typeof renderRoomWalkBtn === 'function') renderRoomWalkBtn(); };
 }
 
 const WX_CSS = `
+
+/* 0.64.500: the designer file (wxdUI): Walk, time of day, Photo and Blender in the bar at the bottom while looking
+   around; Photo and Blender in the Walk bar too, and Stop walking back to looking around. */
+.wx-dz .wx-wrap [data-walk=stop]{display:inline-flex}
+.wxd-tools{display:inline-flex;align-items:center;gap:8px}.wx-dz .wx-bar select{max-width:200px}.wx-bar .wx-sun{padding:0 4px}
+.wxd-draw{position:fixed;inset:0;z-index:35;background:#fff;display:flex;flex-direction:column}
+.wxd-dhead{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}.wxd-dtabs{display:flex;gap:6px;flex-wrap:wrap;flex:1}
+.wxd-dtabs .btn[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.wxd-dpic{flex:1;min-height:0;display:flex;padding:12px;overflow:auto;touch-action:pinch-zoom}.wxd-dpic svg{flex:1;width:100%;height:100%;min-height:0}
+.photo-modal{position:fixed;inset:0;z-index:40;background:rgba(20,24,32,.55);display:flex;align-items:center;justify-content:center;padding:16px}
+.photo-card{background:var(--panel);border-radius:12px;padding:12px;max-width:min(96vw,1400px);max-height:94vh;display:flex;flex-direction:column;gap:10px;box-shadow:0 10px 40px rgba(0,0,0,.3)}
+.photo-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.photo-head .grow{flex:1}.photo-st{color:var(--t-n);font-size:13px}
+.photo-pic{min-height:0;overflow:auto}.photo-pic canvas,.photo-pic img{display:block;max-width:100%;max-height:72vh;margin:auto}.photo-card [hidden]{display:none!important}
+.photo-bar{height:4px;background:var(--line);border-radius:2px;overflow:hidden}.photo-bar i{display:block;height:100%;width:0;background:var(--accent)}
 :root{--accent:#2563eb;--panel:#fff;--line:#d8dce3;--t-n:#56647a;--ink:#1d2533;color-scheme:light}
 *{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#e4e1db;font:14px/1.4 'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:var(--ink);-webkit-tap-highlight-color:transparent}
 .wx-wrap{position:fixed;inset:0}.wx-host{position:absolute;inset:0}.wx-host canvas{display:block;width:100%!important;height:100%!important;touch-action:none}
@@ -625,6 +851,9 @@ const WX_CSS = `
 .wx-wrap [data-walk=stop]{display:none}.wx-bar:empty{display:none}
 .walklight{display:flex}.walklight select{font:inherit;font-size:12px;font-weight:600;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:5px 6px;background:var(--panel);cursor:pointer}
 .walksun:has(input:disabled){opacity:.45}
+/* 0.64.162: the room picker with Back and Next room sits in the Walk bar; the old one at the bottom goes while walking. */
+.walkroom{display:inline-flex;align-items:center;gap:4px}.walkroom select{font:inherit;font-size:12px;font-weight:600;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:5px 6px;background:var(--panel);max-width:160px;cursor:pointer}
+.wx-wrap:has(.walkroom) .wx-bar{display:none}
 /* 0.64.57: the file is always walking, so the job name moves to the bottom left, clear of the Walk bar at the top. */
 .wx-wrap:has(.walkui) .wx-top{top:auto;bottom:max(12px,env(safe-area-inset-bottom))}
 .ic{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
@@ -637,8 +866,11 @@ const WX_CSS = `
 .wx-bar select{font:inherit;border:1px solid var(--line);border-radius:8px;padding:7px 8px;background:#fff;max-width:40vw}
 .wx-sun{display:flex;align-items:center;gap:6px;color:var(--t-n);font-size:12px;white-space:nowrap}.wx-sun input{width:110px;accent-color:var(--accent)}
 .wx-load{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#f4f3f0;z-index:20;padding:16px;text-align:center}.wx-load img{height:80px}.wx-load span{color:var(--t-n)}
+.wx-load p{max-width:520px}.wx-load span{max-width:520px}.wx-load.run .wx-dl,.wx-load.err .wx-dl,.wx-load [hidden]{display:none!important}.wx-load .btn.link{font-size:13px}
 .wx-load.run span::before{content:'';display:block;width:26px;height:26px;margin:4px auto 10px;border:3px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:wxspin .8s linear infinite}
 @keyframes wxspin{to{transform:rotate(360deg)}}
+/* 0.64.607: the logo card is also Walk's loading screen in the file, with its bar (walk3d.js walkLoadScreen). */
+.wx-load:not(.run) .wxbar{display:none}.wx-load .wxbar{display:block;width:220px;height:4px;border-radius:2px;background:var(--line);overflow:hidden;margin-top:2px}.wx-load .wxbar em{display:block;height:100%;background:var(--accent);transform:scaleX(0);transform-origin:left;transition:transform .3s ease-out}
 button,select,input{touch-action:manipulation}
 .wx-flash{position:absolute;left:50%;top:64px;transform:translateX(-50%);background:var(--ink);color:#fff;border-radius:8px;padding:6px 12px;font-size:13px;z-index:9}
 @media (max-width:700px),(max-height:500px){.wx-wrap:has(.walkui) .wx-top{display:none}}
@@ -653,10 +885,15 @@ button,select,input{touch-action:manipulation}
 .walkbar{top:max(10px,env(safe-area-inset-top));gap:6px;padding:5px}
 .walkbar .btn{width:44px;height:44px;padding:0;justify-content:center;font-size:0;gap:0}.walkbar .btn .ic{width:20px;height:20px}
 .walkbar .walklights[aria-pressed=true]{background:var(--ink);color:#fff}
+/* 0.64.464: light switches on their own row under the bar, named, finger-sized, so a client sees what each turns on. */
+.walkbar:has(.walkgrps:not(:empty)){flex-wrap:wrap;justify-content:center;width:calc(100% - 24px);box-sizing:border-box}
+.walkgrps{flex-basis:100%;display:flex;gap:6px;justify-content:center;flex-wrap:wrap}
+.walkbar .btn.walkgrp{width:auto;padding:0 12px;font-size:13px;gap:6px}
 .walkhint{position:absolute;top:calc(100% + 8px);left:50%;transform:translateX(-50%);background:rgba(29,37,51,.88);color:#fff;font-size:13px;padding:7px 12px;border-radius:9px;white-space:normal;width:max-content;max-width:min(92vw,420px);text-align:center;pointer-events:none}
 .walkbar:has(.walkhint){padding-left:5px}
 .walksun .wst{display:none}.walksun input{width:min(24vw,140px)}
 .walklight select{height:44px;max-width:42vw;font-size:13px;padding:4px}
+.walkroom select{height:44px;max-width:34vw;font-size:13px;padding:4px}
 .wx-wrap:has(.walkui) .wx-top{display:none}
 .walkstick{width:128px;height:128px;left:max(18px,env(safe-area-inset-left));bottom:max(22px,env(safe-area-inset-bottom))}.walkstick i{width:52px;height:52px}
 }

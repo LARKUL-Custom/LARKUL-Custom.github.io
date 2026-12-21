@@ -32,7 +32,7 @@ shopLoad('labelTpl', v => { if (v && Array.isArray(v.lines)) LABEL_TPL = v; });
 const LABEL_VARS = [['JOB', 'Job name'], ['CUSTOMER', 'Customer'], ['ROOM', 'Room'], ['CAB', 'Cabinet number'], ['CABNAME', 'Cabinet name'], ['PART', 'Part name'], ['SIZE', 'Length × width'], ['L', 'Length'], ['W', 'Width'], ['T', 'Thickness'], ['MAT', 'Material'], ['GRAIN', 'Grain arrow'], ['QTY', 'Quantity'], ['N', 'Label number'], ['OF', '"2 of 4" for repeats'], ['OPS', 'Operation count'], ['BORES', 'Hole count'], ['BAND', 'Banded edges'], ['NOTES', 'Cabinet notes'], ['DATE', "Today's date"]];
 function labelVars(p, i, n) {
   const c = p.cabId && typeof cab === 'function' ? cab(p.cabId) : null;
-  const band = EDGE_KEYS.filter(k => p.band && p.band[k]).map(k => { const b = edgeband(p.band[k]); return b && b.code ? `${k} ${b.code}` : k; }).join(' ') || 'none';
+  const band = EDGE_KEYS.filter(k => p.band && p.band[k]).map(k => { const b = typeof bandOf === 'function' ? bandOf(p, k) : edgeband(p.band[k]); return b && b.code ? `${k} ${b.code}` : k; }).join(' ') || 'none';
   return {
     JOB: S.job.name || '', CUSTOMER: S.job.customer || '', ROOM: p.room || '', CAB: p.cab || '', CABNAME: c ? c.name || '' : '', PART: p.report || p.name,
     SIZE: `${fmtLen(p.L)} × ${fmtLen(p.W)}`, L: fmtLen(p.L), W: fmtLen(p.W), T: fmtLen(p.T), MAT: (mat(p.mat) || {}).name || '', GRAIN: p.grain ? 'grain ↔' : '',
@@ -63,19 +63,39 @@ document.addEventListener('change', e => {
 });
 
 /* ----- L5: multi-print presets: one print of the pages you pick ----- */
-const MP_ITEMS = [['cover', 'Cover page'], ['notes', 'Notes sheet (job notes and lines to write on)'], ['3d', 'Realistic 3D views (saved views, or one per room)'], ['specs', 'Room settings (door style, materials, hardware, color)'], ['scope', 'Scope of work'], ['price', 'Price sheet'], ['elev', 'Wall elevations with cabinet numbers'], ['wall3d', '3D of each wall with cabinet numbers'], ['wallreal', 'Realistic 3D picture of each wall (like the elevations, as renders)'], ['photo', 'Photo render the realistic pictures (best look, about half a minute each)'], ['install', 'Install list (where each cabinet goes, heights, fillers, panels; no prices)'], ['insttops', 'Countertops on the install list (only when we make them)'], ['plan', 'Floor plan (one per room)'], ['tops', 'Countertop layout with sizes (for the countertop shop)'], ['cutlist', 'Cut list'], ['hardware', 'Hardware list'], ['cabinets', 'Cabinet sheets (one per cabinet)'], ['ops', 'Machining per part'], ['recuts', 'Recut list']];
+const MP_ITEMS = [['cover', 'Cover page'], ['bidcover', 'Commercial bid cover (submitted to, bid date, addenda, sheet index)'], ['bidsum', 'Bid summary (base bid by scope, schedule of values by unit type, alternates, allowances, signatures; a price page)'], ['units', 'Unit type schedule (each unit type, how many, what is in each; no prices)'], ['quals', 'Inclusions, exclusions and qualifications'], ['cabtypes', 'Cabinet types (each kind of cabinet drawn: front, doors off, section with shelves, drawer boxes and shelf holes, and what it is made of)'], ['roomsheet', 'Room sheets (each room\'s floor plan and all its wall elevations on one sheet, drawn to scale, like a bid drawing set)'], ['gallery', 'Pictures you add (Blender renders and other pictures, a big page each)'], ['notes', 'Notes sheet (job notes and lines to write on)'], ['3d', 'Realistic 3D views (saved views, or one per room)'], ['specs', 'Room settings (door style, materials, hardware, color)'], ['scope', 'Scope of work'], ['price', 'Price sheet'], ['whatif', 'What if pictures (the job as drawn beside the job with each option, with the price)'], ['ghost', 'Ghost options before and after (each room without and with each ghost option, side by side, with the price; prints shown or hidden)'], ['elev', 'Wall elevations with cabinet numbers'], ['wall3d', '3D of each wall with cabinet numbers'], ['wallreal', 'Realistic 3D picture of each wall (like the elevations, as renders)'], ['photo', 'Photo render the realistic pictures (best look, about half a minute each)'], ['blender', 'Blender renders for the room 3D views (best shots when a room has no saved views; Render in Blender in the bar, used in place of the app\'s pictures)'], ['install', 'Install list (where each cabinet goes, heights, fillers, panels; no prices)'], ['insttops', 'Countertops on the install list (only when we make them)'], ['plan', 'Floor plan (one per room)'], ['tops', 'Countertop layout with sizes (for the countertop shop)'], ['cutlist', 'Cut list'], ['hardware', 'Hardware list'], ['cabinets', 'Cabinet sheets (one per cabinet)'], ['ops', 'Machining per part'], ['recuts', 'Recut list']];
+// 0.64.628 (Ayden 2026-12-20: "a way to not show any pricing options at all in non pricing sheets ... like ghost or whatever ...
+// i dont want them seeing it till the end"): Print › "Options only at the end", on unless unticked (pr.optsAll). While on,
+// no What if / ghost option or its price shows on a page that isn't a price page (Scope of work estimate, bid cover), and the
+// What if and Before and after pictures come after the price pages in every page order.
+const mpOptsEnd = pr => !(pr && pr.optsAll);
 const PP_BUILD = { id: 'pp-build', name: 'Builder drawings', title: '{JOB}', items: ['cover', 'notes', '3d', 'specs', 'scope', 'elev', 'plan'], v: 2 };
 // The countertop shop's sheet: each room's tops with their sizes and sink cutouts drawn on (Tops tab › Print tops layout).
 const PP_TOPS = { id: 'pp-tops', name: 'Countertop layout', title: '{JOB} countertops', items: ['tops'] };
 // Installers (Ayden 2026-11-24): exactly what gets installed, room by room: 3D of the room, the plan, the install list,
 // then each wall's elevation with a 3D picture of that wall. Room settings for hinges and pulls. Never prices.
 const PP_INSTALL = { id: 'pp-install', name: 'Installer drawings', title: '{JOB}', items: ['cover', 'notes', '3d', 'specs', 'plan', 'install', 'elev', 'wall3d'] };
-let PRINT_PRESETS = [PP_BUILD, PP_INSTALL, PP_TOPS, { id: 'pp-shop', name: 'Shop packet', title: '{JOB}', items: ['cover', 'cutlist', 'hardware', 'cabinets'] }, { id: 'pp-cut', name: 'Cut list only', title: '{JOB} cut list', items: ['cutlist'] }];
+// Visual presentation (Ayden 2026-12-17, printvisual.js): a big sideways set like a builder's drawings, pictures first
+// (his own renders, the realistic 3D views, the wall renders), then elevations, room settings and the price at the end.
+const PP_VISUAL = { id: 'pp-visual', name: 'Visual presentation', title: '{JOB}', paper: 'tabloid', orient: 'land', order: 'visual', color: true, items: ['cover', 'gallery', '3d', 'wallreal', 'photo', 'blender', 'elev', 'specs', 'price'], priceStyle: 'total', v: 2 };
+// Commercial bid (Ayden 2026-12-19, printbid.js): a general contractor's bid set on 11 × 17, mostly drawings: the bid cover
+// with the sheet index, the bid summary (the only price page), unit types, qualifications, cabinet types, then each room's
+// 3D view, elevations and plan.
+const PP_BID = { id: 'pp-bid', name: 'Commercial bid', title: '{JOB}', paper: 'tabloid', orient: 'land', items: ['bidcover', 'bidsum', 'units', 'quals', 'roomsheet', 'cabtypes', 'blender'], v: 3 };
+let PRINT_PRESETS = [PP_BUILD, PP_VISUAL, PP_BID, PP_INSTALL, PP_TOPS, { id: 'pp-shop', name: 'Shop packet', title: '{JOB}', items: ['cover', 'cutlist', 'hardware', 'cabinets'] }, { id: 'pp-cut', name: 'Cut list only', title: '{JOB} cut list', items: ['cutlist'] }];
 // Saved preset lists from before drawings could print get the builder preset added at the top.
 shopLoad('printPresets', v => { if (Array.isArray(v) && v.length) { PRINT_PRESETS = v.some(p => p.id === PP_BUILD.id) ? v : [{ ...PP_BUILD }, ...v]; if (!PRINT_PRESETS.some(p => p.id === PP_TOPS.id)) PRINT_PRESETS.splice(1, 0, { ...PP_TOPS });
-    if (!PRINT_PRESETS.some(p => p.id === PP_INSTALL.id)) PRINT_PRESETS.splice(1, 0, { ...PP_INSTALL }); }
+    if (!PRINT_PRESETS.some(p => p.id === PP_INSTALL.id)) PRINT_PRESETS.splice(1, 0, { ...PP_INSTALL });
+    if (!PRINT_PRESETS.some(p => p.id === PP_VISUAL.id)) PRINT_PRESETS.splice(1, 0, { ...PP_VISUAL, items: [...PP_VISUAL.items] });
+    if (!PRINT_PRESETS.some(p => p.id === PP_BID.id)) PRINT_PRESETS.splice(2, 0, { ...PP_BID, items: [...PP_BID.items] }); }
   // 0.59.7: the saved Builder drawings preset gets the new Notes and Scope of work pages once.
-  const b = PRINT_PRESETS.find(p => p.id === PP_BUILD.id); if (b && (b.v || 0) < 2) { b.v = 2; ['notes', 'scope'].forEach(k => { if (!b.items.includes(k)) b.items.push(k); }); } });
+  const b = PRINT_PRESETS.find(p => p.id === PP_BUILD.id); if (b && (b.v || 0) < 2) { b.v = 2; ['notes', 'scope'].forEach(k => { if (!b.items.includes(k)) b.items.push(k); }); }
+  // 0.64.603: the Commercial bid draws each room as one sheet (plan and elevations) in place of separate 3D, elevation and plan pages.
+  const bz = PRINT_PRESETS.find(p => p.id === PP_BID.id); if (bz && (bz.v || 0) < 2) { bz.v = 2; bz.items = bz.items.filter(k => !['3d', 'elev', 'plan'].includes(k)); if (!bz.items.includes('roomsheet')) bz.items.splice(Math.max(0, bz.items.indexOf('cabtypes')), 0, 'roomsheet'); }
+  // 0.64.614 (Ayden 2026-12-19: "lets also add one blender render of the rooms"): each room sheet's picture is rendered in Blender
+  if (bz && (bz.v || 0) < 3) { bz.v = 3; if (!bz.items.includes('blender')) bz.items.push('blender'); }
+  // 0.64.535: the saved Visual presentation gets Blender renders once.
+  const vz = PRINT_PRESETS.find(p => p.id === PP_VISUAL.id); if (vz && (vz.v || 0) < 2) { vz.v = 2; if (!vz.items.includes('blender')) vz.items.splice(Math.max(0, vz.items.indexOf('photo') + 1) || vz.items.length, 0, 'blender'); } });
 function mpPreset() { return PRINT_PRESETS.find(p => p.id === ui.mpPreset) || PRINT_PRESETS[0]; }
 // Paper sizes in inches (portrait width × height). Every preset prints on Letter, landscape, unless it is set otherwise.
 const MP_PAPERS = [['letter', 'Letter 8.5 × 11', 8.5, 11], ['legal', 'Legal 8.5 × 14', 8.5, 14], ['tabloid', 'Tabloid 11 × 17', 11, 17], ['archc', 'ARCH C 18 × 24', 18, 24], ['archd', 'ARCH D 24 × 36', 24, 36], ['a4', 'A4 210 × 297 mm', 8.27, 11.69], ['a3', 'A3 297 × 420 mm', 11.69, 16.54]];
@@ -103,12 +123,25 @@ function mpPageCSS(pg) {
 function mpPages(pr) {
   const sc = cutScope(), title = fillVars(pr.title || '{JOB}', {}), out = [];
   // Drawing pages carry a title strip like a drawing sheet: job and room on the left, customer, date and page on the right.
-  const head = (room, what) => (pr.estimate ? '<div class="mp-esttag">Estimate only · price can change</div>' : '') + ((typeof printBlock === 'function' && printBlock(pr, room, what)) || `<header class="mp-hd"><div><b>${esc(title)}</b> · ${esc(room)} · <b>${esc(what)}</b></div><div>${esc(S.job.customer || '')}${S.job.customer ? ' · ' : ''}${new Date().toLocaleDateString()} · %%PG%%</div></header>`);
+  // 0.64.421: every page carries a hidden key (room id + what the sheet is) so a page taken out stays out (mpKeyPages).
+  const rid = n => (S.rooms.find(r => r.name === n || (typeof roomLabel === 'function' && roomLabel(r) === n)) || {}).id || n;
+  // 0.64.600: and which sheet it is (room, kind) for the bid cover's sheet index (printbid.js cbdIndex).
+  const head = (room, what, key) => `<i class="mp-pk" hidden data-k="${esc(rid(room) + '|' + (key || what))}"></i><i class="mp-sn" hidden data-n="${esc(room)}" data-w="${esc(String(key || what).split('|')[0])}"></i>` + (pr.estimate ? '<div class="mp-esttag">Estimate only · price can change</div>' : '') + ((typeof printBlock === 'function' && printBlock(pr, room, what)) || `<header class="mp-hd"><div><b>${esc(title)}</b> · ${esc(room)} · <b>${esc(what)}</b></div><div>${esc(S.job.customer || '')}${S.job.customer ? ' · ' : ''}${new Date().toLocaleDateString()} · %%PG%%</div></header>`);
   const tbl = (head, rows) => `<table class="t mp-t"><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('') || `<tr><td colspan="${head.length}">None</td></tr>`}</tbody></table>`;
+  // 0.64.517: Pictures first (pr.order 'visual', the Visual presentation preset): the same pages in another order (mpVisualOrder).
+  const vis = pr.order === 'visual';
   if (pr.items.includes('cover') && typeof printCover === 'function') out.push(printCover(pr, sc.rooms));
   else if (pr.items.includes('cover')) out.push(`<section class="mp-page mp-flow"><h1>${esc(title)}</h1><p><b>Customer</b> ${esc(S.job.customer || '')}</p>${(S.job.fields || []).map(f => `<p><b>${esc(f.k)}</b> ${esc(f.v ?? '')}</p>`).join('')}
     <p><b>Rooms</b> ${sc.rooms.map(r => esc(r.name)).join(', ')}</p><p><b>Cabinets</b> ${sc.cabs.length} · <b>Parts</b> ${sc.parts.reduce((a, p) => a + p.qty, 0)}</p>${typeof printNote === 'function' && printNote(S.job.notes) ? `<p><b>Notes</b> ${esc(printNote(S.job.notes))}</p>` : ''}<p class="muted">Printed ${new Date().toLocaleString()}</p></section>`);
   // Scope of work right after the cover, before the Notes (Ayden 2026-11-19).
+  // 0.64.600: the commercial bid's cover and its pages (bid summary, unit types, qualifications, cabinet types) come first.
+  if (pr.items.includes('bidcover') && typeof printBidCover === 'function') out.push(printBidCover(pr, sc.rooms));
+  const bidOn = typeof bidPagesOn === 'function' && bidPagesOn(pr);
+  if (bidOn) out.push(...printBidPages(pr, sc, head));
+  if (bidOn) pr = { ...pr, items: pr.items.filter(k => k !== 'scope' && !(pr.items.includes('roomsheet') && (k === 'elev' || k === 'plan'))) };
+  if (vis) out.push(...mpVisualOrder(pr, sc, head));
+  else {
+  if (pr.items.includes('gallery') && typeof printVisualPages === 'function') out.push(...printVisualPages(pr, sc.rooms, head));
   if (pr.items.includes('scope') && typeof printScopePage === 'function') out.push(printScopePage(pr, sc.rooms, head));
   if (pr.items.includes('notes') && typeof printNotesPage === 'function') out.push(printNotesPage(pr, sc.rooms, head));
   // Per room pricing: the whole job's price on its own page right after the Notes sheet (after the cover without Notes).
@@ -122,6 +155,10 @@ function mpPages(pr) {
     if (typeof printDrawings === 'function') out.push(...printDrawings(pr, [room], head));
   });
   if (pr.items.includes('price') && typeof printPricePages === 'function') out.push(...printPricePages(pr, sc.rooms, head, priceRoom ? 'rooms' : undefined));
+  // 0.64.400: What if pictures after the price pages (print.js printWhatIfPages).
+  if (pr.items.includes('whatif') && typeof printWhatIfPages === 'function') out.push(...printWhatIfPages(pr, sc.rooms, head));
+  if (pr.items.includes('ghost') && typeof printWhatIfPages === 'function') out.push(...printWhatIfPages(pr, sc.rooms, head, 'ghost'));
+  }
   if (pr.items.includes('cutlist')) out.push(`<section class="mp-page mp-flow"><h2>Cut list · ${esc(title)}</h2>${tbl(['Room', 'Cab', 'Part', 'Qty', 'Length', 'Width', 'Thick', 'Material', 'Edges'], sc.parts.map(p => `<tr><td>${esc(p.room)}</td><td>${esc(p.cab)}</td><td>${esc(p.report || p.name)}</td><td>${p.qty}</td><td>${fmtLen(p.L)}</td><td>${fmtLen(p.W)}</td><td>${fmtLen(p.T)}</td><td>${esc((mat(p.mat) || {}).name || '')}</td><td>${esc(p.edges || '')}</td></tr>`))}</section>`);
   if (pr.items.includes('hardware')) { const bom = {}; sc.cabs.forEach(({ c, room }) => withRoom(room, () => Object.entries(buildParts(c).bom || {}).forEach(([k, q]) => bom[k] = (bom[k] || 0) + q))); out.push(`<section class="mp-page mp-flow"><h2>Hardware · ${esc(title)}</h2>${tbl(['Item', 'Qty'], Object.entries(bom).sort().map(([k, q]) => `<tr><td>${esc(k)}</td><td>${q}</td></tr>`))}</section>`); }
   if (pr.items.includes('cabinets')) sc.cabs.forEach(({ c, room }) => withRoom(room, () => { const ps = buildParts(c).parts.filter(p => p.cabId === c.id); out.push(`<section class="mp-page mp-flow">${typeof qrSVG === 'function' ? `<div class="mp-qr">${qrSVG([S.job.name, room.name, LBL[c.id] || '', c.name].join(' | '), '0.9in')}</div>` : ''}<h2>${esc(LBL[c.id] || '')} · ${esc(c.name)} <span class="muted">${esc(room.name)}</span></h2><p>${fmtLen(c.w)} W × ${fmtLen(c.h)} H × ${fmtLen(c.d)} D</p>${typeof printNote === 'function' && printNote(c.notes) ? `<p><b>Notes</b> ${esc(printNote(c.notes))}</p>` : ''}${tbl(['✓', 'Part', 'Qty', 'Size', 'Material'], ps.map(p => `<tr><td class="mp-box"></td><td>${esc(p.report || p.name)}</td><td>${p.qty}</td><td>${fmtLen(p.L)} × ${fmtLen(p.W)}</td><td>${esc((mat(p.mat) || {}).name || '')}</td></tr>`))}</section>`); }));
@@ -130,38 +167,149 @@ function mpPages(pr) {
   // Page numbers go in after mpPaginate has cut long pages into sheets (mpNumber).
   return out.join('');
 }
+// Pictures first (Ayden 2026-12-17: "it needs to just mainly have photos and renders i can import ... after the visuals you
+// get elevations and specs and price at the very end"): the pictures he added, then every room's realistic 3D views and
+// wall renders; then every room's drawings (elevations, plan, countertops), then the room settings, the Scope of work and
+// Notes, the What if pictures, and the price pages last (per room price pages before the job's total page).
+function mpVisualOrder(pr, sc, head) {
+  const out = [], want = k => pr.items.includes(k), R = sc.rooms;
+  if (want('gallery') && typeof printVisualPages === 'function') out.push(...printVisualPages(pr, R, head));
+  R.forEach(room => {
+    if (typeof print3DFirst === 'function') out.push(...print3DFirst(pr, [room], head));
+    if (want('wallreal') && typeof printWall3DPage === 'function') printWallSides(room).forEach(ws => out.push(printWall3DPage(room, ws, head, true)));
+  });
+  const draw = { ...pr, items: pr.items.filter(k => k !== 'wallreal') };
+  if (typeof printDrawings === 'function') R.forEach(room => out.push(...printDrawings(draw, [room], head)));
+  if (want('specs') && typeof printSpecSheet === 'function') R.forEach((room, i) => out.push(printSpecSheet(pr, [room], head, 1, i === 0)));
+  if (want('scope') && typeof printScopePage === 'function') out.push(printScopePage(pr, R, head));
+  if (want('notes') && typeof printNotesPage === 'function') out.push(printNotesPage(pr, R, head));
+  const opts = () => {
+    if (want('whatif') && typeof printWhatIfPages === 'function') out.push(...printWhatIfPages(pr, R, head));
+    if (want('ghost') && typeof printWhatIfPages === 'function') out.push(...printWhatIfPages(pr, R, head, 'ghost'));
+  };
+  if (!mpOptsEnd(pr)) opts();
+  if (want('price') && typeof printPricePages === 'function') {
+    if (pr.priceBy === 'room') out.push(...printPricePages(pr, R, head, 'rooms'), ...printPricePages(pr, R, head, 'summary'));
+    else out.push(...printPricePages(pr, R, head));
+  }
+  if (mpOptsEnd(pr)) opts();
+  return out.filter(Boolean);
+}
 // The file name for Save as PDF: the job name, then the preset (Ayden 2026-11-19).
 const mpFileName = () => [S.job.name || 'Job', mpPreset().name].filter(Boolean).join(' - ').replace(/[\\/:*?"<>|]+/g, ' ').trim();
 // The pages on screen as one self-contained page for the hub to turn into a PDF: the app's CSS, the page size,
 // and the pages as they stand (pages taken out stay out, long sheets already cut). Scripts don't run there.
-function mpPrintHTML() {
+function mpPrintHTML(texSvg = '') {
   const pgs = $('#multiprint .mp-pages'); if (!pgs) return '';
   // Sheets the page can read go in whole; the web fonts' sheet (another site) goes in as a link.
   const links = [], css = [...document.styleSheets].map(sh => { try { return [...sh.cssRules].map(r => r.cssText).join('\n'); } catch (_) { if (sh.href) links.push(`<link rel="stylesheet" href="${esc(sh.href)}">`); return ''; } }).join('\n');
-  const box = pgs.cloneNode(true); box.style.zoom = ''; box.querySelectorAll('.mp-rm').forEach(b => b.remove());
+  const box = pgs.cloneNode(true); box.style.zoom = ''; box.querySelectorAll('.mp-rm, .mp-ph, .mp-own').forEach(b => b.remove());
   const de = document.documentElement, attrs = [...de.attributes].filter(a => a.name !== 'style').map(a => ` ${a.name}="${esc(a.value)}"`).join('');
   return `<!doctype html><html${attrs}><head><meta charset="utf-8"><base href="${esc(location.href)}"><title>${esc(mpFileName())}</title>${links.join('')}
 <style>${css}</style><style>${mpAtPage(mpPaper())}</style></head>
-<body class="${esc(document.body.className)} printing-multi"><div id="multiprint" class="labelsheet mpsheet">${box.outerHTML}</div></body></html>`;
+<body class="${esc(document.body.className)} printing-multi">${texSvg}<div id="multiprint" class="labelsheet mpsheet">${box.outerHTML}</div></body></html>`;
 }
 // Save PDF (Ayden 2026-11-30: printing to "Adobe PDF" came out sideways in Acrobat). A printer driver gets upright
 // paper and turns a sideways page a quarter turn onto it; the hub makes the PDF from the page's own CSS instead,
 // so every sideways page is a real sideways page. It is saved to Files › Cabinet Designer and opened on this PC.
 // Outside the desktop hub the print window opens: pick "Save as PDF" there (that one keeps pages sideways too).
+// 0.64.163 (Ayden 2026-12-02: "when i save as pdf it removes the drawings in color option and starts showing adjustable
+// shelves"): the wood and paint fills on the drawings are patterns kept in one hidden svg (#texpats, morph.js), outside the
+// pages, so the PDF had none: doors and panels came out empty and the shelves behind them showed through. The patterns the
+// pages use go in with them, their pictures as data so the PDF window doesn't have to fetch them.
+const mpTexData = {};
+async function mpTexSvg() {
+  const box = document.getElementById('texpats'), pgs = $('#multiprint .mp-pages'); if (!box || !pgs) return '';
+  const used = new Set([...pgs.innerHTML.matchAll(/url\(&quot;#([^&)]+)&quot;\)|url\(#([^)"']+)\)/g)].map(m => m[1] || m[2]));
+  const keep = [...box.querySelectorAll('pattern')].filter(p => used.has(p.id)); if (!keep.length) return '';
+  const copy = keep.map(p => p.cloneNode(true));
+  const dataOf = async href => {
+    if (!href || href.startsWith('data:')) return href;
+    const abs = new URL(href, location.href).href;
+    if (!(abs in mpTexData)) {
+      mpTexData[abs] = await fetch(abs).then(r => (r.ok ? r.blob() : null)).then(b => !b ? abs : new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(abs); fr.readAsDataURL(b); })).catch(() => abs);
+    }
+    return mpTexData[abs];
+  };
+  for (const p of copy) for (const im of p.querySelectorAll('image')) { const h = im.getAttribute('href'); if (h) im.setAttribute('href', await dataOf(h)); }
+  return `<svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden"><defs>${copy.map(p => p.outerHTML).join('')}</defs></svg>`;
+}
 async function mpSavePdf() {
   const name = mpFileName();
+  if (typeof printPicsReady === 'function') { if (printQueueRun) flash('Finishing the 3D pictures…'); await printPicsReady(); }
   if (!(inHub() && Hub.print && Hub.print.pdf)) { flash('Pick "Save as PDF" as the printer (not Adobe PDF) so sideways pages stay sideways'); libs2Act('mp-print'); return; }
   flash('Making the PDF…');
   try {
-    const blob = await Hub.print.pdf({ html: mpPrintHTML(), name, open: true });
-    await hubSaveOver(new File([blob], name + '.pdf', { type: 'application/pdf' }), 'Cabinet Designer');
-    flash(`PDF saved to Files › Cabinet Designer › ${name}.pdf`);
+    const blob = await Hub.print.pdf({ html: mpPrintHTML(await mpTexSvg()), name, open: true });
+    const where = await saveToJob(new File([blob], name + '.pdf', { type: 'application/pdf' }), 'plans');
+    flash(`PDF saved to ${where} › ${name}.pdf`);
   } catch (e) {
     flash('Could not make the PDF: ' + e.message + '. Use Print and pick "Save as PDF" instead.');
   }
 }
+/* 0.64.421 (Ayden 2026-12-15: "when i remove or edit the print page and return to the job, after i go back to print it
+   reset everything and all removed pages come back"). The pages are made fresh every time Print opens (and on every pick
+   in Pages and options), and what was done on the pages themselves lived only on those pages (Remove page) or in memory
+   (Use regular render), so each fresh build lost it. Those edits are now kept with the job, in S.job.printEdits:
+   off[preset id] = keys of the pages taken out, photoSkip = pictures kept as regular renders. A page's key is what it
+   is (room id + sheet, e.g. "rm-x|Floor plan"), not where it sits, so adding a wall or a room never brings back or takes
+   out another page. Every fresh build takes the pages out again; Put back pages forgets them for this preset. */
+function mpEdits() { if (!S.job.printEdits || typeof S.job.printEdits !== 'object') S.job.printEdits = {}; return S.job.printEdits; }
+function mpEditsSave() {
+  const e = S.job.printEdits;
+  if (e) {
+    if (e.off) { Object.keys(e.off).forEach(k => { if (!(e.off[k] || []).length) delete e.off[k]; }); if (!Object.keys(e.off).length) delete e.off; }
+    if (e.photoSkip && !e.photoSkip.length) delete e.photoSkip;
+    if (!Object.keys(e).length) delete S.job.printEdits;
+  }
+  save();
+}
+const mpOffList = pr => ((S.job.printEdits || {}).off || {})[pr.id] || [];
+// The pictures kept as regular renders instead of Photo renders (print.js), on the job like the pages taken out.
+const printPhotoSkip = {
+  has: k => ((S.job.printEdits || {}).photoSkip || []).includes(k),
+  add(k) { const e = mpEdits(); e.photoSkip = [...new Set([...(e.photoSkip || []), k])]; mpEditsSave(); },
+  delete(k) { const e = mpEdits(); e.photoSkip = (e.photoSkip || []).filter(x => x !== k); mpEditsSave(); }
+};
+// Each page's key, from the hidden mark its title block left (mpPages head) or, for pages without one (cover, cut list,
+// hardware, a cabinet's parts), from its heading. Two pages with the same key are told apart by their turn (~2, ~3).
+function mpKeyPages(root) {
+  const seen = {};
+  root.querySelectorAll('.mp-page').forEach(p => {
+    const m = p.querySelector('.mp-pk'), h = p.querySelector('h1,h2,h3');
+    let k = m ? m.dataset.k : p.classList.contains('mp-cover') || p.querySelector('.pl-cover') ? 'cover' : 'h|' + (h ? h.textContent.replace(/\s+/g, ' ').trim() : 'page');
+    p.querySelectorAll('.mp-pk').forEach(x => x.remove());
+    seen[k] = (seen[k] || 0) + 1; if (seen[k] > 1) k += '~' + seen[k];
+    p.dataset.pk = k;
+  });
+}
+// Takes out the pages this job left out of this preset (at least one page stays) and says how many on Put back pages.
+function mpApplyOff(root, pr) {
+  const off = new Set(mpOffList(pr)); let n = 0;
+  if (off.size) root.querySelectorAll('.mp-page').forEach(p => { if (off.has(p.dataset.pk) && root.querySelectorAll('.mp-page').length > 1) { p.remove(); n++; } });
+  ui.mpRemoved = n; mpPutBackNote();
+}
+function mpPutBackNote() { const pb = $('#multiprint .mp-putback'); if (pb) { pb.hidden = !ui.mpRemoved; pb.lastChild.nodeValue = `Put back pages (${ui.mpRemoved})`; } }
 function showMultiPrint() {
+  // 0.64.563 (Ayden 2026-12-18: "print still freezes when starting it"): Print opens at once with a note, the job's What if
+  // prices are worked out a piece at a time (whatif.js wiWarm, the page free in between), then the pages are made.
+  if (!(typeof printOpen === 'function' && printOpen()) && typeof wiWarm === 'function' && !showMultiPrint.warming) {
+    let el0 = $('#multiprint'); if (!el0) { el0 = document.createElement('div'); el0.id = 'multiprint'; el0.className = 'labelsheet mpsheet'; el0.setAttribute('role', 'dialog'); el0.setAttribute('aria-label', 'Print'); document.body.appendChild(el0); }
+    el0.innerHTML = `<div class="lbbar mp-bar"><div class="mp-barrow"><button class="btn mp-back" data-act="mp-close" title="Close Print and go back to the job (Esc)">${icon('back')}Back to the job</button><b class="mp-bt">Print</b><span class="muted">Making the pages…</span></div></div>`;
+    el0.hidden = false;
+    if (typeof printSceneForget === 'function') printSceneForget();
+    showMultiPrint.warming = true;
+    const ps = typeof priceSheet === 'function' ? priceSheet() : null;
+    // Two frames first, so the note is on screen before any work starts.
+    new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => wiWarm(ps)).catch(() => {}).finally(() => {
+      showMultiPrint.warming = false; if (printOpen()) showMultiPrint();
+    });
+    return;
+  }
+  if (showMultiPrint.warming) return;
   ui.mpRemoved = 0;
+  // 0.64.558: Print opened again builds its 3D afresh (lights, time of day and looks may have changed in between).
+  if (!(typeof printOpen === 'function' && printOpen()) && typeof printSceneForget === 'function') printSceneForget();
   let el = $('#multiprint'); if (!el) { el = document.createElement('div'); el.id = 'multiprint'; el.className = 'labelsheet mpsheet'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Print'); document.body.appendChild(el); }
   const pr = mpPreset(), pg = mpPaper(pr);
   // The bar stays at the top while the pages scroll, so Back to the job and Print are always in reach.
@@ -181,9 +329,11 @@ function showMultiPrint() {
     <div class="mp-opts"${ui.mpOpts ? '' : ' hidden'}><div class="mp-barrow"><label class="f"><span>Preset name</span><input type="text" class="mp-name" value="${esc(pr.name)}" aria-label="Preset name"></label>
     <label class="f"><span>Title</span><input type="text" class="mp-title" value="${esc(pr.title || '')}" aria-label="Title (variables allowed)" placeholder="{JOB}"></label>
     <label class="f"><span>Paper</span><select class="mp-paper" aria-label="Paper size">${MP_PAPERS.map(([k, l]) => `<option value="${k}"${k === pg.id ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
-    <div class="f"><span>Pages</span><div class="seg mp-orient" role="group" aria-label="Page direction"><button data-act="mp-orient" data-id="land" aria-pressed="${!pg.port}">Sideways</button><button data-act="mp-orient" data-id="port" aria-pressed="${pg.port}">Upright</button></div></div></div>
-    <div class="mp-items">${MP_ITEMS.map(([k, l]) => `<label class="checkrow"><input type="checkbox" class="mp-item" value="${k}"${pr.items.includes(k) ? ' checked' : ''}> ${l}</label>${k === 'price' ? `<div class="seg mp-orient mp-priceby" role="group" aria-label="Price pages"><button data-act="mp-priceby" data-id="job" aria-pressed="${pr.priceBy !== 'room'}" title="One price page for the whole job">Whole job</button><button data-act="mp-priceby" data-id="room" aria-pressed="${pr.priceBy === 'room'}" title="A price page for each room, then a summary">Per room</button></div><label class="checkrow mp-pricelist" title="Every cabinet with its size and price on the price sheet. Off shows only each room's total, then the job total."><input type="checkbox" class="mp-plist"${pr.priceList !== false ? ' checked' : ''}${pr.items.includes('price') ? '' : ' disabled'}> Cabinet list</label>` : ''}`).join('')}<label class="checkrow mp-colorrow"><input type="checkbox" class="mp-color"${pr.color ? ' checked' : ''}> Drawings in color</label><label class="checkrow mp-colorrow" title="Marks every page as an estimate and puts the estimated price on the Scope of work, with a note that the price can vary or change"><input type="checkbox" class="mp-est"${pr.estimate ? ' checked' : ''}> Estimate</label></div>
+    <div class="f"><span>Pages</span><div class="seg mp-orient" role="group" aria-label="Page direction"><button data-act="mp-orient" data-id="land" aria-pressed="${!pg.port}">Sideways</button><button data-act="mp-orient" data-id="port" aria-pressed="${pg.port}">Upright</button></div></div>
+    <div class="f"><span>Page order</span><div class="seg mp-orient" role="group" aria-label="Page order"><button data-act="mp-order" data-id="room" aria-pressed="${pr.order !== 'visual'}" title="Room by room: each room's 3D, settings and drawings together">Room by room</button><button data-act="mp-order" data-id="visual" aria-pressed="${pr.order === 'visual'}" title="All the pictures first, then the elevations and drawings, the room settings, and the price at the end">Pictures first</button></div></div></div>
+    <div class="mp-items">${MP_ITEMS.map(([k, l]) => `<label class="checkrow"><input type="checkbox" class="mp-item" value="${k}"${pr.items.includes(k) ? ' checked' : ''}> ${l}</label>${k === 'price' ? `<div class="seg mp-orient mp-priceby" role="group" aria-label="Price pages"><button data-act="mp-priceby" data-id="job" aria-pressed="${pr.priceBy !== 'room'}" title="One price page for the whole job">Whole job</button><button data-act="mp-priceby" data-id="room" aria-pressed="${pr.priceBy === 'room'}" title="A price page for each room, then a summary">Per room</button></div>${(() => { const st = typeof priceStyleOf === 'function' ? priceStyleOf(pr) : 'list'; return `<div class="seg mp-orient mp-priceby mp-pstyle" role="group" aria-label="Price sheet style">${[['total', 'Room totals', "Each room's total, then the job total, options and payments on one page"], ['list', 'Cabinet list', 'Every cabinet with its size and price, then the room totals']].map(([k, l, t]) => `<button data-act="mp-pstyle" data-id="${k}" aria-pressed="${st === k}" title="${t}">${l}</button>`).join('')}</div><label class="checkrow mp-pbreak" title="A page of its own: totals for cabinet boxes, doors and drawers, hardware, inserts, panels, molding, installation… with no cabinet prices, the charges and markup spread in"><input type="checkbox" class="mp-pbrk"${pr.priceBreak ? ' checked' : ''}> Price breakdown page</label>`; })()}` : ''}${k === 'whatif' && pr.items.includes('whatif') ? '<div class="mp-wipic note">Which options get pictures is set with each option, in Pricing › Quote › Options (Print pictures).</div>' : ''}${k === 'ghost' && pr.items.includes('ghost') ? '<div class="mp-wipic note">Which ghost options get before and after pages is set with each one, in the Room tab › Ghost options (Print pictures).</div>' : ''}${k === 'gallery' && pr.items.includes('gallery') && typeof visOptsHTML === 'function' ? visOptsHTML() : ''}`).join('')}<label class="checkrow mp-colorrow"><input type="checkbox" class="mp-color"${pr.color ? ' checked' : ''}> Drawings in color</label><label class="checkrow mp-colorrow" title="Marks every page as an estimate and puts the estimated price on the Scope of work, with a note that the price can vary or change"><input type="checkbox" class="mp-est"${pr.estimate ? ' checked' : ''}> Estimate</label><label class="checkrow mp-colorrow" title="What if and ghost options and their prices show only on the price pages and the What if / Before and after pictures, after the price pages at the very end. Untick to show options on the Scope of work estimate and the bid cover too."><input type="checkbox" class="mp-optend"${mpOptsEnd(pr) ? ' checked' : ''}> Options only at the end</label></div>
     ${pr.items.includes('scope') ? `<label class="f mp-scopef"><span>Scope of work notes (printed under the list; saved with the job)</span><textarea class="mp-scope" rows="2" placeholder="Anything else included or not included, e.g. Removal of old cabinets by others. Plumbing and electrical by others.">${esc(S.job.scope || '')}</textarea></label>` : ''}
+    ${typeof cbdOptsHTML === 'function' ? cbdOptsHTML(pr) : ''}
     ${typeof PRINT_LAYOUTS !== 'undefined' ? `<div class="mp-lay"><label class="f"><span>Cover</span><select class="mp-lpick" data-k="cover" aria-label="Cover layout">${PRINT_LAYOUTS.filter(l => l.kind === 'cover').map(l => `<option value="${l.id}"${plFor(pr, 'cover') === l ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
       <label class="f"><span>Title block</span><select class="mp-lpick" data-k="block" aria-label="Title block layout"><option value="none"${pr.block === 'none' ? ' selected' : ''}>Plain strip</option>${PRINT_LAYOUTS.filter(l => l.kind === 'block').map(l => `<option value="${l.id}"${plFor(pr, 'block') === l ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
       <button class="btn sm" data-act="pl-open" data-id="${(plFor(pr, 'cover') || {}).id || ''}">${icon('edit')}Edit layouts</button></div>` : ''}</div></div>
@@ -192,8 +342,10 @@ function showMultiPrint() {
   el.hidden = false;
   // Pages are drawn at paper size; a narrow window shows them smaller.
   const pgs = el.querySelector('.mp-pages'); if (pgs) pgs.style.zoom = String(Math.min(1, (el.clientWidth - 40) / (pg.w * 96 + 32)));
-  if (pgs) { mpPaginate(pgs); mpNumber(pgs); mpRemoveButtons(pgs); }
+  if (pgs) { mpKeyPages(pgs); mpPaginate(pgs); mpApplyOff(pgs, pr); mpNumber(pgs); mpRemoveButtons(pgs); if (typeof printPhotoButtons === 'function') printPhotoButtons(pgs); if (typeof printOwnPics === 'function') printOwnPics(pgs); }
   mpFitText(el);
+  if (typeof printBarNote === 'function') printBarNote();
+  if (pr.items.includes('gallery') && typeof visScan === 'function') visScan();
 }
 // Long sheets with a title block (Notes, Scope of work, price pages) are cut into paper-size sheets, each with its own
 // title block, so nothing runs off a page on screen or on paper (Ayden 2026-11-19: "Price goes off the page as well").
@@ -202,8 +354,9 @@ function mpPaginate(root) {
   root.querySelectorAll('.mp-page.mp-flow.mp-draw').forEach(src => {
     const heads = [...src.children].filter(c => c.matches('.mp-esttag, footer.pl-block, header.mp-hd'));
     const queue = [...src.children].filter(c => !heads.includes(c)), cls = src.className.replace(/\bmp-flow\b/, 'mp-split');
-    let cur;
-    const fresh = () => { cur = document.createElement('section'); cur.className = cls; heads.forEach(h => cur.appendChild(h.cloneNode(true))); src.parentNode.insertBefore(cur, src); };
+    let cur, n = 0;
+    // A long sheet cut in several keeps its key on each piece (#2, #3…), so one of them can be taken out on its own.
+    const fresh = () => { cur = document.createElement('section'); cur.className = cls; if (src.dataset.pk) cur.dataset.pk = src.dataset.pk + (n ? '#' + (n + 1) : ''); n++; heads.forEach(h => cur.appendChild(h.cloneNode(true))); src.parentNode.insertBefore(cur, src); };
     // A little spare room: the printer's sheet is a touch shorter than the one on screen.
     const over = () => { const pb = parseFloat(getComputedStyle(cur).paddingBottom) || 0, gap = parseFloat(getComputedStyle(cur).rowGap) || 0;
       // Everything stacked (title block included) must fit above the bottom padding.
@@ -246,10 +399,11 @@ function mpNumber(root) {
     if (!p._pg) { p._pg = []; const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT); while (w.nextNode()) if (w.currentNode.nodeValue.includes('%%PG%%')) p._pg.push([w.currentNode, w.currentNode.nodeValue]); }
     p._pg.forEach(([t, v]) => { t.nodeValue = v.split('%%PG%%').join(`${i + 1} of ${pages.length}`); });
   });
+  if (typeof cbdIndex === 'function') cbdIndex(root, pages);
 }
 // Each page gets a Remove button on screen (Ayden 2026-11-30: "delete individual pages before printing"). A removed
-// page is left out of the print and the rest are numbered again; Put back pages (or any change to the preset) brings
-// them all back.
+// page is left out of the print and the rest are numbered again. 0.64.421: it stays out (kept on the job for this
+// preset, mpApplyOff) until Put back pages.
 function mpRemoveButtons(root) {
   root.querySelectorAll('.mp-page').forEach(p => {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'btn sm mp-rm'; 
@@ -264,6 +418,13 @@ function mpFitText(el) {
     const base = parseFloat(t.style.fontSize) || 10; let f = base;
     while (f > base * 0.45 && (t.scrollHeight > t.clientHeight + 1 || t.scrollWidth > t.clientWidth + 1)) { f *= 0.92; t.style.fontSize = f.toFixed(2) + 'pt'; }
   });
+  // A sheet that must stay one sheet (the bid summary, .mp-fitbox) gets smaller as a whole until it fits its page (or the
+  // drawing area of its set sheet), a little spare left for the printer (Ayden 2026-12-21: "dont allow it to go off the page").
+  el.querySelectorAll('.mp-page .mp-fitbox').forEach(b => {
+    const box = b.closest('.bp-in') || b.closest('.mp-page'); b.style.zoom = '';
+    const over = () => box.scrollHeight > box.clientHeight + 1 || b.scrollHeight > b.clientHeight + 2;
+    for (let i = 0, k = 1; i < 16 && over(); i++) { k *= 0.94; b.style.zoom = String(k); }
+  });
   el.querySelectorAll('.mp-page.mp-draw').forEach(p => {
     const lists = [...p.querySelectorAll('.mp-cabs,.ctp-spec,.mp-specs,.mp-notes,.mp-note,.mp-hd')]; if (!lists.length) return;
     for (let i = 0, k = 1; i < 10 && p.scrollHeight > p.clientHeight + 1; i++) { k *= 0.9; lists.forEach(l => { l.style.zoom = String(k); }); }
@@ -274,8 +435,9 @@ document.addEventListener('click', e => {
   e.preventDefault(); e.stopPropagation();
   const pg = b.closest('.mp-page'), root = pg && pg.parentNode; if (!root) return;
   if (root.querySelectorAll('.mp-page').length <= 1) { flash('Keep at least one page'); return; }
-  pg.remove(); mpNumber(root); ui.mpRemoved = (ui.mpRemoved || 0) + 1;
-  const pb = $('#multiprint .mp-putback'); if (pb) { pb.hidden = false; pb.lastChild.nodeValue = `Put back pages (${ui.mpRemoved})`; }
+  const pr = mpPreset(), k = pg.dataset.pk;
+  if (k) { const e = mpEdits(); e.off = e.off || {}; e.off[pr.id] = [...new Set([...(e.off[pr.id] || []), k])]; mpEditsSave(); }
+  pg.remove(); mpNumber(root); ui.mpRemoved = (ui.mpRemoved || 0) + 1; mpPutBackNote();
 }, true);
 // Esc leaves Print (the layout editor, when open over it, closes first).
 document.addEventListener('keydown', e => {
@@ -294,6 +456,8 @@ document.addEventListener('change', e => {
   else if (t.classList.contains('mp-color')) pr.color = t.checked;
   else if (t.classList.contains('mp-plist')) pr.priceList = t.checked;
   else if (t.classList.contains('mp-est')) pr.estimate = t.checked;
+  else if (t.classList.contains('mp-optend')) { if (t.checked) delete pr.optsAll; else pr.optsAll = true; }
+  else if (t.classList.contains('mp-pbrk')) { pr.priceBreak = t.checked; if (t.checked && !pr.items.includes('price')) pr.items.push('price'); }
   else if (t.classList.contains('mp-scope')) { mutate(() => { S.job.scope = t.value.trim(); }); showMultiPrint(); return; }
   else if (t.classList.contains('mp-paper')) { pr.paper = t.value; if (typeof printPicsClear === 'function') printPicsClear(); }
   else if (t.classList.contains('mp-lpick')) pr[t.dataset.k] = t.value;
@@ -378,18 +542,29 @@ document.addEventListener('change', e => {
 /* ----- Actions ----- */
 function libs2Act(a, id) {
   switch (a) {
-    case 'mp-open': if (typeof printPicsClear === 'function') printPicsClear(); showMultiPrint(); return true;
+    case 'mp-open': if (typeof printPicsClear === 'function') printPicsClear(); if (typeof visScanAgain === 'function') visScanAgain(); showMultiPrint(); return true;
+    case 'mp-order': { const pr = mpPreset(); if (id === 'visual') pr.order = 'visual'; else delete pr.order; mpSave(); showMultiPrint(); return true; }
+    case 'mp-vismv': case 'mp-visdel': return typeof visAct === 'function' && visAct(a, id);
+    // 0.64.296: price sheet style Cabinet list / Breakdown / Total only (replaces the Cabinet list tick).
+    case 'mp-pstyle': { const pr = mpPreset(); pr.priceStyle = id === 'total' ? 'total' : 'list'; delete pr.priceList; if (!pr.items.includes('price')) pr.items.push('price'); mpSave(); showMultiPrint(); return true; }
     case 'mp-priceby': { const pr = mpPreset(); pr.priceBy = id === 'room' ? 'room' : 'job'; if (!pr.items.includes('price')) pr.items.push('price'); mpSave(); showMultiPrint(); return true; }
     case 'mp-orient': { const pr = mpPreset(); pr.orient = id === 'port' ? 'port' : 'land'; if (typeof printPicsClear === 'function') printPicsClear(); mpSave(); showMultiPrint(); return true; }
-    case 'mp-putback': showMultiPrint(); return true;
+    case 'mp-putback': { const pr = mpPreset(), e = S.job.printEdits; if (e && e.off) { delete e.off[pr.id]; mpEditsSave(); } showMultiPrint(); return true; }
     // 0.64.150: open or fold Pages and options / the warnings without drawing the pages again.
     case 'mp-opts': case 'mp-warns': {
       const k = a === 'mp-opts' ? 'mpOpts' : 'mpWarns', box = $('#multiprint .' + a), btn = $(`#multiprint [data-act="${a}"]`); ui[k] = !ui[k];
       if (box) box.hidden = !ui[k]; if (btn) btn.setAttribute('aria-expanded', String(ui[k]));
       const sh = btn && btn.querySelector('.mp-warnshow'); if (sh) sh.textContent = ui[k] ? 'Hide' : 'Show';
       return true; }
-    case 'mp-close': { const el = $('#multiprint'); if (el) el.hidden = true; document.body.classList.remove('printing-multi'); return true; }
+    case 'mp-bidstd': if (typeof cbdFillStd === 'function') cbdFillStd(); return true;
+    case 'mp-photo': if (typeof printPhotoRun === 'function') printPhotoRun(); return true;
+    case 'mp-photostop': if (typeof printPhotoStop !== 'undefined') printPhotoStop = true; return true;
+    case 'mp-blender': if (typeof printBlenderRun === 'function') printBlenderRun(); return true;
+    case 'mp-blenderstop': if (typeof printBlenderStop === 'function') printBlenderStop(); return true;
+    case 'mp-close': { const el = $('#multiprint'); if (el) el.hidden = true; if (typeof printSceneForget === 'function') printSceneForget(); document.body.classList.remove('printing-multi'); return true; }
     case 'mp-print': {
+      // 0.64.402: the 3D pictures are drawn behind the pages; printing waits for the last one.
+      if (typeof printQueueRun !== 'undefined' && printQueueRun) { flash('Finishing the 3D pictures, then printing…'); printPicsReady().then(() => libs2Act('mp-print')); return true; }
       const st = document.createElement('style'); st.id = 'mp-atpage'; st.textContent = mpAtPage(mpPaper()); document.head.appendChild(st);
       // Save as PDF names the file from the page title: start it with the job name (Ayden 2026-11-19), then the preset.
       // The hub shows the designer in a frame, so its title is set too when it can be, and both put back afterwards.

@@ -133,7 +133,7 @@ function edgePanelSpan(c, e, t) {
 // Holes for an end panel on a typed edge (fin / unfin): the bottom and top join into its face like they join a side,
 // with the template for that kind of end, and the box side it butts against is drilled into its edge.
 function edgeJoin(c, parts, k) {
-  const E = cabTopEdges(c).filter(e => (e.type === 'fin' || e.type === 'unfin') && !e.curved); if (!E.length) return;
+  const E0 = cabTopEdges(c), E = E0.filter(e => (e.type === 'fin' || e.type === 'unfin') && !e.curved); if (!E.length) return;
   const { t, sh, zIn0, zIn1, H, spots, jx, jFor, W } = k, mine = q => q.cabId === c.id;
   E.forEach(e => {
     const pt = parts.find(q => mine(q) && q.edgeType === e.type && q.edgeI === e.i); if (!pt) return;
@@ -147,12 +147,18 @@ function edgeJoin(c, parts, k) {
     });
     pt.ops.push(...fem);
     // The box side the panel butts against: holes through it into the panel's end, up its height.
-    const ends = [[sp.a, e.a], [sp.b, e.b]].filter(([s, o]) => Math.hypot(s.x - o.x, s.y - o.y) > 0.01);
-    ends.forEach(([s]) => {
+    const En = E0.length, ends = [[sp.a, e.a, E0[(e.i + En - 1) % En]], [sp.b, e.b, E0[(e.i + 1) % En]]].filter(([s, o]) => Math.hypot(s.x - o.x, s.y - o.y) > 0.01);
+    ends.forEach(([s, , q]) => {
       const name = s.x < W / 2 ? 'Left side' : 'Right side', side = parts.find(q => mine(q) && q.name === name), Js = jFor(name === 'Left side' ? 'L' : 'R'); if (!side || !Js) return;
       const Jp = { ...Js, fastener: ['tabslot', 'ledge', 'route'].includes(Js.fastener) ? 'holes' : Js.fastener }, f2 = [];
       // The side's y runs from its own front edge; the panel's middle is half its thickness in from the edge line.
-      const inY = r3((c.d - (e.a.y + e.b.y) / 2) + t / 2 - (c.d - side.W));
+      // 0.64.300 (cabinet build guard, 2026-12-08): the side's front edge is where the box side's edge of the top shape
+      // ends at the front (never past the box front behind a face frame). Before, it was taken as the cabinet's depth less
+      // how much shorter the side is, which only holds for a side cut short at the front: on 45° and 90° corners the side is
+      // short at the BACK (the 6" angled back), so the return end's 6 dowel holes were drilled 5 1/4" off the side.
+      const ff = typeof faceFrame === 'function' ? faceFrame(c) : null, boxFront = c.d - (ff ? ff.thick : 0);
+      const front = q ? Math.min(boxFront, Math.max(q.a.y, q.b.y)) : boxFront;
+      const inY = r3((front - (e.a.y + e.b.y) / 2) + t / 2);
       jx.a = undefined; jx.b = undefined; jx.type = 'divider'; jx.side = null; jx.off = 0; jx.zr = undefined;
       jtFasten(Jp, f2, null, 0, 'W1', jtSpots(Jp, 'divider', zIn0, zIn1, spots, t).map(z => ({ x: r3(z - sh), y: inY, m: z })), `${Js.name} (${pt.name.toLowerCase()})`, jx);
       side.ops.push(...f2);
@@ -282,7 +288,7 @@ function applyCabShape(c, parts, k) {
 // The shaped box in 3D: each outline pushed out to its panel's thickness.
 function cabShape3d(c, p, t, bt, tk, sh, cmM, bmM, add) {
   const box = cabShapedBox(c, p, t, bt, tk, sh);
-  const ext = (poly, depth, m) => { const g = new THREE.ExtrudeGeometry(new THREE.Shape(poly.map(q => new THREE.Vector2(q.x, q.y))), { depth, bevelEnabled: false, curveSegments: 6 }), me = new THREE.Mesh(g, m); if (!R3) me.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), edgeMat3())); return me; };
+  const ext = (poly, depth, m) => { const g = new THREE.ExtrudeGeometry(new THREE.Shape(poly.map(q => new THREE.Vector2(q.x, q.y))), { depth, bevelEnabled: false, curveSegments: 6 }), me = new THREE.Mesh(extrudeUV3(g, m), m); if (!R3) me.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), edgeMat3())); return me; };
   // Sides: outline in (z, y), pushed across by t. Turned so the outline's x runs toward the front.
   box.sides.forEach(s => { const me = ext(s.poly, t, cmM); me.rotation.y = -Math.PI / 2; me.position.set(s.x0 + t, 0, 0); add(me); });
   // Flat panels: outline in (x, z), pushed up by t.
@@ -319,7 +325,7 @@ document.addEventListener('change', e => {
 // Panels along typed edges, for the cut list. They stand from the bottom of the sides to the top of the cabinet.
 function edgeParts(c, parts, k, part, cm) {
   const E = cabTopEdges(c).filter(e => e.type && e.type !== 'open'); if (!E.length) return;
-  const { t, bt, sh, warn } = k, Hs = r3(c.h - sh), mt = cabMatT(cabSet(c, 'cabMatT')), bm = mat(mt.back) || cm;
+  const { t, bt, sh, warn } = k, Hs = r3(c.h - sh), mt = cabMatTOf(c), bm = mat(mt.back) || cm;
   const fin = mat(panelFor(c).mat) || cm, door = parts.find(q => q.cabId === c.id && /^Door/.test(q.name)), dm = door ? mat(door.mat) || cm : fin;
   E.forEach(e => {
     if (e.curved) warn.push(`Edge ${e.i + 1} is curved; its ${edgeTypeName(e.type).toLowerCase()} is listed flat at the straight length.`);

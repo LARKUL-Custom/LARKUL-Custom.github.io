@@ -8,87 +8,32 @@ const polyPts = poly => poly.map(p => r3(p.x) + ',' + r3(p.y)).join(' ');
 // pr (printing, print.js): { view, w, h } draws that window of the room for a page of w × h pixels and returns { vb, html }.
 function renderPlan(pr) {
   const svg = pr ? null : $('#plan'); const sz = pr || planSize(); if (!sz.w || !sz.h) return;
+  if (!pr && typeof viewDrawnAt === 'object') viewDrawnAt.plan = sz.w + 'x' + sz.h; // 0.64.569: the size it was drawn at (relayoutView, app.js)
   const v = pr ? pr.view : ui.view; v.h = v.w * sz.h / sz.w; ui.px = v.w / sz.w; const px = ui.px;
   const vb = `${v.x} ${v.y} ${v.w} ${v.h}`;
   if (svg) svg.setAttribute('viewBox', vb);
   let s = `<defs><pattern id="gmin" width="1" height="1" patternUnits="userSpaceOnUse"><path class="g-minor nss" d="M1 0H0V1"/></pattern><pattern id="gmaj" width="12" height="12" patternUnits="userSpaceOnUse"><path class="g-major nss" d="M12 0H0V12"/></pattern></defs>`;
   // Plain white paper like Mozaik: the grid only shows while drawing walls, where its snaps help.
   if (ui.drawWalls) {
-    if (px < 0.12) s += `<rect x="${v.x}" y="${v.y}" width="${v.w}" height="${v.h}" fill="url(#gmin)"/>`;
-    s += `<rect x="${v.x}" y="${v.y}" width="${v.w}" height="${v.h}" fill="url(#gmaj)"/>`;
+    if (px < 0.12) s += `<rect class="pgrid" x="${v.x}" y="${v.y}" width="${v.w}" height="${v.h}" fill="url(#gmin)"/>`;
+    s += `<rect class="pgrid" x="${v.x}" y="${v.y}" width="${v.w}" height="${v.h}" fill="url(#gmaj)"/>`;
   }
   const fs = (pr ? 9 : 13) * px;
-  // 0.63.53: the rooms joined to this one at its doorways, in light grey round it (house.js).
+  // 0.63.53: the rooms joined to this one at its doorways, round it (house.js). 0.64.530: drawn like this one.
   if (!pr && typeof housePlanSVG === 'function') s += housePlanSVG(fs);
-  // 0.64.105: where a stepped ceiling drops (vmore.js ceilGrid), a dashed line with both heights.
-  if (typeof ceilDropsSVG === 'function') s += ceilDropsSVG(fs);
-  // Base and tall first, uppers over them; the selected cabinet last so its outline is never hidden.
-  const hot = c => (ui.sel && ui.sel.id === c.id) || ui.dropCab === c.id;
-  const order = [...S.cabinets].sort((a, b) => ((a.cat === 'Wall') - (b.cat === 'Wall')) || (hot(a) - hot(b)));
-  planLabelBuf = [];
-  order.filter(c => c.cat !== 'Wall' && !hot(c)).forEach(c => { s += cabPlanSVG(c); });
-  s += fixtPlanSVG(true);
-  // Countertops: solid, in their own color, over the base cabinets, so you can see which tops there are and where.
-  const tSel = !pr && typeof topSelKey === 'function' ? topSelKey() : '';
-  if (topOp() > 0 || tSel || (!pr && typeof ctjTopsMode === 'function' && ctjTopsMode())) countertopRuns().filter(r => r.on && (topOp() > 0 || r.key === tSel || (typeof ctjTopsMode === 'function' && ctjTopsMode()))).forEach(r => {
-    const w = wall(r.wall), g = wg(w), f = w.thick / 2;
-    const poly = r.poly || [wallPt(w, g, r.side, r.start - r.ovS, f), wallPt(w, g, r.side, r.end + r.ovE, f), wallPt(w, g, r.side, r.end + r.ovE, f + r.depth), wallPt(w, g, r.side, r.start - r.ovS, f + r.depth)];
-    const mx = poly.reduce((a, p) => a + p.x, 0) / 4, my = poly.reduce((a, p) => a + p.y, 0) / 4;
-    let ang = Math.atan2(g.u.y, g.u.x) * 180 / Math.PI; if (ang > 90 || ang <= -90) ang += 180;
-    const hot = typeof ctjTopsMode === 'function' && ctjTopsMode() && !pr;
-    // 0.63.67 (Ayden 2026-11-25: "make the wood tops a different color from both", "only in top down"): on screen tops are purple, drawn as a light
-    // purple hatch with a purple edge, so the cabinets under them keep their own color (tan bases) instead of mixing.
-    if (pr) { s += `<polygon class="ct-solid nss" style="fill-opacity:${topOp()}" points="${polyPts(poly)}"/>`; } else {
-    if (!s.includes('id="ctHatch"')) s += `<defs><pattern id="ctHatch" patternUnits="userSpaceOnUse" width="${r3(7 * px)}" height="${r3(7 * px)}" patternTransform="rotate(45)"><rect class="ct-hbg" width="${r3(7 * px)}" height="${r3(7 * px)}"/><line class="ct-hln" x1="0" y1="0" x2="0" y2="${r3(7 * px)}" stroke-width="${r3(2.2 * px)}"/></pattern></defs>`;
-    const on = (hot && ui.topRun === r.key) || tSel === r.key;
-    s += `<polygon class="ct-solid ct-hatch nss${on ? ' on' : ''}" style="fill-opacity:${Math.min(1, (hot || on ? Math.max(0.45, topOp()) : topOp()) * 2.5)}" points="${polyPts(poly)}"/>`; }
-    // The top's name only while drawing tops; otherwise its color says it is there and labels stay clear.
-    if (r.len > 8 && ui.drawMold === 'top') s += `<text class="lbl ct-lbl" x="${mx}" y="${my}" font-size="${fs * 0.9}" text-anchor="middle" dominant-baseline="middle" transform="rotate(${ang} ${mx} ${my})">${esc(r.generic ? r.name : (r.tpl && r.tpl.name) || 'Top')} · ${fmtLen(r.len, 1)}</text>`;
-  });
-  // 0.63.66: each base and tall cabinet's outline again over the tops, so the tint never hides where one ends.
-  if (topOp() > 0) order.filter(c => c.cat !== 'Wall' && !hot(c)).forEach(c => { const p = cabPlanPoly(c); if (p) s += `<polygon class="c-edge nss" points="${polyPts(p)}"/>`; });
-  order.filter(c => c.cat === 'Wall' || hot(c)).forEach(c => { s += cabPlanSVG(c); });
-  s += `<g class="cab-lbls" pointer-events="none">${planLabelsSVG(planLabelBuf)}</g>`; planLabelBuf = null;
-  s += shapesPlanSVG();
-  s += lightsPlanSVG(px);
-  // walls. On paper they get one dark outline round all of them (drawn wide underneath, the fills cover the joints),
-  // so corners read as one wall like an architect's plan instead of grey bars laid over each other.
-  const pwalls = ui.printing ? [] : null; s += '%%PWALL%%';
-  // 0.63.5: stone and panel details, their depth as a band on the room side (walldetail.js).
-  if (typeof wdPlanSVG === 'function') s += wdPlanSVG();
-  if (typeof wwaPlanSVG === 'function') s += wwaPlanSVG();
-  S.walls.forEach(w => {
-    const g = wg(w), h = w.thick / 2, P = (a, b) => ({ x: w.x1 + g.u.x * a + g.n.x * b, y: w.y1 + g.u.y * a + g.n.y * b });
-    const isSel = (ui.sel && ui.sel.type === 'wall' && ui.sel.id === w.id) || (typeof inMultiW === 'function' && inMultiW(w.id));
-    if (pwalls && !w.hidden) { pwalls.push(polyPts([P(-h, -h), P(g.L + h, -h), P(g.L + h, h), P(-h, h)])); capsOf(w).forEach(cp => pwalls.push(polyPts(capPoly(w, cp)))); }
-    // An island line (see-through wall) shows as a dashed line.
-    if (w.hidden) s += `<line class="wallhid nss${isSel ? ' sel' : ''}" data-wall="${w.id}" x1="${w.x1}" y1="${w.y1}" x2="${w.x2}" y2="${w.y2}" stroke-width="${Math.max(2 * px, w.thick)}" stroke-dasharray="${6 * px} ${4 * px}"/>`;
-    else s += `<polygon class="wallpoly nss${isSel ? ' sel' : ''}" data-wall="${w.id}" points="${polyPts([P(-h, -h), P(g.L + h, -h), P(g.L + h, h), P(-h, h)])}"/>`;
-    capsOf(w).forEach(cp => { s += `<polygon class="wallpoly cap nss${isSel ? ' sel' : ''}" points="${polyPts(capPoly(w, cp))}"/>`; });
-    const out = -elevSide(w);
-    // 0.63.1: the length shown is the inside of the room, face to face between the walls at its ends (Mozaik shows it so).
-    const fc = w.hidden ? { lo: 0, hi: g.L } : typeof wdRaw === 'function' ? wdRaw(() => wallFaces(w.id, elevSide(w))) : wallFaces(w.id, elevSide(w)), ok = fc.hi > fc.lo, lo = ok ? fc.lo : 0, hi = ok ? fc.hi : g.L;
-    const m = P((lo + hi) / 2, out * (h + 15 * px)); let ang = Math.atan2(g.u.y, g.u.x) * 180 / Math.PI; if (ang > 90 || ang <= -90) ang += 180;
-    if (ui.dims.cab) {
-      // Dimension line along the outside of the wall, Mozaik style.
-      const o = out * (h + 6 * px), a = P(lo, o), b = P(hi, o), t = 4 * px;
-      s += `<path class="dimln nss" d="M${a.x} ${a.y}L${b.x} ${b.y}M${P(lo, o - t).x} ${P(lo, o - t).y}L${P(lo, o + t).x} ${P(lo, o + t).y}M${P(hi, o - t).x} ${P(hi, o - t).y}L${P(hi, o + t).x} ${P(hi, o + t).y}"/>`;
-    }
-    s += `<text class="lbl dimtxt walltxt" x="${m.x}" y="${m.y}" font-size="${fs}" text-anchor="middle" dominant-baseline="middle" transform="rotate(${ang} ${m.x} ${m.y})"><tspan font-weight="600">${wallName(w)}</tspan> · ${fmtLen(hi - lo, 1)}</text>`;
-    if (isSel) [[w.x1, w.y1], [w.x2, w.y2]].forEach(([x, y]) => { s += `<circle class="handle nss" cx="${x}" cy="${y}" r="${7 * px}"/>`; });
-  });
-  s = s.replace('%%PWALL%%', pwalls && pwalls.length ? `<g class="pwall-o">${pwalls.map(p => `<polygon class="nss" points="${p}"/>`).join('')}</g>` : '');
-  s += fixtPlanSVG();
+  // 0.64.530: the room's own drawing is planRoomSVG, the same for every joined room round it.
+  const tMode = !pr && planTopsOn();
+  s += planRoomSVG(pr, fs, px);
   // ghost (placing from the library, or drag and drop)
   const gl = ui.ghost && libItem(ui.ghostLib || ui.placing);
   if (gl) { const poly = cabPoly({ ...gl, w: ui.ghost.w || gl.w, ...(ui.ghost.cside && gl.corner ? { corner: { ...gl.corner, side: ui.ghost.cside } } : {}) }, ui.ghost); if (poly) s += ghostDefs(px) + `<polygon class="ghost ghatch nss${ui.ghost.bad ? ' bad' : ''}" points="${polyPts(poly)}"/>`; }
   if (ui.ghostBlocked && ui.mouse) s += `<text class="lbl dimtxt warntxt" x="${ui.mouse.x}" y="${ui.mouse.y - 14 * px}" font-size="${fs}" text-anchor="middle">No room here</text>`;
-  // molding runs, drawn along the cabinet fronts or where they were placed
-  moldingRuns().forEach(r => {
-    const pts = moldPlanPts(r); if (pts) s += `<polygon class="mold-outline nss" points="${polyPts(pts)}"/>`;
-  });
+  // 0.64.253: with the Molding panel open the runs light up; the picked run gets end handles and tags (moldgrips.js).
+  if (!pr && typeof moldGripsSVG === 'function') s += moldGripsSVG(px);
   // Countertop corners: click the joint to miter it or pick which top runs through.
-  if (topOp() > 0 && typeof ctjPlanSVG === 'function' && !ui.drawWalls && !ui.placing && !ui.printing) s += ctjPlanSVG(px);
+  if (tMode && typeof ctjPlanSVG === 'function' && !ui.drawWalls && !ui.placing && !ui.printing) s += ctjPlanSVG(px);
+  // 0.64.203: the picked top's edge handles, side tags and split line (topgrips.js).
+  if (typeof topGripsSVG === 'function') s += topGripsSVG(px);
   if (ui.drawWalls) s += wallDrawSVG(fs, px);
   if (ui.drawMold && ui.mouse) {
     const to = moldSnap(ui.mouse);
@@ -102,15 +47,122 @@ function renderPlan(pr) {
   // 0.63.85: dimensions added with the Measure tool (dimtool.js).
   if (typeof mdimSVG === 'function') s += mdimSVG('plan', px);
   if (pr) return { vb, html: s };
+  viewSettleClear('plan');
   setHTML(svg, s);
   if (typeof mdimAfter === 'function') mdimAfter(svg);
+  // 0.64.466: the house's north arrow (compass.js), over the plan's corner.
+  if (typeof compassDraw === 'function') compassDraw();
   renderHint();
+}
+// 0.64.530 (Ayden 2026-12-17: "when you were in the joined house mode all the plans were as visible as the kitchen"):
+// one room's drawing in the plan: walls with names and lengths, cabinets with numbers, appliances, doors, windows, tops,
+// soffits, beams, shapes, lights and molding. renderPlan draws the open room with it, and housePlanSVG draws every joined
+// room with it too (nb = a room round the open one: nothing in it shows as picked).
+function planRoomSVG(pr, fs, px, nb) {
+  let s = '';
+  // 0.64.105: where a stepped ceiling drops (vmore.js ceilGrid), a dashed line with both heights.
+  if (typeof ceilDropsSVG === 'function') s += ceilDropsSVG(fs);
+  // 0.64.359: raised floor areas (floors.js), under the cabinets.
+  if (typeof floorPlanSVG === 'function') s += floorPlanSVG(fs);
+  // Base and tall first, uppers over them; the selected cabinet last so its outline is never hidden.
+  const hot = c => !nb && ((ui.sel && ui.sel.id === c.id) || ui.dropCab === c.id);
+  const order = [...S.cabinets].sort((a, b) => ((a.cat === 'Wall') - (b.cat === 'Wall')) || (hot(a) - hot(b)));
+  planLabelBuf = [];
+  order.filter(c => c.cat !== 'Wall' && !hot(c)).forEach(c => { s += cabPlanSVG(c); });
+  s += fixtPlanSVG(true);
+  // Countertops: solid, in their own color, over the base cabinets, so you can see which tops there are and where.
+  // 0.64.242 (Ayden 2026-12-04: "hard to see cabinets and adjust them when i can also interact with the tops"): on screen
+  // the tops only show (and only take clicks) with the Room's Tops panel open; anywhere else just a top you picked shows.
+  // Printed plans still follow Tops in the plan.
+  const tSel = !pr && !nb && typeof topSelKey === 'function' ? topSelKey() : '', tMode = !pr && planTopsOn();
+  if (pr ? topOp() > 0 : tMode || tSel) countertopRuns().filter(r => r.on && (pr || tMode || r.key === tSel)).forEach(r => {
+    const w = wall(r.wall), g = wg(w), f = w.thick / 2;
+    const poly = r.poly || [wallPt(w, g, r.side, r.start - r.ovS, f), wallPt(w, g, r.side, r.end + r.ovE, f), wallPt(w, g, r.side, r.end + r.ovE, f + r.depth), wallPt(w, g, r.side, r.start - r.ovS, f + r.depth)];
+    const mx = poly.reduce((a, p) => a + p.x, 0) / 4, my = poly.reduce((a, p) => a + p.y, 0) / 4;
+    let ang = Math.atan2(g.u.y, g.u.x) * 180 / Math.PI; if (ang > 90 || ang <= -90) ang += 180;
+    const hot = typeof ctjTopsMode === 'function' && ctjTopsMode() && !pr && !nb;
+    // 0.63.67 (Ayden 2026-11-25: "make the wood tops a different color from both", "only in top down"): on screen tops are purple, drawn as a light
+    // purple hatch with a purple edge, so the cabinets under them keep their own color (tan bases) instead of mixing.
+    if (pr) { s += `<polygon class="ct-solid nss" style="fill-opacity:${topOp()}" points="${polyPts(poly)}"/>`; } else {
+    if (!s.includes('id="ctHatch"')) s += `<defs><pattern id="ctHatch" patternUnits="userSpaceOnUse" width="${r3(7 * px)}" height="${r3(7 * px)}" patternTransform="rotate(45)"><rect class="ct-hbg" width="${r3(7 * px)}" height="${r3(7 * px)}"/><line class="ct-hln" x1="0" y1="0" x2="0" y2="${r3(7 * px)}" stroke-width="${r3(2.2 * px)}"/></pattern></defs>`;
+    const on = (hot && ui.topRun === r.key) || tSel === r.key;
+    s += `<polygon class="ct-solid ct-hatch nss${on ? ' on' : ''}" style="fill-opacity:${Math.min(1, (hot || on ? Math.max(0.45, topOp()) : topOp()) * 2.5)}" points="${polyPts(poly)}"/>`; }
+    // The top's name only while drawing tops; otherwise its color says it is there and labels stay clear.
+    if (r.len > 8 && ui.drawMold === 'top') s += `<text class="lbl ct-lbl" x="${mx}" y="${my}" font-size="${fs * 0.9}" text-anchor="middle" dominant-baseline="middle" transform="rotate(${ang} ${mx} ${my})">${esc(r.generic ? r.name : (r.tpl && r.tpl.name) || 'Top')} · ${fmtLen(r.len, 1)}</text>`;
+  });
+  // 0.63.66: each base and tall cabinet's outline again over the tops, so the tint never hides where one ends.
+  if (pr ? topOp() > 0 : tMode) order.filter(c => c.cat !== 'Wall' && !hot(c)).forEach(c => { const p = cabPlanPoly(c); if (p) s += `<polygon class="c-edge nss" points="${polyPts(p)}"/>`; });
+  order.filter(c => c.cat === 'Wall' || hot(c)).forEach(c => { s += cabPlanSVG(c); });
+  s += `<g class="cab-lbls" pointer-events="none">${planLabelsSVG(planLabelBuf)}</g>`; planLabelBuf = null;
+  if (typeof floorPlanTagsSVG === 'function') s += floorPlanTagsSVG(fs);
+  // 0.64.430: soffits (soffits.js), dashed over the uppers under them.
+  if (typeof soffitPlanSVG === 'function') s += soffitPlanSVG(fs);
+  // 0.64.437: ceiling beams (beams.js).
+  if (typeof beamPlanSVG === 'function') s += beamPlanSVG(fs);
+  s += shapesPlanSVG();
+  if (!(pr && pr.noLights)) s += lightsPlanSVG(px);   // 0.64.603: bid sheets draw casework, not ceiling lights
+  // walls. On paper they get one dark outline round all of them (drawn wide underneath, the fills cover the joints),
+  // so corners read as one wall like an architect's plan instead of grey bars laid over each other.
+  const pwalls = ui.printing ? [] : null; s += '%%PWALL%%';
+  // 0.63.5: stone and panel details, their depth as a band on the room side (walldetail.js).
+  if (typeof wdPlanSVG === 'function') s += wdPlanSVG();
+  if (typeof wwaPlanSVG === 'function') s += wwaPlanSVG();
+  const cabPolys = S.cabinets.map(c => cabPoly(c)).filter(Boolean);
+  S.walls.forEach(w => {
+    const g = wg(w), h = w.thick / 2, P = (a, b) => ({ x: w.x1 + g.u.x * a + g.n.x * b, y: w.y1 + g.u.y * a + g.n.y * b });
+    const isSel = !nb && ((ui.sel && ui.sel.type === 'wall' && ui.sel.id === w.id) || (typeof inMultiW === 'function' && inMultiW(w.id)));
+    if (pwalls && !w.hidden) { pwalls.push(polyPts(wallPoly(w))); capsOf(w).forEach(cp => pwalls.push(polyPts(capPoly(w, cp)))); }
+    // An island line (see-through wall) shows as a dashed line.
+    if (w.hidden) s += `<line class="wallhid nss${isSel ? ' sel' : ''}" data-wall="${w.id}" x1="${w.x1}" y1="${w.y1}" x2="${w.x2}" y2="${w.y2}" stroke-width="${Math.max(2 * px, w.thick)}" stroke-dasharray="${6 * px} ${4 * px}"/>`;
+    else s += `<polygon class="wallpoly nss${isSel ? ' sel' : ''}" data-wall="${w.id}" points="${polyPts(wallPoly(w))}"/>`;
+    capsOf(w).forEach(cp => { s += `<polygon class="wallpoly cap nss${isSel ? ' sel' : ''}" points="${polyPts(capPoly(w, cp))}"/>`; });
+    const out = -elevSide(w);
+    // 0.63.1: the length shown is the inside of the room, face to face between the walls at its ends (Mozaik shows it so).
+    const fc = w.hidden ? { lo: 0, hi: g.L } : typeof wdRaw === 'function' ? wdRaw(() => wallFaces(w.id, elevSide(w))) : wallFaces(w.id, elevSide(w)), ok = fc.hi > fc.lo, lo = ok ? fc.lo : 0, hi = ok ? fc.hi : g.L;
+    // 0.64.180: a wall's name moves to its other side when it would print over cabinets (an island line, a short stub wall).
+    const tl = (wallName(w).length + fmtLen(g.L, 1).length + 3) * fs * 0.3 + 12 * px;
+    const onCab = q => [-1, -0.5, 0, 0.5, 1].some(k => { const r = { x: q.x + g.u.x * k * tl, y: q.y + g.u.y * k * tl }; return cabPolys.some(pg => inPoly(r, pg)); }), m0 = P((lo + hi) / 2, out * (h + 15 * px)), m1 = P((lo + hi) / 2, -out * (h + 15 * px));
+    // Covered on both sides (an island line through the island): past the end of the line, where there are no cabinets.
+    const ends = [P(hi + tl, 0), P(lo - tl, 0)];
+    const m = !onCab(m0) ? m0 : !onCab(m1) ? m1 : w.hidden ? ends.find(q => !onCab(q)) || m0 : m0; let ang = Math.atan2(g.u.y, g.u.x) * 180 / Math.PI; if (ang > 90 || ang <= -90) ang += 180;
+    if (ui.dims.cab) {
+      // Dimension line along the outside of the wall, Mozaik style.
+      const o = out * (h + 6 * px), a = P(lo, o), b = P(hi, o), t = 4 * px;
+      s += `<path class="dimln nss" d="M${a.x} ${a.y}L${b.x} ${b.y}M${P(lo, o - t).x} ${P(lo, o - t).y}L${P(lo, o + t).x} ${P(lo, o + t).y}M${P(hi, o - t).x} ${P(hi, o - t).y}L${P(hi, o + t).x} ${P(hi, o + t).y}"/>`;
+    }
+    s += `<text class="lbl dimtxt walltxt" x="${m.x}" y="${m.y}" font-size="${fs}" text-anchor="middle" dominant-baseline="middle" transform="rotate(${ang} ${m.x} ${m.y})"><tspan font-weight="600">${wallName(w)}</tspan> · ${fmtLen(hi - lo, 1)}</text>`;
+    if (isSel) [[w.x1, w.y1], [w.x2, w.y2]].forEach(([x, y]) => { s += `<circle class="handle nss" cx="${x}" cy="${y}" r="${7 * px}"/>`; });
+  });
+  s = s.replace('%%PWALL%%', pwalls && pwalls.length ? `<g class="pwall-o">${pwalls.map(p => `<polygon class="nss" points="${p}"/>`).join('')}</g>` : '');
+  s += fixtPlanSVG();
+  // molding runs, drawn along the cabinet fronts or where they were placed
+  moldingRuns().forEach(r => {
+    const pts = moldPlanPts(r); if (pts) s += `<polygon class="mold-outline nss" points="${polyPts(pts)}"/>`;
+  });
+  return s;
+}
+/* 0.64.525 (Ayden 2026-12-17: "moving around in the floor plan feels kinda slow"): panning and zooming only move the
+   picture. Every pan step and wheel tick used to redraw the whole plan (cabinet outlines, end panel pieces, fillers, labels:
+   ~80 ms a step on the Covered Bridge kitchen), though nothing in the drawing changes when only the window on it moves.
+   Now the view moves by the svg's viewBox alone. A pan needs nothing else (the drawing is in room inches). A zoom changes
+   how big labels, handles and dimension ticks are drawn (sized in screen pixels), so the plan redraws once, a moment after
+   the zoom stops (viewSettle). Any other redraw in between draws the new size and drops that wait. */
+const viewSettleT = {};
+function viewSettle(k, fn) { clearTimeout(viewSettleT[k]); viewSettleT[k] = setTimeout(() => { viewSettleT[k] = 0; fn(); }, 160); }
+function viewSettleClear(k) { if (viewSettleT[k]) { clearTimeout(viewSettleT[k]); viewSettleT[k] = 0; } }
+function planViewMove() {
+  const svg = $('#plan'), sz = planSize(); if (!svg || !sz.w || !sz.h) return;
+  const v = ui.view, px0 = ui.px; v.h = v.w * sz.h / sz.w; ui.px = v.w / sz.w;
+  svg.setAttribute('viewBox', `${v.x} ${v.y} ${v.w} ${v.h}`);
+  // The wall-drawing grid covers the window it was drawn for: keep it under the new one.
+  svg.querySelectorAll(':scope > rect.pgrid').forEach(r => { r.setAttribute('x', v.x); r.setAttribute('y', v.y); r.setAttribute('width', v.w); r.setAttribute('height', v.h); });
+  if (Math.abs(ui.px - px0) > 1e-9 * Math.max(1, px0)) viewSettle('plan', () => renderPlan());
 }
 // Preview of the wall being drawn: dashed segment, live length, snap marker and alignment guides.
 function wallDrawSVG(fs, px) {
   let s = '';
   // 0.63.63: while drawing walls, every attach point shows as a small ring.
-  if (ui.drawWalls) attachPts(ui.drawing && ui.drawing.chain ? ui.drawing.chain.ids : []).forEach(q => { s += `<circle class="attdot nss${q.att.kind === 'center' ? ' mid' : ''}" cx="${q.x}" cy="${q.y}" r="${4 * px}"/>`; });
+  if (ui.drawWalls) attachPts(ui.drawing && ui.drawing.chain ? ui.drawing.chain.ids : []).forEach(q => { s += `<circle class="attdot nss ${attKind(q.att)}" cx="${q.x}" cy="${q.y}" r="${4 * px}"/>`; });
   // 0.64.82: cabinet, filler and panel corners show as small squares.
   if (ui.drawWalls) cabAttachPts().forEach(q => { const h = 3 * px; s += `<rect class="attdot cab nss" x="${q.x - h}" y="${q.y - h}" width="${2 * h}" height="${2 * h}"/>`; });
   if (ui.drawing) {
@@ -122,14 +174,14 @@ function wallDrawSVG(fs, px) {
       s += `<line class="prev-wall nss" x1="${band.x1}" y1="${band.y1}" x2="${band.x2}" y2="${band.y2}" stroke-width="${Math.max(2, band.t / px)}"/>`;
       s += `<line class="prev-face nss" x1="${ui.drawing.x}" y1="${ui.drawing.y}" x2="${e.x}" y2="${e.y}"/>`;
       s += `<text class="lbl dimtxt" x="${mx}" y="${my - 12 * px}" font-size="${fs * 1.2}" font-weight="600" text-anchor="middle">${ui.typed ? esc(ui.typed) + '_' : fmtLen(L, 1)}</text>`;
-      s += `<circle class="snapdot${e.at ? ' at' : ''}" cx="${e.x}" cy="${e.y}" r="${(e.at ? 7 : 4.5) * px}"/>`;
+      s += `<circle class="snapdot${e.at ? ' at ' + attKind(e.att) : ''}" cx="${e.x}" cy="${e.y}" r="${(e.at ? 7 : 4.5) * px}"/>`;
     }
     s += `<circle class="snapdot" cx="${ui.drawing.x}" cy="${ui.drawing.y}" r="${4.5 * px}"/>`;
     if (ui.drawing.first) s += `<circle class="snapring nss" cx="${ui.drawing.first.x}" cy="${ui.drawing.first.y}" r="${9 * px}"/>`;
   } else if (ui.mouse) {
     const sp = wallSnap(ui.mouse);
     [sp.gx, sp.gy].filter(Boolean).forEach(q => { s += `<line class="guide nss" x1="${q.x}" y1="${q.y}" x2="${sp.x}" y2="${sp.y}"/>`; });
-    s += `<circle class="snapdot${sp.at ? ' at' : ''}" cx="${sp.x}" cy="${sp.y}" r="${(sp.at ? 7 : 4.5) * px}"/>`;
+    s += `<circle class="snapdot${sp.at ? ' at ' + attKind(sp.att) : ''}" cx="${sp.x}" cy="${sp.y}" r="${(sp.at ? 7 : 4.5) * px}"/>`;
   }
   return s;
 }
@@ -137,12 +189,23 @@ function wallDrawSVG(fs, px) {
 function cabPt(c, a, b) { const w = wall(c.wall), g = wg(w); return wallPt(w, g, c.side, c.off + a, w.thick / 2 + (c.outset || 0) + b); }
 let planLabelBuf = null;
 // A cabinet's outline in the plan. A top shape draws its own outline: x across from the cabinet's left, y out from the wall.
-function cabPlanPoly(c, box) { box = box || cabPoly(c); return box && cabTopShape(c) ? cabOutline(c, 'top').map(q => cabPt(c, c.side === 1 ? q.x : c.w - q.x, q.y)) : box; }
+function cabPlanPoly(c, box) {
+  box = box || cabPoly(c); if (!box) return box;
+  // 0.64.244 (Ayden 2026-12-04, Covered Bridge pantry: "on the floor plan it looks totatlly wrong"): a corner filler is
+  // drawn as what it is: its two 3/4" faces out at the front corner and the two sides running back to the walls, a thin L
+  // round an empty corner (x from its left end, y from its front), not a solid block filling the whole corner.
+  if (typeof isCornerFiller === 'function' && isCornerFiller(c) && typeof cfNotch === 'function') {
+    const [nx, ny] = cfNotch(c), t = 0.75, W = c.w, D = c.d;
+    if (W > nx + t && D > ny + t) return [[0, D], [0, ny], [nx, ny], [nx, 0], [W, 0], [W, t], [nx + t, t], [nx + t, ny + t], [t, ny + t], [t, D]]
+      .map(([x, y]) => cabPt(c, c.side === 1 ? x : W - x, D - y));
+  }
+  return cabTopShape(c) ? cabOutline(c, 'top').map(q => cabPt(c, c.side === 1 ? q.x : c.w - q.x, q.y)) : box;
+}
 function cabPlanSVG(c) {
   const box = cabPoly(c); if (!box) return '';
   const poly = cabPlanPoly(c, box);
   const px = ui.px, isSel = (ui.sel && ui.sel.type === 'cab' && ui.sel.id === c.id) || inMulti(c.id), isDrop = ui.dropCab === c.id;
-  const cls = c.cat === 'Wall' ? 'c-wall' : c.cat === 'Tall' ? 'c-tall' : 'c-base';
+  const thin = planThin(c), cls = (c.cat === 'Wall' ? 'c-wall' : c.cat === 'Tall' ? 'c-tall' : 'c-base') + (thin ? ' c-thin' : c.cat === 'Wall' && planOverLower(c) ? ' c-over' : '');
   let s = drawnPanels(() => panelPolys(c)).map(pp => `<polygon class="apanel nss" points="${polyPts(pp)}"/>`).join('');
   s += fillerPolys(c).map(pp => `<polygon class="filler nss" points="${polyPts(pp)}"/>`).join('');
   if (isSel || isDrop) s += `<polygon class="halo nss${isDrop ? ' drop' : ''}" points="${polyPts(poly)}"/>`;
@@ -162,11 +225,18 @@ function cabPlanSVG(c) {
     at = f1; lead = `<line class="lbl-lead nss" x1="${f0.x}" y1="${f0.y}" x2="${f1.x}" y2="${f1.y}"/>`;
   }
   const showW = ui.dims.cab && c.w / px > 34 && !lead;
-  const t = { x: at.x, y: at.y, fs, up: c.cat === 'Wall', lbl: LBL[c.id] || '', wtxt: showW ? fmtLen(c.w) : '', lead, auto: !!c.autoOf };
+  const t = { x: at.x, y: at.y, fs, up: c.cat === 'Wall', lbl: LBL[c.id] || '', wtxt: showW && !thin ? fmtLen(c.w) : '', lead, auto: !!c.autoOf, thin: thin && !isSel };
   // In the room plan the labels are drawn last, so tops and uppers never cover a cabinet's number.
   if (planLabelBuf) planLabelBuf.push(t); else s += planLabelsSVG([t]);
-  return s;
+  // 0.64.528: an item in a ghost option (ghostplans.js) is drawn faint and dashed: not part of the job.
+  return c.gplan ? `<g class="gpl-ghost">${s}</g>` : s;
 }
+// 0.64.180 (Ayden 2026-12-02, Tracy Argyle: "top views are still really hard to read"): a cap, light rail, ceiling trim
+// or floating shelf (an upper 3" tall or less) is a dashed outline with no fill. Drawn solid, the closet's 153" Top Cap
+// covered every unit under it, so the talls showed blue and their numbers stacked with the cap's.
+const planThin = c => c.cat === 'Wall' && +c.h <= 3;
+// An upper hanging over a base or tall on its wall is see-through, so the cabinet under it still reads.
+const planOverLower = c => S.cabinets.some(k => k !== c && k.cat !== 'Wall' && k.wall === c.wall && k.side === c.side && k.off < c.off + c.w - 0.5 && k.off + k.w > c.off + 0.5);
 // Cabinet numbers in the plan, with any that would print over each other (a base under an upper, two pieces side by
 // side, a tiny piece's label next to its neighbour's) stacked one under the other instead. 0.63.66.
 function planLabelsSVG(L) {
@@ -183,6 +253,8 @@ function planLabelsSVG(L) {
   });
   let s = '';
   groups.forEach(g => {
+    // A cap or trim's number gives way to the cabinets' under it (it shows when the cap is picked).
+    if (g.length > 1 && g.some(t => !t.thin)) for (let i = g.length - 1; i >= 0; i--) if (g[i].thin) g.splice(i, 1);
     if (g.length > 1) {
       // One column round the group's middle, uppers first (they are nearer the wall in most plans), each line its own size.
       g.sort((a, b) => (b.up - a.up) || a.lbl.localeCompare(b.lbl, undefined, { numeric: true }));
@@ -302,7 +374,10 @@ function commitWallSegment() {
   if (samePt(ex, ey, first)) { stopWalls(); flash('Room closed'); return; }
   ui.drawing = { x: ex, y: ey, first, chain: ch }; renderRoom();
 }
-/* ---------- Drawing walls from the inside face ----------
+/* ---------- Drawing walls ----------
+   0.64.360: walls now draw on their center line (startWallChain); the inside-face drawing below is kept for a start
+   picked on a face (corner ring, cabinet corner).
+   Before:
    0.63.1 (Ayden): the line you draw is the room side of the wall and the thickness goes behind it, so the inside
    sizes are what you draw (Mozaik draws walls the same way). Walls are still saved on their centerline, so each
    wall of the chain being drawn moves back half its thickness and the corners meet where the moved lines cross.
@@ -325,6 +400,10 @@ function startWallChain(sp) {
   else if (sp.at) { const pin = wallEndAt(p, []), pw = pin && wall(pin.wid); if (pw) Object.assign(ch, { center: true, thick: pw.thick }); }
   // 0.64.98: started on a cabinet corner that sits on a wall's face near that wall's open end: the walls join as a corner.
   if (!ch.center && !ch.pins[0]) { const cp = cabWallPin(p, []); if (cp) { ch.pins[0] = cp; ch.sgFix = cp.sig; } }
+  // 0.64.360 (Ayden 2026-12-11, picked "Centerline, always": "every wall i draw doesnt draw from the center"): the line
+  // you draw is the wall's center line, thickness split both sides, wherever you start. Only a start you pick on a face
+  // (a wall end's corner ring, or a cabinet corner to hug) still draws that face, so the new wall lines up with it.
+  if (!ch.center && !ch.pins[0] && !ch.sgFix) ch.center = true;
   ui.drawing = { x: p.x, y: p.y, first: { ...p }, chain: ch };
   ui.typed = '';
 }
@@ -351,7 +430,8 @@ function attachPts(skip) {
     out.push({ x: rec.c.x, y: rec.c.y, att: { kind: 'center', rec } });
     if (rec.joined) return;
     const h = rec.t / 2, f = { x: rec.c.x + rec.u.x * h, y: rec.c.y + rec.u.y * h };
-    [1, -1].forEach(k => out.push({ x: f.x - rec.u.y * h * k, y: f.y + rec.u.x * h * k, att: { kind: 'corner', rec } }));
+    // 0.64.363: the corner on the room side is the front one, the other the back (k = +1 is left of u, like sig).
+    [1, -1].forEach(k => out.push({ x: f.x - rec.u.y * h * k, y: f.y + rec.u.x * h * k, att: { kind: 'corner', rec, face: k === rec.sig ? 'front' : 'back' } }));
   });
   return out;
 }
@@ -426,13 +506,21 @@ function cabHugSign(pts, U, N) {
   return 0;
 }
 // A point on a wall's center line or either face, for a wall that tees into its side.
+/* 0.64.363 (Ayden 2026-12-11: "it wants to connect to the front middle and back points, thats fine but lets have the
+   center of the wall take priority and they all get different colors"): a center point is picked over a front or back
+   point unless the mouse is ATT_MID_PULL screen pixels nearer that one, and each kind has its own color (attKind:
+   center blue, front = room side green, back orange) on the dots and on the snap ring. */
+const ATT_MID_PULL = 8;
+const attKind = att => !att ? '' : att.kind === 'center' || (att.kind === 'side' && !att.b) ? 'mid' : att.face || '';
 function attachSide(p, reach, skip) {
   let best = null, bd = reach;
   S.walls.forEach(w => {
     if (w.hidden || (skip || []).includes(w.id)) return;
     const g = wg(w), gr = lay().grid > 0 ? lay().grid : 1, a = Math.round(((p.x - w.x1) * g.u.x + (p.y - w.y1) * g.u.y) / gr) * gr, bp = (p.x - w.x1) * g.n.x + (p.y - w.y1) * g.n.y;
     if (a < 0 || a > g.L) return;
-    [0, w.thick / 2, -w.thick / 2].forEach(b => { const d = Math.abs(bp - b); if (d < bd) { bd = d; best = { x: r3(w.x1 + g.u.x * a + g.n.x * b), y: r3(w.y1 + g.u.y * a + g.n.y * b), at: true, att: { kind: 'side', wid: w.id, b } }; } });
+    // 0.64.363: the center line wins over a face unless the mouse is clearly nearer the face (ATT_MID_PULL).
+    const es = elevSide(w);
+    [0, w.thick / 2, -w.thick / 2].forEach(b => { const d = Math.abs(bp - b) - (b ? 0 : ATT_MID_PULL * ui.px); if (d < bd) { bd = d; best = { x: r3(w.x1 + g.u.x * a + g.n.x * b), y: r3(w.y1 + g.u.y * a + g.n.y * b), at: true, att: { kind: 'side', wid: w.id, b, face: !b ? '' : Math.sign(b) === es ? 'front' : 'back' } }; } });
   });
   return best;
 }
@@ -541,9 +629,20 @@ function startWalls() { ui.placeLight = false; ui.drawMold = false; ui.moldFrom 
 function stopWalls() { ui.drawWalls = false; ui.drawing = null; ui.typed = ''; renderRoom(); }
 // Drawing molding: click along a wall face to start, click again to end the run, and keep clicking to chain more.
 // Each run follows one wall; a click on another wall starts a new run there.
+// 0.64.309 (Ayden 2026-12-08: "i want the right click to stop it but not cancel the run or stop drawing molding, the
+// second click sould stop it"): right-click (or Esc) ends the run being drawn and you stay in Draw molding to start the
+// next one; right-click again with no run going stops drawing (moldDrawBack). Same for Draw tops.
 function startMoldDraw(kind) { ui.placeLight = false; stopWalls(); ui.drawMold = kind === 'top' ? 'top' : true; ui.moldFrom = null; ui.placing = null; if (ui.tab !== 'room') goTab('room'); if (ui.viewMode !== 'plan') setView('plan'); else renderRoom(); }
 function stopMoldDraw() { ui.drawMold = false; ui.moldFrom = null; renderRoom(); }
+function moldDrawBack() { if (ui.moldFrom) { ui.moldFrom = null; renderRoom(); } else stopMoldDraw(); }
 function moldSnap(p) {
+  // 0.64.309: once a run is started its end stays on the start's wall while the mouse is over that wall's cabinets (or
+  // its face). Snapping each click on its own let a corner cabinet of the next wall take the end click (it overlaps the
+  // run's last upper in plan), so the run was never made. Out past them, a click on another wall starts a new run there.
+  const fr = ui.moldFrom, on = fr && moldSnapOn(fr, p); if (on) return on;
+  // 0.64.253 (Ayden 2026-12-07: "drawing molding doesnt work, it needs to be snapable to the wall cabinets/uppers"):
+  // molding snaps to the uppers' (and talls') ends and fronts first (moldgrips.js).
+  if (ui.drawMold === true && typeof moldDrawSnap === 'function') { const q = moldDrawSnap(p); if (q) return q; }
   let best = null;
   S.walls.forEach(w => {
     const g = wg(w), dx = p.x - w.x1, dy = p.y - w.y1, a = dx * g.u.x + dy * g.u.y, b = dx * g.n.x + dy * g.n.y, side = b >= 0 ? 1 : -1;
@@ -554,9 +653,26 @@ function moldSnap(p) {
   });
   return best;
 }
-function moldDefaults(w, side) {
-  const up = S.cabinets.filter(c => c.wall === w.id && c.side === side && c.cat !== 'Base'), m = molding(roomSet('molding')) || S.moldings[0];
-  return { mold: m ? m.id : '', z: up.length ? Math.max(...up.map(c => c.elev + c.h)) : Math.max(0, w.height - (m ? m.h : 3)), d: up.length ? Math.max(...up.map(c => c.d)) : 12 };
+function moldSnapOn(fr, p) {
+  const w = wall(fr.wall); if (!w) return null;
+  const g = wg(w), side = fr.side, dx = p.x - w.x1, dy = p.y - w.y1, a = dx * g.u.x + dy * g.u.y, f = w.thick / 2;
+  const out = (dx * g.n.x + dy * g.n.y) * side - f, frOut = ((fr.pt.x - w.x1) * g.n.x + (fr.pt.y - w.y1) * g.n.y) * side - f;
+  const tol = 12 * (ui.px || 1), top = ui.drawMold === 'top';
+  const deep = Math.max(frOut, ...S.cabinets.filter(c => c.wall === w.id && (c.side || 1) === side && !c.autoOf && (top ? c.cat !== 'Wall' : c.cat !== 'Base')).map(c => c.d));
+  if (a < -tol || a > g.L + tol || out < -tol || out > deep + tol) return null;
+  if (!top && typeof moldDrawAt === 'function') return moldDrawAt(w.id, side, a, null, null, Math.abs(out - frOut));
+  const at = Math.round(Math.max(0, Math.min(g.L, a)) * 8) / 8;
+  return { wall: w.id, side, a: at, d: Math.abs(out), pt: wallPt(w, g, side, at, f) };
+}
+function moldDefaults(w, side, a0, a1) {
+  const all = S.cabinets.filter(c => c.wall === w.id && c.side === side && c.cat !== 'Base' && !c.autoOf), m = molding(roomSet('molding')) || S.moldings[0];
+  // 0.64.253: from the uppers under where the run is drawn: on their tops, its back at their door faces less the 3/4
+  // a placed run stands out (so it sits right on the doors like auto molding).
+  const under = a0 === undefined ? [] : all.filter(c => c.off < a1 - 0.01 && c.off + c.w > a0 + 0.01), up = under.length ? under : all;
+  const face = c => typeof moldFace === 'function' ? moldFace(c, false) : c.d;
+  // 0.64.337: the room's tiers are stacked on drawn runs too (0.64.346: the whole list, moldStack).
+  const tiers = typeof moldStack === 'function' ? moldStack().tiers.filter(t => t && molding(t.mold)) : [];
+  return { mold: m ? m.id : '', ...(tiers.length ? { tiers: clone(tiers) } : {}), z: up.length ? r3(Math.max(...up.map(c => c.elev + c.h))) : Math.max(0, w.height - (m ? m.h : 3)), d: up.length ? r3(Math.max(0, Math.max(...up.map(face)) - 0.75)) : 12 };
 }
 // 0.63.80: from the base cabinets under where the top is drawn (a0..a1) when there are any, so a tall or a deep
 // cabinet elsewhere on the wall doesn't set its depth and height.
@@ -564,7 +680,7 @@ function topDefaults(w, side, a0, a1) {
   const all = S.cabinets.filter(c => c.wall === w.id && c.side === side && c.cat !== 'Wall'), base = all.filter(c => c.cat === 'Base');
   const under = a0 === undefined ? [] : base.filter(c => c.off < a1 - 0.01 && c.off + c.w > a0 + 0.01);
   const lo = under.length ? under : base.length ? base : all;
-  const oh = (countertop(roomSet('countertop')) || {}).frontOverhang ?? 1;
+  const oh = topOver();
   return { depth: lo.length ? r3(Math.max(...lo.map(c => c.d)) + oh) : 25.5, z: lo.length ? r3(Math.max(...lo.map(c => c.elev + c.h))) : 34.5 };
 }
 function moldClick(p) {
@@ -575,7 +691,7 @@ function moldClick(p) {
     const off = r3(Math.min(fr.a, to.a)), len = r3(Math.abs(to.a - fr.a));
     // Draw Tops makes a top placed by hand, sitting on the base cabinets of that wall when there are any.
     if (ui.drawMold === 'top') mutate(() => S.genTops.push({ id: uid('gt'), name: 'Top ' + (S.genTops.length + 1), wall: to.wall, side: to.side, off, len, ...topDefaults(w, to.side, off, off + len) }));
-    else mutate(() => S.genMolds.push({ id: uid('gm'), wall: to.wall, side: to.side, off, len, ...moldDefaults(w, to.side) }));
+    else mutate(() => S.genMolds.push({ id: uid('gm'), wall: to.wall, side: to.side, off, len, ...moldDefaults(w, to.side, off, off + len), ...(typeof moldDrawReturns === 'function' ? moldDrawReturns(to.wall, to.side, off, off + len) : {}) }));
   }
   ui.moldFrom = to; renderRoom();
 }
@@ -595,7 +711,7 @@ function fitView() {
 function zoomAt(f, wx, wy) {
   const v = ui.view; if (wx === undefined) { wx = v.x + v.w / 2; wy = v.y + v.h / 2; }
   const nw = Math.max(20, Math.min(4000, v.w * f)), k = nw / v.w;
-  v.x = wx - (wx - v.x) * k; v.y = wy - (wy - v.y) * k; v.w = nw; renderPlan();
+  v.x = wx - (wx - v.x) * k; v.y = wy - (wy - v.y) * k; v.w = nw; planViewMove();
 }
 function hitCabs(p) {
   const order = [...S.cabinets].sort((a, b) => (b.cat === 'Wall') - (a.cat === 'Wall'));
@@ -655,9 +771,9 @@ function renderHint() {
   if (ui.topEdit && cab(ui.topEdit)) { h.innerHTML = `Editing the top shape of <b>${esc(LBL[ui.topEdit] || '')}</b>. Drag a point, click a + to add one, <b>right-click</b> a point or an edge for more. <b>Esc</b> or <button class="btn sm" data-act="te-done">Done</button>`; return; }
   if (ui.placeLight === 'strip') { h.innerHTML = 'Click each cabinet that gets an LED strip; click again to take it off. <b>Right-click</b> or <b>Esc</b> to stop.'; return; }
   if (ui.placeLight) { h.innerHTML = 'Click where each ceiling light goes. <b>Right-click</b> or <b>Esc</b> to stop.'; return; }
-  if (ui.drawMold) { h.innerHTML = ui.moldFrom ? `Click where the ${ui.drawMold === 'top' ? 'top' : 'run'} ends. Keep clicking to add more. <b>Right-click</b> or <b>Esc</b> to stop.` : `Click on a wall face where the ${ui.drawMold === 'top' ? 'top' : 'molding'} starts.`; return; }
+  if (ui.drawMold) { h.innerHTML = ui.moldFrom ? `Click where the ${ui.drawMold === 'top' ? 'top' : 'run'} ends. Keep clicking to add more. <b>Right-click</b> or <b>Esc</b> ends this ${ui.drawMold === 'top' ? 'top' : 'run'}.` : `Click on a wall face where the ${ui.drawMold === 'top' ? 'top' : 'molding'} starts. <b>Right-click</b> or <b>Esc</b> to stop drawing.`; return; }
   if (ui.drawWalls) {
-    if (!ui.drawing) h.innerHTML = 'Click to start a wall. The line is the inside of the room; the thickness goes behind it. To attach, start on a wall end\'s center dot (thickness split, seamless) or a corner ring (thickness goes the same way as that wall), or on the side of a wall. Cabinet, filler and panel corners (small squares) and sides snap too: a wall drawn along a cabinet\'s side sits flat against it.';
+    if (!ui.drawing) h.innerHTML = 'Click to start a wall. The line is the middle of the wall; the thickness splits both sides. To attach, start on a wall end\'s <b style="color:#2563eb">blue center dot</b> (picked first, seamless) or a corner ring, <b style="color:#16a34a">green on the room side</b>, <b style="color:#ea580c">orange on the back</b> (the line is that face), or on the side of a wall. Cabinet, filler and panel corners (small squares) and sides snap too: a wall drawn along a cabinet\'s side sits flat against it.';
     else h.innerHTML = `Type a length and press <b>Enter</b>, or click. Click the first corner to close the room. <b>Shift</b> for any angle. <b>Right-click</b> or <b>Esc</b> to stop.`;
   } else if (ui.placing && String(ui.placing).startsWith('fixt:')) {
     const l = fixtPreset(ui.placing.slice(5));
@@ -827,7 +943,7 @@ function initPlan() {
     ui.downAt = { x: e.clientX, y: e.clientY };
     // Right-click finishes drawing walls (or stops placing a cabinet).
     if (e.button === 2 && ui.drawWalls) { stopWalls(); return; }
-    if (e.button === 2 && ui.drawMold) { stopMoldDraw(); return; }
+    if (e.button === 2 && ui.drawMold) { moldDrawBack(); return; }
     if (ui.drawMold && e.button === 0) { moldClick(p); return; }
     if (e.button === 2 && ui.placeLight) { stopLightPlace(); return; }
     if (ui.placeLight === 'strip' && e.button === 0) { const h = hitCabs(p); if (h.length) toggleStrip(h[0]); return; }
@@ -871,13 +987,32 @@ function initPlan() {
     }
     const hd = hitHandle(p);
     if (hd) { ui.drag = { mode: 'handle', ...hd, snap: JSON.stringify(S), st: wallSnapState(), live: false, ox: hd.end === 1 ? hd.w.x1 : hd.w.x2, oy: hd.end === 1 ? hd.w.y1 : hd.w.y2 }; return; }
+    // 0.64.441: a soffit's front edge drags its depth (soffits.js); a click inside one where nothing else is picks it.
+    const sfh = e.button === 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey && typeof sofHitPlan === 'function' ? sofHitPlan(p, 5 * ui.px) : null;
+    if (sfh && sfh.edge) { ui.drag = { mode: 'sofd', id: sfh.s.id, d0: +sfh.s.d, live: false }; return; } // picked on release: the panel opening would move the plan under the drag
+    // 0.64.553: a ceiling beam (beams.js): the picked one drags even over cabinets; another is picked where nothing else is (below).
+    const bmh = e.button === 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey && typeof beamHitPlan === 'function' ? beamHitPlan(p) : null;
+    if (bmh && bmh.id === ui.beamPick) { ui.drag = beamDragStart(bmh, p); return; }
     const hits = hitCabs(p), sh = hitShapes(p), fx = fixtHit(p), dbl = hits.length || sh.length ? isDouble(e) : false;
     // 0.63.80: a countertop is picked where no cabinet is under it, or once it is picked (then dragging moves it).
     if (e.button === 0 && !ui.topEdit && !e.shiftKey && !e.ctrlKey && !e.metaKey && typeof topPlanDown === 'function' && !fx.length && !sh.length && topPlanDown(p, hits)) return;
     // Appliances, doors and windows: a sink over a cabinet is picked by clicking again once the cabinet is selected.
     const fxSel = ui.sel && ui.sel.type === 'fixt' && fx.includes(ui.sel.id);
-    if (fx.length && (!hits.length || fxSel || (ui.sel && ui.sel.type === 'cab' && hits.includes(ui.sel.id)))) {
+    // 0.64.280 (Ayden 2026-12-07: "hoods dont act like wall cabinets on the plan and ranges overtake them"): an upper or
+    // hood picked over a range (or any floor appliance under it) keeps the press, so dragging it moves the upper, not the
+    // range. A sink in a base is still picked by clicking again; a plain click on the upper picks what is under it.
+    const selC = ui.sel && ui.sel.type === 'cab' && hits.includes(ui.sel.id) ? cab(ui.sel.id) : null;
+    const fxBelow = selC ? fx.filter(id => { const f = fixtById(id); return f && !fixtSink(f) && !fixtHole(f) && (selC.elev || 0) >= (f.elev || 0) + f.h - 0.5; }) : [];
+    if (fxBelow.length && !fxSel && !(fx.length && typeof softNear === 'function' && softNear(fixtById(fx[0]), p))) {
+      const r = segDist(p, wall(selC.wall));
+      ui.drag = { mode: 'cab', id: selC.id, snap: JSON.stringify(S), was: true, hits, fxBelow, delta: r.t - (selC.off + selC.w / 2), wall: selC.wall, live: false };
+      return;
+    }
+    // 0.64.251: a curtain or blind wins over the cabinet under it; a double-click opens or closes it.
+    const fxCu = fx.length && typeof softNear === 'function' && softNear(fixtById(fx[0]), p);
+    if (fx.length && (!hits.length || fxSel || fxCu || (ui.sel && ui.sel.type === 'cab' && hits.includes(ui.sel.id)))) {
       const id = fxSel ? ui.sel.id : fx[0], f = fixtById(id);
+      if ((f.kind === 'curtain' || (typeof winCover === 'function' && winCover(f))) && (hits.length || sh.length ? dbl : isDouble(e)) && softToggle(f)) return;
       select({ type: 'fixt', id }); ui.elevWall = f.wall; const r = segDist(p, wall(f.wall));
       ui.drag = { mode: 'fixt', id, snap: JSON.stringify(S), live: false, grab: r.t - f.off };
       return;
@@ -902,12 +1037,23 @@ function initPlan() {
       const was = ui.sel && ui.sel.type === 'cab' && hits.includes(ui.sel.id);
       const id = was ? ui.sel.id : hits[0], c = cab(id);
       const r = segDist(p, wall(c.wall));
-      select({ type: 'cab', id });
-      ui.drag = { mode: 'cab', id, snap: JSON.stringify(S), was, hits, delta: r.t - (c.off + c.w / 2), wall: c.wall, live: false };
+      // 0.64.429: pressing one of several picked cabinets keeps them picked, so dragging moves the group along its wall
+      // (groupmove.js); a click without dragging picks just that one, as before.
+      const grp = inMulti(id) && isGroupMove(c);
+      select({ type: 'cab', id }, grp);
+      ui.drag = { mode: 'cab', id, snap: JSON.stringify(S), was, hits, delta: r.t - (c.off + c.w / 2), wall: c.wall, live: false, grp };
       return;
     }
+    if (bmh && !fx.length && !sh.length) { ui.drag = beamDragStart(bmh, p); return; } // picked on release, like a soffit
+    if (sfh && !fx.length && !sh.length) { sofPick(sfh.s.id); return; }
     const wh = hitWall(p);
+    // 0.64.362: where on the wall it was clicked, so Add window/door from the wall's panel lands there.
+    if (wh) { const rr = segDist(p, wall(wh)); ui.wallPickAt = { wid: wh, a: r3(Math.max(0, Math.min(rr.g.L, rr.t))) }; }
     if (wh) { select({ type: 'wall', id: wh }); ui.elevWall = wh; renderRoom(); ui.drag = { mode: 'wall', w: wall(wh), p0: p, snap: JSON.stringify(S), st: wallSnapState(), live: false }; return; }
+    // 0.64.429 (Ayden 2026-12-15: "i want a lasso or select box to be on hold left click and drag so i can easily group
+    // cabinets"): a mouse press on empty floor draws a pick box (a click without dragging still picks nothing). The middle
+    // or right button pans, as does a finger on a touch screen.
+    if (e.button === 0 && e.pointerType !== 'touch') { ui.drag = { mode: 'box', p0: p, add: false, clear: true }; return; }
     if (ui.sel) select(null);
     ui.drag = { mode: 'pan', vx: ui.view.x, vy: ui.view.y };
   });
@@ -919,7 +1065,7 @@ function initPlan() {
       const m = pinchAt(), sz = planSize(), v = ui.view;
       v.w = Math.max(20, Math.min(4000, pinch.view.w * pinch.d / m.d)); v.h = v.w * sz.h / sz.w;
       v.x = pinch.world.x - (m.x - sz.left) / sz.w * v.w; v.y = pinch.world.y - (m.y - sz.top) / sz.h * v.h;
-      renderPlan(); return;
+      planViewMove(); return;
     }
     const p = toWorld(e); ui.mouse = p; ui.shift = e.shiftKey;
     const d = ui.drag, moved = () => Math.hypot(e.clientX - ui.downAt.x, e.clientY - ui.downAt.y) >= 4;
@@ -941,7 +1087,7 @@ function initPlan() {
     if (d && d.mode === 'walltap' && moved()) d.mode = 'pan';
     if (d && d.mode === 'pan') {
       const sz = planSize(); ui.view.x = d.vx - (e.clientX - ui.downAt.x) * ui.view.w / sz.w; ui.view.y = d.vy - (e.clientY - ui.downAt.y) * ui.view.h / sz.h;
-      renderPlan(); return;
+      planViewMove(); return;
     }
     if (d && d.mode === 'handle') {
       if (!d.live && !moved()) return;
@@ -975,6 +1121,15 @@ function initPlan() {
       renderPlan(); renderElev(); return;
     }
     if (d && d.mode === 'box') { d.p1 = p; renderPlan(); return; }
+    if (d && d.mode === 'beam') {
+      if (!d.live && !moved()) return;
+      d.live = true; beamDragTo(d, p); renderPlan(); renderElev(); return;
+    }
+    if (d && d.mode === 'sofd') {
+      if (!d.live && !moved()) return;
+      d.live = true; const s = sofAll().find(q => q.id === d.id); if (!s) return;
+      s.d = sofDepthAt(s, p); flash(`Soffit depth ${fmtLen(s.d)}"`); renderPlan(); renderElev(); return;
+    }
     if (d && d.mode === 'fixt') {
       if (!d.live && !moved()) return;
       d.live = true; const f = fixtById(d.id); if (!f) return;
@@ -992,6 +1147,13 @@ function initPlan() {
       d.live = true; const s = shapeById(d.id), w = wall(s.wall), r = segDist(p, w), gr = lay().grid > 0 ? lay().grid : 1;
       s.off = Math.max(-d.W, Math.min(r.g.L, Math.round((r.t - d.grab) / gr) * gr));
       renderPlan(); renderElev(); return;
+    }
+    if (d && d.mode === 'cab' && d.grp) {
+      if (!d.live && !moved()) return;
+      d.live = true; const c = cab(d.id), w = c && wall(c.wall); if (!w) return;
+      const gr = lay().grid > 0 ? lay().grid : 1, t = segDist(p, w).t - d.delta - c.w / 2;
+      moveSetBy(c, Math.round(t / gr) * gr - c.off);
+      ui.elevWall = c.wall; renderPlan(); renderElev(); return;
     }
     if (d && d.mode === 'cab') {
       if (!d.live && !moved()) return;
@@ -1012,15 +1174,19 @@ function initPlan() {
     if (d.mode === 'resize') { rzFinish(d); return; }
     if (d.mode === 'topnode') { if (d.live) { undoStack.push(d.snap); redoStack = []; save(); render(); } return; }
     if (d.mode === 'box') { finishBox(d); return; }
+    if (d.mode === 'beam') { beamDragEnd(d); return; }
+    if (d.mode === 'sofd') { const s = sofAll().find(q => q.id === d.id); if (s && d.live) { const fd = s.d; s.d = d.d0; mutate(() => { s.d = fd; }); } if (s) sofPick(s.id); return; }
     if (d.mode === 'ctmove') { if (d.live) { undoStack.push(d.snap); redoStack = []; save(); render(); } return; }
     if (d.mode === 'walltap' && ui.drawWalls) {
       if (!ui.drawing) { startWallChain(wallSnap(ui.mouse)); renderPlan(); }
       else commitWallSegment();
       return;
     }
-    if (d.mode === 'cab' && d.live) { const c = cab(d.id); if (c) { ['L', 'R'].forEach(e => { if (c['fill' + e] === 'on') c['fill' + e] = ''; }); fillerSettle(c); } }
+    if (d.mode === 'cab' && d.live) { const c = cab(d.id); if (c) moveSet(c).forEach(k => { ['L', 'R'].forEach(e => { if (k['fill' + e] === 'on') k['fill' + e] = ''; }); fillerSettle(k); }); }
+    if (d.mode === 'cab' && d.grp && !d.live) { select({ type: 'cab', id: d.id }); return; }
     if ((d.mode === 'cab' || d.mode === 'handle' || d.mode === 'wall' || d.mode === 'shape' || d.mode === 'fixt') && d.live) { undoStack.push(d.snap); redoStack = []; save(); render(); }
-    else if (d.mode === 'cab' && d.was && d.hits.length > 1) { const i = d.hits.indexOf(d.id); select({ type: 'cab', id: d.hits[(i + 1) % d.hits.length] }); }
+    else if (d.mode === 'cab' && d.was && d.hits.length > 1 && !(d.fxBelow && d.hits.indexOf(d.id) === d.hits.length - 1)) { const i = d.hits.indexOf(d.id); select({ type: 'cab', id: d.hits[(i + 1) % d.hits.length] }); }
+    else if (d.mode === 'cab' && d.was && d.fxBelow && d.fxBelow.length) { const f = fixtById(d.fxBelow[0]); select({ type: 'fixt', id: f.id }); ui.elevWall = f.wall; renderRoom(); }
   };
   plan.addEventListener('pointerup', e => { const was = pinch; touchUp(e); if (!was) end(); });
   plan.addEventListener('pointercancel', e => { const was = pinch; touchUp(e); if (!was) end(); });
@@ -1037,8 +1203,20 @@ function initPlan() {
 function elevSide(w) {
   if (w.viewSide) return w.viewSide;
   const c = S.cabinets.find(k => k.wall === w.id); if (c) return c.side;
-  const pts = S.walls.flatMap(k => [[k.x1, k.y1], [k.x2, k.y2]]), cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
-  const g = wg(w); return (cx - (w.x1 + w.x2) / 2) * g.n.x + (cy - (w.y1 + w.y2) / 2) * g.n.y < -0.01 ? -1 : 1;
+  return roomSideOf(w);
+}
+// The room side of a wall with nothing on it: the side facing the middle of the room's walls. 0.64.248 (Ayden
+// 2026-12-05: "i added two walls onto the floor plan, one works on the right, but the one on the left only appears when
+// i look at it from the other direction"): when every wall is in one line (a vanity wall made longer), the middle sits
+// on the wall itself, so the side came from the way the wall was drawn and a wall drawn right to left faced out. Then
+// the side the room's cabinets stand on decides.
+function roomSideOf(w) {
+  const g = wg(w), mx = (w.x1 + w.x2) / 2, my = (w.y1 + w.y2) / 2, side = (x, y) => (x - mx) * g.n.x + (y - my) * g.n.y;
+  const pts = S.walls.flatMap(k => [[k.x1, k.y1], [k.x2, k.y2]]);
+  if (pts.length) { const d = side(pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length); if (Math.abs(d) > 1) return d < 0 ? -1 : 1; }
+  const cp = S.cabinets.flatMap(c => { const o = S.walls.find(k => k.id === c.wall); if (!o) return []; const og = wg(o); return [[(o.x1 + o.x2) / 2 + og.n.x * (c.side || 1) * 12, (o.y1 + o.y2) / 2 + og.n.y * (c.side || 1) * 12]]; });
+  if (cp.length) { const d = side(cp.reduce((a, p) => a + p[0], 0) / cp.length, cp.reduce((a, p) => a + p[1], 0) / cp.length); if (Math.abs(d) > 1) return d < 0 ? -1 : 1; }
+  return 1;
 }
 const fillFor = (m, cls) => { if (!m) return `class="${cls} nss"`; const tx = texURL(m); return tx ? `class="${cls} nss" style="fill:url(#tx-${m.id})"` : `class="${cls} nss" style="fill:${esc(m.color || '')}"`; };
 // The texture patterns live once in the page (texPatterns in morph.js), so redrawing never reloads the pictures.
@@ -1060,8 +1238,8 @@ function frameGrainSVG(ds, lay, fw, fh, m, x, y, cls, stroke) {
 // 0.64.55: arched rails over the openings: the shoulders in the frame material (grain across) and the arch as the panel's edge.
 function archSVG(ds, lay, fw, fh, m, x, y, cls, line) {
   const Y = z => y + fh - z, P = pts => pts.map(([a, z]) => `${r3(x + a)},${r3(Y(z))}`).join(' '), tx = m && texURL(m);
-  return archGeom(ds, lay, fh).map(g => g.pieces.map(pts => `<polygon ${tx ? `class="${cls}" style="fill:url(#txr-${m.id});stroke:none"` : fillFor(m, cls).replace('style="', 'style="stroke:none;')} points="${P(pts)}"/>`).join('') +
-    `<polygon points="${P(g.out)}" style="fill:none;${line}"/>`).join('');
+  // 0.64.280: the rail is one piece (framePolys draws it with the arch cut in), so only the arch's line is drawn here.
+  return archGeom(ds, lay, fh).map(g => `<polygon points="${P(g.out)}" style="fill:none;${line}"/>`).join('');
 }
 // 0.64.75: a bevelled inside edge (Shaker bevel) in elevation: the line where the bevel meets the panel, bevelW in from the
 // opening, and the corner miters of the bevel. (fx, fy) is the opening's top-left corner. '' for any other inside edge.
@@ -1072,6 +1250,27 @@ function bevelSVG(ds, fx, fy, fw, fh) {
   return `<rect class="ev-raise nss" x="${R(fx + bw)}" y="${R(fy + bw)}" width="${R(fw - 2 * bw)}" height="${R(fh - 2 * bw)}" style="fill:#000;fill-opacity:.04"/>`
     + `<path class="ev-bevel nss" d="M${R(fx)} ${R(fy)}L${R(fx + bw)} ${R(fy + bw)}M${R(fx + fw)} ${R(fy)}L${R(fx + fw - bw)} ${R(fy + bw)}M${R(fx)} ${R(fy + fh)}L${R(fx + bw)} ${R(fy + fh - bw)}M${R(fx + fw)} ${R(fy + fh)}L${R(fx + fw - bw)} ${R(fy + fh - bw)}"/>`;
 }
+/* 0.64.280: what fills a see-through opening, drawn in 2D. P = the opening's outline in SVG points [[x, y], ...]. Glass gets a
+   tint and a glint (frosted: milky, seeded: bubbles, reeded: flutes), mesh and cane a woven grid, open a dark hole. lw = line
+   width. Shared by the elevation, the door designer and the job pictures. */
+let inlaySvgN = 0;
+function inlaySVG(pt, P, lw = 0.12) {
+  const pts = P.map(([a, b]) => `${r3(a)},${r3(b)}`).join(' '), xs = P.map(q => q[0]), ys = P.map(q => q[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), w = x1 - x0, h = y1 - y0;
+  if (pt === 'open') return `<polygon class="ev-openfield nss" points="${pts}"/>`;
+  const o = INLAYS[pt] || INLAYS.glass, id = 'inl' + (++inlaySvgN), L = (a, b, c, d, col, op, wd) => `<line x1="${r3(a)}" y1="${r3(b)}" x2="${r3(c)}" y2="${r3(d)}" stroke="${col}" stroke-opacity="${op}" stroke-width="${r3(wd)}"/>`;
+  // The texture is one small tile repeated (an SVG pattern), so a wall of mesh doors stays a light drawing.
+  let tile = '', tw = 1;
+  if (o.grid && o.metal) { tw = 0.7; tile = L(0, 0, tw, tw, '#3c3e3c', 0.6, lw) + L(tw, 0, 0, tw, '#3c3e3c', 0.6, lw); }
+  else if (o.grid) { tw = 1.1; tile = L(0, 0, tw, tw, '#7a5c28', 0.5, lw) + L(tw, 0, 0, tw, '#7a5c28', 0.5, lw) + L(tw / 2, 0, tw / 2, tw, '#7a5c28', 0.4, lw) + L(0, tw / 2, tw, tw / 2, '#7a5c28', 0.4, lw); }
+  else if (o.flutes) { tw = 0.75; tile = L(tw / 2, -1, tw / 2, tw + 1, '#fff', 0.75, lw * 1.4) + L(tw / 2 + 0.25, -1, tw / 2 + 0.25, tw + 1, '#000', 0.08, lw); }
+  else if (o.dots) { tw = 2; tile = [[0.3, 0.4, 0.14], [1.2, 0.2, 0.09], [0.8, 1.1, 0.18], [1.7, 1.5, 0.11], [0.2, 1.6, 0.08]].map(([cx, cy, r]) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#fff" fill-opacity=".85" stroke="#6d8b88" stroke-opacity=".35" stroke-width="${r3(lw * 0.4)}"/>`).join(''); }
+  const pat = tile ? `<pattern id="${id}" patternUnits="userSpaceOnUse" x="${r3(x0)}" y="${r3(y0)}" width="${tw}" height="${tw}">${tile}</pattern><polygon class="nss" points="${pts}" fill="url(#${id})"/>` : '';
+  const glint = isGlassPt(pt) && pt !== 'frosted' ? `<path d="M${r3(x0 + w * 0.15)} ${r3(y0 + h * 0.35)}L${r3(x0 + w * 0.45)} ${r3(y0 + h * 0.1)}M${r3(x0 + w * 0.2)} ${r3(y0 + h * 0.5)}L${r3(x0 + w * 0.6)} ${r3(y0 + h * 0.17)}" stroke="#fff" stroke-opacity=".75" stroke-width="${r3(lw * 2)}" stroke-linecap="round"/>` : '';
+  return `<polygon class="nss" points="${pts}" style="fill:${o.fill};fill-opacity:${o.grid ? 0.55 : 0.85}"/>${pat}${glint}<polygon class="ev-field nss" points="${pts}"/>`;
+}
+// An opening's outline in SVG points: its shape (fl.out) or its rectangle. (x, y) = the front's top-left, h its height.
+const fieldPtsSVG = (fl, x, y, h) => (fl.out || [[fl.x0, fl.z0], [fl.x1, fl.z0], [fl.x1, fl.z1], [fl.x0, fl.z1]]).map(([a, z]) => [x + a, y + h - z]);
 // Face of one front in elevation: frame joints, panels by type, and the panel design. (x, y) is the top-left corner.
 function doorFaceSVG(ds, framed, x, y, w, h, fm) {
   const lay = doorLayout(ds, w, h, framed), Y = z => y + h - z;
@@ -1084,14 +1283,18 @@ function doorFaceSVG(ds, framed, x, y, w, h, fm) {
   lay.fields.forEach(fl => {
     const fx = x + fl.x0, fy = Y(fl.z1), fw = fl.x1 - fl.x0, fh = fl.z1 - fl.z0;
     if (framed) {
-      if (fl.pt === 'glass' && typeof layers3d === 'function' && layers3d().glass === false) { s += `<rect class="ev-inner nss" x="${fx}" y="${fy}" width="${fw}" height="${fh}" stroke-dasharray="2 2"/>`; return; }
-      if (fl.pt === 'glass') { s += `<rect class="ev-glass nss" x="${fx}" y="${fy}" width="${fw}" height="${fh}"/><path class="ev-bevel nss" d="M${fx + fw * 0.15} ${fy + fh * 0.35}L${fx + fw * 0.45} ${fy + fh * 0.1}M${fx + fw * 0.2} ${fy + fh * 0.5}L${fx + fw * 0.6} ${fy + fh * 0.17}"/>`; return; }
-      if (fl.pt === 'open') { s += `<rect class="ev-openfield nss" x="${fx}" y="${fy}" width="${fw}" height="${fh}"/>`; return; }
+      const FP = fieldPtsSVG(fl, x, y, h), fpts = FP.map(q => q.map(r3).join(',')).join(' ');
+      if (isInlay(fl.pt) && typeof layers3d === 'function' && layers3d().glass === false) { s += `<polygon class="ev-inner nss" points="${fpts}" stroke-dasharray="2 2"/>`; return; }
+      // 0.64.280: glass of every kind, mesh, cane or open, in the opening's shape; a shaped panel is drawn in its shape.
+      if (seeThruPt(fl.pt)) { s += inlaySVG(fl.pt, FP); return; }
+      if (fl.out) { s += `<polygon class="ev-field nss" points="${fpts}"/>`; if (!fl.arch) return; }
+      else {
       if (fm && texURL(fm) && panelAcross(ds, framed)) s += `<rect class="nss" x="${fx}" y="${fy}" width="${fw}" height="${fh}" style="fill:url(#txr-${fm.id})"/>`;
       s += `<rect class="ev-field nss" x="${fx}" y="${fy}" width="${fw}" height="${fh}"/>`;
       s += bevelSVG(ds, fx, fy, fw, fh);
+      }
       const r = Math.min(ds.raiseW, fw / 2 - 0.5, fh / 2 - 0.5);
-      if (fl.pt === 'raised' && r > 0.2) {
+      if (fl.pt === 'raised' && r > 0.2 && !fl.out) {
         s += `<rect class="ev-raise nss" x="${fx + r}" y="${fy + r}" width="${fw - 2 * r}" height="${fh - 2 * r}"/>`;
         s += `<path class="ev-bevel nss" d="M${fx} ${fy}L${fx + r} ${fy + r}M${fx + fw} ${fy}L${fx + fw - r} ${fy + r}M${fx} ${fy + fh}L${fx + r} ${fy + fh - r}M${fx + fw} ${fy + fh}L${fx + fw - r} ${fy + fh - r}"/>`;
       }
@@ -1115,12 +1318,14 @@ function frontsSVG(c, ex, by, opts = {}) {
   if (c.moz && typeof isMoz === 'function' && isMoz(c)) return mozFrontSVG(c, ex, by, opts);
   if (c.made && typeof madeDef === 'function' && madeDef(c)) return madeFrontSVG(c, ex, by, opts);
   const p = effParams(c), fr = computeFronts(c, p), tk = hasToe(c) ? p.toeKickHeight : 0;
-  const Y = z => by - z, cm = inLook(mat(cabMatT(cabSet(c, 'cabMatT')).carcass), boxKey(c), c);
+  const Y = z => by - z, cm = inLook(mat(cabMatTOf(c).carcass), boxKey(c), c);
   const mats = [];
   const fo = (c.shape || {}).front ? clipPoly(cabOutline(c, 'front'), 0, c.w, tk, c.h) : null;
   let s = fo ? `<polygon ${fillFor(cm, 'ev-box')} points="${fo.map(q => `${r3(ex + q.x)},${r3(Y(q.y))}`).join(' ')}"/>` : `<rect ${fillFor(cm, 'ev-box')} x="${ex}" y="${Y(c.h)}" width="${c.w}" height="${c.h - tk}"/>`;
   mats.push(cm && cm.id);
-  if (tk && p.toeSkin !== 'off') s += `<rect class="ev-toe" x="${ex + 0.2}" y="${Y(tk)}" width="${c.w - 0.4}" height="${tk}"/>`;
+  // 0.64.564: the skin runs on under a toe-height filler beside it (toeUnderFiller, build.js); x 0 is the drawing's left.
+  if (tk && p.toeSkin !== 'off') { const eL = c.wall && typeof toeUnderFiller === 'function' ? toeUnderFiller(c, 0) : 0, eR = c.wall && typeof toeUnderFiller === 'function' ? toeUnderFiller(c, 1) : 0;
+    s += `<rect class="ev-toe" x="${r3(ex + (eL ? -eL : 0.2))}" y="${Y(tk)}" width="${r3(c.w - (eL ? -eL : 0.2) - (eR ? -eR : 0.2))}" height="${tk}"/>`; }
   else if (tk && onLadder(c, p)) s += `<rect class="ev-toe" x="${ex}" y="${Y(tk)}" width="${c.w}" height="${tk}"/>`;
   else if (tk && onLegs(c, p)) { const per = Math.ceil(feetCount(c, p) / 2); for (let i = 0; i < per; i++) s += `<rect class="ev-leg" x="${ex + (per > 1 ? 3 + (c.w - 6) * i / (per - 1) : c.w / 2) - 0.8}" y="${Y(tk)}" width="1.6" height="${tk}"/>`; }
   // Interior, seen when the fronts are open or where a row has no fronts.
@@ -1137,7 +1342,7 @@ function frontsSVG(c, ex, by, opts = {}) {
   if (lay.divX !== null) s += `<rect class="ev-shelf nss" x="${X(lay.divX - t / 2)}" y="${Y(lay.zIn1)}" width="${t}" height="${lay.zIn1 - lay.zIn0}"/>`;
   lay.rollouts.forEach(ro => { s += `<rect class="ev-dbox nss" x="${X(t + lay.spacer + 0.5)}" y="${Y(ro.z + ro.h)}" width="${c.w - 2 * (t + lay.spacer + 0.5)}" height="${ro.h}"/>`; });
   lay.trays.forEach(tr => { for (let i = 1; i <= tr.n; i++) { const xx = t + (c.w - 2 * t) * i / (tr.n + 1); s += `<line class="ev-inner nss" x1="${X(xx)}" x2="${X(xx)}" y1="${Y(tr.z1 - 0.5)}" y2="${Y(tr.z0 + 0.5)}" stroke-width="2"/>`; } });
-  lay.bins.forEach(bn => { const bh = Math.min(20, bn.z1 - bn.z0 - 2), iw = c.w - 2 * t; [0.06, 0.52].forEach(k => { s += `<rect class="ev-bin nss" x="${X(t + iw * k)}" y="${Y(bn.z0 + 0.5 + bh)}" width="${iw * 0.42}" height="${bh}" rx="1"/>`; }); });
+  lay.bins.forEach(bn => { const bh = Math.min(+((c.inserts || [])[bn.ins] || {}).canH || 20, bn.z1 - bn.z0 - 2), iw = c.w - 2 * t; [0.06, 0.52].forEach(k => { s += `<rect class="ev-bin nss" x="${X(t + iw * k)}" y="${Y(bn.z0 + 0.5 + bh)}" width="${iw * 0.42}" height="${bh}" rx="1"/>`; }); });
   (lay.pulls || []).forEach(pl => { const iw = c.w - 2 * t; s += `<rect class="ev-dbox nss" x="${X(t + iw * 0.3)}" y="${Y(pl.z1 - 1)}" width="${iw * 0.4}" height="${pl.z1 - pl.z0 - 2}" rx="0.5"/>`; for (let z = pl.z0 + 4; z < pl.z1 - 3; z += 6) s += `<line class="ev-inner nss" x1="${X(t + iw * 0.3)}" x2="${X(t + iw * 0.7)}" y1="${Y(z)}" y2="${Y(z)}"/>`; });
   lay.lazy.forEach(lz => [0.3, 0.72].forEach(k => { s += `<ellipse class="ev-dbox nss" cx="${X(c.w / 2)}" cy="${Y(lz.z0 + (lz.z1 - lz.z0) * k)}" rx="${(c.w - 2 * t) / 2 - 0.75}" ry="1.2"/>`; }));
   // A 45° or 90° corner's return leg comes out toward you, so its end panel covers that part of the box.
@@ -1158,13 +1363,16 @@ function frontsSVG(c, ex, by, opts = {}) {
       s += `<rect class="ev-inner nss" x="${x}" y="${y}" width="${w}" height="${h}" stroke-dasharray="2 2"/>`; return;
     }
     const { ds, framed } = frontStyle(c, f), fm = texLook(mat(ds.mat), frontKey(f), c); mats.push(fm && fm.id);
-    if (opts.open && f.type === 'door') {
+    // 0.64.341: a front riding on another (linkFronts) opens the way that one does, from its hinge.
+    const mv = opts.open ? frontMover(fr, f) : f;
+    if (opts.open && mv.type === 'door') {
       // Door swung open on its hinge: seen nearly edge-on beside the hinge side.
-      const hx = f.hinge === 'R' ? x + w : x, o = (f.hinge === 'R' ? 1 : -1) * Math.min(w * 0.22, 4), k = Math.abs(o) * 0.3;
+      const [mx0, mx1] = mv === f ? [fx0, fx1] : frontEX(mv), mw = mx1 - mx0;
+      const hx = ex + (mv.hinge === 'R' ? mx1 : mx0), o = (mv.hinge === 'R' ? 1 : -1) * Math.min(mw * 0.22, 4), k = Math.abs(o) * 0.3;
       s += `<polygon ${fillFor(fm, 'ev-front')} points="${hx},${y} ${hx + o},${y - k} ${hx + o},${y + h + k} ${hx},${y + h}"/>`;
       return;
     }
-    if (opts.open && f.type === 'drawer') {
+    if (opts.open && mv.type === 'drawer') {
       // Drawer pulled out: the box shows behind a see-through front.
       s += `<rect class="ev-dbox nss" x="${x + 0.75}" y="${y + 1}" width="${Math.max(0.1, w - 1.5)}" height="${Math.max(0.1, h - 2)}"/>`;
       s += `<rect class="ev-front ev-ghostfront nss" x="${x}" y="${y}" width="${w}" height="${h}"/>`;
@@ -1176,7 +1384,11 @@ function frontsSVG(c, ex, by, opts = {}) {
     if (typeof vGlassInside === 'function') s += vGlassInside(c, f, ds, x, y, w, h);
     if (f.type === 'door' && !opts.noSwing) {
       const hx = f.hinge === 'L' ? x : x + w, ox = f.hinge === 'L' ? x + w : x;
-      s += `<path class="ev-swing nss" d="M${ox} ${y} L${hx} ${y + h / 2} L${ox} ${y + h}"/>`;
+      // 0.64.341: the swing lines of a door with fronts riding on it run over them too (reachZ0..reachZ1).
+      if (f.riders && f.hinge !== 'T') { const ry = Y(reachZ1(f)), rh = reachZ1(f) - reachZ0(f); s += `<path class="ev-swing nss" d="M${ox} ${ry} L${hx} ${ry + rh / 2} L${ox} ${ry + rh}"/>`; }
+      else
+      // 0.64.317: a lift-up door (hinged at the top) shows its swing lines up to the top's middle.
+      s += f.hinge === 'T' ? `<path class="ev-swing nss" d="M${x} ${y + h} L${x + w / 2} ${y} L${x + w} ${y + h}"/>` : `<path class="ev-swing nss" d="M${ox} ${y} L${hx} ${y + h / 2} L${ox} ${y + h}"/>`;
     }
     const pp = pullPlacement(c, f);
     if (opts.dims) {
@@ -1187,10 +1399,11 @@ function frontsSVG(c, ex, by, opts = {}) {
       const t = `${fmtLen(f.x1 - f.x0)} × ${fmtLen(h)}`, fz = Math.min(opts.dims, h * 0.3, room * 0.5, w * 0.86 / (t.length * 0.6)), ty = pyy === null ? (f.type === 'drawer' && h < 12 ? y + h * 0.28 : y + h / 2) : up ? (y + pyy) / 2 : (pyy + y + h) / 2;
       if (fz > 0.5) s += `<text class="lbl dimtxt fdim" x="${x + w / 2}" y="${ty}" font-size="${fz}" text-anchor="middle" dominant-baseline="middle" pointer-events="none">${t}</text>`;
     }
-    if (pp) {
+    pullSpots(pp).forEach(pp => {
       const L = Math.max(pp.hw.lengthMM * MM, 1), px = x + pp.x * w / ((f.x1 - f.x0) || 1), py = y + h - pp.z, th = 0.5;
-      s += pp.hw.ccMM ? (pp.vertical ? `<rect class="ev-pull" x="${px - th / 2}" y="${py - L / 2}" width="${th}" height="${L}" rx="${th / 2}" style="fill:${esc(pp.hw.finish)}"/>` : `<rect class="ev-pull" x="${px - L / 2}" y="${py - th / 2}" width="${L}" height="${th}" rx="${th / 2}" style="fill:${esc(pp.hw.finish)}"/>`) : `<circle class="ev-pull" cx="${px}" cy="${py}" r="${L / 2}" style="fill:${esc(pp.hw.finish)}"/>`;
-    }
+      if (pp.hw.notch) s += `<path class="ev-pull ev-notch" d="M${notchPts(pp.hw).map(([a, b]) => `${r3(px + a)} ${r3(y - b)}`).join('L')}Z" style="fill:#34302b"/>`;
+      else s += pullSVG(pp.hw, px, py, pp.vertical, esc(pp.hw.finish));
+    });
   });
   return opts.withDefs ? { svg: s, mats } : s;
 }
@@ -1216,14 +1429,66 @@ function sideCabsElevSVG(w, side, L, cs) {
   list.forEach(q => { s += `<rect class="ev-sidecab nss" x="${r3(q.x0)}" y="${r3(-q.z1)}" width="${r3(q.x1 - q.x0)}" height="${r3(q.z1 - q.z0)}" pointer-events="none"><title>${esc((LBL[q.c.id] ? LBL[q.c.id] + ' ' : '') + 'on the next wall')}</title></rect>`; });
   return s;
 }
+// 0.64.562 (Ayden 2026-12-18: "add sink idea like 2d view of them, yea to the sink cabs"): the printed cabinet number sat
+// on the sink bowl and hid it. The lowest point (height off the floor) of the sinks set over cabinet c, so its number goes
+// under them; null when no sink is over it.
+function elevSinkLow(c) {
+  if (typeof fixtSink !== 'function') return null;
+  let lo = null;
+  fixtList().forEach(f => {
+    if (!fixtSink(f) || f.cooktop || f.wall !== c.wall || f.side !== c.side || f.off >= c.off + c.w - 0.5 || f.off + f.w <= c.off + 0.5) return;
+    if (typeof sinkMount === 'function' && sinkMount(f) === 'vessel') return;
+    const z = fixtCounter(f).top + sinkLift(f) - f.h; if (z > (c.elev || 0) && (lo == null || z < lo)) lo = z;
+  });
+  return lo;
+}
 // pr (printing, print.js): { wall, side, w, h } draws that wall side for a page of w × h pixels and returns { vb, html }.
+// 0.64.603 (Ayden: "nothing but a little symbol ... above them like a straight line and a bubble to say the width,
+// height, depth", then "way smaller ... dont say a name just have it be a round like teardrop shape that just has numbers
+// with the first letter ... and the name is just A506"): on bid sheets each cabinet points to a small teardrop: the sheet
+// its detail is on (A506), then W, H and D. Uppers and talls sit in the band over the elevation, bases in the backsplash
+// (on their own face when crowded, no tip); teardrops that would touch step to the next level.
+function elevTypeTags(T, fs, H, band) {
+  const f = fs * 0.62, lh = f * 1.02, out = [], placed = [];
+  const FR = { '1/8': '⅛', '1/4': '¼', '3/8': '⅜', '1/2': '½', '5/8': '⅝', '3/4': '¾', '7/8': '⅞' };
+  const n = v => fmtLen(v).replace(/(\d+) (\d+\/\d+)$/, (m, w, q) => FR[q] ? w + FR[q] : m).replace(/^(\d+\/\d+)$/, q => FR[q] || q);
+  // the same type stacked at one spot (shelves one over the other) gets one teardrop with the count
+  const G = new Map(); T.forEach(t => { const k = `${t.tt.no}|${t.x.toFixed(1)}|${t.c.w.toFixed(2)}`, g = G.get(k); if (!g) G.set(k, { ...t, n: 1 }); else { g.n++; g.z0 = Math.min(g.z0, t.z0); g.z1 = Math.max(g.z1, t.z1); } });
+  const drop = t => {
+    const ref = String(t.tt.sheet || t.tt.no).replace('-', '') + (t.n > 1 ? ` ×${t.n}` : ''), L = [ref, 'W' + n(t.c.w), 'H' + n(t.c.h), 'D' + n(t.c.d)];
+    const r = Math.max(2.15 * f, Math.max(...L.map(x => x.length * 0.5 * f)) / 2 + 0.3 * f);
+    return { L, r, tip: r * 0.55, w: 2 * r };
+  };
+  const clear = (x0, w, y0, h) => !placed.some(o => x0 < o.x1 + f * 0.3 && x0 + w > o.x0 - f * 0.3 && y0 < o.y1 + f * 0.2 && y0 + h > o.y0 - f * 0.2);
+  [...G.values()].sort((p, q) => p.x - q.x).forEach(t => {
+    const d = drop(t), x0 = t.x - d.r, inBand = t.c.cat !== 'Base', hh = 2 * d.r + d.tip;
+    // 0.64.620 (Ayden: "look at how far the teardrop bubble is above the cabinet"): right on top of the cabinet with a
+    // short tip where there is room (under the ceiling for uppers and talls), else on the cabinet's own face near its top.
+    let zb = t.z1 + f * 0.6, face = false;
+    if (!((inBand ? zb + hh <= H - f * 0.3 : true) && clear(x0, d.w, -(zb + hh), hh))) {
+      face = true; const hi = t.z1 - 2 * d.r - f;
+      for (let j = 0; j < 4; j++) { zb = Math.max(t.z0, hi - j * (2 * d.r + f * 0.3)); if (clear(x0, d.w, -(zb + 2 * d.r), 2 * d.r)) break; }
+    }
+    // zb = the tip's point (the circle's bottom on a face tag); the circle's centre above it
+    const cy = -(zb + (face ? 0 : d.tip) + d.r), r = d.r;
+    placed.push({ x0, x1: x0 + d.w, y0: cy - r, y1: -zb });
+    const k = 0.42, sw = f * 0.07;
+    const shape = face ? `<circle class="nss" cx="${t.x}" cy="${cy}" r="${r}" fill="#fff" stroke="#222" stroke-width="${sw}"/>`
+      : `<path class="nss" d="M${t.x} ${-zb}L${t.x - r * k} ${cy + r * 0.9}A${r} ${r} 0 1 1 ${t.x + r * k} ${cy + r * 0.9}Z" fill="#fff" stroke="#222" stroke-width="${sw}" stroke-linejoin="round"/>`;
+    const lead = face ? '' : `<line class="nss" x1="${t.x}" x2="${t.x}" y1="${-t.z1}" y2="${-zb}" stroke="#222" stroke-width="${f * 0.05}"/>`;
+    const y0 = cy - lh * 1.5;
+    out.push(`${lead}${shape}${d.L.map((x, i) => `<text x="${t.x}" y="${y0 + i * lh}" font-size="${i ? f * 0.88 : f}" font-weight="${i ? 400 : 700}" text-anchor="middle" dominant-baseline="central">${esc(x)}</text>`).join('')}`);
+  });
+  return `<g class="ev-ttags" pointer-events="none">${out.join('')}</g>`;
+}
 function renderElev(pr) {
   const svg = pr ? null : $('#elev'), w = pr ? pr.wall : wall(ui.elevWall), note = pr ? null : $('#elevnote');
   if (!w) { if (pr) return null; setHTML(svg, ''); note.textContent = 'Draw a wall to see its elevation.'; return; }
   const g = wg(w), L = g.L, H = w.height, side = (pr && pr.side) || elevSide(w);
   const cs = S.cabinets.filter(c => c.wall === w.id && c.side === side);
   if (note) note.textContent = cs.length ? `${cs.length} cabinet${cs.length > 1 ? 's' : ''}. Drag a cabinet to move it.` : 'No cabinets on this side yet';
-  const dm = pr ? true : ui.dims.cab, r = pr ? { width: pr.w, height: pr.h } : svg.getBoundingClientRect(), x0 = -12, top = -H - (dm ? 22 : 8), vbW = L + (dm ? 46 : 24), vbH = -top + (dm ? 40 : 22);
+  const dm = pr ? true : ui.dims.cab, r = pr ? { width: pr.w, height: pr.h } : svg.getBoundingClientRect(), x0 = -12, top = -H - (dm ? 22 : 8) - ((pr && pr.tagBand) || 0), vbW = L + (dm ? 46 : 24), vbH = -top + (dm ? 40 : 22);
+  if (!pr && typeof viewDrawnAt === 'object') viewDrawnAt.elev = r.width + 'x' + r.height; // 0.64.569: the size it was drawn at (relayoutView, app.js)
   let px = Math.max(vbW / (r.width || 600), vbH / (r.height || 300));
   // Zoomed in (pinch, scroll wheel or the + button): a smaller window on the same drawing.
   if (!pr) ui.elevBase = { wall: w.id, x0, top, vbW, vbH, px };
@@ -1235,6 +1500,8 @@ function renderElev(pr) {
   if (svg) svg.setAttribute('viewBox', vb);
   const zc = !pr && $('#elevzoom'); if (zc) zc.style.display = z ? '' : 'none';
   let body = `<rect class="ev-wall nss"${wallFill2d()} x="0" y="${-H}" width="${L}" height="${H}"/><line class="ev-floor nss" x1="-8" x2="${L + 8}" y1="0" y2="0" stroke-width="2"/>`;
+  // 0.64.359: where a raised floor area comes up to this wall, the step at the floor line (floors.js).
+  if (typeof floorElevSVG === 'function') body += floorElevSVG(w, side, L);
   // The walls that meet this one at its ends, cut through: 0 for "From left wall" is their inside face, so the room starts
   // where they stop (0.57.3; before, the drawing started at the wall's centerline end, half a wall early).
   // 0.63.4: the wall's stone or panels (walldetail.js), behind everything on it.
@@ -1243,7 +1510,7 @@ function renderElev(pr) {
   { const f = wallFaces(w.id, side), eL = side === 1 ? f.lo : L - f.hi, eR = side === 1 ? L - f.hi : f.lo;
     if (eL > 0.01) body += `<rect class="ev-cap ev-endwall nss" x="0" y="${-H}" width="${eL}" height="${H}"><title>The wall at this end</title></rect>`;
     if (eR > 0.01) body += `<rect class="ev-cap ev-endwall nss" x="${L - eR}" y="${-H}" width="${eR}" height="${H}"><title>The wall at this end</title></rect>`; }
-  const mats = [], dims = []; let labels = '';
+  const mats = [], dims = [], ttags = []; let labels = '';
   // 0.63.82: cabinets on the next wall that reach into this one's corner are seen end-on here: a hatched block over
   // the depth they take up, as Mozaik draws them, so that space doesn't read as empty wall.
   body += sideCabsElevSVG(w, side, L, cs);
@@ -1257,19 +1524,19 @@ function renderElev(pr) {
   cs.filter(c => !hidBy(c)).sort((a, b) => (a.outset || 0) - (b.outset || 0)).forEach(c => {
     const ex = elevX(c, L), by = -c.elev, f = frontsSVG(c, ex, by, { withDefs: true, dims: ui.dims.fronts ? fs * 0.95 : 0, open: !!ui.open[c.id] });
     mats.push(...f.mats);
-    body += `<g data-cab="${c.id}">` + f.svg;
+    body += `<g data-cab="${c.id}"${c.gplan ? ' class="gpl-ghost"' : ''}>` + f.svg;
     const ps = panelFor(c), pt = panelThick(c), pm = texLook(mat(ps.mat), 'finished', c); mats.push(pm && pm.id);
     // Each panel piece over the height it covers (one piece for a full panel; parts round a shelf or shorter neighbour).
     [['L', ex - pt], ['R', ex + c.w]].forEach(([sd, x]) => (drawnPanels(() => panelPieces(c, sd)) || []).forEach(pc => { body += `<rect ${fillFor(pm, 'apanel')} x="${x}" y="${by - pc.z1}" width="${pt}" height="${pc.z1 - pc.z0}"/>`; }));
     const fm = texLook(mat(fillerMat(c)), 'finished', c), ftk = c.cat === 'Wall' || !hasToe(c) ? 0 : effParams(c).toeKickHeight; mats.push(fm && fm.id);
-    fillersOf(c).forEach(fl => { body += `<rect ${fillFor(fm, 'ev-filler')} x="${fl.end === 'L' ? ex - fl.gap : ex + c.w}" y="${by - c.h}" width="${fl.gap}" height="${c.h - ftk}"/>`; });
+    fillersMade(c).forEach(fl => { const fh = fl.h || c.h; body += `<rect ${fillFor(fm, 'ev-filler')} x="${fl.end === 'L' ? ex - fl.gap : ex + c.w}" y="${by - fh}" width="${fl.gap}" height="${fh - ftk}"/>`; });
     body += `<rect class="ev-hit" x="${ex}" y="${by - c.h}" width="${c.w}" height="${c.h}"/>`;
     if (ui.dropCab === c.id) body += `<rect class="ev-halo drop nss" x="${ex}" y="${by - c.h}" width="${c.w}" height="${c.h}"/><rect class="ev-drop nss" x="${ex}" y="${by - c.h}" width="${c.w}" height="${c.h}"/>`;
     else if ((ui.sel && ui.sel.type === 'cab' && ui.sel.id === c.id) || inMulti(c.id)) body += `<rect class="ev-halo nss" x="${ex}" y="${by - c.h}" width="${c.w}" height="${c.h}"/><rect class="ev-sel nss" x="${ex}" y="${by - c.h}" width="${c.w}" height="${c.h}"/>`;
     body += '</g>';
     // On paper the number sits in a white tag inside the cabinet's top, clear of tops and molding.
     // 0.61.3: an automatic end panel piece has no tag of its own (its cabinet's tag covers it).
-    if (c.autoOf) { /* no tag */ } else if (pr) { const t = LBL[c.id] || '', tw = t.length * fs * 0.58 + fs * 0.7, th = fs * 1.35, ty = by - c.h + Math.min(c.h * 0.5, fs * 1.5); labels += `<g class="ev-tag" pointer-events="none"><rect class="nss" x="${ex + c.w / 2 - tw / 2}" y="${ty - th / 2}" width="${tw}" height="${th}" rx="${th / 2}"/><text x="${ex + c.w / 2}" y="${ty}" font-size="${fs}" text-anchor="middle" dominant-baseline="central" font-weight="600">${t}</text></g>`; }
+    if (c.autoOf) { /* no tag */ } else if (pr && pr.typeTag) { const tt = pr.typeTag(c); if (tt) ttags.push({ c, tt, x: ex + c.w / 2, z0: -by, z1: -by + c.h }); } else if (pr) { const t = LBL[c.id] || '', tw = t.length * fs * 0.58 + fs * 0.7, th = fs * 1.35, ty0 = by - c.h + Math.min(c.h * 0.5, fs * 1.5), sb = elevSinkLow(c), ty = sb != null && ty0 - th / 2 < -sb + fs * 0.4 ? -sb + th / 2 + fs * 0.4 : ty0; labels += `<g class="ev-tag" pointer-events="none"><rect class="nss" x="${ex + c.w / 2 - tw / 2}" y="${ty - th / 2}" width="${tw}" height="${th}" rx="${th / 2}"/><text x="${ex + c.w / 2}" y="${ty}" font-size="${fs}" text-anchor="middle" dominant-baseline="central" font-weight="600">${t}</text></g>`; }
     else labels += `<text class="lbl dimtxt" x="${ex + c.w / 2}" y="${by - c.h - 2 * px}" font-size="${fs}" text-anchor="middle" font-weight="600" pointer-events="none">${LBL[c.id]}</text>`;
     if (!c.noDim) dims.push([ex, ex + c.w, c.cat === 'Wall' ? 'up' : 'down']);
     fillersOf(c).forEach(fl => { const fx = fl.end === 'L' ? ex - fl.gap : ex + c.w; dims.push([fx, fx + fl.gap, c.cat === 'Wall' ? 'up' : 'down', 'fill']); });
@@ -1297,6 +1564,9 @@ function renderElev(pr) {
   if (gl) { const gw = ui.ghost.w || gl.w, gx = elevX({ ...gl, w: gw, side, off: ui.ghost.off }, L); body += ghostDefs(ui.elevPx || 0.25) + `<rect class="ghost ghatch nss${ui.ghost.bad ? ' bad' : ''}" x="${gx}" y="${-gl.elev - gl.h}" width="${gw}" height="${gl.h}"/>`; }
   body += shapesElevSVG(w, side, L, mats);
   body += fixtElevSVG(w, side, L, fs, false);
+  // 0.64.430: soffits on this wall and the ends of those on the walls beside it (soffits.js).
+  if (typeof soffitElevSVG === 'function') body += soffitElevSVG(w, side, L, fs);
+  if (typeof beamElevSVG === 'function') body += beamElevSVG(w, side, L);
   // The room standard gap under the ceiling: a dashed line that uppers and talls stay below.
   // 0.64.105: under a stepped ceiling the line follows the ceiling areas in front of this wall.
   const stepG = typeof ceilGrid === 'function' && ceilGap() > 0 ? ceilGrid() : null;
@@ -1316,20 +1586,26 @@ function renderElev(pr) {
   // behind pocket doors) isn't drawn either.
   const topHid = rn => { const x0 = ctX0(rn), x1 = ctX1(rn), fr = (rn.depth || rn.d || 25) - 1; return cs.some(o => (o.outset || 0) >= fr && o.h > 12 && o.off <= x0 + 0.5 && o.off + o.w >= x1 - 0.5 && (o.elev || 0) <= rn.top + 0.5 && (o.elev || 0) + o.h >= rn.top + rn.thick + (rn.bs || 0) - 0.5); };
   countertopRuns().filter(rn => rn.on && rn.wall === w.id && rn.side === side && !topHid(rn)).forEach(rn => {
-    const a = side === 1 ? ctX0(rn) : L - ctX1(rn), m = texLook(mat(rn.tpl.mat), 'tops'); mats.push(m && m.id);
+    const a = side === 1 ? ctX0(rn) : L - ctX1(rn), m = typeof topLookOf === 'function' ? topLookOf(rn) : texLook(mat(rn.tpl.mat), 'tops'); mats.push(m && m.id);
+    // 0.64.239: a wood top's edge shows its grain running along the top (the long way), like the 3D view.
+    const topFill = cls => { const f = fillFor(m, cls); return m && texURL(m) && typeof topIsWood === 'function' && topIsWood(rn) && rn.grain !== 'short' ? f.replace('url(#tx-', 'url(#txr-') : f; };
     // 0.63.12: right-click the top (its ends or front), its backsplash, side splash or waterfall for that side's menu.
     const ce = part => ui.printing ? '' : ` data-ctedge="${esc(rn.key + '|' + part)}"`;
-    body += `<rect ${fillFor(m, 'ev-top')} x="${a}" y="${-(rn.top + rn.thick)}" width="${rn.len}" height="${rn.thick}"${ui.printing ? '' : ` data-cttop="${esc(rn.key)}"`}/>`;
+    body += `<rect ${topFill('ev-top')} x="${a}" y="${-(rn.top + rn.thick)}" width="${rn.len}" height="${rn.thick}"${ui.printing ? '' : ` data-cttop="${esc(rn.key)}"`}/>`;
     if (!ui.printing && typeof topSelKey === 'function' && topSelKey() === rn.key) body += `<rect class="ev-topsel nss" x="${a}" y="${-(rn.top + rn.thick)}" width="${rn.len}" height="${rn.thick}" pointer-events="none"/>`;
-    if (rn.bs > 0) (rn.bsSegs || [[rn.start, rn.end]]).forEach(([s0, s1]) => { body += `<rect ${fillFor(m, 'ev-top')} x="${side === 1 ? s0 : L - s1}" y="${-(rn.top + rn.thick + rn.bs)}" width="${s1 - s0}" height="${rn.bs}" opacity=".75"${ce('back')}/>`; });
-    [['S', ctX0(rn)], ['E', ctX1(rn) - 0.75]].forEach(([e, x]) => { if (rn['ss' + e]) body += `<rect ${fillFor(m, 'ev-top')} x="${side === 1 ? x : L - x - 0.75}" y="${-(rn.top + rn.thick + (rn.ssH || rn.bs))}" width="0.75" height="${rn.ssH || rn.bs}"${ce(e)}/>`; });
+    if (rn.bs > 0) (rn.bsSegs || [[rn.start, rn.end]]).forEach(([s0, s1]) => { body += `<rect ${topFill('ev-top')} x="${side === 1 ? s0 : L - s1}" y="${-(rn.top + rn.thick + rn.bs)}" width="${s1 - s0}" height="${rn.bs}" opacity=".75"${ce('back')}/>`;
+      if (rn.bsLedge) { const lt = Math.min(rn.thick, 1.5); body += `<rect ${topFill('ev-top')} x="${side === 1 ? s0 : L - s1}" y="${-(rn.top + rn.thick + rn.bs + lt)}" width="${s1 - s0}" height="${lt}"${ce('back')}/>`; } });
+    [['S', ctX0(rn)], ['E', ctX1(rn) - 0.75]].forEach(([e, x]) => { if (rn['ss' + e]) body += `<rect ${topFill('ev-top')} x="${side === 1 ? x : L - x - 0.75}" y="${-(rn.top + rn.thick + (rn.ssH || rn.bs))}" width="0.75" height="${rn.ssH || rn.bs}"${ce(e)}/>`; });
     // Waterfall ends: the top turns down to the floor.
     [['S', ctX0(rn)], ['E', ctX1(rn) - rn.thick]].forEach(([e, x]) => { if (rn['wf' + e]) body += `<rect ${fillFor(m, 'ev-top')} x="${side === 1 ? x : L - x - rn.thick}" y="${-rn.top}" width="${rn.thick}" height="${rn.top}"${ce(e)}/>`; });
   });
   moldingRuns().filter(rn => rn.wall === w.id && rn.side === side).forEach(rn => {
-    const a = side === 1 ? rn.start - rn.extS : L - rn.end - rn.extE, m = typeof moldLook === 'function' ? moldLook(rn) : mat(rn.m.mat); mats.push(m && m.id);
-    body += `<rect ${fillFor(m, 'ev-mold')} x="${a}" y="${-(rn.z + rn.h)}" width="${rn.front}" height="${rn.h}"/>`;
-    if (rn.m.profile !== 'flat') { const fy = rn.z + rn.h * (rn.m.profile === 'base' ? 0.78 : 0.45); body += `<line class="ev-inner nss" x1="${a}" x2="${a + rn.front}" y1="${-fy}" y2="${-fy}"/>`; }
+    const ins = rn.inset || 0, a = side === 1 ? rn.start - rn.extS + (rn.retS ? ins : 0) : L - rn.end - rn.extE + (rn.retE ? ins : 0), m = typeof moldLook === 'function' ? moldLook(rn) : mat(rn.m.mat); mats.push(m && m.id);
+    const mk = !pr && typeof moldPick === 'function' ? ` data-mg="${esc(rn.mkey || mrunKey(rn))}"` : '', on = mk && typeof mgSelKey === 'function' && mgSelKey() === (rn.mkey || mrunKey(rn));
+    // 0.64.254: a 45° / 90° corner's run follows its angled faces; on the wall it covers the cabinet's width.
+    const fw = rn.corner ? rn.end - rn.start : rn.front;
+    body += `<rect ${fillFor(m, 'ev-mold')}${on ? ' class="mg-elsel"' : ''} x="${a}" y="${-(rn.z + rn.h)}" width="${fw}" height="${rn.h}"${mk}/>`;
+    if (rn.m.profile !== 'flat') { const fy = rn.z + rn.h * (rn.m.profile === 'base' ? 0.78 : 0.45); body += `<line class="ev-inner nss" x1="${a}" x2="${a + fw}" y1="${-fy}" y2="${-fy}"/>`; }
   });
   if (dm) {
     // Width chains: base and tall below the floor, uppers above the ceiling. Heights chain on the right.
@@ -1353,10 +1629,12 @@ function renderElev(pr) {
       <text x="${(ms.a + ms.b) / 2}" y="${fy}" font-size="${fs * 1.1}" text-anchor="middle" paint-order="stroke">${fmtLen(ms.b - ms.a)}</text></g>`;
   }
   const rc = rzShow(); if (rc && rc.wall === w.id && rc.side === side) labels += resizeHandlesElev(rc, elevX(rc, L), L);
+  if (ttags.length) labels += elevTypeTags(ttags, fs, H, pr.tagBand || 0);
   if (typeof vChainSVG === 'function') labels += vChainSVG(w, side, fs, px);
   if (typeof mdimSVG === 'function') labels += mdimSVG('elev', px, w.id, side);
   const html = `<defs>${texDefs(mats.filter(Boolean))}</defs>` + body + labels;
   if (pr) return { vb, html };
+  viewSettleClear('elev');
   setHTML(svg, html);
   if (typeof mdimAfter === 'function') mdimAfter(svg);
 }
@@ -1430,7 +1708,16 @@ function elevZoomTo(k, wp, m) {
       cx: clamp(wp.x - (m.x - (r.left + r.width / 2)) * upp, b.x0, b.x0 + b.vbW),
       cy: clamp(wp.y - (m.y - (r.top + r.height / 2)) * upp, b.top, b.top + b.vbH) };
   }
-  renderElev();
+  elevViewMove();
+}
+// 0.64.525: like the plan (planViewMove), panning and zooming the elevation move its viewBox; a zoom redraws once it stops.
+function elevViewMove() {
+  const b = ui.elevBase, svg = $('#elev'); if (!b || !svg || b.wall !== ui.elevWall) { renderElev(); return; }
+  const z = ui.elevZ && ui.elevZ.wall === b.wall ? ui.elevZ : null, px0 = ui.elevPx, k = z ? z.k : 1;
+  svg.setAttribute('viewBox', z ? `${z.cx - b.vbW / k / 2} ${z.cy - b.vbH / k / 2} ${b.vbW / k} ${b.vbH / k}` : `${b.x0} ${b.top} ${b.vbW} ${b.vbH}`);
+  ui.elevPx = b.px / k;
+  const zc = $('#elevzoom'); if (zc) zc.style.display = z ? '' : 'none';
+  if (Math.abs(ui.elevPx - px0) > 1e-9 * Math.max(1, px0)) viewSettle('elev', () => renderElev());
 }
 // The + and - buttons zoom about the middle of the view; Fit goes back to the whole wall.
 function elevZoomStep(f) {
@@ -1471,12 +1758,17 @@ function initElev() {
     const gf = e.target.closest('[data-fixt]');
     if (gf && !ui.placing) {
       const f = fixtById(gf.dataset.fixt); if (!f) return;
+      // 0.64.251: a double-click on a curtain or blind opens or closes it.
+      if ((f.kind === 'curtain' || (typeof winCover === 'function' && winCover(f))) && isDouble(e) && softToggle(f)) return;
       select({ type: 'fixt', id: f.id });
       const p = elevPoint(e);
       try { svg.setPointerCapture(e.pointerId); } catch (_) {}
       ui.edrag = { fixt: f.id, sx: p.x, sy: p.y, cx: e.clientX, cy: e.clientY, off: f.off, elev: f.elev, snap: JSON.stringify(S), live: false };
       return;
     }
+    // 0.64.441: a soffit picks itself (its wall's panel shows its boxes).
+    const gso = e.target.closest('[data-sof]');
+    if (gso && typeof sofPick === 'function') { sofPick(gso.dataset.sof); return; }
     const gs = e.target.closest('[data-shape]');
     if (gs) {
       const s = shapeById(gs.dataset.shape); if (!s) return;

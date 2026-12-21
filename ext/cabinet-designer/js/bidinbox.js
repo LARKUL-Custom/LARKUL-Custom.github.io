@@ -6,8 +6,9 @@
 // can't carry them), and millwork and countertop rows go on Pricing › Quote as "From the bid" lines to price.
 'use strict';
 const BID_INBOX = 'Cabinet Designer/From Bid Reader', BID_DONE = BID_INBOX + '/Imported', BID_FAILED = BID_INBOX + '/Could not import';
-// Jobs from bids go in their own folder on the Jobs screen, apart from sold work.
-const BID_JOB_FOLDER = 'Bids';
+// 0.64.311 (Ayden 2026-12-09: "lets not have him do that, ill sort"): jobs from bids are not filed anywhere; they land
+// in Unsorted (NO_CUST in jobs.js) like any job made with no customer, and Ayden moves them himself.
+const BID_JOB_FOLDER = NO_CUST;
 
 /* ---------- The takeoff file inside the zip ---------- */
 // The bid-reader-takeoff.json in what was picked (a zip, a zip in a zip, or the file itself), or null.
@@ -18,7 +19,9 @@ async function bidTakeoffOf(files) {
       for (const f of await unzipTexts(u8.slice().buffer)) { const t = await read(f.name, f.data, depth + 1); if (t) return t; }
       return null;
     }
-    if (!/(^|\/)bid-reader-takeoff\.json$/i.test(name)) return null;
+    // 0.64.336: any .json that is a Bid Reader takeoff, not only bid-reader-takeoff.json in a zip, so a takeoff a chat
+    // Claude writes (bid-reader/chat-bid-brief.md) imports through every rule here instead of being drawn by hand.
+    if (!/\.json$/i.test(name)) return null;
     try { const t = JSON.parse(bytesText(u8)); return t && t.from === 'bid-reader' && Array.isArray(t.rows) ? t : null; } catch (_) { return null; }
   };
   for (const f of files) { const t = await read(f.name, new Uint8Array(await f.arrayBuffer()), 0); if (t) return t; }
@@ -78,6 +81,9 @@ const ADA_TOE = /\bADA\s*toe|\b9\s*(?:"|in(?:ch)?\b)?\s*toe|\btoe(?:\s*kick)?\s*
 // cap stands half outside the wall line) and the boxes on a wall with a start cap move along by the same amount.
 const BID_CAP_E = 4.5 / 2;
 const bidCapsOf = w => (Array.isArray(w && w.caps) ? w.caps : []).filter(c => c && ['start', 'end', 'along'].includes(c.where));
+const BID_PLAN_ANG = { right: 0, up: 90, left: 180, down: 270 };
+const bidPlanOf = w => w && !w.island && w.plan && BID_PLAN_ANG[w.plan.dir] != null && isFinite(+w.plan.x) && isFinite(+w.plan.y)
+  ? { x: +w.plan.x, y: -(+w.plan.y) || 0, ang: BID_PLAN_ANG[w.plan.dir] } : null;
 function bidWalls(walls) {
   const dir = a => { const r = a * Math.PI / 180; return [Math.round(Math.cos(r)), Math.round(Math.sin(r))]; };
   const out = walls.map(() => null), chain = walls.map((w, i) => i).filter(i => !walls[i].island);
@@ -85,7 +91,12 @@ function bidWalls(walls) {
   chain.forEach((i, k) => {
     // 0.60.0: a wall after an "end" starts a run of its own (a unit's bath after its kitchen), set 10' to the right of
     // everything so far instead of chained on (they ran into each other).
-    if (k > 0 && walls[chain[k - 1]].turn === 'end') {
+    // 0.64.158 (Bid Reader 0.51.0, LARKUL rule 26, Ayden 2026-12-01: "did you draw all the walls first?"): a run whose first
+    // wall carries its floor plan position (plan { x, y down the sheet, dir }) starts there, so a unit's baths sit where the
+    // plan shows them beside the kitchen, facing the way they are drawn, in the one room. Without it, as before.
+    const p = (k === 0 || walls[chain[k - 1]].turn === 'end') && bidPlanOf(walls[i]);
+    if (p) { x = p.x; y = p.y; ang = p.ang; }
+    else if (k > 0 && walls[chain[k - 1]].turn === 'end') {
       const rest = chain.slice(k), stop = rest.findIndex(j => walls[j].turn === 'end'), seg = stop < 0 ? rest : rest.slice(0, stop + 1);
       ang = seg.length > 1 ? 90 : 0; x = maxX + 120; y = seg.length > 1 ? -(+walls[i].len || 0) : 0;
     }
@@ -117,7 +128,9 @@ function bidWalls(walls) {
 // draws them. Rows Cabinet Designer builds itself or prices (shelves, millwork, tops, desks...) are left to
 // bidTakeoffAdd as before. Inches throughout.
 const BID_CAB_TYPE = { base: 1, drawer: 1, sink: 1, vanity: 1, wall: 2, tall: 3, panel: 0, filler: 0, door: 0 };
-const BID_DEF = { 1: [24, 34.5, 24], 2: [30, 30, 12], 3: [24, 84, 24] };
+const BID_DEF0 = { 1: [24, 34.5, 24], 2: [30, 30, 12], 3: [24, 84, 24] };
+// 0.64.213: heights and depths from Settings › Shop (widths stay 24/30/24).
+const bidDef = t => { const d = BID_DEF0[t], v = typeof shopVal === 'function' ? shopVal : null, k = { 1: 'base', 2: 'wall', 3: 'tall' }[t]; return v ? [d[0], +v(k + 'H') || d[1], +v(k + 'D') || d[2]] : d; };
 // 0.64.55 (Ayden 2026-11-30, Johnson kitchen: "Peninsula back panel (dining side, painted HDM)" while the job is red oak):
 // a row with no library name is named from its product or code with the material, finish and the words in brackets left
 // out. They stay in the piece's notes.
@@ -137,9 +150,28 @@ const bidRowName = r => {
 const bidSupportSaid = r => /\bsupport|\bgable|\bdesk\b|\bshel(?:f|ves)\b|\bbench\b|\bfloating\b|\bknee\s*wall|\bpony\s*wall|\bleg\b/i.test([r.code, r.product, r.notes].filter(Boolean).join(' '));
 // Every other standing panel is the end panel of its size: full height Tall, hung off the floor Wall, else Base.
 const bidEndPanelLib = r => typeof libItem === 'function' ? libItem((+r.H || 0) >= 60 ? 'made-panel-tall' : (+r.elev || 0) >= 30 ? 'made-panel-wall' : 'made-panel-base') : null;
+// 0.64.367 (Ayden 2026-12-11, Covered Bridge rescored through Import job: the walk-through pantry doors came in as a
+// 30 x 96 tall cabinet): a `door` row that names no library cabinet is a door with no box behind it (LARKUL rules 18.3,
+// 18.4), so it becomes a door in its wall, never a tall. A pair (or one wider than 40") is a double door. A door faced
+// like the cabinets (a walk-through cabinet, hidden pantry doors) takes the Cabinet door style, built from the cabinet
+// beside it (roomdoors.js). An opening sent on the same spot is the same doorway: the door wins.
+const BID_DOOR_FACED = /walk[- ]?through|\bhidden\b|cabinet|faced|in the run|match(?:es|ing)? the/i;
+const bidDoorRow = r => r && r.category === 'door' && !(typeof bidLibOf === 'function' && bidLibOf(r));
+function bidDoorFixt(r, wall, shift) {
+  const text = [r.code, r.product, r.notes].filter(Boolean).join(' '), W = +r.W > 0 ? +r.W : 36;
+  const pair = /\b(pair|double|dual|two (?:doors|leaves)|2 (?:doors|leaves))\b/i.test(text) || W > 40;
+  const pid = pair ? 'dr-dbl' : /hinge(?:d)? right|\bRH\b/i.test(text) ? 'dr-int-r' : 'dr-int-l', pre = fixtPreset(pid);
+  if (!pre) return null;
+  const leads = r.leads_to || (text.match(/\bleads? (?:in)?to (?:the )?([A-Za-z][\w &'-]*?)(?:[.;,]|$)/i) || [])[1];
+  return { kind: pre.kind || pre.id, src: 'fixt', pid, name: r.product || r.code || pre.name, type: 0, wall, back: +r.side === 2, w: W, h: +r.H > 0 ? +r.H : pre.h,
+    d: 0, x: +r.x + shift, elev: 0, door: true, ...(BID_DOOR_FACED.test(text) ? { dstyle: 'cabinet' } : {}), ...(leads ? { leads: String(leads).trim() } : {}) };
+}
+// 0.64.524 (Ayden 2026-12-17, Saratoga "Trash"): a base whose code or product says trash, waste or recycling is a trash
+// pull-out base: it gets a waste bin, and the import fastens its door to the bin so it pulls out (binRide, intlib.js).
+const bidBinRow = (r, type) => type === 1 && /\b(trash|waste|garbage|recycl\w*)\b/i.test([r.code, r.product].filter(Boolean).join(' '));
 function bidNativeData(tk) {
   const own = new Set(bidTakeoffItems(tk));
-  const rows = (tk.rows || []).filter(r => !own.has(r) && !BID_FIX(r) && (r.category in BID_CAB_TYPE || (typeof bidLibCab === 'function' && bidLibCab(r))));
+  const rows = (tk.rows || []).filter(r => !own.has(r) && !BID_FIX(r) && !bidDoorRow(r) && (r.category in BID_CAB_TYPE || (typeof bidLibCab === 'function' && bidLibCab(r))));
   const names = [...new Set([...(tk.rooms || []).map(r => r.name), ...rows.map(r => String(r.room || '').trim() || 'Room')])];
   const rooms = names.map(name => {
     const t = (tk.rooms || []).find(r => bidRoomKey(r.name) === bidRoomKey(name)) || { walls: [] };
@@ -156,7 +188,7 @@ function bidNativeData(tk) {
     const walls = bidWalls(tw);
     if (+t.height > 0) walls.forEach(w => { w.height = +t.height; });
     const looseWall = loose.length ? walls.length : 0, cursor = {}, prods = [];
-    const upTop = +t.soffit > 0 ? +t.soffit : (+t.height > 0 ? +t.height : 96) - 3;
+    const upTop = +t.soffit > 0 ? +t.soffit : (+t.height > 0 ? +t.height : 96) - (typeof shopVal === 'function' ? Math.max(0, +shopVal('ceilGap') || 0) : 3);
     mine.forEach(r => {
       let type = BID_CAB_TYPE[r.category];
       // 0.63.90: the library product the row names sets the kind and the sizes the row leaves out.
@@ -172,11 +204,14 @@ function bidNativeData(tk) {
       const butts = o => BID_CAB_TYPE[o.category] === 2 && String(o.wall) === String(r.wall) && o.x !== '' && o.x != null && r.x !== '' && r.x != null
         && (Math.abs(+r.x - (+o.x + +o.W)) < 0.3 || Math.abs(+o.x - (+r.x + (+r.W || 0.75))) < 0.3);
       if (!type) type = (+r.H || 0) >= 66 ? 3 : (+r.elev || 0) >= 40 ? 2 : noElev && (+r.H || 0) < 60 && mine.some(butts) ? 2 : 1;
-      const [dw, dh, dd] = L ? [L.w, L.h, L.d] : BID_DEF[type];
+      const [dw, dh, dd] = L ? [L.w, L.h, L.d] : bidDef(type);
       let w = +r.W > 0 ? +r.W : dw, h = +r.H > 0 ? +r.H : dh, d = +r.D > 0 ? +r.D : dd;
       // 0.59.27: a panel is its thickness along the wall and its depth out from it; rows that give the depth as the width
       // (24 x 3/4) are turned round, and a panel with no width is 3/4" thick, so it doesn't push the run along 24".
-      if (r.category === 'panel') { if (w > d && w > 6 && d <= 3) [w, d] = [d, w]; if (!(+r.W > 0)) w = 0.75; }
+      // 0.64.367: only a panel whose width is a cabinet depth (up to 36") is turned round. A back panel, bar panel or
+      // sectioned panel runs along its wall with W = its length and D = its thickness (LARKUL rule 12.6): the Covered
+      // Bridge island back (110 x 0.75) was turned into a panel 110" deep and lost.
+      if (r.category === 'panel') { if (w > d && w > 6 && d <= 3 && w <= 36 && !/\bback\b|\bbar panel|\bfields?\b|recessed|sectioned/i.test(text)) [w, d] = [d, w]; if (!(+r.W > 0)) w = 0.75; }
       const wi = parseInt(r.wall) > 0 && tw[parseInt(r.wall) - 1] ? parseInt(r.wall) : looseWall, back = +r.side === 2;
       // 0.60.0: uppers with no height given top out at the soffit, else 3" under the ceiling (LARKUL rule 1.5; was 84").
       const elev = r.elev !== '' && r.elev != null && isFinite(+r.elev) && +r.elev >= 0 ? +r.elev : type === 2 ? Math.max(0, upTop - h) : 0;
@@ -192,8 +227,10 @@ function bidNativeData(tk) {
         // corner filler is left out", "right end open", "over the microwave"), and the import read them as the product: a
         // sink base whose notes said "filler" was taken for a filler and dropped, uppers that said "2 shelves" became hoods.
         prods.push({ name, desc: [r.category, r.code, r.product].filter(Boolean).join(' '), w, h, d, x, y: NaN, elev, outset: 0, rot: 0, wall: wi, back,
-          type: type, sub, num: 0, inserts: [], fronts: [], fromBid: true, ...(L ? { lib: L.id } : {}),
-          notes: [r.code !== name ? r.code : '', r.product && r.product !== name && !L ? r.product : '', r.material, r.notes].filter(Boolean).join(' · '), ada: ADA_TOE.test(text), ends: bidEnds(r.notes) });
+          type: type, sub, num: 0, inserts: bidBinRow(r, type) ? ['Trash pull-out'] : [], fronts: [], fromBid: true, ...(L ? { lib: L.id } : {}),
+          notes: [r.code !== name ? r.code : '', r.product && r.product !== name && !L ? r.product : '', r.material, r.notes].filter(Boolean).join(' · '), ada: ADA_TOE.test(text), ends: bidEnds(r.notes),
+          // 0.64.336: the row's finish ("W1 Aged Oak stain on white oak", "P4 Sudbury Yellow"), for its look (bidLooks).
+          ...(r.material ? { bidMat: String(r.material) } : {}) });
       }
     });
     // Appliances and windows on a wall, as the real fixtures (sized from the row, else the preset).
@@ -209,13 +246,20 @@ function bidNativeData(tk) {
       appls.push({ kind: kx, src: win ? 'fixt' : 'appl', pid: pre.id, name: (typeof bidFixtOf === 'function' && bidFixtOf(r) ? pre.name : r.product) || pre.name, type: 0, wall: wi, back: +r.side === 2,
         w: +r.W > 0 ? +r.W : pre.w, h: +r.H > 0 ? +r.H : pre.h, d: win ? 0 : +r.D > 0 ? +r.D : pre.d, x: +r.x + shift, elev: given ? +r.elev : pre.elev || 0 });
     });
+    // 0.64.367: door rows (walk-through cabinet doors, doors faced like the cabinets) as doors in their wall.
+    (tk.rows || []).filter(r => bidDoorRow(r) && bidRoomKey(r.room || 'Room') === bidRoomKey(name)).forEach(r => {
+      const wi = parseInt(r.wall) > 0 && tw[parseInt(r.wall) - 1] ? parseInt(r.wall) : 0;
+      if (!wi || !(r.x !== '' && r.x != null && isFinite(+r.x))) return;
+      const f = bidDoorFixt(r, wi, (walls[wi - 1] && walls[wi - 1].bidCaps && +r.side !== 2 && walls[wi - 1].bidCaps.shift) || 0);
+      if (f) appls.push(f);
+    });
     // 0.64.153 (Ayden 2026-12-01: "have the bid reader draw out the rooms"): the doors, doorways and windows Bid Reader
     // read into each wall (walls[].openings), as the real fixtures. A window already sent as a row at the same spot is kept once.
     tw.forEach((w, k) => (Array.isArray(w.openings) ? w.openings : []).forEach(o => {
       const pid = bidOpeningPreset(o), pre = pid && fixtPreset(pid);
       if (!pre || !(+o.width > 0) || !(+o.x >= 0) || !walls[k] || walls[k].hidden && !w.open) return;
       const shift = (walls[k].bidCaps && walls[k].bidCaps.shift) || 0, x = +o.x + shift, kind = pre.kind || pre.id;
-      if (appls.some(a => a.wall === k + 1 && !a.back && (a.kind === kind || a.kind === pre.id) && Math.abs(a.x - x) < 6)) return;
+      if (appls.some(a => a.wall === k + 1 && !a.back && (a.kind === kind || a.kind === pre.id || a.door) && Math.abs(a.x - x) < 6)) return;
       appls.push({ kind, src: 'fixt', pid, name: o.name || pre.name, type: 0, wall: k + 1, back: false, w: +o.width, h: +o.height > 0 ? +o.height : pre.h,
         d: 0, x, elev: +o.elev > 0 ? +o.elev : kind === 'window' ? 42 : pre.elev || 0, ...(kind !== 'window' && o.leads_to ? { leads: String(o.leads_to) } : {}) });
     }));
@@ -318,7 +362,7 @@ function bidTakeoffRows(rooms, tk, items, done) {
           at = { wall: wl.id, side, off: offFromLeft(wl.id, side, x, w) };
           if (!given || !hasX) done.unplaced++;
           const c = newCab(S, lib, at.wall, at.side, at.off);
-          Object.assign(c, { w, h, d, elev: r3(y), fromBid: true, notes: [r.code, r.material, r.notes].filter(Boolean).join(' · ') });
+          Object.assign(c, { w, h, d, elev: r3(y), fromBid: true, notes: [r.code, r.material, r.notes].filter(Boolean).join(' · '), ...(r.material ? { bidMat: String(r.material) } : {}) });
           if (typeof isFloatShelf === 'function' && isFloatShelf(c)) bidShelfExtras(c, r);
           rm.cabinets.push(c); done.shelves++;
         }
@@ -409,7 +453,7 @@ function bidTakeoffNote(d) {
 /* ---------- Pricing the lines from the bid ---------- */
 // The room's priced lines from the bid, for priceJob. Lines with no price yet stay off the total.
 function bidPriceLines(r) {
-  return (r.bidItems || []).filter(it => +it.rate > 0).map(it => ({ name: `${it.name}${it.size ? ` (${it.size})` : ''}, ${it.qty} × ${money(+it.rate)}`, amount: it.qty * +it.rate, bid: true }));
+  return (r.bidItems || []).filter(it => +it.rate > 0).map(it => ({ name: `${it.name}${it.size ? ` (${it.size})` : ''}, ${it.qty} × ${money(+it.rate)}`, amount: it.qty * +it.rate, bid: true, bidCat: it.cat || '' }));
 }
 // Pricing › Quote card: every line from the bid with a price-each box.
 function bidQuoteCard() {

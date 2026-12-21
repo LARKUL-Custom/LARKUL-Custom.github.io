@@ -6,6 +6,12 @@
 'use strict';
 
 const POCKET_HW = 'Pocket door system (Blum REVEGO), per door';
+// 0.64.339 (Ayden 2026-12-11, Argil laundry): the pocket door systems Pocket Doors can run on, each its own hardware
+// line with the price it starts at on every price sheet (pricing.js; after that the sheet's own price stands). REVEGO
+// (the default) is one per door; 0.64.343 (Ayden: "1900 for both") Hawa is one system per opening, both doors.
+const POCKET_HAWA_OLD = 'Pocket door system (Hawa), per door';
+const POCKET_SYS = { revego: { label: 'Blum REVEGO', hw: POCKET_HW, cost: 300 }, hawa: { label: 'Hawa', hw: 'Pocket door system (Hawa), per opening', cost: 1900, perSet: true } };
+const pocketSysOf = mp => POCKET_SYS[mp && mp.sys] || POCKET_SYS.revego;
 // A door can go into a pocket when it hinges on the cabinet's own side. Corners, face frames, Mozaik products and shop
 // pieces (desks, panels) don't take pockets.
 function pocketable(c) {
@@ -52,7 +58,7 @@ function pocketMove(o, t) {
 // The pocket one door of cabinet c slides into (for the open-door solver and plan), or null.
 function pocketDoor(c, f) {
   if (!pocketable(c) || !f || f.type !== 'door') return null;
-  const p = effParams(c), t = (mat(cabMatT(cabSet(c, 'cabMatT')).carcass) || S.materials[0]).thick;
+  const p = effParams(c), t = (mat(cabMatTOf(c).carcass) || S.materials[0]).thick;
   return pocketOf(c, f, pocketFor3D(c, p, computeFronts(c, p), t));
 }
 // Item bar switch: Pocket doors on/off for the picked cabinet. Shown on cabinets with doors that can take pockets.

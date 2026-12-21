@@ -7,7 +7,8 @@
 'use strict';
 
 // Long core pieces split into this many equal lengths, each fitting the sheet.
-function splitLen(L, m) { const max = Math.max(12, ((m && m.sheetL) || 97) - 1); const n = Math.max(1, Math.ceil(L / max - 1e-9)); return { n, len: r3(L / n) }; }
+// 0.64.335: as long as the material's longest sheet allows (Materials › Sizes available), less 1".
+function splitLen(L, m) { const max = typeof sheetMaxLen === 'function' ? sheetMaxLen(m) : Math.max(12, ((m && m.sheetL) || 97) - 1); const n = Math.max(1, Math.ceil(L / max - 1e-9)); return { n, len: r3(L / n) }; }
 // Points of a quarter circle from angle a0 to a1 (degrees) about cx, cy.
 function arcPts(cx, cy, r, a0, a1, seg = 12) {
   const out = []; for (let i = 0; i <= seg; i++) { const a = (a0 + (a1 - a0) * i / seg) * Math.PI / 180; out.push({ x: r3(cx + r * Math.cos(a)), y: r3(cy + r * Math.sin(a)) }); }
@@ -59,10 +60,22 @@ const MADE = {
   slatwall: {
     name: 'Slat Wall Panel', cat: 'Wall', w: 48, h: 96, d: 1.5, elev: 0, folder: 'Desks and Panels',
     mp: { slatW: 3, gap: 1, dir: 'v', backer: 'on' }, price: { base: 0, perFt: 0, perSq: 28 },
-    fields: [['slatW', 'Slat width', 'len'], ['gap', 'Gap between slats', 'len'], ['dir', 'Slats run', 'select', [['v', 'Up and down'], ['h', 'Across']]], ['backer', 'Backer panel', 'select', [['on', 'Yes (finished, shows in the gaps)'], ['off', 'No (slats go on the wall)']]]],
+    fields: [['style', 'Made as', 'select', [['slats', 'Separate slats'], ['one', 'One piece, V-grooves cut in']]], ['slatW', 'Slat width', 'len'], ['gap', 'Gap between slats', 'len'], ['dir', 'Slats run', 'select', [['v', 'Up and down'], ['h', 'Across']]], ['backer', 'Backer panel', 'select', [['on', 'Yes (finished, shows in the gaps)'], ['off', 'No (slats go on the wall)']]]],
     build(c, mp, x) {
       const { part, fm, warn } = x, sw = Math.max(0.5, +mp.slatW || 3), g0 = Math.max(0, +mp.gap || 0), vert = mp.dir !== 'h';
       const run = vert ? c.w : c.h, len = vert ? c.h : c.w;
+      // 0.64.234 (Ayden 2026-12-04, Covered Bridge pantry: "the back panels are not exactly right, make it one piece"):
+      // One piece is a single panel the full width and height with V-grooves cut in at the slat width (no gaps, no backer).
+      if (mp.style === 'one') {
+        const s1 = splitLen(len, fm), across = Math.max(1, Math.ceil(run / (((fm.sheetW || 49) < 49 ? fm.sheetW : 48)) - 1e-9)), pw = r3(run / across);
+        const pt = part('Grooved panel', fm, s1.len, pw, { kind: 'applied', qty: across * s1.n }); pt.fin = true;
+        pt.pos = { x: 0, y: 0, z: 0, dx: c.w, dy: c.h, dz: fm.thick };
+        const ng = Math.max(0, Math.ceil(run / sw - 1e-9) - 1);
+        pt.grooves = { every: sw, dir: vert ? 'v' : 'h', n: ng };
+        if (across * s1.n > 1) warn.push(`The panel is bigger than a sheet: ${across * s1.n} pieces of ${fmtLen(pw, 1)} × ${fmtLen(s1.len, 1)}.`);
+        x.note(`one piece, ${ng} V-grooves every ${fmtLen(sw, 1)}`);
+        return;
+      }
       const n = Math.max(1, Math.floor((run + g0) / (sw + g0) + 1e-9)), gap = n > 1 ? r3((run - n * sw) / (n - 1)) : 0;
       const bT = mp.backer === 'off' ? 0 : fm.thick;
       if (bT) {
@@ -104,25 +117,34 @@ const MADE = {
   // as wide as that sheet is thick. A panel beside a cabinet covers that cabinet's end, so the cabinet gets no automatic panel there.
   panel: {
     name: 'Support Panel', cat: 'Tall', w: 0.75, h: 84, d: 24.875, elev: 0, folder: 'Desks and Panels',
-    mp: {}, price: { base: 0, perFt: 0 }, fields: [],
+    mp: {}, price: { base: 0, perFt: 0 }, fields: [['build', 'Built as', 'select', [['', 'One panel (a sheet thick)'], ['wall', 'End wall, built up (Width = its thickness)']]]],
     build(c, mp, x) {
+      // 0.64.594: an end wall is built up from two skins, edges and blocking (panelWallBuild).
+      if (panelWallOf(c)) return panelWallBuild(c, x);
       // 0.61.3: an automatic end panel piece is cut and priced by its cabinet (panelPieces); here it is only drawn.
       // 0.63.22: drawn in the applied end panel door style (Settings › Cabinet and panels) on the face that shows.
       if (c.autoOf) { const o = allCabs().find(k => k.id === c.autoOf), pm = o && typeof panelFor === 'function' && mat(panelFor(o).mat); x.show({ name: 'End panel', mat: (pm || x.fm).id, fin: true, pos: { x: 0, y: 0, z: 0, dx: c.w, dy: c.h, dz: c.d }, look3: o && madePanelLook(o, c, [c.autoEnd], c.autoEnd) }); x.note('Cut and priced with its cabinet as an applied end panel. Move or resize it to make it your own'); return; }
       const look = madePanelLook(c, c, madePanelFaces(c));
+      // 0.64.196 (Ayden 2026-12-03: "that scribe should be on every panel but it cant be seen ... or is pushed into the
+      // wall"): a panel standing at the wall is cut with the panel fit's back scribe (1/2") on its back edge. It is not
+      // drawn: the panel shows its own depth, the scribe is taken off on site against the wall.
+      // 0.64.317: a panel along its wall has no back edge at the wall to scribe; its face is its width (panelFaceW).
+      const along = madePanelAlong(c), fwP = panelFaceW(c);
+      const sc = !along && (c.outset || 0) < 0.01 && typeof panelFor === 'function' ? Math.max(0, +panelFor(c).scribe || 0) : 0, cw = r3(fwP + sc);
       // 0.63.22: in a door style the shop doesn't make (not HDM, or a buyout style) the panel is ordered, not cut.
       const pds = typeof panelDoor === 'function' && panelDoor(c);
       if (pds && typeof panelBuys === 'function' && panelBuys(pds, x.fm.id)) {
-        const ds = buyStyle(look ? look.ds : pds, c); x.buy({ cab: LBL[c.id] || c.name, cabId: c.id, name: 'Support panel', kind: 'applied', mat: x.fm.id, L: r3(c.h), W: r3(c.d), qty: 1, ds, buy: true });
-        x.bom[`Support panel, ${ds.name} ${fmtLen(c.d, 1)} × ${fmtLen(c.h, 1)} (buyout)`] = 1; x.note('Bought from the door maker in its door style');
+        const ds = buyStyle(look ? look.ds : pds, c); x.buy({ cab: LBL[c.id] || c.name, cabId: c.id, name: 'Support panel', kind: 'applied', mat: x.fm.id, L: r3(c.h), W: cw, qty: 1, ds, buy: true });
+        x.bom[`Support panel, ${ds.name} ${fmtLen(cw, 1)} × ${fmtLen(c.h, 1)} (buyout)`] = 1; x.note('Bought from the door maker in its door style');
         x.show({ name: 'Support panel', mat: x.fm.id, fin: true, pos: { x: 0, y: 0, z: 0, dx: c.w, dy: c.h, dz: c.d }, look3: look }); return;
       }
       // A routed style is cut into the panel's show face, like a cabinet's applied end panel (build.js).
       const ds = look && look.ds, fr = ds ? Math.max(+ds.stile || 0, +ds.rail || 0) : 0;
       // 0.63.35: with mid stiles or rails, one recess per panel field.
-      const ops = look && fr > 0 ? look.faces.flatMap((e, i) => panelFieldPockets(ds, c.h, c.d, 0, +ds.pocketDepth || 0.25, i ? 'hidden' : 'show') || [{ type: 'pocket', x: fr, y: fr, w: r3(c.h - 2 * fr), h: r3(c.d - 2 * fr), depth: +ds.pocketDepth || 0.25, face: i ? 'hidden' : 'show', why: 'panel recess' }]) : [];
-      const pt = x.part('Support panel', x.fm, r3(c.h), r3(c.d), { kind: 'applied', ops }); pt.fin = true;
+      const ops = look && fr > 0 ? look.faces.flatMap((e, i) => panelFieldPockets(ds, c.h, fwP, sc, +ds.pocketDepth || 0.25, i ? 'hidden' : 'show') || [{ type: 'pocket', x: fr, y: r3(fr + sc), w: r3(c.h - 2 * fr), h: r3(fwP - 2 * fr), depth: +ds.pocketDepth || 0.25, face: i ? 'hidden' : 'show', why: 'panel recess' }]) : [];
+      const pt = x.part('Support panel', x.fm, r3(c.h), cw, { kind: 'applied', ops }); pt.fin = true;
       pt.pos = { x: 0, y: 0, z: 0, dx: c.w, dy: c.h, dz: c.d }; if (look) MADE_LOOK3.set(pt, look);
+      const rl = shelfRailOf(c); if (rl) { const k = `Shelf gallery rail, ${rl[0].toLowerCase()} ${fmtLen(shelfRailGeo(c).len, 1)} with ${shelfRailGeo(c).xs.length} posts`; x.bom[k] = (x.bom[k] || 0) + 1; }
     },
   },
   // 0.61.0 (Ayden 2026-11-23: panel-ready fridge columns and dishwashers came in as cabinets): the panel fronts on a
@@ -158,7 +180,7 @@ const MADE = {
   pocketdoors: {
     name: 'Pocket Doors', cat: 'Tall', w: 60, h: 96, d: 0.75, elev: 0, folder: 'Pocket Doors',
     mp: { n: 2, slotL: 4, slotR: 4, back: 30, front: 'auto' }, price: { base: 0, perFt: 0 },
-    fields: [['front', 'Stands', 'select', [['auto', 'In front of what is behind it (auto)'], ['own', 'At the Outset I type']]], ['n', 'Doors', 'select', [[2, '2 (a pair)'], [1, '1 (hinged left)']]], ['slotL', 'Left pocket slot width', 'len'], ['slotR', 'Right pocket slot width', 'len'], ['back', 'Pocket depth (how far back they slide)', 'len']],
+    fields: [['front', 'Stands', 'select', [['auto', 'In front of what is behind it (auto)'], ['own', 'At the Outset I type']]], ['n', 'Doors', 'select', [[2, '2 (a pair)'], [1, '1 (hinged left)']]], ['slotL', 'Left pocket slot width', 'len'], ['slotR', 'Right pocket slot width', 'len'], ['back', 'Pocket depth (how far back they slide)', 'len'], ['sys', 'Pocket door system', 'select', Object.entries(POCKET_SYS).map(([k, v]) => [k, v.label])]],
     build(c, mp, x) {
       const n = +mp.n === 1 ? 1 : 2, g = 0.125, fw = r3((c.w - g * (n - 1)) / n), back = Math.max(1, +mp.back || 30);
       const pl = hwPick(cabSet(c, 'pull'), 'pull');
@@ -169,7 +191,7 @@ const MADE = {
         const ops = st.framed && cncFramed(ds) ? panelFieldPockets(ds, c.h, fw, 0, r3(+ds.pocketDepth || 0.25), 'front') || [{ type: 'pocket', x: r3(ds.rail), y: r3(ds.stile), w: r3(c.h - 2 * ds.rail), h: r3(fw - 2 * ds.stile), depth: r3(+ds.pocketDepth || 0.25), face: 'front', why: 'shaker field' }] : [];
         if (st.framed && !cncFramed(ds) && ds.source !== 'buyout') x.warn.push(`${name}: a ${ds.name} front is cut here as one panel; build it like the room's doors.`);
         if (ds.source !== 'buyout') { const pt = x.part(name, dm, r3(c.h), fw, { kind: 'door', ops }); pt.fin = true; pt.front = true; pt.pos = { x: x0, y: 0, z: 0, dx: fw, dy: c.h, dz: c.d }; }
-        x.bom[POCKET_HW] = (x.bom[POCKET_HW] || 0) + 1;
+        const sy = pocketSysOf(mp); if (!sy.perSet || !i) x.bom[sy.hw] = (x.bom[sy.hw] || 0) + 1;
         // The room's pull, upright near the edge the door opens from, at hand height.
         const len = pl ? Math.max(1, (pl.lengthMM || 128) * MM) : 5, zc = r3(Math.min(c.h - len / 2 - 2, Math.max(len / 2 + 2, 42 - c.elev)));
         const pull = pl ? { name: pl.name, vert: true, x: r3(R ? x0 + 2 : x0 + fw - 2), z: zc, len: r3(len), slim: true, hw: pl } : null;
@@ -235,17 +257,95 @@ function madeEnds(c, pick) {
   });
   return out;
 }
+// 0.64.317 (Ayden 2026-12-09, Covered Bridge island back panel "sectioned with shaker panels ... the design and cost needs
+// to reflect this"): a panel product can stand along its wall (an island's back or bar panel: long width, depth only its
+// thickness) as well as out from it (an end panel: width = its thickness). One answer for which way it stands, used by the
+// cut part, the style look (fields, mid stiles), the 3D, the elevation and the price, so a sectioned panel is drawn and
+// priced by its real face whichever way it stands. A panel laid flat (a soffit: thin height) stays as it was.
+function madePanelAlong(c) { return !!c && c.made === 'panel' && !c.autoOf && +c.d > 0 && +c.d <= 1.5 && +c.w > +c.d + 0.01 && +c.h > 1.5; }
+function panelFaceW(c) { return madePanelAlong(c) ? +c.w : +c.d; }
+// 0.64.594 (Ayden 2026-12-19: "make the island end walls, we call them walls since they are not just panels but are 3\"
+// thick, make them have a shaker panel on the outward facing part that follows applied panel rules, these are common so make
+// this a product"): a panel product can be built as an END WALL (mp.build 'wall'): its Width is its thickness (3" on the
+// Island End Wall product), made of two skins cut from the Finish material, a front and back edge between them and blocking
+// inside from the cabinet material. Each face that shows (madePanelFaces, the same answer a panel uses) is an applied panel
+// of the job's end panel door style, so the split rules, the island mid stile, the 6" base bottom rail, shop-made vs
+// bought (panelBuys) and its price all come from the applied panel rules; a face against a cabinet is a plain skin. Priced
+// as built (panelWallPrice): each skin like a panel of its own, edges and blocking by their material, paint on both faces
+// and both edges. A plain panel thicker than its sheet (Covered Bridge's 5" island posts) is still one sheet until it is
+// switched to Built as: End wall.
+function panelWallOf(c) { return !!c && c.made === 'panel' && !c.autoOf && (c.mp || {}).build === 'wall' && !madePanelAlong(c) && +c.w > 0 && +c.d > 0; }
+const PANEL_WALL_T = 3, PANEL_WALL_BLOCK = 24;
+function panelWallGeo(c, fm, cm) {
+  const T = +c.w, t = Math.min(fm0(fm), T / 2), gap = r3(Math.max(0, T - 2 * t)), H = +c.h, D = +c.d;
+  // Blocking at the top and bottom and at most 24" apart between, as deep as the inside between the edges.
+  const n = gap >= 0.25 ? Math.max(2, Math.ceil(H / PANEL_WALL_BLOCK - 1e-9) + 1) : 0, bt = fm0(cm), bl = r3(Math.max(0, D - 2 * t));
+  const ys = [...Array(n)].map((_, i) => r3(i * (H - bt) / (n - 1)));
+  return { T, t, gap, H, D, n, bt, bl, ys };
+}
+function panelWallBuild(c, x) {
+  const g = panelWallGeo(c, x.fm, x.cm), show = madePanelFaces(c).filter(e => e === 'L' || e === 'R');
+  const w = c.wall && typeof wall === 'function' ? wall(c.wall) : null, isl = !!(w && (w.island || w.hidden));
+  // The panel fit's back scribe, like a panel standing at a wall; an island end has no wall behind it.
+  const sc = !isl && (c.outset || 0) < 0.01 && typeof panelFor === 'function' ? Math.max(0, +panelFor(c).scribe || 0) : 0, cw = r3(g.D + sc);
+  const pds = typeof panelDoor === 'function' && panelDoor(c);
+  ['L', 'R'].forEach(e => {
+    const out = show.includes(e), look = out ? madePanelLook(c, c, [e]) : null, pos = { x: e === 'L' ? 0 : r3(g.T - g.t), y: 0, z: 0, dx: g.t, dy: g.H, dz: g.D };
+    const name = out ? `End wall face (${e})` : `End wall inside skin (${e})`;
+    if (out && pds && typeof panelBuys === 'function' && panelBuys(pds, x.fm.id)) {
+      const ds = buyStyle(look ? look.ds : pds, c); x.buy({ cab: LBL[c.id] || c.name, cabId: c.id, name, kind: 'applied', mat: x.fm.id, L: r3(g.H), W: cw, qty: 1, ds, buy: true, wallFace: true });
+      x.bom[`${name}, ${ds.name} ${fmtLen(cw, 1)} × ${fmtLen(g.H, 1)} (buyout)`] = 1;
+      x.show({ name, mat: x.fm.id, fin: true, pos, look3: look }); return;
+    }
+    const ds = look && look.ds, fr = ds ? Math.max(+ds.stile || 0, +ds.rail || 0) : 0;
+    const ops = look && fr > 0 ? panelFieldPockets(ds, g.H, g.D, sc, +ds.pocketDepth || 0.25, 'show') || [{ type: 'pocket', x: fr, y: r3(fr + sc), w: r3(g.H - 2 * fr), h: r3(g.D - 2 * fr), depth: +ds.pocketDepth || 0.25, face: 'show', why: 'panel recess' }] : [];
+    const pt = x.part(name, x.fm, r3(g.H), cw, { kind: 'applied', ops }); pt.fin = true; pt.pos = pos; if (out) pt.wallFace = true; if (look) MADE_LOOK3.set(pt, look);
+  });
+  if (g.gap >= 0.25) {
+    [['front', g.D - g.t], ['back', 0]].forEach(([k, z]) => { const pt = x.part(`End wall ${k} edge`, x.fm, r3(g.H), g.gap, { kind: 'filler' }); pt.fin = true; pt.pos = { x: g.t, y: 0, z: r3(z), dx: g.gap, dy: g.H, dz: g.t }; });
+    if (g.bl > 0.25) { const pt = x.part('End wall blocking', x.cm, g.bl, g.gap, { kind: 'stretcher', qty: g.n }); pt.pos3 = g.ys.map(y => ({ x: g.t, y, z: g.t, dx: g.gap, dy: g.bt, dz: g.bl })); }
+  } else if (g.T < 2 * g.t - 0.01) x.warn.push(`An end wall ${fmtLen(g.T, 1)} thick is thinner than its two skins; make it ${fmtLen(2 * g.t, 1)} or more.`);
+  x.note(`End wall ${fmtLen(g.T, 1)} thick: two ${fmtLen(g.t, 1)} skins${g.gap >= 0.25 ? `, front and back edges and ${g.n} blocks inside` : ' glued face to face'}; applied panel face${show.length > 1 ? 's' : ''} (${pds ? pds.name : 'slab'}) on the ${show.map(e => e === 'L' ? 'left' : 'right').join(' and ')}`);
+}
+// The end wall's price as built (0.64.594): each skin priced like a panel of its own (a face in a framed style as a front of
+// that style, a slab skin by its material plus the sheet's charge per panel), the edges and blocking by their material.
+function panelWallPrice(c, ps) {
+  const b = buildParts(c), cat = typeof panelCatOf === 'function' ? panelCatOf(c) : 'Base', dm = ps.doors && ps.doors.on ? gMark(ps, 'doors') : 0;
+  let total = 0;
+  b.parts.filter(q => q.cabId == null || q.cabId === c.id).forEach(q => {
+    const m = mat(q.mat), lk = MADE_LOOK3.get(q);
+    if (q.wallFace && lk && lk.framed && typeof priceFront === 'function') { total += priceFront(lk.ds, q.L * (+c.d || 0) / 144, ps, +c.d, q.L).total * dm; return; }
+    if (m) total += q.L * q.W * (q.qty || 1) * matSqIn(m, ps, q.L, q.W);
+    if (q.kind === 'applied') total += panelAdd(ps, cat);
+  });
+  (b.buyPanels || []).filter(q => q.wallFace).forEach(q => { total += priceFront(q.ds, q.L * (+c.d || 0) / 144, ps, +c.d, q.L).total * dm; });
+  return r3(total);
+}
+// The painted area of an end wall: both faces and both edges, less a face bought finished.
+function panelWallPaintSq(c) {
+  const fm = mat(finishMat(c)) || mat(cabMatTOf(c).carcass), g = panelWallGeo(c, fm, fm), b = buildParts(c);
+  const bought = (b.buyPanels || []).filter(q => q.wallFace).length;
+  return { m: fm, sqIn: (2 - bought) * g.H * g.D + (g.gap >= 0.25 ? 2 * g.H * g.gap : 0) };
+}
 // The 3D look of a made part (kept off the part so cut lists and exports stay the same).
 const MADE_LOOK3 = new WeakMap();
 // 0.63.22: a panel product's look in the end panel door style: { ds, framed, faces } or null for a flat slab.
 // src = whose setting it follows (an automatic piece follows its cabinet). faces = the ends that show ('L' = -x).
 function madePanelLook(src, c, faces, end) {
   if (typeof panelLook !== 'function' || !faces || !faces.length) return null;
-  const lk = panelLook(src, c.d, c.h, null, end); return lk.framed ? { ...lk, faces } : null;
+  const lk = panelLook(src, panelFaceW(c), c.h, null, end); return lk.framed ? { ...lk, faces } : null;
 }
 // A loose panel shows the face with nothing butted against it; the name says which end of a run it is (Mozaik's
 // "Tall End Panel Left" faces left). Between two cabinets, or standing alone, both faces show.
 function madePanelFaces(c) {
+  // 0.64.317: a panel standing along its wall shows its front ('F'), or its back ('B') when cabinets stand against its front
+  // (an island's back panel on the backs of the cabinets, seen from the seating side).
+  if (madePanelAlong(c)) {
+    const z1 = (+c.outset || 0) + (+c.d || 0), x0 = +c.off || 0, x1 = x0 + (+c.w || 0);
+    const hid = (S.cabinets || []).some(k => k !== c && k.wall === c.wall && (k.side || 1) === (c.side || 1) && !k.autoOf && Math.abs((+k.outset || 0) - z1) < 0.3
+      && Math.min(x1, (+k.off || 0) + (+k.w || 0)) - Math.max(x0, +k.off || 0) > 1 && (+k.elev || 0) < (+c.elev || 0) + (+c.h || 0));
+    return [hid ? 'B' : 'F'];
+  }
   const n = String(c.name || ''), named = /\bleft\b|\(l\)/i.test(n) ? ['L'] : /\bright\b|\(r\)/i.test(n) ? ['R'] : null;
   if (named) return named;
   let open = ['L', 'R'];
@@ -254,7 +354,7 @@ function madePanelFaces(c) {
 }
 function madeBuildParts(c) {
   const d = madeDef(c), mp = madeMp(c), lbl = LBL[c.id] || c.name, parts = [], bom = {}, warn = [], notes = [];
-  const mt = cabMatT(cabSet(c, 'cabMatT')), cm = mat(mt.carcass) || S.materials[0], fm = mat(finishMat(c)) || cm, ptT = partTpl(cabSet(c, 'partT'));
+  const mt = cabMatTOf(c), cm = mat(mt.carcass) || S.materials[0], fm = mat(finishMat(c)) || cm, ptT = partTpl(cabSet(c, 'partT'));
   const part = (name, m, L, Wd, o = {}) => {
     const band = partBands(ptT, o.kind);
     const pt = { cab: lbl, cabId: c.id, name, kind: o.kind || '', mat: m.id, L: r3(L), W: r3(Wd), T: m.thick, qty: o.qty || 1, grain: !!m.grain, band, edges: edgeSummary(o.kind, band), ops: o.ops || [] };
@@ -262,10 +362,13 @@ function madeBuildParts(c) {
     parts.push(pt); return pt;
   };
   const panelFronts = [], show = [], buyPanels = [];
-  d.build(c, mp, { part, cm, fm, bom, warn, note: s => notes.push(s), front: o => panelFronts.push(o), show: o => show.push(o), buy: o => buyPanels.push(o) });
+  const xo = { part, cm, fm, bom, warn, note: s => notes.push(s), front: o => panelFronts.push(o), show: o => show.push(o), buy: o => buyPanels.push(o) };
+  d.build(c, mp, xo);
   if (c.addParts && c.addParts.length && typeof addedParts === 'function') addedParts(c, parts, warn, part, cm);
+  // 0.64.287: bent to the Shape tab's outlines (hoodshape.js).
+  if (c.shape && typeof madeShapeParts === 'function') madeShapeParts(c, parts);
   const removed = (c.partEdits && typeof applyPartEdits === 'function') ? applyPartEdits(c, parts, warn, ptT) : [];
-  return { parts, bom, warn, fronts: [], panelFronts, show, buyPanels, inD: c.d, inW: c.w, removed, notes };
+  return { parts, bom, warn, fronts: [], panelFronts, show, buyPanels, inD: c.d, inW: c.w, removed, notes, hinge: xo.hinge || null, prints: xo.prints || [], buyPrice: xo.buyPrice || 0 };
 }
 // Sizes that follow the settings: a slat wall is as deep as its backer and slats, a privacy panel as wide as its board.
 // A panel front's style: the room's door style for a door of that size (frontStyle: size rules, and the Finish material).
@@ -308,6 +411,8 @@ function pocketDoorsSync() {
 function apFrontFit(c, f) {
   const toe = Math.max(0, +(c.mp || {}).toe || 0), fm = mat(typeof finishMat === 'function' ? finishMat(c) : '') || { thick: 0.75 };
   const want = { wall: f.wall, side: f.side, off: f.off, w: f.w, h: r3(Math.max(1, f.h - toe)), elev: r3((f.elev || 0) + toe), outset: r3((f.outset || 0) + f.d), d: r3(fm.thick) };
+  // 0.64.196: beside frameless inset cabinets the panel stands back its own thickness, flush with their boxes.
+  const ins = apInsetNb({ ...c, ...want }, c); if (ins.L || ins.R) want.outset = r3(want.outset - want.d);
   Object.keys(want).forEach(k => { if (c[k] !== want[k]) c[k] = want[k]; });
 }
 // 0.63.0 (Ayden 2026-11-24, Dishwasher (Double) panel: "cant actually edit the face"): once its face is edited in the
@@ -346,14 +451,44 @@ function apFrontsRaw(c, mp = madeMp(c)) {
   return fr.length ? fr.map(one) : [{ z: 0, h: c.h, x: 0, w: c.w, hinge: mp.hinge || '', type: 'door' }];
 }
 function apFronts(c, mp = madeMp(c)) {
-  const fr = apFrontsRaw(c, mp); if (!fr.length || !c.wall || typeof S === 'undefined') return fr;
-  const ext = apEdgeExt(c, fr); if (!ext.L && !ext.R) return fr;
+  const fr0 = apFrontsRaw(c, mp); if (!fr0.length || !c.wall || typeof S === 'undefined') return fr0;
+  // 0.64.196: between frameless inset cabinets the panel sits inside the opening like their doors (apInsetFit).
+  const ins = apInsetNb(c), fr = ins.L || ins.R ? apInsetFit(c, fr0, ins) : fr0;
+  const ext = apEdgeExt(c, fr); if (ins.L) ext.L = 0; if (ins.R) ext.R = 0; if (!ext.L && !ext.R) return fr;
   const lo = Math.min(...fr.map(q => q.x)), hi = Math.max(...fr.map(q => q.x + q.w));
   return fr.map(q => {
     let x = q.x, w = q.w;
     if (ext.L && Math.abs(q.x - lo) < 0.01) { x = r3(x - ext.L); w = r3(w + ext.L); }
     if (ext.R && Math.abs(q.x + q.w - hi) < 0.01) w = r3(w + ext.R);
     return { ...q, x, w };
+  });
+}
+// 0.64.196 (Ayden 2026-12-03, Covered Bridge: "need that frameless inset look and the around the dishwasher as well, not
+// from the dishwasher but from the cabinet to the sides of it"): an appliance panel front with a frameless inset cabinet
+// right beside it (viewer's left L / right R) is inset too: the cabinet's side is the frame, so the panel stops the inset
+// reveal short of it, stops the reveal under the top, and stands back so its face is flush with the cabinets' boxes
+// (apFrontFit). The panel itself has no frame of its own.
+function apInsetNb(c, ref = c) {
+  const out = { L: false, R: false }; if (!c || !c.wall || typeof insetOn !== 'function') return out;
+  const r = (S.rooms || []).find(x => x.cabinets.includes(ref)), list = r ? r.cabinets : S.cabinets || [];
+  const each = fn => r && typeof withRoom === 'function' ? withRoom(r, () => list.forEach(fn)) : list.forEach(fn);
+  each(k => {
+    if (k === c || k === ref || k.wall !== c.wall || k.side !== c.side || k.made || !vOverlap(k, c) || !insetOn(k)) return;
+    const lo = Math.abs(k.off + k.w - c.off) < 0.06, hi = Math.abs(k.off - (c.off + c.w)) < 0.06;
+    if (lo) out[c.side === -1 ? 'R' : 'L'] = true;
+    if (hi) out[c.side === -1 ? 'L' : 'R'] = true;
+  });
+  return out;
+}
+function apInsetFit(c, fr, ins) {
+  const rv = +((S.job && S.job.params) || {}).insetReveal || 0.09375, lo = Math.min(...fr.map(q => q.x)), hi = Math.max(...fr.map(q => q.x + q.w));
+  const top = Math.max(...fr.map(q => q.z + q.h));
+  return fr.map(q => {
+    let { x, w, h } = q;
+    if (ins.L && Math.abs(x - lo) < 0.01) { x = r3(x + rv); w = r3(w - rv); }
+    if (ins.R && Math.abs(q.x + q.w - hi) < 0.01) w = r3(w - rv);
+    if (Math.abs(q.z + q.h - top) < 0.01 && top > c.h - 0.01) h = r3(h - rv);
+    return { ...q, x, w, h };
   });
 }
 // How far the outside fronts reach past their own reveal on the viewer's left (L) and right (R).
@@ -419,16 +554,18 @@ function apPull(c, fx, q, fr) {
     return { name: hw ? hw.name : `Appliance pull ${len}" (fridge)`, vert: true, x: r3(x), z: r3(zc), len: r3(len), hw };
   }
   const hw = apHw(c, true), len = hw ? Math.max(hw.lengthMM * MM, 1) : q.w >= 24 ? 18 : 12;
-  const dt = typeof doorTpl === 'function' ? doorTpl(cabSet(c, 'doorT')) : {}, down = hw && +dt.drawerPullFromTop > 0 ? +dt.drawerPullFromTop : hw ? q.h / 2 : Math.min(3, q.h / 4);
+  const dt = typeof doorTpl === 'function' ? doorTpl(cabSet(c, 'doorT')) : {}, dd = typeof drawerPullDown === 'function' ? drawerPullDown(c, null, dt) : +dt.drawerPullFromTop || 0, down = hw && dd > 0 ? dd : hw && q.h <= 12 ? q.h / 2 : Math.min(3, q.h / 4);
+  // 0.64.192 (Ayden 2026-12-03, Covered Bridge: "handle in the center of the dishwasher"): a tall front with no pull height
+  // set (a dishwasher panel) has its pull up top, 3" down, in line with the top drawer pulls beside it (a 6" top drawer),
+  // not in the middle of the panel. Fronts 12" and under (drawer-like) keep it centred.
   return { name: hw ? hw.name : `Appliance pull ${len}"`, vert: false, x: r3(q.x + q.w / 2), z: r3(q.z + q.h - Math.min(down, q.h / 2)), len: r3(len), hw };
 }
 // A pull in 3D. The room's pull (p.hw) is drawn like the cabinets' pulls (pullColor, metal in the Realistic look);
 // otherwise a plain bar on posts standing off the front face (at depth d).
 function apPullMeshes(p, d, M, add, c) {
   if (p.hw) {
-    const pm = (typeof R3 !== 'undefined' && R3 ? metal3 : flat3)(typeof pullColor === 'function' ? pullColor(c, p.hw) : p.hw.finish || '#333333'), L = p.len, z = d + 0.55;
-    if (!p.hw.ccMM) add(box3(L, L, 0.9, pm, p.x, p.z, z - 0.1, false));
-    else add(box3(p.vert ? 0.45 : L, p.vert ? L : 0.45, 0.45, pm, p.x, p.z, z, false));
+    const pm = pullMat3(typeof pullColor === 'function' ? pullColor(c, p.hw) : p.hw.finish || '#333333'), L = p.len, z = d + 0.55;
+    add(pullMesh3(p.hw, !!p.vert, pm, p.x, p.z, z - 0.55));
     return;
   }
   const t = 0.75, off = 1.25, post = 0.5;
@@ -438,19 +575,26 @@ function apPullMeshes(p, d, M, add, c) {
 // The pull in the elevation, like a cabinet's (views2d.js).
 function apPullSVG(p, ex, by) {
   const fill = p.hw ? esc(p.hw.finish || '#2f3236') : '#2f3236', px = ex + p.x, py = by - p.z;
-  if (p.hw && !p.hw.ccMM) return `<circle class="ev-pull" cx="${r3(px)}" cy="${r3(py)}" r="${r3(p.len / 2)}" style="fill:${fill}"/>`;
+  if (p.hw) return pullSVG(p.hw, px, py, !!p.vert, fill);
   const th = p.hw || p.slim ? 0.5 : 0.75;
   return p.vert ? `<rect class="ev-pull" style="fill:${fill}" x="${r3(px - th / 2)}" y="${r3(py - p.len / 2)}" width="${th}" height="${r3(p.len)}" rx="${th / 2}"/>`
     : `<rect class="ev-pull" style="fill:${fill}" x="${r3(px - p.len / 2)}" y="${r3(py - th / 2)}" width="${r3(p.len)}" height="${th}" rx="${th / 2}"/>`;
 }
 function madeSync(c) {
   const d = madeDef(c); if (!d) return;
-  const mp = madeMp(c), cm = mat(cabMatT(cabSet(c, 'cabMatT')).carcass) || S.materials[0], fm = mat(finishMat(c)) || cm;
-  if (c.made === 'slatwall') c.d = r3((mp.backer === 'off' ? 0 : fm.thick) + fm.thick);
-  if (c.made === 'privacy' || c.made === 'panel') c.w = r3(fm.thick);
+  const mp = madeMp(c), cm = mat(cabMatTOf(c).carcass) || S.materials[0], fm = mat(finishMat(c)) || cm;
+  if (c.made === 'slatwall') c.d = r3(mp.style === 'one' ? fm.thick : (mp.backer === 'off' ? 0 : fm.thick) + fm.thick);
+  if (c.made === 'panel' && madePanelAlong(c)) c.d = r3(fm.thick);
+  // 0.64.594: an end wall keeps its thickness (Width); switched to one from a plain panel it starts 3" thick.
+  else if (c.made === 'panel' && mp.build === 'wall') { if (+c.w < 2 * fm.thick - 0.01) c.w = PANEL_WALL_T; }
+  else if (c.made === 'privacy' || c.made === 'panel') c.w = r3(fm.thick);
   if (c.made === 'apfront') c.d = r3(fm.thick);
   // Pocket doors are as thick as the doors (the Finish).
   if (c.made === 'pocketdoors') c.d = r3(fm.thick);
+  if (c.made === 'samplebox' && typeof sampleBoxSync === 'function') sampleBoxSync(c);
+  if (c.made === 'samplestand' && typeof sampleStandSync === 'function') sampleStandSync(c);
+  if (c.made === 'samplecarousel' && typeof sampleCarouselSync === 'function') sampleCarouselSync(c);
+  if (c.made === 'samplecaddy' && typeof sampleCaddySync === 'function') sampleCaddySync(c);
 }
 const fm0 = m => (m && m.thick) || 0.75;
 // Own price when the price sheet has none for the product: these aren't priced like cabinets.
@@ -458,27 +602,34 @@ const fm0 = m => (m && m.thick) || 0.75;
 // per panel for its height (Edit prices › Shelves, drawers and parts › End panels).
 function madePrice(c, ps) {
   const d = madeDef(c); if (!d) return null;
+  // 0.64.439: a showpiece is priced from its own parts (showpieces.js).
+  if (d.priceParts && ps && typeof showpiecePrice === 'function') return showpiecePrice(c, ps);
   if (c.made === 'apfront' && ps && typeof priceFront === 'function' && typeof panelDoor === 'function') {
     // 0.61.5: each front at its own width, plus its appliance pull at the price sheet's hardware price (if it has one).
-    const fr = apFronts(c), fx = apFixt(c), hw = q => { const p = apPull(c, fx, q, fr); return p && ps.hardware && ps.hardware.on ? +(ps.hardware.items || {})[p.name] || 0 : 0; };
+    const fr = apFronts(c), fx = apFixt(c), hw = q => { const p = apPull(c, fx, q, fr); return p && ps.hardware && ps.hardware.on ? hwItemCost(ps, p.name) : 0; };
     // 0.64.114 (audit 2026-12-01): with the sheet's door markup and only when doors are priced, like every other door and panel.
     const dm = ps.doors && ps.doors.on ? gMark(ps, 'doors') : 0;
     return { own: true, base: r3(fr.reduce((t, q) => t + priceFront(apStyle(c, { type: 'door', x0: q.x, x1: q.x + q.w, z0: q.z, z1: q.z + q.h }).ds, q.w * q.h / 144, ps, q.w, q.h).total * dm + hw(q), 0)), perFt: 0 };
   }
   if (c.made === 'pocketdoors' && ps && typeof priceFront === 'function') {
     // 0.61.7: each door like a door of its style, plus the pocket systems and pulls at the sheet's hardware prices.
-    const b = madeBuildParts(c), hwP = n => ps.hardware && ps.hardware.on ? +(ps.hardware.items || {})[n] || 0 : 0;
+    const b = madeBuildParts(c), hwP = n => ps.hardware && ps.hardware.on ? hwItemCost(ps, n) : 0;
     const dm = ps.doors && ps.doors.on ? gMark(ps, 'doors') : 0;
     const doors = b.panelFronts.reduce((t, o) => { const w = o.f.x1 - o.f.x0, h = o.f.z1 - o.f.z0; return t + priceFront(o.ds, w * h / 144, ps, w, h).total * dm; }, 0);
     return { own: true, base: r3(doors + Object.entries(b.bom).reduce((t, [n, q]) => t + q * hwP(n), 0)), perFt: 0 };
   }
   if (c.made === 'panel' && c.autoOf) return { own: true, base: 0, perFt: 0 };
   if (c.made !== 'panel' || !ps || typeof matSqIn !== 'function') return { own: true, ...d.price };
+  if (panelWallOf(c)) return { own: true, base: panelWallPrice(c, ps), perFt: 0 };
   // 0.63.22: in a framed end panel door style it is priced as a front of that style, like a cabinet's applied panel.
   const pds = typeof panelDoor === 'function' && panelDoor(c);
-  if (pds && pds.type !== 'slab' && typeof priceFront === 'function') { const sp = typeof panelLook === 'function' ? panelLook(c, c.d, c.h, pds).ds : pds, ds = panelBuys(pds, (mat(finishMat(c)) || {}).id) ? buyStyle(sp, c) : sp; return { own: true, base: r3(ps.doors && ps.doors.on ? priceFront(ds, c.h * c.d / 144, ps, c.d, c.h).total * gMark(ps, 'doors') : 0), perFt: 0 }; }
-  const m = mat(finishMat(c)) || mat(cabMatT(cabSet(c, 'cabMatT')).carcass);
-  return { own: true, base: r3((m ? c.h * c.d * matSqIn(m, ps) : 0) + (typeof panelAdd === 'function' ? panelAdd(ps, c.h >= 60 ? 'Tall' : c.elev >= 30 ? 'Wall' : 'Base') : 0)), perFt: 0 };
+  if (pds && pds.type !== 'slab' && typeof priceFront === 'function') { const fwP = panelFaceW(c), sp = typeof panelLook === 'function' ? panelLook(c, fwP, c.h, pds).ds : pds, ds = panelBuys(pds, (mat(finishMat(c)) || {}).id) ? buyStyle(sp, c) : sp; return { own: true, base: r3(ps.doors && ps.doors.on ? priceFront(ds, c.h * fwP / 144, ps, fwP, c.h).total * gMark(ps, 'doors') : 0), perFt: 0 }; }
+  const m = mat(finishMat(c)) || mat(cabMatTOf(c).carcass);
+  // 0.64.179 (Ayden 2026-12-03: "dont lock prices i want them to work always"): a panel laid flat (a soffit or surround top:
+  // long w, h only its thickness) was priced by its edge (h x d), so the job had to carry a typed balance line. The face is
+  // the two biggest sizes of the three, whichever way the panel lies.
+  // 0.64.390: one slab panel price for every hand-placed panel (slabPanelPrice, pricing.js).
+  return { own: true, base: r3(slabPanelPrice(c, ps, m)), perFt: 0 };
 }
 
 /* ---------- Library ---------- */
@@ -494,6 +645,8 @@ const MADE_PANEL_SIZES = [
   { id: 'made-panel-base', name: 'Base End Panel', cat: 'Base', h: 34.5, d: 24.875, elev: 0, group: 'base', folder: 'End Panels' },
   { id: 'made-panel-wall', name: 'Wall End Panel', cat: 'Wall', h: 30, d: 12.875, elev: 54, group: 'wall', folder: 'End Panels' },
   { id: 'made-panel-tall', name: 'Tall End Panel', cat: 'Tall', h: 90, d: 24.875, elev: 0, group: 'tall', folder: 'End Panels' },
+  // 0.64.594: the island end wall, 3" thick with the applied panel on the face that shows.
+  { id: 'made-panel-iwall', name: 'Island End Wall', cat: 'Base', w: PANEL_WALL_T, h: 34.5, d: 24.875, elev: 0, group: 'base', folder: 'End Panels', mp: { build: 'wall' } },
 ];
 // Their depths before 0.63.89, moved once to the new ones unless changed by hand.
 const MADE_PANEL_OLD_D = { 'made-panel': 24, 'made-panel-base': 24.75, 'made-panel-wall': 12.75, 'made-panel-tall': 24.75 };
@@ -520,9 +673,18 @@ function ensureMadeLib(s, lib) {
 }
 
 /* ---------- Drawing ---------- */
+// 0.64.190 (Ayden 2026-12-03, Covered Bridge ID-6.5 "WOOD SHELVES W/ BRASS RAILING"): a floating shelf can carry a gallery
+// rail along its front (c.shelfRail = brass / copper / nickel / black): a 1/2" rod 3" over the shelf on a post every 24" or
+// less, 1" in from the front and the ends. Drawn in 3D and the elevation, on the hardware list, priced per foot.
+const SHELF_RAILS = { brass: ['Brass', '#b08d57'], copper: ['Copper', '#b87333'], nickel: ['Nickel', '#c4c4c0'], black: ['Black', '#2b2b2b'] };
+const shelfRailOf = c => c && c.shelfRail && SHELF_RAILS[c.shelfRail] && typeof isShelfPiece === 'function' && isShelfPiece(c) ? SHELF_RAILS[c.shelfRail] : null;
+function shelfRailGeo(c) {
+  const len = Math.max(1, c.w - 2), n = Math.max(2, Math.ceil(len / 24) + 1), xs = [...Array(n)].map((_, i) => 1 + i * len / (n - 1));
+  return { x0: 1, len, xs, rodZ: c.h + 3, z: Math.max(0.5, c.d - 1) };
+}
 // Boxes for one part: its pos, or one per slat (pos3).
 const madeBoxes = q => q.pos3 || (q.pos ? [q.pos] : []);
-function madeLook(c, q) { const m = mat(q.mat); return typeof texLook === 'function' ? texLook(m, q.fin || q.look === 'finished' ? 'finished' : 'inside', c) : m; }
+function madeLook(c, q) { if (q.paint && typeof showPaint === 'function') return showPaint(q.paint); const m = mat(q.mat); return typeof texLook === 'function' ? texLook(m, q.fin || q.look === 'finished' ? 'finished' : 'inside', c) : m; }
 function madeMeshes(c, opts = {}) {
   const grp = new THREE.Group(), b = buildParts(c);
   // Panel fronts draw as doors of their style (frame and recessed field), not as flat boxes.
@@ -540,9 +702,73 @@ function madeMeshes(c, opts = {}) {
     if (o.pull && o.pull.slim && !o.pull.hw) into.add(box3(0.45, o.pull.len, 0.45, pullM, o.pull.x, o.pull.z, c.d + 0.55));
     else if (o.pull) apPullMeshes(o.pull, c.d, pullM, m => into.add(m), c);
   });
+  // 0.64.209: parts on a lid (q.lid) turn open about the hinge line (b.hinge: y, z, deg) - the sample box chest.
+  let lidG = null;
+  // The lid opens with the Open button like a door (userData.open kind 'lid', moveFront in view3d.js), up to b.hinge.deg.
+  if (b.hinge) { lidG = new THREE.Group(); lidG.position.set(0, b.hinge.y, b.hinge.z); lidG.userData.open = { kind: 'lid', max: (+b.hinge.deg || 0) * Math.PI / 180 }; grp.add(lidG); }
   [...b.parts, ...(b.show || [])].forEach(q => {
     if (q.front) return;
-    const M = mat3(madeLook(c, q), opts);
+    // 0.64.439: printed parts (their own print model, or an outline while it is missing) and V-bit grooves (showpieces.js).
+    if (typeof madeShow3 === 'function' && madeShow3(c, q, grp, opts)) return;
+    // 0.64.209: drawn-only pieces can be brass (q.metal), a plain color (q.col: felt, leather, labels) or a sample's look (q.smat).
+    const M = q.metal ? (typeof R3 !== 'undefined' && R3 ? metal3 : flat3)(q.metal) : q.col ? flat3(q.col) : q.smat ? mat3(q.smat, opts) : mat3(madeLook(c, q), opts);
+    // 0.64.215: flat shapes laid on a face (dovetail end grain): polys [{ face: 'x' | 'z', at, pts: [[along, up]...] }].
+    if (q.polys) {
+      // Drawn on both sides, in the part's own wood a shade darker (q.dim) so end grain reads against the face grain.
+      const DM = M.clone(); DM.side = THREE.DoubleSide; if (q.dim && DM.color) DM.color.multiplyScalar(q.dim);
+      const k = (M.userData && M.userData.texScale) || 24;
+      q.polys.forEach(o => { const sg = new THREE.ShapeGeometry(new THREE.Shape(o.pts.map(v => new THREE.Vector2(v[0], v[1])))), uv = sg.attributes.uv;
+        for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / k, uv.getY(i) / k * 4);
+        const m = new THREE.Mesh(sg, DM);
+        if (o.face === 'x') { m.rotation.y = -Math.PI / 2; m.position.x = o.at; } else m.position.z = o.at;
+        m.receiveShadow = true; m.userData.part = q.name; grp.add(m); });
+      return;
+    }
+    // 0.64.234: a one-piece slat wall draws its V-grooves as dark lines cut a hair into the face.
+    // 0.64.238: a tongue and groove look already shows its grooves in the picture, so none are drawn on it.
+    if (q.grooves && q.grooves.n > 0 && !/tongue.?and.?groove|t&g/i.test(JSON.stringify(c.tex || {}))) {
+      const GM = flat3('#2b1d12');
+      madeBoxes(q).forEach(p => { const g = q.grooves, fz = p.z + p.dz;
+        for (let i = 1; i <= g.n; i++) { const a = i * g.every;
+          if (g.dir === 'v' && a < p.dx - 0.05) grp.add(box3(0.125, p.dy, 0.1, GM, p.x + a, p.y + p.dy / 2, fz - 0.04, false, false));
+          if (g.dir === 'h' && a < p.dy - 0.05) grp.add(box3(p.dx, 0.125, 0.1, GM, p.x + p.dx / 2, p.y + a, fz - 0.04, false, false)); } });
+    }
+    // 0.64.220: shaped boards cut from a profile (q.ext3: [{ x, thick, pts: [[along the depth, up]...] }]), e.g. stand sides.
+    if (q.ext3) {
+      const k = (M.userData && M.userData.texScale) || 24;
+      q.ext3.forEach(o => { const g = new THREE.ExtrudeGeometry(new THREE.Shape(o.pts.map(v => new THREE.Vector2(v[0], v[1]))), { depth: o.thick, bevelEnabled: false, curveSegments: 8 }), uv = g.attributes.uv;
+        for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / k, uv.getY(i) / k);
+        const m = new THREE.Mesh(g, M); m.rotation.y = -Math.PI / 2; m.position.x = o.x + o.thick; m.castShadow = m.receiveShadow = true; m.userData.part = q.name; grp.add(m); });
+      return;
+    }
+    if (q.cyl || (q.lid && lidG) || madeBoxes(q).some(p => p.hole || p.rx || p.ry)) {
+      const into = q.lid && lidG ? lidG : grp, oy = into === lidG ? b.hinge.y : 0, oz = into === lidG ? b.hinge.z : 0;
+      madeBoxes(q).forEach(p => {
+        let m;
+        if (q.cyl) { const len = q.cyl === 'x' ? p.dx : q.cyl === 'z' ? p.dz : p.dy, r = (q.cyl === 'y' ? p.dx : p.dy) / 2;
+          m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 28), M); m.castShadow = m.receiveShadow = true;
+          if (q.cyl === 'x') m.rotation.z = Math.PI / 2; if (q.cyl === 'z') m.rotation.x = Math.PI / 2;
+          m.position.set(p.x + p.dx / 2, p.y + p.dy / 2 - oy, p.z + p.dz / 2 - oz);
+        } else if (p.hole) {
+          // A board facing the front with a round-ended slot through it (a finger pull): p.hole = { x, y, w, h } from its lower left.
+          const h = p.hole, r = Math.min(h.h / 2, h.w / 2), sh = new THREE.Shape([[0, 0], [p.dx, 0], [p.dx, p.dy], [0, p.dy]].map(v => new THREE.Vector2(...v)));
+          const hp = new THREE.Path(); hp.moveTo(h.x + r, h.y); hp.lineTo(h.x + h.w - r, h.y); hp.absarc(h.x + h.w - r, h.y + r, r, -Math.PI / 2, Math.PI / 2, false);
+          hp.lineTo(h.x + r, h.y + h.h); hp.absarc(h.x + r, h.y + r, r, Math.PI / 2, Math.PI * 1.5, false); sh.holes.push(hp);
+          const g = new THREE.ExtrudeGeometry(sh, { depth: p.dz, bevelEnabled: false, curveSegments: 12 }), k = (M.userData && M.userData.texScale) || 24, uv = g.attributes.uv;
+          for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / k, uv.getY(i) / k);
+          m = new THREE.Mesh(g, M); m.castShadow = m.receiveShadow = true; m.position.set(p.x, p.y - oy, p.z - oz);
+        } else if (p.ry) {
+          // 0.64.224: a box turned p.ry degrees about its own center, round the up axis (carousel samples and labels).
+          m = box3(p.dx, p.dy, p.dz, M, p.x + p.dx / 2, p.y + p.dy / 2 - oy, p.z + p.dz / 2 - oz); m.rotation.y = p.ry * Math.PI / 180;
+        } else if (p.rx) {
+          // 0.64.220: a board leaned back p.rx degrees about its bottom front edge (stand backrests, leaning samples).
+          const piv = new THREE.Group(); piv.position.set(0, p.y - oy, p.z + p.dz - oz); piv.rotation.x = -p.rx * Math.PI / 180;
+          piv.add(box3(p.dx, p.dy, p.dz, M, p.x + p.dx / 2, p.dy / 2, -p.dz / 2)); m = piv;
+        } else m = box3(p.dx, p.dy, p.dz, M, p.x + p.dx / 2, p.y + p.dy / 2 - oy, p.z + p.dz / 2 - oz);
+        m.traverse(k => { k.userData.part = q.name; if (k.isMesh) k.castShadow = k.receiveShadow = true; }); into.add(m);
+      });
+      return;
+    }
     if (q.ext) {
       // A shaped panel: its outline in the panel's own plane (along the depth, up), cut to its thickness across the width.
       const sh = new THREE.Shape(q.ext.pts.map(p => new THREE.Vector2(p.x, p.y)));
@@ -554,14 +780,23 @@ function madeMeshes(c, opts = {}) {
     // 0.63.22: a panel in a framed door style shows its frame and field on the face(s) that show.
     const lk = q.look3 || MADE_LOOK3.get(q); if (lk && q.pos && typeof endPanel3 === 'function') {
       const p = q.pos, add = o => { o.traverse(k => { k.userData.part = q.name; }); grp.add(o); };
-      if (lk.faces.length > 1) { lk.faces.forEach(e => endPanel3(add, lk, e, p.x + p.dx / 2, p.y, p.dy, p.z, p.dz, p.dx / 2, M)); }
+      if (lk.faces[0] === 'F' || lk.faces[0] === 'B') endPanel3(add, lk, lk.faces[0], p.x, p.y, p.dy, p.z, p.dx, p.dz, M);
+      else if (lk.faces.length > 1) { lk.faces.forEach(e => endPanel3(add, lk, e, p.x + p.dx / 2, p.y, p.dy, p.z, p.dz, p.dx / 2, M)); }
       else endPanel3(add, lk, lk.faces[0], lk.faces[0] === 'L' ? p.x + p.dx : p.x, p.y, p.dy, p.z, p.dz, p.dx, M);
       return;
     }
-    madeBoxes(q).forEach(p => { const m = box3(p.dx, p.dy, p.dz, M, p.x + p.dx / 2, p.y + p.dy / 2, p.z + p.dz / 2); m.userData.part = q.name; grp.add(m); });
+    // 0.64.441 RULE: a floating shelf's boards show their grain the long way (horizontal) unless the shelf is set the short way.
+    const shelfG = typeof isShelfPiece === 'function' && isShelfPiece(c) && typeof grainLong3 === 'function' && !q.metal && !q.col;
+    madeBoxes(q).forEach(p => { const m = box3(p.dx, p.dy, p.dz, shelfG ? grainLong3(M, p.dx, p.dz, c.grain === 'short') : M, p.x + p.dx / 2, p.y + p.dy / 2, p.z + p.dz / 2); m.userData.part = q.name; grp.add(m); });
   });
+  const rl = shelfRailOf(c);
+  if (rl) {
+    const g = shelfRailGeo(c), RM = (typeof R3 !== 'undefined' && R3 ? metal3 : flat3)(rl[1]);
+    const rod = box3(g.len, 0.5, 0.5, RM, g.x0 + g.len / 2, g.rodZ, g.z, false); rod.userData.part = 'Shelf rail'; grp.add(rod);
+    g.xs.forEach(x => { const m = box3(0.375, 3, 0.375, RM, x, c.h + 1.5, g.z, false); m.userData.part = 'Shelf rail post'; grp.add(m); });
+  }
   grp.traverse(o => { o.userData.cabId = c.id; });
-  if (c.made === 'pocketdoors' && typeof applyOpen === 'function') applyOpen(grp, openT[c.id] || 0);
+  if ((c.made === 'pocketdoors' || lidG) && typeof applyOpen === 'function') applyOpen(grp, openT[c.id] || 0);
   return grp;
 }
 // Elevation: each part's face as seen from the front, back to front.
@@ -570,7 +805,9 @@ function madeFrontSVG(c, ex, by, opts = {}) {
   (b.panelFronts || []).forEach(o => {
     const m = typeof texLook === 'function' ? texLook(o.m, 'finished', c) : o.m, { f, ds } = o, fw = f.x1 - f.x0, fh = f.z1 - f.z0;
     let svg = `<rect ${fillFor(m, 'ev-box')} x="${r3(ex + f.x0)}" y="${r3(by - f.z1)}" width="${r3(fw)}" height="${r3(fh)}"/>`;
-    if (o.framed) svg += `<rect class="ev-inner nss" fill="none" x="${r3(ex + f.x0 + ds.stile)}" y="${r3(by - f.z1 + ds.rail)}" width="${r3(Math.max(0, fw - 2 * ds.stile))}" height="${r3(Math.max(0, fh - 2 * ds.rail))}"/>`;
+    // 0.64.190: one field per opening, so mid rails and stiles show (Covered Bridge fridge and pantry door pairs).
+    if (o.framed) svg += (typeof doorLayout === 'function' ? doorLayout(ds, fw, fh, true).fields : [{ x0: ds.stile, z0: ds.rail, x1: fw - ds.stile, z1: fh - ds.rail }])
+      .map(q => `<rect class="ev-inner nss" fill="none" x="${r3(ex + f.x0 + q.x0)}" y="${r3(by - f.z0 - q.z1)}" width="${r3(Math.max(0, q.x1 - q.x0))}" height="${r3(Math.max(0, q.z1 - q.z0))}"/>`).join('');
     // 0.64.75: a Shaker bevel panel shows its bevel inside the frame.
     if (o.framed && typeof bevelSVG === 'function') svg += bevelSVG(ds, ex + f.x0 + ds.stile, by - f.z1 + ds.rail, Math.max(0, fw - 2 * ds.stile), Math.max(0, fh - 2 * ds.rail));
     // 0.61.5: the appliance pull.
@@ -579,10 +816,30 @@ function madeFrontSVG(c, ex, by, opts = {}) {
   });
   [...b.parts, ...(b.show || [])].forEach(q => {
     if (q.front) return;
+    if (typeof madeShowSVG === 'function' && madeShowSVG(c, q, ex, by, faces)) return;
     const m = madeLook(c, q);
+    // 0.64.317: a panel standing along its wall in a framed style shows its frame and fields (mid stiles too) face on.
+    const lk = q.pos && (q.look3 || MADE_LOOK3.get(q));
+    if (lk && lk.framed && lk.faces[0] === 'F') {
+      const ds = lk.ds, p = q.pos, fw = p.dx, fh = p.dy, x0 = ex + p.x;
+      let svg = `<rect ${fillFor(m, 'ev-box')} x="${r3(x0)}" y="${r3(by - p.y - fh)}" width="${r3(fw)}" height="${r3(fh)}"/>`;
+      const lay = typeof doorLayout === 'function' ? doorLayout(ds, fw, fh, true) : null;
+      (lay ? lay.fields : [{ x0: ds.stile, z0: ds.rail, x1: fw - ds.stile, z1: fh - ds.rail }]).forEach(f => {
+        svg += `<rect class="ev-inner nss" fill="none" x="${r3(x0 + f.x0)}" y="${r3(by - p.y - f.z1)}" width="${r3(Math.max(0, f.x1 - f.x0))}" height="${r3(Math.max(0, f.z1 - f.z0))}"/>`;
+        if (typeof bevelSVG === 'function') svg += bevelSVG(ds, x0 + f.x0, by - p.y - f.z1, Math.max(0, f.x1 - f.x0), Math.max(0, f.z1 - f.z0));
+      });
+      faces.push({ z: p.z + p.dz, m, svg }); return;
+    }
     if (q.ext) { faces.push({ z: 0, m, svg: `<rect ${fillFor(m, 'ev-box')} x="${r3(ex)}" y="${r3(by - Math.max(...q.ext.pts.map(p => p.y)))}" width="${r3(q.ext.thick)}" height="${r3(Math.max(...q.ext.pts.map(p => p.y)))}"/>` }); return; }
-    madeBoxes(q).forEach(p => faces.push({ z: p.z + p.dz, m, svg: `<rect ${fillFor(m, 'ev-box')} x="${r3(ex + p.x)}" y="${r3(by - p.y - p.dy)}" width="${r3(p.dx)}" height="${r3(p.dy)}"/>` }));
+    if (q.ext3) { q.ext3.forEach(o => { const ys = o.pts.map(v => v[1]), y1 = Math.max(...ys); faces.push({ z: 1e-3, m, svg: `<rect ${fillFor(m, 'ev-box')} x="${r3(ex + o.x)}" y="${r3(by - y1)}" width="${r3(o.thick)}" height="${r3(y1 - Math.min(...ys))}"/>` }); }); return; }
+    if (q.metal || q.col || q.smat) { const col = q.metal || q.col || q.smat.color; madeBoxes(q).forEach(p => faces.push({ z: p.z + p.dz, m: null, svg: `<rect class="ev-box nss" style="fill:${col}" x="${r3(ex + p.x)}" y="${r3(by - p.y - p.dy)}" width="${r3(p.dx)}" height="${r3(p.dy)}"/>` })); return; }
+    // 0.64.287: on the Face tab each part opens in the part editor; a bent product shows each piece's bent face.
+    const pk = opts.pick ? [`<g data-act="pe-open-name" data-id="${esc(q.name)}" class="hood-pk"><title>${esc(q.name)}</title>`, '</g>'] : ['', ''];
+    madeBoxes(q).forEach(p => { const bf = c.shape && typeof madeShapeFace === 'function' ? madeShapeFace(c, p) : null;
+      faces.push({ z: p.z + p.dz, m, svg: pk[0] + (bf ? `<polygon ${fillFor(m, 'ev-box')} points="${bf.map(a => `${r3(ex + a[0])},${r3(by - a[1])}`).join(' ')}"/>` : `<rect ${fillFor(m, 'ev-box')} x="${r3(ex + p.x)}" y="${r3(by - p.y - p.dy)}" width="${r3(p.dx)}" height="${r3(p.dy)}"/>`) + pk[1] }); });
   });
+  const rl = shelfRailOf(c);
+  if (rl) { const g = shelfRailGeo(c), st = `style="fill:${rl[1]};stroke:#333;stroke-width:0.05"`; faces.push({ z: 1e3, m: null, svg: `<rect class="nss" ${st} x="${r3(ex + g.x0)}" y="${r3(by - g.rodZ - 0.25)}" width="${r3(g.len)}" height="0.5"/>` + g.xs.map(x => `<rect class="nss" ${st} x="${r3(ex + x - 0.19)}" y="${r3(by - c.h - 3)}" width="0.375" height="3"/>`).join('') }); }
   faces.sort((a, b2) => a.z - b2.z);
   const s = faces.map(f => { mats.push(f.m && f.m.id); return f.svg; }).join('');
   return opts.withDefs ? { svg: s, mats } : s;
@@ -593,17 +850,19 @@ function madeBox(c) {
   const d = madeDef(c); if (!d) return '';
   const mp = madeMp(c), R = 'cabmp:' + c.id, notes = (buildParts(c).notes || []);
   const f = ([k, label, type, op]) => type === 'select' ? fld(label, R, k, mp[k] ?? '', 'select', { options: (typeof op === 'function' ? op() : op).map(([v, l]) => ({ v, l })) }) : fld(label, R, k, mp[k] ?? '', type);
-  return `<div class="psec box">${secHead('sliders', d.name, 'violet')}${d.fields.length ? `<div class="grid2">${d.fields.map(f).join('')}</div>` : `<div class="note">A finished panel standing on its own, cut from the Finish material. Size it on the Size tab: width is its thickness, depth how far it comes out from the wall.</div>`}${notes.length ? `<div class="note">${esc(notes.join('. '))}.</div>` : ''}</div>`;
+  // 0.64.594: a panel says what it is built as (one sheet or an end wall).
+  const pnote = c.made !== 'panel' ? '' : panelWallOf(c) ? `<div class="note">An end wall built up from two skins of the Finish material, with edges and blocking inside. Width is its thickness, depth how far it comes out. The face that shows is an applied panel in the job's end panel door style.</div>` : `<div class="note">A finished panel standing on its own, cut from the Finish material. Size it on the Size tab: width is its thickness, depth how far it comes out from the wall.</div>`;
+  return `<div class="psec box">${secHead('sliders', d.name, 'violet')}${d.fields.length ? `<div class="grid2">${d.fields.map(f).join('')}</div>${pnote}` : `<div class="note">A finished panel standing on its own, cut from the Finish material. Size it on the Size tab: width is its thickness, depth how far it comes out from the wall.</div>`}${notes.length ? `<div class="note">${esc(notes.join('. '))}.</div>` : ''}</div>`;
 }
 
 /* ---------- Countertops built in the shop (13) ---------- */
 // A countertop style with core layers (tpl.layers > 0) is laminate glued on that many layers of core (the cabinet
 // material unless the style names one), so its layers, backsplash and side splashes are cut parts. Sinks on the run
 // get a cutout through every layer. The edge profile goes on the top layer's front edge.
-const TOP_EDGES = [['square', 'Square'], ['halfbull', 'Half bullnose'], ['bullnose', 'Full bullnose'], ['eased', 'Eased'], ['bevel', 'Bevel'], ['postform', 'Post-form'], ['live', 'Live edge']];
+const TOP_EDGES = [['square', 'Square'], ['halfbull', 'Half bullnose'], ['bullnose', 'Full bullnose'], ['eased', 'Eased'], ['bevel', 'Bevel'], ['ogee', 'Ogee'], ['postform', 'Post-form'], ['live', 'Live edge']];
 const shopTop = tpl => !!tpl && ((+tpl.layers | 0) > 0 || !!tpl.strips);
 function topCoreParts() {
-  const out = [], runs = countertopRuns().filter(r => r.on && shopTop(r.tpl));
+  const out = [], runs = countertopRuns().filter(r => r.on && shopTop(r.tpl) && (typeof topShopMade !== 'function' || topShopMade(r.tpl)));   // 0.64.588: only when the shop is its maker
   const room = curRoom(), cm0 = mat(cabMatT(roomSet('cabMatT')).carcass) || S.materials[0];
   runs.forEach((r, i) => {
     const t = r.tpl, cm = mat(t.core) || cm0, layers = t.layers | 0, lbl = `Top ${i + 1}`, ptT = partTpl(roomSet('partT'));
@@ -634,6 +893,7 @@ function topCoreParts() {
       part('Strip under the top, ends', inner, sw, { kind: 'filler', qty: 2 });
       if (cross) part('Strip under the top, across', inner, sw, { kind: 'filler', qty: cross });
       if (r.bs > 0) part('Backsplash', r.len, r.bs, { kind: 'filler' });
+      if (r.bsLedge) part('Backsplash ledge', r.len, r.bsLedge, { kind: 'filler' });
       if (notes.length) out.filter(p => p.cab === lbl).forEach(p => { p.note = [p.note, ...notes].filter(Boolean).join('; '); });
       return;
     }
@@ -652,7 +912,7 @@ function topCoreParts() {
         part(`Countertop core${layers > 1 ? ', layer ' + (k + 1) : ''}${s.n > 1 ? `, piece ${j + 1} of ${s.n}` : ''}`, s.len, r.depth, { ops });
       }
     }
-    if (r.bs > 0) (r.bsSegs && !(r.bsSegs.length === 1 && r.bsSegs[0][0] <= r.start + 0.01 && r.bsSegs[0][1] >= r.end - 0.01) ? r.bsSegs : [[0, r.len]]).forEach(([s0, s1]) => { const b = splitLen(r3(s1 - s0), cm); part('Backsplash core', b.len, r.bs, { kind: 'filler', qty: b.n }); });
+    if (r.bs > 0) (r.bsSegs && !(r.bsSegs.length === 1 && r.bsSegs[0][0] <= (has(r, 'bsLo') ? r.bsLo : r.start) + 0.01 && r.bsSegs[0][1] >= (has(r, 'bsHi') ? r.bsHi : r.end) - 0.01) ? r.bsSegs : [[0, r.len]]).forEach(([s0, s1]) => { const b = splitLen(r3(s1 - s0), cm); part('Backsplash core', b.len, r.bs, { kind: 'filler', qty: b.n }); });
     // Waterfall ends: a core panel per layer from the floor up under the top.
     ['S', 'E'].forEach(e => { if (r['wf' + e]) part(`Waterfall end (${e === 'S' ? 'start' : 'end'})${layers > 1 ? `, ${layers} layers` : ''}`, r.top, r.depth, { kind: 'filler', qty: layers }); });
     const sideAt = t.sideSplash === 'ends' || (t.sideSplash === 'sinks' && sinks.length);
@@ -696,10 +956,61 @@ function ensureEndgrainTop(s) {
   if (!s.countertops.some(t => t.id === EG_TOP.id)) s.countertops.push({ ...EG_TOP });
   s.endgrain = 1; return s;
 }
+// 0.64.342 (Ayden 2026-12-11, Argil island: a rustic reclaimed plank top like the customer's photo, 3" x 5" boards the
+// island's full length, and "reclaimed lumber beams" for legs, "just straight beams", "all vertical"): a reclaimed plank
+// top (any top can take it: Tops tab, a top run's pick or a shape top) and reclaimed legs glued up from two of those boards
+// (6" x 5", Shapes > Reclaimed beam leg). The pictures are textures/Veneer/Reclaimed Planks.jpg (8 boards, so picture size 40 =
+// 5" boards) and Reclaimed Beam.jpg; Realistic, Walk, Photo and Blender show them with their surface detail (veneer.js).
+// Priced by the board foot (pricing.js rcBf, rcBeamBf, rcMk). Added once per job (s.reclaimed): deleting them sticks.
+const RC_TOP_MAT = { id: 'm-reclaim-top', name: 'Reclaimed wood planks 3"', kind: 'top', reclaimed: true, thick: 3, sheetW: 5, sheetL: 138, grain: true, cost: 0, color: '#7c6754', texture: 'textures/Veneer/Reclaimed Planks.jpg', procedural: null, texScale: 40, group: 'Countertops' };
+// Legs are glued up from the same 3" x 5" boards (Ayden 2026-12-11: "we would need to join two peices together to make the
+// 6\" legs"): two boards face to face = 6" x 5", ply = 3 draws the glue line between them.
+const RC_BEAM_MAT = { id: 'm-reclaim-beam', name: 'Reclaimed leg (two 3x5 boards glued)', kind: 'solid', reclaimed: true, beam: true, ply: 3, thick: 5, sheetW: 6, sheetL: 138, grain: true, cost: 0, color: '#7c6655', texture: 'textures/Veneer/Reclaimed Beam.jpg', procedural: null, texScale: 19.7, group: 'Solid wood' };
+const RC_TOP = { id: 'top-reclaim', name: 'Reclaimed wood planks, 3" thick', mat: RC_TOP_MAT.id, thick: 3, frontOverhang: 1.5, endOverhang: 1.5, backsplash: 0 };
+function ensureReclaimed(s) {
+  if (!s || s.reclaimed || !Array.isArray(s.materials) || !Array.isArray(s.countertops)) return s;
+  [RC_TOP_MAT, RC_BEAM_MAT].forEach(m0 => { if (s.materials.some(m => m.id === m0.id)) return; const m = { ...m0 }; if (!s.matGrouped) delete m.group; s.materials.push(m); });
+  if (!s.countertops.some(t => t.id === RC_TOP.id)) s.countertops.push({ ...RC_TOP });
+  if (Array.isArray(s.shapeLib) && typeof BEAM_LEG_SHAPE === 'function' && !s.shapeLib.some(l => l.id === 'sh-beam-leg')) s.shapeLib.push(BEAM_LEG_SHAPE());
+  s.reclaimed = 1; return s;
+}
 // The room's shop-built tops in the job export (and so the CNC parts file), as one entry after the cabinets.
 function topExportCab(partEx) {
   const ps = topCoreParts(); if (!ps.length) return [];
   return [{ label: 'Tops', name: 'Countertops built in the shop', template: 'countertop', category: 'Top', countertop: true, parts: ps.map(partEx) }];
+}
+
+/* ---------- Cmold cut parts (0.64.485) ---------- */
+// RULE (Ayden 2026-12-16: "cmold since its identical to our fillers that i had you grab from mozaik, get cutout, but
+// actual designed crown is bought"): every Cmold run (an L, moldIsCmold) is cut in the shop from the Mozaik C Mold
+// (Ceiling Trim) product of the Frost CNC Notched Fillers library, the same filler + return with the same tongue and
+// dado grooves as the fillers, at each piece's length: the face board along the run and one more L at each end that
+// returns back. Nothing to scribe to a ceiling (ScribeCeiling 0: crown sits on it). Pieces past the sheet split.
+// The crown stays bought, by the foot. The Cmold price stays per foot too (pricing.js); this is the cut list and CNC.
+const CMOLD_MOZ = 'moz-frost-ceiling-trim';
+function cmoldParts() {
+  const out = []; if (typeof mozBuildParts !== 'function' || !mozDef(CMOLD_MOZ)) return out;
+  const room = curRoom();
+  moldingRuns().filter(r => r.lret > 0 && moldIsCmold(r.m)).forEach((r, i) => {
+    const src = (r.cabs || []).map(cab).find(Boolean) || {}, md = r.m.d, ins = r.inset || 0;
+    const segs = r.corner ? [['Cmold around the corner', r.len, 'corner: cut the ends to the plan']] : [
+      ['Cmold front', r.front, ''],
+      ...(r.retS ? [['Cmold end back to the wall (start)', Math.max(0, r.fz - r.backS) + md - ins, '']] : []),
+      ...(r.retE ? [['Cmold end back to the wall (end)', Math.max(0, r.fz - r.backE) + md - ins, '']] : [])];
+    const id = 'cmold:' + room.id + ':' + r.key, lbl = `Cmold ${i + 1}`;
+    segs.forEach(([nm, L, note]) => {
+      if (!(L > 0.25)) return;
+      const v0 = { id, name: lbl, moz: CMOLD_MOZ, w: L, h: r.h, d: r.lret + md, mozPrm: { ScribeCeiling: 0 }, cabMatT: src.cabMatT, finish: src.finish };
+      const m0 = mozMatFor(v0, { t: 'PANELIZEDEND', mt: 18.9992 }), s = splitLen(L, m0);
+      const ps = mozBuildParts({ ...v0, w: s.len }).parts;
+      ps.forEach(p => out.push({ ...p, cab: lbl, cabId: id, name: `${nm}, ${/return/i.test(p.name) ? 'return' : 'filler'}${s.n > 1 ? `, piece of ${s.n}` : ''}`, qty: p.qty * s.n, cmold: true, ...(note || s.n > 1 ? { note: [p.note, note, s.n > 1 ? 'pieces butt end to end' : ''].filter(Boolean).join('; ') } : {}) }));
+    });
+  });
+  return out;
+}
+function cmoldExportCab(partEx) {
+  const ps = cmoldParts(); if (!ps.length) return [];
+  return [{ label: 'Cmold', name: 'Cmold (C mold filler + return)', template: 'cmold', category: 'Molding', molding: true, parts: ps.map(partEx) }];
 }
 
 /* ---------- Job lines (14): window sills and other runs priced by the foot, with no wall needed ---------- */
@@ -709,18 +1020,21 @@ const jobLineList = () => (S.job.lines = Array.isArray(S.job.lines) ? S.job.line
 const jobLineAmt = l => (+l.qty || 0) * (+l.rate || 0) * (l.unit === 'ft' ? (+l.len || 0) / 12 : 1);
 function jobLineRef(id) { return (S.job.lines || []).find(l => l.id === id) || null; }
 function addJobLine(o) { const l = { id: uid('jl'), name: 'Line', qty: 1, len: 0, unit: 'each', rate: '', material: '', ...o }; jobLineList().push(l); return l; }
-// For priceJob: priced lines only.
+// For priceJob: priced lines only. 0.64.492: a line says which Job summary group it adds into (l.grp; blank = Other
+// charges), so a typed "install the foot rail" can sit in Specialty and a typed drawer charge in Doors and drawers.
+const jobLineGrp = l => l.grp && typeof SUM_GROUPS !== 'undefined' && SUM_GROUPS.some(([id]) => id === l.grp) ? l.grp : undefined;
 function jobLinePrices() {
-  return (S.job.lines || []).filter(l => jobLineAmt(l) > 0).map(l => ({ name: `${l.name}${l.material ? ', ' + l.material : ''} (${l.unit === 'ft' ? `${l.qty} × ${fmtLen(+l.len || 0, 1)}, ${money(+l.rate)}/ft` : `${l.qty} × ${money(+l.rate)}`})`, amount: jobLineAmt(l) }));
+  return (S.job.lines || []).filter(l => jobLineAmt(l) > 0).map(l => ({ grp: jobLineGrp(l), grpTyped: true, name: `${l.name}${l.material ? ', ' + l.material : ''} (${l.unit === 'ft' ? `${l.qty} × ${fmtLen(+l.len || 0, 1)}, ${money(+l.rate)}/ft` : `${l.qty} × ${money(+l.rate)}`})`, amount: jobLineAmt(l) }));
 }
 function jobLinesCard() {
   const ls = S.job.lines || [], R = l => 'jline:' + l.id;
   const row = l => `<tr><td>${ctl(R(l), 'name', l.name, 'text', { label: 'Line' })}</td><td>${ctl(R(l), 'material', l.material || '', 'text', { label: 'Material' })}</td>
     <td style="width:70px">${ctl(R(l), 'qty', l.qty, 'num', { label: 'How many' })}</td><td style="width:90px">${l.unit === 'ft' ? ctl(R(l), 'len', l.len, 'len', { label: 'Length each' }) : '<span class="muted">–</span>'}</td>
     <td style="width:110px">${ctl(R(l), 'unit', l.unit, 'select', { options: [{ v: 'ft', l: 'Per foot' }, { v: 'each', l: 'Each' }], label: 'Priced' })}</td><td style="width:90px">${ctl(R(l), 'rate', l.rate, 'num', { label: 'Price', ph: '0.00' })}</td>
+    <td style="width:150px">${ctl(R(l), 'grp', jobLineGrp(l) || '', 'select', { label: 'Adds into', options: [{ v: '', l: 'Other charges' }, ...SUM_GROUPS.filter(([id]) => id !== 'other' && id !== 'tops').map(([v, l2]) => ({ v, l: l2 }))] })}</td>
     <td class="n">${jobLineAmt(l) ? money(jobLineAmt(l)) : '–'}</td><td><button class="btn sm" data-act="jline-del" data-id="${l.id}" title="Take this line off the job">${icon('trash')}</button></td></tr>`;
   return `<div class="psec box prx-room" id="prx-jobl">${secHead('list', 'Job lines', 'teal')}<div class="prx-roomh"><span class="note">Things priced on their own that aren't drawn on a wall, like window sills by the foot.</span></div>
-    ${ls.length ? `<div class="tscroll"><table class="t quote"><thead><tr><th>Line</th><th>Material</th><th class="r">Qty</th><th>Length each</th><th>Priced</th><th>Price</th><th class="r">Comes to</th><th></th></tr></thead><tbody>${ls.map(row).join('')}</tbody></table></div>` : ''}
+    ${ls.length ? `<div class="tscroll"><table class="t quote"><thead><tr><th>Line</th><th>Material</th><th class="r">Qty</th><th>Length each</th><th>Priced</th><th>Price</th><th>Adds into</th><th class="r">Comes to</th><th></th></tr></thead><tbody>${ls.map(row).join('')}</tbody></table></div>` : ''}
     <div class="row-actions">${JOB_LINE_PRESETS.map((p, i) => `<button class="btn sm" data-act="jline-add" data-id="${i}">${icon('plus')}${esc(p.name)}</button>`).join('')}</div></div>`;
 }
 document.addEventListener('click', e => {
@@ -745,7 +1059,7 @@ function fridgeOpenings() {
     out.push({ wall: f.wall, side: f.side, a0, a1, up, fx: f });
   });
   // Bid jobs draw no fridge: the opening is the deep upper (20" or more) over open floor.
-  S.cabinets.filter(k => k.cat === 'Wall' && !k.moz && !k.made && !isFloatShelf(k) && k.d >= 20 && k.elev >= 55 && k.w >= 24 && k.w <= 48 && !/micro|hood/i.test(k.name || '')).forEach(k => {
+  S.cabinets.filter(k => k.cat === 'Wall' && !k.moz && !k.made && !isFloatShelf(k) && k.d >= 20 && k.elev >= 55 && k.w >= 24 && k.w <= 48 && !hoodKind(k) && !/micro/i.test(k.name || '')).forEach(k => {
     const a0 = k.off, a1 = k.off + k.w;
     if (floorAt(k.wall, k.side, a0, a1) || out.some(o => o.wall === k.wall && o.side === k.side && o.a0 < a1 - 0.5 && o.a1 > a0 + 0.5)) return;
     if (fxs.some(f => f.wall === k.wall && f.off < a1 - 0.5 && f.off + f.w > a0 + 0.5 && f.kind !== 'fridge')) return;

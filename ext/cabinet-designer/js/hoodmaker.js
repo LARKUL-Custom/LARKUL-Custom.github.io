@@ -16,7 +16,7 @@
 // The library's hoods in groups. A hood not named here (a copy saved to the library) goes under Other.
 const HOOD_GROUPS = [
   ['Tapered', ['charlie-2-piece-larkul', 'charlie-2-tone', 'charlie-solid-colors', 'cnc-taper-hood', 'quagmire-1-piece', 'quagmire-2-piece', 'wallaby']],
-  ['Curved (kerfed skins)', ['range-hood-compound-curve-step', 'delta', 'delta-2-piece', 'dbl-taper-hood', 'cnc-front-angle-paint-grade', 'cnc-hood-1']],
+  ['Curved (kerfed skins)', ['range-hood-compound-curve-step', 'delta', 'delta-2-piece', 'dbl-taper-hood', 'cnc-front-angle-paint-grade', 'cnc-hood-1', 'curved-drop']],
   ['Square and box', ['tango', 'square-hood-new-style', 'square-custom-inset-doot', '21rhdxb4230']],
   ['Microwave hoods', ['microwave-hood', 'microwave-full-angle']],
   ['Counter hoods (sit on the countertop, shelves either side)', ['nelson-hood']],
@@ -40,6 +40,10 @@ const HOOD_PRM = {
   blowerw: ['Insert cutout width', 'len'], blowerd: ['Insert cutout front to back', 'len'], blowercutin: ['Cutout in from the front', 'len'], blowerh: ['Insert height', 'len'],
   lowerdoorh: ['Lower panel height', 'len'], crownh: ['Crown height', 'len'], railw: ['Rail width', 'len'],
   microwaved: ['Microwave depth', 'len'], insidecabh: ['Side cabinet height', 'len'], insidecabd: ['Side cabinet depth', 'len'], hoodlegw: ['Leg width', 'len'],
+  hoodpanels: ['Panels across', 'n', 'How many framed panels across the front, 1 to 6'], hoodstilew: ['Stile width', 'len', 'The upright frame pieces'],
+  hoodrailw: ['Frame rail width', 'len', 'The frame pieces across the top and bottom'], hoodframegap: ['Frame stops under the top', 'len', 'Plain front left above the framed panels'],
+  dropw: ['Lower part width', 'len', 'The part in the middle that comes down lower (the insert goes in its bottom)'], curveh: ['Side curve height', 'len', 'How tall the S curve is where the sides come in'],
+  lowsideh: ['Straight side under the curve', 'len'], ribw: ['Rib width', 'len'], spicew: ['Spice rack width (0 = none)', 'len', 'A push-to-open, soft-down spice rack either side of the insert'], spiceh: ['Spice rack height', 'len'],
   inside_hoodrad: ['Arch corner radius', 'len'], insidehoodrad: ['Arch corner radius', 'len'], hoodboth: ['Arch top height', 'len'],
 };
 // One hood whose two Mozaik versions differ by one detail: a yes/no on the Hood tab switches between them (0.64.132,
@@ -49,7 +53,6 @@ const HOOD_VAR_OF = Object.fromEntries(Object.entries(HOOD_VARIANT).flatMap(([k,
 const HOOD_YES = new Set(Object.entries(HOOD_PRM).filter(([, v]) => v[1] !== 'len').map(([k]) => k));
 const hoodKeyOf = id => String(id || '').replace(/^moz-hood-/, '');
 const hoodLibs = () => S.library.filter(l => l.moz && l.group === 'hood' && mozDef(l.moz));
-const isHood = c => !!(c && c.moz && (mozDef(c.moz) || {}).group === 'hood');
 // A Mozaik setting's value on this hood: inches for a length, as Mozaik has it (1 = yes) for the rest.
 function hoodPrm(c, k) {
   const d = mozDef(c.moz), o = (c.mozPrm || {})[k], yes = HOOD_YES.has(k.toLowerCase());
@@ -64,8 +67,10 @@ function hoodPrmRef(id) {
     get: (_, k) => typeof k === 'string' ? hoodPrm(c, k) : undefined,
     set: (_, k, v) => {
       const yes = HOOD_YES.has(String(k).toLowerCase()), d = mozDef(c.moz), p = { ...(c.mozPrm || {}) };
-      const raw = yes ? (v === true ? 1 : v === false ? 0 : +v || 0) : +v;
+      let raw = yes ? (v === true ? 1 : v === false ? 0 : +v || 0) : +v;
       if (!isFinite(raw)) return true;
+      // The rebuilt square hood has parts for 1 to 6 panels across (hoodrebuild.js).
+      if (String(k).toLowerCase() === 'hoodpanels') raw = Math.max(1, Math.min(6, Math.round(raw)));
       const same = yes ? Math.abs(raw - (+(d.prm || {})[k] || 0)) < 1e-6 : Math.abs(raw * 25.4 - (+(d.prm || {})[k] || 0)) < 0.01;
       if (same) delete p[k]; else p[k] = yes ? raw / 25.4 : raw;
       c.mozPrm = p; if (typeof cabLog === 'function') cabLog(c, `${(HOOD_PRM[String(k).toLowerCase()] || [k])[0]}: ${yes ? raw : fmtLen(raw)}`);
@@ -100,17 +105,27 @@ function hoodPicNext() {
   hoodPicQ.shift(); if (hoodPicQ.length) setTimeout(hoodPicNext, 30);
 }
 
-// The range or cooktop a hood hangs over: on its wall and side, under any part of it.
-function hoodRange(c) {
-  return fixtList().filter(f => (f.kind === 'range' || f.kind === 'cooktop') && f.wall === c.wall && f.side === c.side && f.off < c.off + c.w && f.off + f.w > c.off)
-    .sort((a, b) => Math.abs(a.off + a.w / 2 - c.off - c.w / 2) - Math.abs(b.off + b.w / 2 - c.off - c.w / 2))[0] || null;
-}
+// The range or cooktop a hood hangs over: on its wall and side, under any part of it (hood.js; cooktops set in the counter
+// were missed here before 0.64.300: they are sinks with cooktop set, never kind 'cooktop').
+const hoodRange = c => hoodRangeFor(c.wall, c.side, c.off + c.w / 2, c.w, false);
 // The highest the hood's top may go: the room's ceiling line (the ceiling less the room's "off the ceiling" gap, Room tab ›
 // Ceiling), the same line every cabinet is kept under.
 const hoodCeil = c => { if (typeof ceilMax === 'function') { const m = ceilMax(c); if (isFinite(m)) return m; } const w = wall(c.wall); return (w && w.height) || 96; };
-// The shop's insert height: the hood's bottom 30" over the cooking surface (36").
-const HOOD_OVER = 30, COOK_TOP = 36;
 
+// One hood setting as a form field (Hood, Face and Shape tabs).
+function hoodPrmRow(c) {
+  const d = mozDef(c.moz), id = c.id, H = 'hoodp:' + id;
+  return (k, label, help) => { const kind = (HOOD_PRM[k.toLowerCase()] || [])[1] || 'len', v = hoodPrm(c, k), own = (c.mozPrm || {})[k] !== undefined;
+    const ctlH = kind === 'yes' ? ctl(H, k, v > 0, 'bool', { label }) : kind === 'n' ? ctl(H, k, v, 'num', { label }) : ctl(H, k, v, 'len', { label });
+    return `<label class="f${kind === 'yes' ? ' hood-yes' : ''}${own ? ' own' : ''}" title="${esc((help ? help + '. ' : '') + 'Mozaik: ' + k)}"><span>${esc(label)}${own ? ` <button class="lnk" data-act="hood-prm-reset" data-id="${id}|${esc(k)}" title="Back to the style's ${kind === 'len' ? fmtLen(+(d.prm[k] || 0) / 25.4, 1) : d.prm[k]}">reset</button>` : ''}</span>${ctlH}</label>`; };
+}
+// The style's own settings in plain words (each label once), only those in 'only' when given.
+function hoodPrmRows(c, only) {
+  const d = mozDef(c.moz), row = hoodPrmRow(c), shown = new Set();
+  return Object.keys(d.prm || {}).filter(k => k.trim() && HOOD_PRM[k.toLowerCase()] && (!only || only.includes(k.toLowerCase())))
+    .filter(k => { const l = HOOD_PRM[k.toLowerCase()][0]; if (shown.has(l)) return false; shown.add(l); return true; })
+    .map(k => row(k, ...HOOD_PRM[k.toLowerCase()].filter((_, i) => i !== 1))).join('');
+}
 function hoodTab(c) {
   const d = mozDef(c.moz), id = c.id, R = 'cab:' + id, H = 'hoodp:' + id;
   const libs = hoodLibs(), seen = new Set(), cur = c.libId;
@@ -127,11 +142,7 @@ function hoodTab(c) {
   if (top > ceil + 0.01) fit.push(`<b>The top is ${fmtLen(top - ceil, 1)} above the ceiling line (${fmtLen(ceil, 1)}).</b> Make it shorter or use Up to the ceiling.`);
   // The style's own settings in plain words, then all of them by their Mozaik names.
   const keys = Object.keys(d.prm || {}).filter(k => k.trim());
-  const named = keys.filter(k => HOOD_PRM[k.toLowerCase()]), shown = new Set();
-  const row = (k, label, help) => { const kind = (HOOD_PRM[k.toLowerCase()] || [])[1] || 'len', v = hoodPrm(c, k), own = (c.mozPrm || {})[k] !== undefined;
-    const ctlH = kind === 'yes' ? ctl(H, k, v > 0, 'bool', { label }) : kind === 'n' ? ctl(H, k, v, 'num', { label }) : ctl(H, k, v, 'len', { label });
-    return `<label class="f${kind === 'yes' ? ' hood-yes' : ''}${own ? ' own' : ''}" title="${esc((help ? help + '. ' : '') + 'Mozaik: ' + k)}"><span>${esc(label)}${own ? ` <button class="lnk" data-act="hood-prm-reset" data-id="${id}|${esc(k)}" title="Back to the style's ${kind === 'len' ? fmtLen(+(d.prm[k] || 0) / 25.4, 1) : d.prm[k]}">reset</button>` : ''}</span>${ctlH}</label>`; };
-  const nice = named.filter(k => { const l = HOOD_PRM[k.toLowerCase()][0]; if (shown.has(l)) return false; shown.add(l); return true; }).map(k => row(k, ...HOOD_PRM[k.toLowerCase()].filter((_, i) => i !== 1))).join('');
+  const row = hoodPrmRow(c), nice = hoodPrmRows(c);
   const all = keys.map(k => row(k, k)).join('');
   const vr = HOOD_VAR_OF[c.moz], vd = vr && HOOD_VARIANT[vr[0]];
   const varRow = vd ? `<label class="f hood-yes" title="${esc(vd.help)}"><span>${esc(vd.label)}</span><input type="checkbox" data-act="hood-variant" data-id="${id}"${vr[1] ? ' checked' : ''}></label>` : '';
@@ -145,7 +156,8 @@ function hoodTab(c) {
       ${all ? `<details class="hood-all"><summary>All settings (${keys.length}, by their Mozaik names)</summary><div class="grid3 hood-prm">${all}</div></details>` : ''}
       ${(o => o.length ? `<div class="note warn"><b>The ${esc(hoodCutKey(c) ? 'insert cutout' : 'cut')} runs ${fmtLen(Math.max(...o.map(x => x.over)) / 25.4, 1)} past the edge of the ${esc(o[0].name)}</b>, so the CNC would cut it in two. Use a narrower insert or a wider hood.${hoodCutKey(c) ? ` <button class="btn sm" data-act="hood-fitcut" data-id="${id}">Fit the cutout (1" from each edge)</button>` : ''}</div>` : '')(mozOffPart(mozRun(c)))}
       ${(b => b.length ? `<div class="note warn">At these settings Mozaik's ${esc(b.slice(0, 3).join(', '))}${b.length > 3 ? '…' : ''} would fold over ${b.length > 1 ? 'themselves' : 'itself'} and poke out of the hood, so ${b.length > 1 ? 'they are' : 'it is'} trimmed to stay inside (also on the cut list). Check the shape on the Parts tab before cutting.</div>` : '')(hoodBadParts(c))}
-      <div class="note">Settings come from the Mozaik hood: its parts, kerf cuts and CNC work follow them, like in Mozaik.${price ? ` Price now <b>${price}</b> (Edit prices › Cabinets › Wood hood).` : ''}</div></div>`;
+      <div class="note">Settings come from the Mozaik hood: its parts, kerf cuts and CNC work follow them, like in Mozaik.${price ? ` Price now <b>${price}</b> (Edit prices › Cabinets › Wood hood).` : ''}</div></div>
+    ${typeof hoodBandBox === 'function' ? hoodBandBox(c) : ''}${typeof hoodStdCard === 'function' ? hoodStdCard(c) : ''}${typeof verifyCard === 'function' ? verifyCard(c) : ''}`;
 }
 
 // Swap a hood's style: its build follows the new one, its size and place stay (a hood wall with shelves, or going back from
@@ -153,8 +165,9 @@ function hoodTab(c) {
 function hoodSetStyle(c, l) {
   const d0 = mozDef(c.moz), d1 = mozDef(l.moz); if (!d1) return;
   const wall0 = d0 && d0.H / 25.4 > 60, wall1 = d1.H / 25.4 > 60;
-  c.moz = l.moz; c.libId = l.id; c.name = l.name; delete c.mozPrm; delete c.mozFinR;
-  if (l.mozPrm) c.mozPrm = clone(l.mozPrm);
+  // 0.64.472: the hood keeps its build settings and the hood standard fills in the rest (hoodstd.js hoodRestyle).
+  const swap = () => { c.moz = l.moz; c.libId = l.id; c.name = l.name; delete c.mozPrm; delete c.mozFinR; if (l.mozPrm) c.mozPrm = clone(l.mozPrm); };
+  if (typeof hoodRestyle === 'function') hoodRestyle(c, swap); else swap();
   if (wall0 !== wall1) { c.w = l.w; c.h = l.h; c.d = l.d; c.elev = l.elev; }
   ui.hoodLast = l.id; try { localStorage.setItem(KEY + '.hoodLast', l.id); } catch (_) {}
   if (typeof cabLog === 'function') cabLog(c, 'Hood style: ' + l.name);
@@ -169,7 +182,7 @@ function hoodFitCut(c) {
 }
 function hoodCenter(c) { const rg = hoodRange(c); if (rg) c.off = r3(rg.off + rg.w / 2 - c.w / 2); }
 function hoodOver(c) {
-  const ceil = hoodCeil(c); c.elev = COOK_TOP + HOOD_OVER;
+  const ceil = hoodCeil(c); c.elev = HOOD_BOTTOM;
   // Taller than the room lets it be at 30" over: it comes down to fit under the ceiling (never under 24" tall).
   if (c.elev + c.h > ceil) c.h = r3(Math.max(24, ceil - c.elev));
 }
@@ -205,6 +218,11 @@ function hoodAddOver(f) {
 function hoodAct(a, id) {
   if (a === 'hood-add') { const f = fixtById(id); if (f) hoodAddOver(f); return true; }
   if (a === 'hood-open') { ui.ed3d = true; ui.edPv = ''; openEditor(id, 'hood'); return true; }
+  // 0.64.284 (hoodshape.js): a hood shape to start from; a part clicked on the Face tab's picture.
+  if (a === 'hood-preset') { hoodPresetApply(id); return true; }
+  if (/^hood-hs-/.test(a) && typeof hsAct === 'function') return hsAct(a, id);
+  if (/^hood-band-/.test(a) && typeof hoodBandAct === 'function') return hoodBandAct(a, id);
+  if (a === 'hood-pick') { const j = id.indexOf(':'), cid = id.slice(0, j), k = id.slice(j + 1), was = ui.hoodPick; ui.hoodPick = k === 'front' ? { cab: cid, front: true } : { cab: cid, i: +k }; if (was && was.cab === cid && (was.front ? k === 'front' : was.i === +k)) ui.hoodPick = null; renderQuick(); return true; }
   const [cid, arg] = String(id).split('|'), c = cab(cid); if (!c) return true;
   switch (a) {
     case 'hood-style': { const l = libItem(arg); if (l) mutate(() => hoodSetStyle(c, l)); return true; }
@@ -212,9 +230,81 @@ function hoodAct(a, id) {
     case 'hood-over': mutate(() => hoodOver(c)); return true;
     case 'hood-ceil': mutate(() => hoodCeil2(c)); return true;
     case 'hood-variant': { const v = HOOD_VAR_OF[c.moz]; if (!v) return true; const to = v[1] ? HOOD_VARIANT[v[0]].off : v[0], d1 = mozDef(to); if (!d1) return true;
-      mutate(() => { c.moz = to; delete c.mozPrm; if (typeof cabLog === 'function') cabLog(c, `${HOOD_VARIANT[v[0]].label}: ${v[1] ? 'no' : 'yes'}`); }); return true; }
+      mutate(() => { const swap = () => { c.moz = to; delete c.mozPrm; }; if (typeof hoodRestyle === 'function') hoodRestyle(c, swap); else swap(); if (typeof cabLog === 'function') cabLog(c, `${HOOD_VARIANT[v[0]].label}: ${v[1] ? 'no' : 'yes'}`); }); return true; }
     case 'hood-fitcut': mutate(() => hoodFitCut(c)); return true;
+    case 'hood-std-set': hoodStdFrom(c); return true;
+    case 'hood-std-put': hoodStdToHood(c); return true;
     case 'hood-prm-reset': mutate(() => { const p = { ...(c.mozPrm || {}) }; delete p[arg]; c.mozPrm = p; }); return true;
   }
   return false;
 }
+
+// Face and Shape tabs for a hood (0.64.261, Ayden 2026-12-07: the Mozaik hoods rebuilt so every tab edits them). The
+// hood keeps Mozaik's parts and cuts; these tabs show its front and side and hold the settings that change each.
+const HOOD_FACE_KEYS = ['hoodpanels', 'hoodstilew', 'hoodrailw', 'hoodframegap', 'hoodapronh', 'hoodtopapronh', 'toppenmold', 'botpenmold', 'toptrim',
+  'penmoldth', 'penmoldh', 'penmoldw', 'hoodstrap', 'hoodstrapquty', 'addfaceframe', 'lowerdoorh', 'railw', 'crownh',
+  'hoodcutw', 'hoodcutd', 'hoodcutin', 'blowerw', 'blowerd', 'blowercutin', 'blowerh'];
+const HOOD_SHAPE_KEYS = ['hoodtaperin', 'hoodtaperbulge', 'hoodtaperstarttop', 'hoodsideh', 'sidetaperin', 'sidetaperbulge', 'hoodtopd', 'microwaved',
+  'hchimp', 'hchimh', 'vaulth', 'inside_hoodrad', 'insidehoodrad', 'hoodboth', 'insidecabh', 'insidecabd', 'hoodlegw',
+  'hoodbotrec', 'hbotrec', 'hoodbotrecess', 'hoodbotelev', 'bottomh'];
+HOOD_PRM.hoodtopd = HOOD_PRM.hoodtopd || ['Top depth', 'len', 'How deep the top is, front to back'];
+
+function hoodSizeRow(c) {
+  const R = 'cab:' + c.id;
+  return `<div class="grid4">${fld('Width', R, 'w', c.w, 'len')}${fld('Height', R, 'h', c.h, 'len')}${fld('Depth', R, 'd', c.d, 'len')}${fld('Bottom off the floor', R, 'elev', c.elev, 'len')}</div>`;
+}
+function hoodFaceTab(c) {
+  // 0.64.290 (Ayden 2026-12-08: "still cant edit this as good as mozaik"): laid out like Mozaik's Face tab. The front is
+  // split into sections (hoodsecs.js): click one on the drawing, split it, set its type, hinge and size on the right.
+  const pk = ui.hoodPick && ui.hoodPick.cab === c.id ? ui.hoodPick : { i: -1 };
+  const f = mozFrontSVG(c, 0, 0, { withDefs: true, pick: pk }), mats = (f.mats || []).filter(Boolean), m = Math.max(c.w, c.h) * 0.04, sd = (hoodSkirtOf(c) || {}).drop || 0;
+  // 0.64.291 (Ayden 2026-12-08: "top section is always red even when i select the skirt"): a picked part (the skirt, a side...)
+  // is the one shown picked; no section is red until a section is clicked again.
+  const can = hoodFaceCan(c), F = can ? hsBox(c) : null, lay = can ? hsLayout(c, F) : null, part = pk.i >= 0, sel = can && !part ? hsSel(c, lay) : null;
+  const pic = `<svg class="hood-pic hood-fe" data-cab="${c.id}" viewBox="${-m - 1} ${-c.h - m} ${c.w + 2 * m + 2} ${c.h + 2 * m + sd}"><defs>${typeof texDefs === 'function' ? texDefs(mats) : ''}</defs>${f.svg}${can ? hsOverlay(c, lay, sel, F) : ''}</svg>`;
+  const skirt = typeof hoodSkirtSection === 'function' ? hoodSkirtSection(c) : '';
+  if (!can) return `<div class="psec box">${secHead('face', 'Front', 'violet')}<div class="hood-view">${pic}</div>${typeof hoodPickPanel === 'function' ? hoodPickPanel(c) : ''}${typeof hoodToggles === 'function' ? hoodToggles(c) : ''}</div>${skirt}`;
+  const R = 'cab:' + c.id, sk = hoodSkirtOn(c);
+  const bottom = `<div class="fs-bottom">
+      <label class="fs-b"><span>Face style</span>${ctl(R, 'hoodDoor', c.hoodDoor || '', 'select', { options: [{ v: '', l: 'Mozaik frame (as the hood comes)' }, { v: 'same', l: 'Same as the doors' }, ...doorStyleOpts(c.hoodDoor)], label: 'Face style' })}</label>
+      <span class="fs-gap"></span>
+      ${typeof hsSkirtLeaf === 'function' && hsSkirtLeaf(c) ? '' : `<button class="btn sm" data-act="hood-hs-skirt" data-id="${c.id}" title="Add a skirt as the front's bottom section; the front above stops on it">Add skirt</button>`}
+      <button class="btn sm" data-act="hood-hs-equal" data-id="${c.id}" title="Every section the same size: Lock off on every width and height">Equal sizes</button>
+      <button class="btn sm" data-act="hood-hs-clear" data-id="${c.id}" title="Back to one front the whole face. Undo brings it back.">Clear</button></div>`;
+  return `<div class="hs-tab">
+    <div class="fs-work"><div class="fs-draw hood-view">${pic}</div>${part ? `<aside class="fs-panel hs-panel">${hoodPickPanel(c)}<div class="note show">${isPhone() ? 'Tap' : 'Click'} a section of the front to split or size it.</div></aside>` : hsPanel(c, lay, sel)}</div>
+    ${bottom}
+    <div class="fs-status">${isPhone() ? 'Tap' : 'Click'} a section to pick it. Split it with the buttons on the right; Lock keeps a width or height when the others change.</div>
+    </div>
+    ${hoodFaceOn(c) ? hsAdjust(c, sel) : ''}${hoodSkirtOf(c) && !hsSkirtLeaf(c) ? skirt : ''}`;
+}
+// The hood seen from its left end (as the shape editor's side view: the wall on the left, the front on the right): each
+// part on the left half drawn flat, back to front.
+function hoodSideSVG(c) {
+  const r = mozRun(c); if (!r) return '';
+  const polys = [];
+  r.parts.forEach((q, i) => {
+    if (!(q.qty > 0) || q.outline.length < 3 || q.group === 'metal') return;
+    const m0 = r.mats[i], T = m0 ? m0.thick * 25.4 : q.T, f = mozPlace(q, T);
+    if (mozKerf(r, q, c.w * 25.4, c.d * 25.4)) return;
+    [0, T].forEach(z => { const pts = q.outline.map(p => f(p.x, p.y, z)); const mx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
+      if (mx > c.w / 2 + 0.5) return; polys.push({ mx, pts, end: /end|side/i.test(q.name) }); });
+  });
+  polys.sort((a, b) => b.mx - a.mx);
+  const m = Math.max(c.d, c.h) * 0.08, sw = Math.max(c.d, c.h) / 400;
+  const body = polys.map(p => `<polygon points="${p.pts.map(t => `${(c.d - t.y).toFixed(3)},${(-t.z).toFixed(3)}`).join(' ')}" fill="${p.end ? '#efe9de' : '#f7f4ee'}" stroke="#6b6458" stroke-width="${sw}" stroke-linejoin="round"/>`).join('');
+  const fs = Math.max(c.d, c.h) / 30;
+  const dims = `<text x="${c.d / 2}" y="${m * 0.7}" font-size="${fs}" text-anchor="middle" fill="#555">${esc(fmtLen(c.d, 1))} deep</text>
+    <text x="${c.d + m * 0.3}" y="${-c.h / 2}" font-size="${fs}" fill="#555" dominant-baseline="middle">${esc(fmtLen(c.h, 1))}</text>
+    <text x="0" y="${-c.h - m * 0.3}" font-size="${fs * 0.8}" fill="#888">Wall</text><text x="${c.d}" y="${-c.h - m * 0.3}" font-size="${fs * 0.8}" fill="#888" text-anchor="end">Front</text>`;
+  return `<svg class="hood-pic" viewBox="${-m} ${-c.h - m} ${c.d + 2.6 * m} ${c.h + 2 * m}">${body}${dims}</svg>`;
+}
+function hoodShapeTab(c) {
+  const rows = hoodPrmRows(c, HOOD_SHAPE_KEYS);
+  // 0.64.284: any hood can be shaped (side profile, front, top) on top of its own Mozaik settings (hoodshape.js).
+  return `${typeof hoodShapeViews === 'function' ? hoodShapeViews(c) : ''}<div class="psec box">${secHead('ruler', 'Side as built', 'teal')}<div class="hood-view">${hoodSideSVG(c)}</div>${hoodSizeRow(c)}
+      ${rows ? `<div class="grid3 hood-prm">${rows}</div>` : '<div class="note">This style has no side settings of its own in Mozaik. Shape it above.</div>'}
+      <div class="note">${rows ? 'These are Mozaik\'s own formulas for this hood: change the taper, curve or bands and every part, kerf cut and CNC path follows. ' : ''}Seen from the left end, the wall on the left.</div></div>`;
+}
+
+// The hood's front (door-style front, sections, Mozaik frame moved in) is in hood.js.

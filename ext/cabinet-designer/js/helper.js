@@ -23,6 +23,18 @@ const HELP_RULES = [
     help: 'A cabinet that runs into a wall, another cabinet or an appliance. Fix slides it to the nearest free spot on its wall.' },
   { id: 'uppers', label: 'Wall cabinets too close to the countertop', def: 'tell',
     help: 'A wall cabinet over a base cabinet that hangs less than 15" over the countertop. Fix raises it to 18" over the countertop when the ceiling leaves room.' },
+  // 0.64.213 (Ayden 2026-12-04: "Built-in checks before a job loads ... overlaps, uppers hitting windows, missing fridge
+  // panels and gaps in a run. Right now I check those with outside scripts"): three more, run on every room when a job opens.
+  { id: 'window', label: 'Cabinets in front of a window', def: 'tell',
+    help: 'A wall or tall cabinet that covers part of a window (casing included), or a countertop that sits above the window sill.' },
+  { id: 'fridge', label: 'Fridge with an open side and no panel', def: 'tell',
+    help: 'A fridge (or the deep cabinet over a fridge space) with no wall, tall cabinet or panel beside it. Fix puts in the full-height fridge panels.' },
+  { id: 'rungap', label: 'Open gaps in a run', def: 'tell',
+    help: 'Two cabinets, or a cabinet and a wall, with an open gap between them from 1/2" up to the size in Settings › Shop (6"), with no filler or appliance in it.' },
+  { id: 'deadcorner', label: 'Dead corners that can be a blind corner', def: 'tell',
+    help: 'An inside corner the base runs both stop short of, where the plain door or drawer base beside it plus the empty corner makes a blind corner with 12" to 24" of doors, and the other run stops 1/2" to 6" past its face. Fix puts in the blind corner (it keeps that base\'s fronts, materials and hardware), takes out a corner filler there and fills the gap on the other wall.' },
+  { id: 'rangetop', label: 'Drawers under a pro rangetop', def: 'fix',
+    help: 'A pro rangetop\'s burner box and knob panel hang about 8-3/4" under the countertop, so the base under it can\'t have a drawer or door up there. Its top row is left open (no front: the rangetop\'s own knob panel fills it) as deep as the rangetop hangs, and the rows under it share the rest.' },
   { id: 'cutoff', label: 'Cutouts that run off their part', def: 'fix',
     help: 'A cut through a part that runs past the part\'s edge (a hood insert cutout wider than the hood\'s bottom would cut the bottom in two). On a hood the insert cutout is made narrower to leave 1" of bottom each side.' },
 ];
@@ -55,40 +67,81 @@ function helpBuildSig(c) {
 // lazy: answer only from what is kept; a cabinet not checked yet goes in the queue (checked a few at a time while the
 // program is idle, then the screen is drawn again) and null comes back.
 const helpQueue = new Map(); let helpQT = null;
+// 0.64.569 (Ayden 2026-12-18: "it doesnt startup nice"): the answers are also kept on this computer between sessions, by
+// a 64-bit hash of the same signature and this version of the program (manifest.json), so the job that opens again
+// (nearly every start) has nothing left to check. A new version starts the kept answers over.
+const helpDisk = { ver: null, m: null, t: null };
+const helpDiskKey = () => (typeof KEY !== 'undefined' ? KEY : 'cd') + '.buildcheck';
+const helpHash = s => { let a = 2166136261, b = 0x9e3779b9; for (let i = 0; i < s.length; i++) { const k = s.charCodeAt(i); a = Math.imul(a ^ k, 16777619); b = Math.imul(b ^ k, 0x85ebca6b) ^ (b >>> 13); } return (a >>> 0).toString(36) + '.' + (b >>> 0).toString(36) + '.' + s.length.toString(36); };
+if (typeof fetch === 'function' && typeof localStorage === 'object') fetch('manifest.json').then(r => r.ok ? r.json() : null).then(mf => {
+  if (!mf || !mf.version) return;
+  let o = null; try { o = JSON.parse(localStorage.getItem(helpDiskKey()) || 'null'); } catch (_) { o = null; }
+  helpDisk.ver = mf.version; helpDisk.m = o && o.ver === mf.version && o.m && typeof o.m === 'object' ? o.m : {};
+}).catch(() => {});
+function helpDiskGet(sig) { const v = helpDisk.m && sig ? helpDisk.m[helpHash(sig)] : null; return Array.isArray(v) ? v : null; }
+function helpDiskPut(sig, v) {
+  if (!helpDisk.m || !sig) return;
+  helpDisk.m[helpHash(sig)] = v;
+  clearTimeout(helpDisk.t);
+  helpDisk.t = setTimeout(() => {
+    const ks = Object.keys(helpDisk.m); if (ks.length > 4000) ks.slice(0, ks.length - 4000).forEach(k => delete helpDisk.m[k]);
+    try { localStorage.setItem(helpDiskKey(), JSON.stringify({ ver: helpDisk.ver, m: helpDisk.m })); } catch (_) {}
+  }, 3000);
+}
 function helpBuild(c, lazy) {
   const sig = helpBuildSig(c), m = sig && helpBuildMemo.get(c.id);
   if (m && m.sig === sig) return m.v;
+  const kept = helpDiskGet(sig); if (kept) { helpBuildMemo.set(c.id, { sig, v: kept }); return kept; }
   if (lazy && sig) { helpQueue.set(c.id, S.roomId); helpKick(); return null; }
-  let v = [];
+  let v = [], warn = null;
   try {
     if (c.moz && typeof mozRun === 'function') v = helpMozClashes(c).map(t => ({ text: t }));
     else if (typeof asmCab === 'function' && !c.noCut) {
-      const r = asmCab(c);
+      const r = asmCab(c); warn = r.warn || null; // 0.64.569: the build asmCab made, not a second one
       // 45° and 90° corners: the assembly doesn't place the return leg's side yet (its holes read as off the part, and its
       // shelf pins as unmatched), so those two are left out until it does.
       const ang = c.corner && (c.corner.type === 'diag' || c.corner.type === 'l');
       v = (r.problems || []).filter(t => !(ang && /\(end \(return\)\)|^Shelf pins|shelf heights have/.test(t))).map(t => ({ text: t }));
     }
-    if (typeof buildParts === 'function' && !c.noCut) [...new Set(buildParts(c).warn || [])].forEach(t => v.push({ text: t }));
+    if (typeof buildParts === 'function' && !c.noCut) [...new Set(warn || buildParts(c).warn || [])].forEach(t => v.push({ text: t }));
   } catch (e) { v = [{ text: 'The build check could not build this one (' + String(e && e.message || e).slice(0, 80) + ')' }]; }
   if (helpBuildMemo.size > 5000) helpBuildMemo.clear();
-  if (sig) helpBuildMemo.set(c.id, { sig, v });
+  if (sig) { helpBuildMemo.set(c.id, { sig, v }); helpDiskPut(sig, v); }
   return v;
 }
+// 0.64.407 (Ayden 2026-12-14: the 3D stutters while a job loads): the checks ran in 40 ms bursts with 15 ms gaps, so for
+// the first seconds of a job (3.6 s of checks on Argil) the 3D got a frame in only between bursts. They now run only in
+// the moments the screen has nothing to draw (requestIdleCallback), one cabinet at least each time so they still finish.
+// 0.64.569 (Ayden 2026-12-18: "it doesnt startup nice, or swap tabs the first time nice"): a job that opens queues every
+// cabinet of every room (Covered Bridge: 88, ~5 s of checks), and the 2 s idle timeout made them run anyway while the
+// program was still opening and the first clicks came in, each check 50-330 ms the click had to wait behind. They now
+// wait until 1.5 s after the last click, key or wheel (and the program's first 2 s), never run when input is waiting,
+// and only fall back to running regardless after 10 s with no idle moment at all.
+let helpInputAt = typeof performance === 'object' ? performance.now() + 500 : 0;
+if (typeof document === 'object') ['pointerdown', 'keydown', 'wheel'].forEach(t => document.addEventListener(t, () => { helpInputAt = performance.now(); }, { capture: true, passive: true }));
+const helpInputWaiting = () => { try { return !!(navigator.scheduling && navigator.scheduling.isInputPending && navigator.scheduling.isInputPending()); } catch (_) { return false; } };
+const helpIdle = f => typeof requestIdleCallback === 'function' ? requestIdleCallback(f, { timeout: 10000 }) : setTimeout(() => f(null), 15);
 function helpKick() {
   if (helpQT) return;
-  helpQT = setTimeout(function step() {
-    const t0 = performance.now();
-    for (const [id, rid] of helpQueue) {
-      helpQueue.delete(id);
+  helpQT = setTimeout(() => helpIdle(function step(dl) {
+    // 0.64.454 (Ayden 2026-12-16: "Walk is still super stuttery"): a walk changes nothing in the job, and one cabinet's
+    // check can take 80 ms (Covered Bridge), a dropped frame every time one ran while walking. They wait for the walk to end.
+    if (typeof WALK === 'object' && WALK.on) { setTimeout(() => helpIdle(step), 1000); return; }
+    const quiet = performance.now() - helpInputAt;
+    if (quiet < 1500 && !(dl && dl.didTimeout)) { setTimeout(() => helpIdle(step), 1500 - quiet + 50); return; }
+    const t0 = performance.now(), left = () => !helpInputWaiting() && (dl && !dl.didTimeout ? dl.timeRemaining() > 4 : performance.now() - t0 < 12);
+    let n = 0;
+    // 0.64.631: each batch in one neighbour window (layout.js nearWindow), as on the screen: the same answers, far fewer walks.
+    nearWindow(() => { for (const [id, rid] of helpQueue) {
+      if (n && !left()) break;
+      helpQueue.delete(id); n++;
       const r = (S.rooms || []).find(x => x.id === rid); if (!r) continue;
       withRoom(r, () => { const c = S.cabinets.find(x => x.id === id); if (c) helpBuild(c); });
-      if (performance.now() - t0 > 40) break;
-    }
-    if (helpQueue.size) { helpQT = setTimeout(step, 15); return; }
-    helpQT = null; helpMemo = { k: '', v: null };
+    } });
+    if (helpQueue.size) { helpIdle(step); return; }
+    helpQT = null; helpMemoClear();
     if (typeof renderDock === 'function') renderDock();
-  }, 60);
+  }), 60);
 }
 const helpPending = () => helpQueue.size;
 
@@ -162,12 +215,82 @@ function helpMozClashes(c) {
 
 /* ---------- The checks ---------- */
 // What each rule finds in the open room (or every room with all). Each: { rule, c, room, text, fix?: () => void }.
-const HELP_GAP = 0.5, HELP_UPPER_MIN = 15, HELP_UPPER_WANT = 18;
-const helpName = c => `${c.name || 'Cabinet'} ${typeof cabTag === 'function' ? cabTag(c) : ''}`.trim();
+const HELP_GAP = 0.5, HELP_UPPER_WANT = 18, HELP_RT_DROP = 8.75;
+// 0.64.213: from Settings › Shop.
+const helpShop = (k, d) => typeof shopVal === 'function' ? +shopVal(k) : d;
+const helpUpperMin = () => helpShop('upperMin', 15);
+const helpName = c => `${c.name || 'Cabinet'} ${typeof cabTag === 'function' && !c._sel ? cabTag(c) : ''}`.trim();
 const helpSame = (a, b) => a.wall === b.wall && a.side === b.side;
 const helpCtTop = c => c.h + (c.elev || 0) + (typeof ctThick === 'function' ? ctThick(c) : 1.5);
-function helpRoomFinds(room, lazy) {
-  const out = [], add = (rule, c, what, fix) => { if (helpMode(rule) !== 'off') out.push({ rule, c, room, what, text: `${helpName(c)}: ${what}`, fix }); };
+// 0.64.213: wall and tall cabinets in front of a window (the window's size takes in its casing), and countertops above
+// its sill. A window is in the wall, so cabinets on either face count.
+function helpWindowFinds(cabs) {
+  const out = [], wins = (typeof fixtList === 'function' ? fixtList() : S.fixtures || []).filter(f => f.kind === 'window' && f.wall && wall(f.wall) && +f.w > 0 && +f.h > 0);
+  wins.forEach(f => {
+    const a0 = +f.off, a1 = a0 + +f.w, z0 = +f.elev || 0, z1 = z0 + +f.h, nm = f.name || 'window';
+    cabs.forEach(c => {
+      if (c.wall !== f.wall || c.made === 'pocketdoors') return;
+      const along = Math.min(a1, c.off + c.w) - Math.max(a0, c.off); if (!(along > 0.5)) return;
+      if (c.cat === 'Base' && !c.noTop) {
+        const ct = helpCtTop(c), over = ct - z0;
+        if (over > 0.25 && (c.elev || 0) < z0) out.push({ c, what: `its countertop sits ${fmtLen(r3(over))}" above the sill of the ${nm}` });
+        return;
+      }
+      const up = Math.min(z1, (c.elev || 0) + c.h) - Math.max(z0, c.elev || 0); if (!(up > 0.5)) return;
+      out.push({ c, what: `covers ${fmtLen(r3(along))}" × ${fmtLen(r3(up))}" of the ${nm}` });
+    });
+  });
+  return out;
+}
+// 0.64.213: a fridge (or the deep upper over a fridge space on a bid job) with a side nothing covers: no wall, tall cabinet,
+// panel or tall filler within 1". Fix puts in the fridge panels (madeprod.js addFridgePanels), as Layout › Fridge panels does.
+function helpFridgeFinds() {
+  // Fridge panels turned off (Layout › Fridge panels, or a bid drawn Exactly): none are missing.
+  if (typeof fridgeOpenings !== 'function' || (typeof lay === 'function' && !lay().fridgePanels)) return [];
+  const out = [], ops = fridgeOpenings(), ups = new Set(ops.flatMap(o => o.up.map(k => k.id)));
+  ops.forEach(o => {
+    const top = Math.max(84, o.fx ? +o.fx.h || 0 : 0, ...o.up.map(k => k.elev + k.h)), spec = { d: 24, outset: 0, elev: 0, h: top };
+    const near = obstacles(o.wall, o.side, spec, null).filter(b => !(o.fx && b.id === o.fx.id) && !o.up.some(k => k.id === b.id));
+    const open = [-1, 1].filter(dir => {
+      const edge = dir < 0 ? o.a0 : o.a1;
+      return !near.some(b => { const gap = dir < 0 ? edge - b.a1 : b.a0 - edge; if (gap < -0.01 || gap > 1.01) return false;
+        if (b.kind === 'wall') return true; if (b.kind !== 'cab') return false; if (ups.has(b.id)) return true;
+        const k = cab(b.id); return !!k && (k.made === 'panel' || k.made === 'privacy' || (k.h >= 70 && (k.elev || 0) < 1)); });
+    });
+    if (!open.length) return;
+    const c = o.up[0] || (o.fx ? { id: o.fx.id, name: o.fx.name || 'Fridge', _sel: 'fixt' } : null); if (!c) return;
+    const sides = (o.side === 1) === (open.length === 1 && open[0] < 0) ? 'left' : 'right', fx = o.fx;
+    out.push({ c, what: `${o.fx ? 'the fridge' : 'the fridge space under it'} has ${open.length > 1 ? 'both sides' : 'its ' + sides + ' side'} open with no panel`,
+      fix: () => { const r = curRoom(); if (r && typeof addFridgePanels === 'function') addFridgePanels(r, fx || undefined); } });
+  });
+  return out;
+}
+// 0.64.213: open gaps in a run from 1/2" up to Settings › Shop › Gaps in a run (6"): between two cabinets at the same
+// height, or between a cabinet and a wall with no filler there. Each gap is found once (from the cabinet on its low side).
+// Gaps under 1/2" are the Small gaps rule; an appliance in the gap is what stands next, so it isn't a gap.
+function helpRunGaps(cabs) {
+  const out = [], mx = helpShop('runGapMax', 6); if (!(mx > HELP_GAP)) return out;
+  cabs.forEach(c => {
+    // Cabinets only: shop-made pieces (shelves, panels, legs) and Mozaik products (fillers, hoods, shelves) stand where drawn.
+    if (c.made || c.moz) return;
+    [-1, 1].forEach(dir => {
+      const n = typeof nearestAt === 'function' && nearestAt(c, dir); if (!n || !(n.gap >= HELP_GAP - 0.01 && n.gap <= mx + 0.01)) return;
+      const end = (dir < 0) === (c.side === 1) ? 'L' : 'R';
+      if (n.kind === 'wall') {
+        if (fillersOf(c).some(f => f.end === end) || hasPanel(c, end)) return;
+        out.push({ c, what: `${fmtLen(r3(n.gap))}" open to the wall on its ${end === 'L' ? 'left' : 'right'} (no filler)` });
+        return;
+      }
+      if (n.kind !== 'cab' || dir < 0) return;
+      const o = S.cabinets.find(x => x.id === n.id); if (!o || o.autoOf || !helpSame(c, o) || (typeof isFloatShelf === 'function' && isFloatShelf(o)) || (o.made && o.made !== 'panel')) return;
+      if (fillersOf(c).some(f => f.end === end) || fillersOf(o).some(f => f.end !== end)) return;
+      out.push({ c, what: `${fmtLen(r3(n.gap))}" open gap to the next cabinet (${(typeof cabTag === 'function' && cabTag(o)) || o.name})`, key: `${fmtLen(r3(n.gap))}" open gap to the next cabinet` });
+    });
+  });
+  return out;
+}
+function helpRoomFinds(room, lazy, noBuild) {
+  const out = [], add = (rule, c, what, fix) => { if (helpMode(rule) !== 'off' && !(noBuild && rule === 'build')) out.push({ rule, c, room, what, text: `${helpName(c)}: ${what}`, fix }); };
   const cabs = S.cabinets.filter(c => c.wall && wall(c.wall) && c.made !== 'pocketdoors' && !c.autoOf);
   if (helpMode('gaps') !== 'off') cabs.forEach(c => {
     // Only the gap on the cabinet's far end, so each gap is found once; something on the other side is a cabinet too.
@@ -184,14 +307,35 @@ function helpRoomFinds(room, lazy) {
     if (!conflicts(c)) return;
     add('overlap', c, `runs into a wall, a cabinet or an appliance`, () => { if (typeof settle === 'function') settle(c); });
   });
-  if (helpMode('uppers') !== 'off') cabs.filter(c => c.cat === 'Wall' && !(typeof isHood === 'function' && isHood(c)) && !c.made).forEach(u => {
+  if (helpMode('uppers') !== 'off') cabs.filter(c => cabKind(c) === 'Wall' && !hoodKind(c) && !c.made).forEach(u => {
     const under = cabs.filter(b => b.cat === 'Base' && helpSame(b, u) && Math.min(b.off + b.w, u.off + u.w) - Math.max(b.off, u.off) > 1 && !b.made);
     if (!under.length) return;
     const top = Math.max(...under.map(helpCtTop)), gap = u.elev - top;
-    if (!(gap > -0.01 && gap < HELP_UPPER_MIN)) return;
+    // 0.64.202: one standing on the top (a hutch, open shelving on the counter) is meant to.
+    if (!(gap > 0.25 && gap < helpUpperMin() - 0.01)) return;
     add('uppers', u, `${fmtLen(r3(gap))}" over the countertop`, () => {
-      const want = r3(top + HELP_UPPER_WANT), m = typeof ceilMax === 'function' ? ceilMax(u) : Infinity;
+      const want = r3(top + Math.max(HELP_UPPER_WANT, helpUpperMin())), m = typeof ceilMax === 'function' ? ceilMax(u) : Infinity;
       u.elev = r3(Math.min(want, isFinite(m) ? m - u.h : want));
+    });
+  });
+  if (helpMode('window') !== 'off') helpWindowFinds(cabs).forEach(x => add('window', x.c, x.what));
+  if (helpMode('fridge') !== 'off') helpFridgeFinds().forEach(x => add('fridge', x.c, x.what, x.fix));
+  if (helpMode('rungap') !== 'off') helpRunGaps(cabs).forEach(x => { add('rungap', x.c, x.what); if (x.key && out.length && out[out.length - 1].c === x.c) out[out.length - 1].key = x.key; });
+  if (helpMode('deadcorner') !== 'off' && typeof deadCorners === 'function') deadCorners().forEach(d => {
+    if (!d.plan) return;
+    const p = d.plan;
+    add('deadcorner', p.nb, `with the dead corner beside it, can be a ${dcLen(p.W)} blind corner (${dcLen(p.open)} of doors)`, () => { const q = deadCorners().find(x => x.plan && x.plan.nb.id === p.nb.id); if (q) dcApply(q.plan); });
+  });
+  // 0.64.202 (Ayden 2026-12-03, Covered Bridge range wall: "all the gas burners are coming through the top drawer ...
+  // like the knobs"): the rangetop model hangs HELP_RT_DROP under the top's surface (fixtures.js puts it 1-1/4" above).
+  if (helpMode('rangetop') !== 'off') (S.fixtures || []).filter(f => f.cooktop && f.mount === 'apron' && f.wall).forEach(f => {
+    const mid = f.off + f.w / 2, c = cabs.find(b => b.cat === 'Base' && b.wall === f.wall && b.side === f.side && mid >= b.off && mid <= b.off + b.w && Array.isArray(b.rows) && b.rows.length && !b.made);
+    if (!c) return;
+    const need = Math.ceil((HELP_RT_DROP - (typeof ctThick === 'function' ? ctThick(c) : 1.5)) * 4) / 4, t = c.rows[0];
+    if (t.type === 'open' && (+t.h || 0) >= need - 0.01) return;
+    add('rangetop', c, `its top ${t.type === 'door' ? 'door' : t.type === 'drawer' ? 'drawer' : 'front'} is behind the rangetop's knob panel and burner box (they hang ${fmtLen(need)}" into the cabinet)`, () => {
+      const fl = { type: 'open', h: need, count: 1 };
+      if (t.type !== 'open' && +t.h > 0 && (t.count || 1) === 1 && c.rows.length > 1 && +t.h <= need + 4) c.rows[0] = fl; else if (t.type === 'open') c.rows[0] = fl; else c.rows.unshift(fl);
     });
   });
   if (helpMode('cutoff') !== 'off' && typeof mozOffPart === 'function') S.cabinets.filter(c => c.moz).forEach(c => {
@@ -199,17 +343,23 @@ function helpRoomFinds(room, lazy) {
     const hood = typeof hoodFitCut === 'function' && typeof isHood === 'function' && isHood(c) && typeof hoodCutKey === 'function' && hoodCutKey(c);
     add('cutoff', c, `a cut runs ${fmtLen(r3(Math.max(...o.map(x => x.over)) / 25.4))}" past the edge of the ${o[0].name}`, hood ? () => hoodFitCut(c) : null);
   });
-  if (helpMode('build') !== 'off') S.cabinets.forEach(c => (helpBuild(c, lazy) || []).forEach(x => add('build', c, x.text)));
+  if (helpMode('build') !== 'off' && !noBuild) S.cabinets.forEach(c => (helpBuild(c, lazy) || []).forEach(x => add('build', c, x.text)));
   return out;
 }
 // Kept while nothing changes (the tab, its count and the print box all ask on every redraw).
-let helpMemo = { k: '', v: null };
+// 0.64.585: one kept answer for this room and one for every room. The Helper tab asks for both on each redraw, so a
+// single kept answer was always the other one and both were worked out again every time (Covered Bridge 30 ms a redraw);
+// and while cabinets still wait for their build check (all through a walk) nothing was kept at all. The number still
+// waiting is part of the key now, so each answer is worked out again as the checks come in.
+let helpMemo = { room: { k: '', v: null }, all: { k: '', v: null } };
+function helpMemoClear() { helpMemo = { room: { k: '', v: null }, all: { k: '', v: null } }; }
 function helpFinds(all) {
   if (!helperOn()) return [];
   let k = '';
-  try { k = [all ? 'all' : S.roomId, JSON.stringify(helpLoad().rules), all ? JSON.stringify(S.rooms) : JSON.stringify([S.cabinets, S.walls, S.fixtures || [], curRoom().settings || {}])].join('|'); } catch (_) { k = ''; }
-  if (k && helpMemo.k === k) return helpMemo.v;
-  const v = helpFindsNow(all); if (k && !helpPending()) helpMemo = { k, v }; return v;
+  try { k = [all ? 'all' : S.roomId, helpPending(), JSON.stringify(helpLoad().rules), all ? JSON.stringify(S.rooms) : JSON.stringify([S.cabinets, S.walls, S.fixtures || [], curRoom().settings || {}])].join('|'); } catch (_) { k = ''; }
+  const m = all ? helpMemo.all : helpMemo.room;
+  if (k && m.k === k) return m.v;
+  const v = helpFindsNow(all); if (k) { m.k = k; m.v = v; } return v;
 }
 function helpFindsNow(all) {
   const rooms = all ? (S.rooms || []) : [typeof curRoom === 'function' ? curRoom() : null].filter(Boolean);
@@ -217,6 +367,42 @@ function helpFindsNow(all) {
   const out = [];
   rooms.forEach(r => (typeof withRoom === 'function' ? withRoom(r, () => out.push(...helpRoomFinds(r, true))) : out.push(...helpRoomFinds(r, true))));
   return out;
+}
+
+/* ---------- Job check when a job opens ---------- */
+// 0.64.213 (Ayden 2026-12-04: "Built-in checks before a job loads"): every room of a job that opens (drawn, from a bid or
+// from Mozaik) is checked for overlaps, cabinets in front of windows, fridges with no panels, open gaps in runs and the rest
+// of the helper's rules (the part-by-part build check keeps running in the background as before). What it finds is listed
+// by room at the top of the Helper tab, which opens; nothing is changed.
+let helpJobChk = null;
+function helpJobCheckNow() {
+  const rooms = S.rooms || [], by = [];
+  rooms.forEach(r => { const f = withRoom(r, () => helpRoomFinds(r, true, true)); if (f.length) by.push({ room: r, groups: helpGroups(f) }); });
+  const n = by.reduce((t, x) => t + x.groups.length, 0);
+  helpJobChk = { job: S.job && S.job.name, path: typeof jobs !== 'undefined' ? jobs.path : '', at: Date.now(), by, n, rooms: rooms.length };
+  return helpJobChk;
+}
+function helpOnOpen() {
+  helpJobChk = null;
+  if (typeof quoteCheckWarm === 'function') quoteCheckWarm(); // 0.64.569: Pricing's Quote check worked out in a quiet moment
+  if (!helperOn()) return;
+  setTimeout(() => {
+    let r; try { r = helpJobCheckNow(); } catch (e) { return; }
+    if (r.n) {
+      ui.dock = 'helper'; ui.dockOpen = true; ui.dockWas = undefined;
+      if (typeof renderDock === 'function') renderDock();
+      if (typeof relayoutView === 'function') requestAnimationFrame(relayoutView);
+      flash(`Job check: ${r.n} thing${r.n === 1 ? '' : 's'} to look at in ${r.by.length} room${r.by.length === 1 ? '' : 's'}. See the Helper tab.`);
+    } else flash(`Job check: no overlaps, cabinets over windows, open fridge sides or gaps in ${r.rooms === 1 ? 'the room' : `${r.rooms} rooms`}.`);
+  }, 400);
+}
+function helpJobChkHtml() {
+  const J = helpJobChk; if (!J || !J.n || (typeof jobs !== 'undefined' && J.path !== jobs.path)) return '';
+  const rule = id => (HELP_RULES.find(r => r.id === id) || {}).label || '';
+  return `<div class="hlp-jobchk"><div class="row-actions"><b>Job check when it opened: ${J.n} thing${J.n === 1 ? '' : 's'} to look at</b><button class="btn sm" data-act="help-jobchk">Check again</button><button class="btn sm" data-act="help-jobchk-x">Hide</button></div>
+    ${J.by.map(x => `<div class="hlp-room"><b>${esc(x.room.name)}</b>${x.room.id === S.roomId ? ' <span class="chip cab">Open</span>' : ''}</div>
+      ${x.groups.slice(0, 12).map(g => `<div class="hlp-item"><span>${icon('hint')}<span class="muted">${esc(rule(g.rule))}:</span> ${esc(g.text)}</span><span class="hlp-btns"><button class="btn sm" data-act="help-show" data-id="${g.list[0].c._sel || 'cab'}:${x.room.id}:${g.list[0].c.id}">Show</button></span></div>`).join('')}
+      ${x.groups.length > 12 ? `<div class="note">and ${x.groups.length - 12} more in ${esc(x.room.name)}</div>` : ''}`).join('')}</div>`;
 }
 
 /* ---------- Running after each edit ---------- */
@@ -238,7 +424,7 @@ function helperSync() {
     }
     if (done.length) {
       const by = {}; done.forEach(x => { by[x.rule] = (by[x.rule] || 0) + 1; });
-      const say = { gaps: 'closed a small gap', ceiling: 'brought a cabinet under the ceiling', overlap: 'slid a cabinet clear', uppers: 'raised a wall cabinet', cutoff: 'fitted a hood insert cutout' };
+      const say = { gaps: 'closed a small gap', ceiling: 'brought a cabinet under the ceiling', overlap: 'slid a cabinet clear', uppers: 'raised a wall cabinet', deadcorner: 'made a dead corner a blind corner', rangetop: 'left the top of the cabinet under a rangetop open for it', cutoff: 'fitted a hood insert cutout' };
       helpSaid = 'Helper ' + Object.entries(by).map(([k, n]) => (say[k] || 'fixed something') + (n > 1 ? ` (${n})` : '')).join(', ') + '. Undo to keep it as you had it, or turn this off on the Helper tab.';
       setTimeout(() => { if (helpSaid) { flash(helpSaid); helpSaid = ''; } }, 0);
     }
@@ -258,7 +444,8 @@ function helpSetOn(on) {
 // The same thing found on many cabinets is one line with the cabinets named (225 drawers with the same slide warning).
 function helpGroups(finds) {
   const g = new Map();
-  finds.forEach(x => { const k = x.rule + '|' + (x.rule === 'build' ? x.what : x.text); if (!g.has(k)) g.set(k, { rule: x.rule, what: x.what, list: [] }); g.get(k).list.push(x); });
+  // 0.64.213: the same gap between many cabinets (a row of 22 vanities) is one line too.
+  finds.forEach(x => { const k = x.rule + '|' + (x.rule === 'build' ? x.what : x.key || x.text); if (!g.has(k)) g.set(k, { rule: x.rule, what: x.key || x.what, list: [] }); g.get(k).list.push(x); });
   return [...g.values()].map(G => {
     const L = G.list, names = L.map(x => (typeof cabTag === 'function' && cabTag(x.c)) || x.c.name);
     G.text = L.length > 1 ? `${G.what} (${L.length} cabinets: ${names.slice(0, 8).join(', ')}${L.length > 8 ? '…' : ''})` : L[0].text;
@@ -275,11 +462,11 @@ function helperDock() {
   }).join('');
   const G = helpShown = helpGroups(finds), pend = helpPending();
   const list = !p.on ? '<div class="note">The helper is off. Nothing is checked or fixed for you.</div>' : (G.length
-    ? `<div class="hlp-list">${G.slice(0, 30).map((x, i) => `<div class="hlp-item"><span>${icon('hint')}${esc(x.text)}</span><span class="hlp-btns"><button class="btn sm" data-act="help-show" data-id="${x.list[0].c.id}">Show</button>${x.fix ? `<button class="btn sm primary" data-act="help-fix" data-id="${i}">Fix${x.list.length > 1 ? ' all ' + x.list.length : ''}</button>` : ''}</span></div>`).join('')}</div>
+    ? `<div class="hlp-list">${G.slice(0, 30).map((x, i) => `<div class="hlp-item"><span>${icon('hint')}${esc(x.text)}</span><span class="hlp-btns"><button class="btn sm" data-act="help-show" data-id="${x.list[0].c._sel || 'cab'}:${x.list[0].c.id}">Show</button>${x.fix ? `<button class="btn sm primary" data-act="help-fix" data-id="${i}">Fix${x.list.length > 1 ? ' all ' + x.list.length : ''}</button>` : ''}</span></div>`).join('')}</div>
       ${G.filter(x => x.fix).length > 1 ? `<div class="row-actions"><button class="btn sm" data-act="help-fixall">Fix everything that can be fixed</button></div>` : ''}`
     : pend ? '' : `<div class="note hlp-ok">${icon('check')}Nothing to fix in this room. Every cabinet built and went together.</div>`)
     + (p.on && pend ? `<div class="note">Building and checking ${pend} cabinet${pend === 1 ? '' : 's'}…</div>` : '');
-  return `<div class="hlp"><div class="hlp-head"><label class="checkrow"><input type="checkbox" data-act="help-on" ${p.on ? 'checked' : ''}> <b>Drawing helper ${p.on ? 'on' : 'off'}</b></label>
+  return `<div class="hlp">${p.on ? helpJobChkHtml() : ''}<div class="hlp-head"><label class="checkrow"><input type="checkbox" data-act="help-on" ${p.on ? 'checked' : ''}> <b>Drawing helper ${p.on ? 'on' : 'off'}</b></label>
     <span class="note">Builds every cabinet as you draw, checks it goes together, and fixes or flags mistakes. Kept on this computer. H turns it on and off.</span></div>
     ${list}${other > 0 ? `<div class="note">${other} more in other rooms.</div>` : ''}
     <details class="hlp-rules"><summary>What it watches for</summary>${rows}</details>${p.on ? helpLibHtml() : ''}</div>`;
@@ -322,9 +509,13 @@ function helpLibHtml() {
 }
 function helpAct(a, id, el) {
   if (a === 'help-lib') { helpLibCheck(); return true; }
+  if (a === 'help-jobchk') { const r = helpJobCheckNow(); renderDock(); if (!r.n) flash('Job check: nothing to look at now.'); return true; }
+  if (a === 'help-jobchk-x') { helpJobChk = null; renderDock(); return true; }
   if (a === 'help-on') { helpSetOn(el ? el.checked : !helperOn()); return true; }
   if (a === 'help-mode') { const [r, m] = String(id).split(':'); helpSetMode(r, m); return true; }
-  if (a === 'help-show') { ui.sel = { type: 'cab', id }; render(); return true; }
+  if (a === 'help-show') { const [t, ...rest] = String(id).split(':'), rid = rest.length > 1 ? rest.shift() : null, cid = rest.join(':');
+    if (rid && rid !== S.roomId && typeof switchRoom === 'function') { switchRoom(rid); goTab('room'); }
+    ui.sel = { type: t === 'fixt' ? 'fixt' : 'cab', id: cid }; render(); return true; }
   if (a === 'help-fix' || a === 'help-fixall') {
     const pick = (a === 'help-fix' ? [helpShown[+id]].filter(Boolean) : helpShown).flatMap(g => g.list).filter(x => x.fix);
     if (!pick.length) return true;

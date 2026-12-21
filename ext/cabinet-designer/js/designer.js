@@ -1,10 +1,12 @@
 // Cabinet designer: build a custom cabinet with a live 3D and front preview, then save it to the library.
 'use strict';
 let designerViewer = null;
+const shopDim = (cat, k, d) => typeof shopVal === 'function' ? +shopVal(String(cat).toLowerCase() + k) || d : d;
 function blankDesign(cat = 'Base') {
   return {
     sourceLib: null, name: 'Custom ' + cat.toLowerCase() + ' cabinet', cat,
-    w: 24, h: cat === 'Wall' ? 36 : cat === 'Tall' ? 90 : 34.5, d: cat === 'Wall' ? 12 : 24, elev: cat === 'Wall' ? 54 : 0,
+    // 0.64.213: sizes from Settings › Shop.
+    w: 24, h: shopDim(cat, 'H', cat === 'Wall' ? 36 : cat === 'Tall' ? 90 : 34.5), d: shopDim(cat, 'D', cat === 'Wall' ? 12 : 24), elev: cat === 'Wall' ? shopDim('wall', 'Elev', 54) : 0,
     rows: clone(cat === 'Base' ? FACE_PRESETS[2].rows : cat === 'Wall' ? FACE_PRESETS[1].rows : FACE_PRESETS[9].rows),
     params: {}, construction: defaultConstruction(cat),
     cabMatT: '', drawerMatT: '', doorT: '', slide: '', hinge: '', partT: '', appliedL: false, appliedR: false, custom: [], inserts: [],
@@ -130,7 +132,9 @@ function customRows(ref, list) {
 function sideSectionSVG(c, maxH, open) {
   const p = effParams(c), fr = computeFronts(c, p), lay = interiorLayout(c, p, fr), t = lay.t, D = c.d, H = c.h;
   const tk = hasToe(c) ? p.toeKickHeight : 0, ts = tk ? p.toeKickSetback : 0, ft = 0.75, bt = 0.25, by = D - p.backInset - bt;
-  const Y = z => -z, rect = (cls, x, z, w, h, x2 = '') => `<rect class="${cls} nss" x="${x}" y="${Y(z + h)}" width="${w}" height="${h}"${x2}/>`;
+  // 0.64.600: a piece with no height or width (a drawer row shorter than its box clearance, a Mozaik product with no
+  // inside) is left out: a negative size is an error in the page (the Commercial bid's cabinet types draw every kind).
+  const Y = z => -z, rect = (cls, x, z, w, h, x2 = '') => !(w > 0 && h > 0) ? '' : `<rect class="${cls} nss" x="${x}" y="${Y(z + h)}" width="${w}" height="${h}"${x2}/>`;
   const feet = onFeet(c, p);
   let s = feet ? `<path class="sec-box nss" d="M0 ${-tk}H${D}V${-H}H0Z"/>` : `<path class="sec-box nss" d="M${ts} 0H${D}V${-H}H0V${-tk}H${ts}Z"/>`;
   if (onLadder(c, p) && tk) { const yf = ts + (p.toeSkin !== 'off' ? t : 0); s += rect('sec-part', yf, 0, t, tk) + rect('sec-part', D - t, 0, t, tk); }
@@ -141,7 +145,7 @@ function sideSectionSVG(c, maxH, open) {
   const travel = D * 0.85;
   lay.rollouts.forEach(ro => { s += rect('ev-dbox', 1 - (open ? travel : 0), ro.z, by - 2, ro.h); });
   lay.trays.forEach(tr => { s += rect('ev-dbox', 1, tr.z0 + 0.5, by - 2, tr.z1 - tr.z0 - 1, ' stroke-dasharray="2 2"'); });
-  lay.bins.forEach(bn => { const bh = Math.min(20, bn.z1 - bn.z0 - 2); s += rect('ev-bin', 1.5 - (open ? travel : 0), bn.z0 + 0.5, by - 3, bh, ' rx="1"'); });
+  lay.bins.forEach(bn => { const bh = Math.min(+((c.inserts || [])[bn.ins] || {}).canH || 20, bn.z1 - bn.z0 - 2); s += rect('ev-bin', 1.5 - (open ? travel : 0), bn.z0 + 0.5, by - 3, bh, ' rx="1"'); });
   const rows = new Map(); fr.forEach(f => { if (!rows.has(f.row)) rows.set(f.row, f); });
   rows.forEach(f => {
     const h = f.z1 - f.z0;

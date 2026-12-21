@@ -126,14 +126,15 @@ function cncPartFile(scoped) {
     // (found by the 2026-11-20 assembly check). Such a pair goes to the CNC as a left and a right, one the mirror of the other.
     const pair = cncHanded(p, ops, outline, L, W);
     const kind = partKind(p.kind), frontKey = Object.keys(kind.edges).find(k => /^front$/i.test(kind.edges[k]));
-    used.add(m.id);
+    // 0.64.335: a material with more than one sheet size sends each part on the sheet it is cut from (its own CNC material).
+    const mid = sheetAreaKey(m, L / 25.4, W / 25.4); used.add(mid);
     (pair ? [[!cncFlip(p, top), ' (left)', '-L'], [cncFlip(p, top), ' (right)', '-R']] : [[cncFlip(p, top), '', '']]).forEach(([fl, nm, sfx]) => {
       const v = fl ? flipped(outline, edgeKeys, ops) : { outline, edgeKeys, ops: pair ? ops.map(o => ({ ...o })) : ops };
       const frontEdge = frontKey ? v.edgeKeys.indexOf(frontKey) : -1;
       // For CNC Cutlist's part labels: which outline edges are banded (edge name + band), the room and the part's note.
       const eb = p.edgebanding || {}, bands = v.edgeKeys.map(k => k && eb[k] ? { edge: eb[k].edge, band: eb[k].band } : null);
       parts.push({
-        id: `${ri + 1}-${c.label}-${pi + 1}${sfx}`, name: p.name + nm, cabinet: c.label, ...(c.category ? { cabinetType: String(c.category).toLowerCase() } : {}), material: m.id, quantity: pair ? p.qty / 2 : p.qty,
+        id: `${ri + 1}-${c.label}-${pi + 1}${sfx}`, name: p.name + nm, cabinet: c.label, ...(c.category ? { cabinetType: String(c.category).toLowerCase() } : {}), material: mid, quantity: pair ? p.qty / 2 : p.qty,
         outline: v.outline, grain: m.grain ? 'x' : 'none', ...(frontEdge >= 0 ? { frontEdge } : {}), ...(group ? { panelGroup: group } : {}), ops: v.ops,
         room: rm.name, ...(bands.some(Boolean) ? { bands } : {}), ...(p.comment ? { comment: String(p.comment) } : {}),
       });
@@ -158,11 +159,15 @@ function cncPartFile(scoped) {
     const f = Number(sm.feedRate);
     return { ...(f >= 10 && f <= 200 && f !== 100 ? { feedRate: Math.round(f) } : {}), ...(sm.color ? { color: sm.color } : {}), ...(tx && tx.startsWith('data:image/') ? { texture: tx } : {}), textureSize: (sm.texScale || 24) * 25.4 };
   };
-  const materials = d.materials.filter(m => used.has(m.id)).map(m => ({
-    id: m.id, name: m.name, thickness: m.thickness, grain: !!m.grain,
-    sheet: { length: Math.max(m.sheetLength, m.sheetWidth), width: Math.min(m.sheetLength, m.sheetWidth), trim: CNC_TRIM },
-    ...look(m.id),
-  }));
+  // A material's other sheet sizes go as materials of their own ("<name> 49 × 121", id <id>@<n>), so the optimizer puts
+  // each part on the sheet it was picked for.
+  const materials = d.materials.flatMap(m => [m.id, ...[...used].filter(k => k.startsWith(m.id + '@')).sort()].filter(k => used.has(k)).map(k => {
+    const { s } = sheetOfKey(k), big = s && s.i ? { sheetLength: s.l * 25.4, sheetWidth: s.w * 25.4 } : m;
+    return {
+      id: k, name: s && s.i ? `${m.name} ${sheetName(s)}` : m.name, thickness: m.thickness, grain: !!m.grain,
+      sheet: { length: Math.max(big.sheetLength, big.sheetWidth), width: Math.min(big.sheetLength, big.sheetWidth), trim: CNC_TRIM },
+      ...look(m.id),
+    }; }));
   // The tool library and machine settings go along, so CNC Cutlist cuts with the same tools, tabs and ramps (O12, O14).
   const lib = typeof CNC_LIB !== 'undefined' ? { tools: CNC_LIB.tools.map(t => ({ ...t })), machine: { ...CNC_LIB.machine } } : {};
   return { file: { format: 'cabinet-cnc-parts', version: 1, units: 'mm', job: { name: d.job.name }, ...lib, materials, parts }, skipped };

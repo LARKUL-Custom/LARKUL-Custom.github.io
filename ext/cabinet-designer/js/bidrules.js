@@ -9,10 +9,18 @@
 //    another automatic panel, are turned off, so nothing is built that can't be seen or doesn't fit.
 //  - LARKUL rules only (0.60.8, Ayden 2026-11-20): an inside corner that both base runs stop short of (no corner cabinet,
 //    the corner left empty) gets his Mozaik Corner Filler sized to the gap, and the tops carry on over it to the corner.
+//  - LARKUL rules only (0.64.195, Ayden 2026-12-03): before that, a dead corner becomes a blind corner base when one fits
+//    (deadcorner.js; Layout › Blind corners in empty corners, on to start). The corner filler is for the rest.
 //  - The overlap check (boxes that run into each other, into a wall, past a wall's end or above the ceiling) runs on
 //    every room, and what it finds goes in the import message and the job notes.
 'use strict';
 
+// 0.64.433 (Ayden 2026-12-15, Covered Bridge scullery: "the appliance garage didnt hinge at the top like we had it"):
+// ONE test for "a cabinet the bid brought in", for every bid rule. A native takeoff (the Bid Reader / chat takeoff .json,
+// Jobs › Import job) builds its boxes through the Mozaik import, so they carry fromMozaik, not fromBid; the inbox path
+// marks fromBid. Hinges (sides + lift-up), pulls, stacked/glass doors and shelf rails tested fromBid alone, so on a
+// takeoff import they never ran: the garage's "lift-up door" note came in as a side-hinged door.
+const bidCabOf = c => !!(c && (c.fromBid || c.fromMozaik));
 const bidTx = r => [r.code, r.product, r.material, r.notes].filter(Boolean).join(' ').toLowerCase();
 const bidByOthers = r => r.by === 'others' || /\bby\s*(others|owner|gc)\b|\bn\.?i\.?c\b|\bofci\b|\bnot in contract\b/.test(bidTx(r));
 
@@ -24,8 +32,22 @@ function bidRules(rooms, tk, done) {
     bidFinishLook(tk, done);
     bidToe(tk, done);
     bidBrief(tk, done);
+    // 0.64.208: with no brief from the bid, the doors are the shop's Shaker bevel too (bidBrief does it when there is one).
+    if (!(tk && tk.brief && typeof tk.brief === 'object')) {
+      const bevel = (S.doorTemplates || []).find(t => t.id === 'door-shbevel'), d = S.job.defaults = S.job.defaults || {};
+      if (bevel && d.doorT !== bevel.id) { d.doorT = bevel.id; done.options.push(`doors are ${bevel.name} (the shop default; the bid names no door style)`); }
+    }
+    // 0.64.336 (Covered Bridge rev8): each row's material, T&G backs, curtains and U notch fronts (bidlooks.js).
+    if (typeof bidRowLooks === 'function') { bidRowLooks(rooms, tk, done); bidTGBacks(rooms, done); bidCurtains(rooms, tk, done); bidNotchFronts(rooms, done); }
     bidFaces(rooms, done);
+    // 0.64.322 (Ayden 2026-12-09, Covered Bridge broom tall and pantry doors "not the same as in the drawing").
+    bidDoorWords(rooms, done);
     bidShelves(rooms, done);
+    if (!done.exact && lay().blindCorners !== false && typeof bidBlindCorners === 'function') {
+      done.blindNotes = [];
+      done.blindCorners = bidBlindCorners(rooms, done.blindNotes);
+      if (done.blindCorners) done.options.push(`${done.blindCorners} dead corner${done.blindCorners === 1 ? '' : 's'} made into blind corner${done.blindCorners === 1 ? '' : 's'}`);
+    }
     if (!done.exact && typeof isCornerFiller === 'function') {
       done.cornerChecks = [];
       done.cornerFill = bidCornerFillers(rooms, done.cornerChecks);
@@ -36,10 +58,34 @@ function bidRules(rooms, tk, done) {
       done.cornerOff = bidCornerPanels(rooms);
       if (done.cornerOff) done.options.push(`${done.cornerOff} automatic end panel${done.cornerOff === 1 ? '' : 's'} left off where ${done.cornerOff === 1 ? 'it' : 'they'} would run into a corner cabinet`);
     }
+    if (typeof bidHinges === 'function') bidHinges(rooms, done);
+    // 0.64.319 (Ayden 2026-12-09: "a lot of these have knobs in the plans and handles on our drawing"): knobs or pulls per box.
+    if (typeof bidPulls === 'function') {
+      const dflt = (c, type) => { const dt = doorTpl(cabSet(c, 'doorT')); return hw(cabSet(c, 'pull') || (type === 'door' ? dt.pull : dt.drawerPull)); };
+      const np = bidPulls(rooms, S.hardware, dflt); if (np) done.options.push(`knobs or pulls set from the bid on ${np} cabinet${np === 1 ? '' : 's'}`);
+    }
+    // 0.64.489 (Ayden 2026-12-16, Covered Bridge scullery): size priority when a run doesn't add up (bidfit.js, rule 3.14):
+    // appliance towers hold their appliance's width, plain uppers give way first, fillers flex but stay, and uppers drawn
+    // over a base line up with it. Before the column and run-end line-ups below, so they follow the fitted boxes.
+    if (typeof bidFitRuns === 'function') {
+      const ft = bidFitRuns(rooms); done.fitNotes = ft.notes;
+      if (ft.grown) done.options.push(`${ft.grown} appliance cabinet${ft.grown === 1 ? '' : 's'} widened to hold ${ft.grown === 1 ? 'its' : 'their'} appliance (the plain cabinets beside gave way)`);
+      if (ft.fixed) done.options.push(`${ft.fixed} overlap${ft.fixed === 1 ? '' : 's'} fixed by size priority (the lower cabinet gave way)`);
+      if (ft.aligned) done.options.push(`${ft.aligned} upper${ft.aligned === 1 ? '' : 's'} lined up with the cabinet under ${ft.aligned === 1 ? 'it' : 'them'}`);
+    }
     done.flushFill = bidFlushFillers(rooms);
+    done.counterEnds = bidCounterEnds(rooms);
+    // 0.64.319 (Ayden 2026-12-09, Covered Bridge scullery: "the appliance garage ... is wider than the cabinet above it and
+    // you can see on the plans they are the same width"): a cabinet right under an upper lines up with it.
+    const ua = bidUnderUpper(rooms); if (ua) done.options.push(`${ua} cabinet${ua === 1 ? '' : 's'} under an upper lined up with ${ua === 1 ? 'it' : 'them'}`);
+    // 0.64.317 (Ayden 2026-12-09, Covered Bridge island back: "4 panels ... the design and cost needs to reflect this").
+    const pf = bidPanelFields(rooms); if (pf) done.options.push(`${pf} panel${pf === 1 ? '' : 's'} made with fields in the door style (mid stiles from the bid)`);
+    if (done.counterEnds) done.options.push(`${done.counterEnds} cabinet${done.counterEnds === 1 ? '' : 's'} on the counter lined up with the end of the base run under ${done.counterEnds === 1 ? 'it' : 'them'}`);
     done.overlaps = bidOverlaps(rooms);
+    if (typeof bidPassRooms === 'function') bidPassRooms(rooms, done);
     bidCeilLights(rooms, tk, done);
     bidJoinDoors(rooms, done);
+    rooms.forEach(rm => (rm.cabinets || []).forEach(c => { delete c.bidMat; }));
   } finally { S.rooms = keepRooms; }
   return done;
 }
@@ -57,13 +103,13 @@ function bidCeilLights(rooms, tk, done) {
   rooms.forEach(rm => withRoom(rm, () => {
     if ((rm.lights || []).some(l => l.kind === 'ceiling')) return;
     const real = (rm.walls || []).filter(w => !w.island && !w.hidden);
-    if (real.length < 2) return;
+    if (!real.length) return;
     const keep = rm.walls; rm.walls = real;
     let P;
     try { P = puckSpots(true, canSpacing(), 60); } finally { rm.walls = keep; }
     if (!P.length) return;
     rm.lights = rm.lights || [];
-    P.forEach(p => rm.lights.push({ id: uid('lt'), kind: 'ceiling', style: 'can', temp: 'warm', x: Math.round(p.x), y: Math.round(p.y), auto: true }));
+    P.forEach(p => rm.lights.push({ id: uid('lt'), kind: 'ceiling', style: 'can', x: Math.round(p.x), y: Math.round(p.y), auto: true }));
     n += P.length; nr++;
   }));
   done.lights = n;
@@ -83,13 +129,39 @@ function bidTopFor(text) {
 }
 function bidTopsByOthers(rooms, tk, done) {
   const key = n => String(n || '').trim().toLowerCase();
+  // 0.64.368 (Covered Bridge blind Bid it, $9,114 of stone priced): the job's stone tops come from one fabricator, so when every
+  // stone top the bid reads is by others, a room with bases but no top rows read (the reader missed them) is by others too.
+  const isWood0 = r => r.category === 'wood top' || (/butcher|end\s*grain|wood\s*top/.test(bidTx(r)) && !bidByOthers(r));
+  const stone0 = (tk.rows || []).filter(r => r.category === 'countertop' && !isWood0(r));
+  const allOthers = stone0.length > 0 && stone0.every(bidByOthers);
   rooms.forEach(rm => withRoom(rm, () => {
-    const tops = (tk.rows || []).filter(r => r.category === 'countertop' && key(r.room || 'Room') === key(rm.name));
+    // 0.64.336 (Covered Bridge rev8 "the wood tops ... tops arent extending over the panels"): wood tops the shop makes
+    // (butcher block) are drawn the same way, in that wood and priced as wood tops; each room's tops show the stone or wood
+    // the bid names (room look 'tops').
+    const isWood = r => r.category === 'wood top' || (/butcher|end\s*grain|wood\s*top/.test(bidTx(r)) && !bidByOthers(r));
+    const tops = (tk.rows || []).filter(r => (r.category === 'countertop' || r.category === 'wood top') && key(r.room || 'Room') === key(rm.name));
     const bases = S.cabinets.filter(c => c.cat === 'Base');
-    if (!tops.length || !bases.length) return;
-    const others = tops.filter(bidByOthers);
-    // Every top in the room by others: drawn on the cabinets for the look, priced at $0.
-    if (others.length === tops.length) {
+    if (!bases.length) return;
+    if (!tops.length) {
+      if (allOthers && rm.topSq == null) { rm.topSq = 0; done.options.push(`no countertops read for ${rm.name}: priced $0 like the job's other tops (by others), check it`); }
+      return;
+    }
+    const others = tops.filter(r => bidByOthers(r) && !isWood(r)), wood = tops.filter(isWood);
+    const look = typeof bidTopTex === 'function' ? bidTopTex(tops.map(bidTx).join(' ')) : '';
+    if (look) rm.tex = { ...(rm.tex || {}), tops: look };
+    if (wood.length === tops.length) {
+      const t = typeof bidWoodTopTpl === 'function' ? bidWoodTopTpl(wood.map(bidTx).join(' ')) : null;
+      if (t) {
+        rm.settings = { ...(rm.settings || {}), countertop: t.id }; rm.autoTops = true;
+        done.options.push(`${t.name} tops in ${rm.name} drawn and priced as wood tops we make`);
+        tops.forEach(r => { r._drawn = true; });
+        rm.bidItems = (rm.bidItems || []).filter(it => it.cat !== 'wood top');
+      }
+    }
+    // Every stone top in the room by others: drawn on the cabinets for the look, priced at $0. Wood tops we make in the same
+    // room (a banquette seat deck) keep their own wood price (topRateOf prices wood tops apart from the room's $/sq ft).
+    // 0.64.368: was "every top by others", so one wood seat deck put the kitchen's stone back at the shop rate.
+    else if (others.length && others.length === tops.length - wood.length) {
       const t = bidTopFor(others.map(bidTx).join(' '));
       rm.settings = { ...(rm.settings || {}), ...(t ? { countertop: t.id } : {}) };
       rm.autoTops = true; rm.topSq = 0;
@@ -137,7 +209,16 @@ function bidFaceSays(notes) {
 function bidFaces(rooms, done) {
   let n = 0;
   for (const rm of rooms) for (const c of rm.cabinets || []) {
-    if (!(c.fromMozaik || c.fromBid) || !c.notes || c.moz || c.made || c.corner || !Array.isArray(c.rows) || !c.rows.length) continue;
+    // 0.64.190 (Ayden 2026-12-03, Covered Bridge: "def a lot wrong in the pantry, look at the base fronts"): "3 drawer" came
+    // in as drawers side by side (a drawer row with count 3). With no door row under them and no words for side by side,
+    // they are stacked: one drawer per row, the first row keeping its height.
+    if (bidCabOf(c) && !c.moz && !c.made && Array.isArray(c.rows) && c.rows.some(r => r.type === 'drawer' && (r.count | 0) > 1)
+      && !c.rows.some(r => r.type === 'door') && !/side[- ]by[- ]side|\b(2|two|3|three) (wide|across)\b/i.test(c.notes || '')) {
+      c.rows = c.rows.flatMap(r => r.type === 'drawer' && (r.count | 0) > 1 ? Array.from({ length: r.count | 0 }, () => ({ ...r, count: 1 })) : [r]); n++;
+    }
+    // 0.64.190: a floating shelf whose notes say "brass railing" (copper, nickel, black) gets that rail.
+    if (bidCabOf(c) && !c.shelfRail && typeof isShelfPiece === 'function' && isShelfPiece(c)) { const m = /\b(brass|copper|nickel|black)\s+rail/i.exec(c.notes || ''); if (m) c.shelfRail = m[1].toLowerCase(); }
+    if (!bidCabOf(c) || !c.notes || c.moz || c.made || c.corner || !Array.isArray(c.rows) || !c.rows.length) continue;
     if (/sink|lav|vanity|micro|\bmw\b|oven|hood|open|corner|blind|susan|pantry pull|trash|waste/i.test(`${c.libId || ''} ${c.name || ''}`)) continue;
     if (c.rows.some(r => !['door', 'drawer'].includes(r.type))) continue;
     const say = bidFaceSays(c.notes), dr = c.rows.filter(r => r.type === 'drawer').reduce((a, r) => a + Math.max(1, r.count | 0), 0);
@@ -154,14 +235,51 @@ function bidFaces(rooms, done) {
   if (n) done.options.push(`doors and drawers set from the bid's notes on ${n} cabinet${n === 1 ? '' : 's'}`);
 }
 
+// 0.64.322 (Ayden 2026-12-09, Covered Bridge kitchen north wall: the broom tall and pantry door pair "are not the same as
+// in the drawing"): the reader wrote "7in top over two stacked doors 3'-7\" each" and "glass" (rule 4.9), but nothing read
+// those words: the tall came in as one door (a mid rail at most) with solid panels. Now on every bid box:
+//   - "N stacked doors" / "doors stacked" / "door over door": its door row becomes N door rows, one above the other (each
+//     its printed height when the notes give one "each", else sharing the space), keeping single or pair per row;
+//   - "glass" (clear, frosted, seeded, reeded), "mesh", "cane": its doors get that in their panels (row pnl), all door rows
+//     unless the notes say only the upper (top) ones are glass. Not for glass shelves or a glass top.
+const BID_GLASS = [['frosted', /frosted|obscure|satin\s+glass/], ['seeded', /seeded/], ['reeded', /reeded|fluted/], ['mesh', /\bmesh\b|grille/], ['cane', /\bcane\b/], ['glass', /\bglass\b/]];
+function bidDoorWords(rooms, done) {
+  let st = 0, gl = 0;
+  for (const rm of rooms) for (const c of rm.cabinets || []) {
+    if (!bidCabOf(c) || c.moz || c.made || !Array.isArray(c.rows) || !c.rows.length) continue;
+    const t = String(c.notes || '').toLowerCase();
+    const m = t.match(/\b(\d|two|three|four)\s+stacked\s+doors?\b|\bstacked\s+doors?\b|\bdoors?\s+stacked\b|\bdoor\s+over\s+(?:a\s+)?door\b/);
+    const di = c.rows.findIndex(r => r.type === 'door');
+    if (m && di >= 0 && c.rows.filter(r => r.type === 'door').length === 1) {
+      const n = Math.max(2, Math.min(4, (BID_NUM[m[1]] || +m[1] || 2)));
+      const each = t.match(/(\d+)\s*'\s*-?\s*(\d+(?:\.\d+)?)?\s*"?\s*each/), eh = each ? +each[1] * 12 + (+each[2] || 0) : 0;
+      const { mids, ...base } = c.rows[di];
+      const stack = Array.from({ length: n }, (_, i) => ({ ...base, h: eh > 0 && i < n - 1 ? eh : '*' }));
+      c.rows = [...c.rows.slice(0, di), ...stack, ...c.rows.slice(di + 1)]; st++;
+    }
+    const g = BID_GLASS.find(([, re]) => re.test(t));
+    if (g && !/\b(?:no|not|non-?)\s*glass\b|glass\s+(?:shel|top|insert\s+by others)/.test(t)) {
+      const doors = c.rows.filter(r => r.type === 'door' && !r.pnl); if (!doors.length) continue;
+      const onlyTop = /\b(upper|top)\s+(?:doors?\s+)?(?:are\s+)?glass|glass\s+(?:upper|top)\b/.test(t) && doors.length > 1;
+      (onlyTop ? doors.slice(0, 1) : doors).forEach(r => { r.pnl = g[0]; }); gl++;
+    }
+  }
+  if (st) done.options.push(`${st} cabinet${st === 1 ? '' : 's'} with stacked doors split as the bid says`);
+  if (gl) done.options.push(`glass (or mesh/cane) set in the doors of ${gl} cabinet${gl === 1 ? '' : 's'} from the bid's notes`);
+}
+
 /* ---------- The finish look ---------- */
 // The texture or color that best fits the bid's finish words ("Stevens Wood 592 Battle Creek Oak TFM", "white melamine",
 // "PLAM Wilsonart Ashbee Oak"), or ''. Look only: the materials and the price don't change.
 const BID_SPECIES = ['oak', 'maple', 'walnut', 'cherry', 'alder', 'hickory', 'birch', 'ash', 'pine', 'teak'];
+const BID_HOW_WORDS = new Set(['stain', 'stained', 'veneer', 'paint', 'painted', 'finish', 'grade', 'wood', 'satin']);
 function bidFinishPick(text) {
   const t = String(text || '').toLowerCase(); if (!t.trim()) return '';
+  // 0.64.255: a named paint color (SW 0032 Needlepoint Navy) is that exact color.
+  const ph = typeof paintHex === 'function' ? paintHex(text) : ''; if (ph) return ph;
   const list = (typeof TEXLIB !== 'undefined' && Array.isArray(TEXLIB) ? TEXLIB : null) || [];
-  const words = new Set(t.split(/[^a-z0-9]+/).filter(w => w.length > 2));
+  // 0.64.336: "stain", "veneer", "paint" say how, not which picture ("W1 white oak, Aged Oak stain" was White Stain).
+  const words = new Set(t.split(/[^a-z0-9]+/).filter(w => w.length > 2 && !BID_HOW_WORDS.has(w)));
   let best = null, bs = 0;
   list.forEach(x => {
     if (!/^(Wood|Melamine|Paint)\//.test(x.p || '') || /hardware|metal|glass/i.test((x.p || '') + ' ' + (x.c || ''))) return;
@@ -188,7 +306,7 @@ function bidToe(tk, done) {
 function bidShelves(rooms, done) {
   let n = 0;
   for (const rm of rooms) for (const c of rm.cabinets || []) {
-    if (!(c.fromMozaik || c.fromBid) || !c.libParams || c.libParams.shelfCount == null) continue;
+    if (!bidCabOf(c) || !c.libParams || c.libParams.shelfCount == null) continue;
     const said = String(c.notes || '').match(/(\d+)\s*(?:adj(?:ustable)?\.?\s*)?shel(?:f|ves)\b/i);
     // An open shelf unit (0.64.39): the count the row gives goes on its open row too, so the drawing shows it.
     const open = (c.rows || []).filter(r => r.type === 'open' && !r.mw);
@@ -231,47 +349,37 @@ function bidFinishLook(tk, done) {
 const BRIEF_BOX = { plywood: t => /\bply|plywood|veneer|prefinished maple|birch/i.test(t) && !/melamine|tfm/i.test(t), melamine: t => /melamine|tfm|particle|furniture board/i.test(t), mdf: t => /\bmdf\b/i.test(t) };
 const BRIEF_FIN = { laminate: t => /laminate|\bp-?lam\b|\bhpl\b/i.test(t) && !/melamine/i.test(t), melamine: t => /melamine|tfm/i.test(t), wood: t => /veneer|stain|\boak\b|maple|walnut|cherry|alder|hickory|\bwood\b/i.test(t) && !/paint|melamine|laminate|tfm/i.test(t), paint: t => /paint/i.test(t), thermofoil: t => /thermofoil|\brtf\b/i.test(t) };
 const BRIEF_PLAM = /\bhpl\b|\bp-?lam\b|plastic\s*laminate|high[- ]pressure\s*laminate|formica|wilsonart|pionite|nevamar|arborite|\bpl-?\d+\b/i;
-// The bid's plastic laminate as this job's finish (0.64.39): a finish already named for that laminate (its color words),
-// else a new one made here, priced as the shop's PLAM sheet (a material named HPL/PLAM, else melamine at $150), with a
-// slab door in it (laminate on both faces, self edge) and flat end panels. Returns true when it set the finish.
+// The bid's plastic laminate as this job's finish (0.64.39): the shop's PLAM finish (one for every laminate; the color is
+// a look, 0.64.255), with a slab door in it (laminate on both faces, self edge) and flat end panels. Returns true when it
+// set the finish.
 function bidPlamFinish(text, d, set) {
   const seg = String(text).split(/[;\n]/).map(x => x.trim()).find(x => BRIEF_PLAM.test(x) && !/^\s*pl-?\d+\s*\(?verify|not in (the )?legend/i.test(x)) || '';
   if (!seg) return false;
   const color = seg.replace(/\b(hpl|plam|p-lam|plastic laminate|high[- ]pressure laminate)\b/gi, ' ').replace(/,.*$/, '').replace(/\s+/g, ' ').trim().slice(0, 70);
-  const words = color.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2 && !/^(formica|wilsonart|pionite|nevamar|the|and|finish)$/.test(w));
-  const named = x => words.length && words.filter(w => String(x || '').toLowerCase().includes(w)).length >= Math.min(2, words.length);
+  // 0.64.255 RULE (Ayden 2026-12-07: "just using our materials and adjusting the texture"): the laminate's color is a look
+  // on the shop's one PLAM finish, never a finish or sheet of its own per color. The PLAM sheet is the shop's (a material
+  // named HPL/PLAM), else one plain "3/4 Melamine + HPL (PLAM)" made once and reused; its finish "Plastic laminate (PLAM)".
   const mats = S.materials || [], fins = typeof finishList === 'function' ? finishList() : (S.finishes || []);
-  let fin = fins.find(f => named(f.name) && BRIEF_FIN.laminate(f.name + ' PLAM'));
-  if (!fin) {
-    const base = mats.find(m => m.kind === 'sheet' && /\bhpl\b|plam/i.test(m.name || '')) || mats.find(m => m.id === 'm-mel34') || mats.find(m => m.kind === 'sheet');
-    if (!base) return false;
-    const tex = typeof bidFinishPick === 'function' ? bidFinishPick(color) : '';
-    const m = { ...JSON.parse(JSON.stringify(base)), id: uid('m'), name: `3/4 Melamine + HPL ${color} (PLAM)`, cost: /\bhpl\b|plam/i.test(base.name || '') ? base.cost : 150, grain: true, group: 'Laminate' };
-    if (tex && /^textures\//.test(tex)) {
-      m.texture = tex; m.texScale = m.texScale || 24;
-      // And the 3D shows it, as bidFinishLook would have from the finish words.
-      const jt = S.job.tex || {}; S.job.tex = { ...jt, ...Object.fromEntries(['doors', 'drawers', 'finished'].filter(k => !jt[k] || !/^textures\/Wood\//.test(jt[k])).map(k => [k, tex])) };
-    }
-    mats.push(m);
-    S.doorStyles = S.doorStyles || [];
+  const isPlam = m => m && m.kind === 'sheet' && /\bhpl\b|plam/i.test(m.name || '');
+  // A per-color copy an older import made ("3/4 Melamine + HPL WC-1 (PLAM)") is only the fallback.
+  const perColor = m => /^3\/4 Melamine \+ HPL .+ \(PLAM\)$/i.test(m.name || '');
+  // 0.64.380 (Ayden 2026-12-13: imports add no door styles, templates or finishes): the shop's PLAM finish when it has
+  // one, else its Laminate finish; nothing is made.
+  const pm = mats.find(m => isPlam(m) && !perColor(m)) || mats.find(isPlam), made = '';
+  const fin = (pm && fins.find(f => f.front === pm.id)) || fins.find(f => f.id === 'fin-lam') || fins.find(f => /laminate|melamine/i.test(f.name || ''));
+  if (!fin) return false;
+  // The color: a texture that fits the laminate's name, shown on the doors, drawers and finished parts.
+  const tex = typeof bidFinishPick === 'function' ? bidFinishPick(color) : '';
+  if (tex) { const jt = S.job.tex || {}; S.job.tex = { ...jt, ...Object.fromEntries(['doors', 'drawers', 'finished'].filter(k => !jt[k] || !/^textures\/Wood\//.test(jt[k])).map(k => [k, tex])) }; }
+  {
     // 0.64.134 (Ayden 2026-12-01: no door style for every material): the laminate is the finish; the doors are the job's
-    // plain slab template (a new "Slab" one only when the job has none).
-    const isSlab = id => ((S.doorStyles.find(x => x.id === id) || {}).type === 'slab');
-    let dt = (S.doorTemplates || []).find(t => isSlab(t.door) && isSlab(t.drawer || t.door));
-    if (!dt) {
-      let ds = S.doorStyles.find(x => x.type === 'slab' && (!x.design || x.design === 'none'));
-      if (!ds) { ds = { id: uid('ds'), name: 'Slab', type: 'slab', mat: m.id, stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-back', rate: 12, min: 20 }; if (typeof jobDoorLib === 'function' && jobDoorLib()) ds.lib = jobDoorLib(); S.doorStyles.push(ds); }
-      const cur = (S.doorTemplates || []).find(t => t.id === d.doorT) || (S.doorTemplates || [])[0] || {};
-      dt = { ...JSON.parse(JSON.stringify(cur)), id: uid('door'), name: 'Slab', door: ds.id, drawer: ds.id, falseFront: ds.id, minFrameHeight: 99 };
-      if (ds.lib) dt.lib = ds.lib;
-      (S.doorTemplates = S.doorTemplates || []).push(dt);
-    }
-    fin = { id: uid('fin'), name: `${color} PLAM`, front: m.id, panel: m.id, sheet: m.id, solid: m.id };
-    (S.finishes = S.finishes || []).push(fin);
-    d.doorT = dt.id;
+    // plain slab template. 0.64.380: never a new one; with no slab template the doors stay as they are.
+    const isSlab = id => (((S.doorStyles || []).find(x => x.id === id) || {}).type === 'slab');
+    const dt = (S.doorTemplates || []).find(t => isSlab(t.door) && isSlab(t.drawer || t.door)) || (S.doorTemplates || []).find(t => t.id === d.doorT) || {};
+    if (dt.id) d.doorT = dt.id;
     if ((S.panels || []).some(p => p.id === 'p-flat')) d.panelStyle = 'p-flat';
-    set.push(`Finish: made "${fin.name}" (priced as ${base.name}) with ${dt.name} doors, from the bid's "${seg.slice(0, 80)}"`);
-  } else set.push(`Finish changed to ${fin.name} (the bid asks for ${seg.slice(0, 60)})`);
+    set.push(`Finish: ${fin.name}${made} with ${dt.name || 'the job\'s'} doors, the color "${color}" ${tex ? 'shown in 3D' : 'in the notes (no texture fits; pick one in Textures)'}, from the bid's "${seg.slice(0, 80)}"`);
+  }
   d.finish = fin.id;
   return true;
 }
@@ -293,24 +401,30 @@ function bidBrief(tk, done) {
     if (BRIEF_BOX[b.box.kind]) pick('Cabinet boxes', b.box.kind, (S.matTemplates || {}).cabinet, 'cabMatT', t => `${t.name || ''} ${mName(t.carcass)}`, BRIEF_BOX[b.box.kind]);
     else todo.push(`Cabinet boxes: the bid says "${String(b.box.text || b.box.kind).slice(0, 160)}". Check the cabinet material on the job.`);
   }
+  let plam = false;
   if (b.finish && b.finish.kind) {
     const fins = typeof finishList === 'function' ? finishList() : S.finishes;
     // 0.64.39 (WTC 7th Floor, 2026-11-28): Bid Reader sent "laminate or melamine or wood" because the rows also say
     // "white melamine box" and "walnut". A named plastic laminate (HPL, PLAM, Formica, Wilsonart...) on the fronts is the
     // finish: the melamine is the box and the walnut is the laminate's color.
     const kind = BRIEF_FIN[b.finish.kind] ? b.finish.kind : BRIEF_PLAM.test(String(b.finish.text || '')) ? 'laminate' : '';
-    const plam = kind === 'laminate' && bidPlamFinish(String(b.finish.text || ''), d, set);
+    plam = kind === 'laminate' && bidPlamFinish(String(b.finish.text || ''), d, set);
     if (plam) { /* set by bidPlamFinish */ }
     else if (kind) pick('Finish', kind, fins, 'finish', f => f.name || mName(f.front), BRIEF_FIN[kind]);
     else todo.push(`Finish: the bid allows ${b.finish.kind} ("${String(b.finish.text || '').slice(0, 160)}"). Pick the one to price.`);
   }
-  if (b.doors && BRIEF_DOOR[b.doors.style]) {
-    const fk = b.finish && BRIEF_FIN[b.finish.kind], dt = S.doorTemplates || [];
-    // A door style in the bid's finish first (melamine shaker for a melamine job), then any of that style.
-    const both = t => BRIEF_DOOR[b.doors.style](t) && (!fk || fk(t));
-    const txt = x => `${x.name || ''} ${mName(x.door)}`;
-    pick('Door style', b.doors.style, dt, 'doorT', txt, dt.some(x => both(txt(x))) ? both : BRIEF_DOOR[b.doors.style]);
-  }
+  // 0.64.208 RULE (Ayden 2026-12-04: "he should have just done shaker bevel as a default unless job states door style"):
+  // doors are the shop's Shaker bevel unless the bid names a style; a named style takes a template the job already has
+  // (a shaker is Shaker bevel). The finish, stain or hardware never makes a door template of its own: the finish is the
+  // job's Finish, pulls are the hardware picks. Nothing new is made here; with no fit it says so in the notes.
+  const dts = S.doorTemplates || [], bevel = dts.find(t => t.id === 'door-shbevel') || dts.find(t => /^shaker bevel$/i.test(t.name || ''));
+  const style = b.doors && BRIEF_DOOR[b.doors.style] ? b.doors.style : '';
+  if (plam && !style) { /* a laminate job's slab doors (bidPlamFinish) */ }
+  else if (!style || style === 'shaker') {
+    if (bevel) { const was = (dts.find(t => t.id === d.doorT) || {}).name; d.doorT = bevel.id; set.push(`Door style: ${bevel.name} (${style ? 'the bid asks for shaker' : 'the shop default; the bid names no door style'}${was && was !== bevel.name ? `; was ${was}` : ''})`); }
+    else if (style) pick('Door style', style, dts, 'doorT', x => `${x.name || ''} ${mName(x.door)}`, BRIEF_DOOR[style]);
+  } else pick('Door style', style, dts, 'doorT', x => `${x.name || ''} ${((S.doorStyles || []).find(y => y.id === x.door) || {}).name || ''}`, BRIEF_DOOR[style]);
+  if (/inset/.test(String(b.construction || '')) && !/face\s*frame/.test(String(b.construction || '')) && d.faceFrame !== 'inset') todo.push('Construction: the bid draws frameless inset fronts. The job is frameless overlay; pick Inset on Settings › Construction if the fronts are inset.');
   if (b.construction === 'face frame' && (!d.faceFrame || d.faceFrame === 'none')) todo.push('Construction: the bid calls for face frame cabinets. Pick a face frame on the job (Settings › Face frame).');
   // 0.64.39: the brief's toe height is set on the job, not only noted (WTC: A642 says 4", the job kept 3.5").
   if (+b.toe >= 2 && +b.toe <= 6 && !(done.options || []).some(o => /toe kick/.test(o))) {
@@ -377,6 +491,75 @@ function bidFlushFillers(rooms) {
       const pa = cabPoly(a), pb = cabPoly(b); if (!pa || !pb) return;
       const dd = bidPolyDepth(pa, pb); if (dd > 0.05) b.outset = r3((b.outset || 0) - dd);
     }));
+  }));
+  return n;
+}
+// 0.64.313 (Ayden 2026-12-08, Covered Bridge hutch: "that top goes all the way to the edge of the cabinet and the
+// countertop cabinet is on that edge as well"): a cabinet that sits on the counter (hutch, appliance garage, counter
+// tower) near the end of a base run lines up with that end, so its side (and its end panel) is flush with the base
+// run's side (and its panel), and the top, which runs to the base run's end, runs to the edge under it. The reader
+// scales these off the elevation and lands them an inch or two in or out; within 3" of the run's end is the end.
+// Anything stacked right over it moves with it. Notes that say it steps in or is held back keep it where it was read.
+// Returns the cabinets moved (stacks count once).
+// 0.64.317 (Ayden 2026-12-09: the island bar panel "is sectioned as well with shaker panels ... 4 panels, we can make that in
+// one panel but the design and cost needs to reflect this"): a panel product whose notes give its fields ("4 recessed shaker
+// panels", "3 fields") is one panel in the room's door style with N - 1 mid stiles, so it draws, cuts and prices as a framed
+// panel with N fields (priceFront counts the extra mids). Any panel: island backs, end panels, bar panels.
+const BID_NUMS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
+function bidPanelFields(rooms) {
+  let n = 0;
+  rooms.forEach(rm => (rm.cabinets || []).forEach(c => {
+    if (c.made !== 'panel' || c.autoOf) return;
+    const m = String(c.notes || '').toLowerCase().match(/\b(\d|one|two|three|four|five|six|seven|eight)\s+(?:recessed\s+|raised\s+|flat\s+|inset\s+)?(?:shaker\s+|framed\s+)?(?:panels|fields|sections)\b/);
+    if (!m) return;
+    const k = +m[1] || BID_NUMS[m[1]] || 0; if (k < 1) return;
+    c.panelDoor = c.panelDoor || 'same';
+    c.pSplit = { ...(c.pSplit || {}), S: Math.max(0, k - 1) }; n++;
+  }));
+  return n;
+}
+// A cabinet on the counter (bottom 30" to 42" up) with an upper sitting right on it or just above it (an appliance garage or hutch on the counter under a wall
+// cabinet), about as wide (within 2") and mostly under it, takes the upper's x and width: the plans draw them as one
+// column, and a scaled or stile-folded size an inch or two off would stick out past the upper. Not when the notes say it
+// steps in or is set narrower, or when something else is in the way at its height.
+function bidUnderUpper(rooms) {
+  let n = 0;
+  rooms.forEach(rm => withRoom(rm, () => {
+    const sd = k => +k.side || 1, top = k => (+k.elev || 0) + (+k.h || 0);
+    S.cabinets.forEach(c => {
+      if (c.cat === 'Base' || c.autoOf || c.made || !c.wall || !((+c.elev || 0) >= 30 && (+c.elev || 0) <= 42)) return;
+      if (/\b(step|steps|stepped|set ?back|held back|inset from|narrower)\b/i.test(c.notes || '')) return;
+      const u = S.cabinets.find(k => k !== c && !k.autoOf && !k.made && k.wall === c.wall && sd(k) === sd(c) && (+k.elev || 0) >= top(c) - 0.5 && (+k.elev || 0) <= top(c) + 3
+        && Math.abs(k.w - c.w) <= 2 && Math.min(k.off + k.w, c.off + c.w) - Math.max(k.off, c.off) >= 0.6 * Math.min(k.w, c.w));
+      if (!u || (Math.abs(u.off - c.off) < 0.05 && Math.abs(u.w - c.w) < 0.05)) return;
+      const a0 = u.off, a1 = u.off + u.w, lo = +c.elev || 0, hi = top(c);
+      if (S.cabinets.some(k => k !== c && k !== u && !k.autoOf && k.wall === c.wall && sd(k) === sd(c) && k.off < a1 - 0.05 && a0 < k.off + k.w - 0.05 && (+k.elev || 0) < hi - 0.05 && lo < top(k) - 0.05)) return;
+      c.off = r3(u.off); c.w = r3(u.w); n++;
+    });
+  }));
+  return n;
+}
+function bidCounterEnds(rooms) {
+  let n = 0;
+  rooms.forEach(rm => withRoom(rm, () => {
+    const sd = k => +k.side || 1, near = (a, b) => Math.abs(a - b) <= 3;
+    const bases = S.cabinets.filter(k => k.cat === 'Base' && !k.autoOf && !k.made && k.wall && !((+k.elev || 0) > 1));
+    const sits = S.cabinets.filter(c => c.cat !== 'Base' && !c.autoOf && !c.made && c.wall && !/\b(step|steps|stepped|set ?back|held back|inset from)\b/i.test(c.notes || '')
+      && bases.some(b => b.wall === c.wall && sd(b) === sd(c) && (+c.elev || 0) >= b.h - 0.5 && (+c.elev || 0) <= b.h + 3.5 && b.off < c.off + c.w && c.off < b.off + b.w));
+    sits.forEach(c => {
+      const row = bases.filter(b => b.wall === c.wall && sd(b) === sd(c));
+      // The base under each end of the cabinet that is the end of its run (no base butted past it).
+      const startB = row.find(b => near(b.off, c.off) && b.off < c.off + c.w && !row.some(k => k !== b && Math.abs(k.off + k.w - b.off) < 0.5));
+      const endB = row.find(b => near(b.off + b.w, c.off + c.w) && b.off + b.w > c.off && !row.some(k => k !== b && Math.abs(k.off - (b.off + b.w)) < 0.5));
+      const dx = startB ? startB.off - c.off : endB ? (endB.off + endB.w) - (c.off + c.w) : 0;
+      if (Math.abs(dx) < 0.05) return;
+      const stack = S.cabinets.filter(k => k === c || (!k.autoOf && k.wall === c.wall && sd(k) === sd(c) && Math.abs(k.off - c.off) < 0.1 && Math.abs(k.w - c.w) < 0.1 && (+k.elev || 0) > (+c.elev || 0)));
+      // Nothing else at that height in the way where it moves to.
+      const a0 = c.off + dx, a1 = c.off + c.w + dx, lo = +c.elev || 0, hi = Math.max(...stack.map(k => (+k.elev || 0) + k.h));
+      if (S.cabinets.some(k => !stack.includes(k) && !k.autoOf && k.wall === c.wall && sd(k) === sd(c) && k.off < a1 - 0.05 && a0 < k.off + k.w - 0.05 && (+k.elev || 0) < hi - 0.05 && lo < (+k.elev || 0) + k.h - 0.05)) return;
+      stack.forEach(k => { k.off = r3(k.off + dx); });
+      n++;
+    });
   }));
   return n;
 }

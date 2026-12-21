@@ -8,7 +8,9 @@ function switchRoom(id) {
   ui.sel = null; ui.drawing = null; ui.ghost = null; fixSel();
   if (roomViewer) roomViewer.fitted = false;
   render();
-  if (ui.tab === 'room') requestAnimationFrame(() => { fitView(); renderRoom(); });
+  // 0.64.436: the plan is fitted to the new room once it is laid out; the 3D view was built by render() just above, and
+  // building it a second time here doubled the wait for every room change.
+  if (ui.tab === 'room') requestAnimationFrame(() => { fitView(); if (ui.viewMode !== '3d') renderRoom(); });
 }
 function addRoom() {
   const r = newRoom(uid('r'), 'Room ' + (S.rooms.length + 1), []);
@@ -25,6 +27,10 @@ function duplicateRoom(src) {
   (r.shapes = r.shapes || []).forEach(s => { s.id = uid('s'); s.wall = ids[s.wall] || s.wall; });
   (r.fixtures = r.fixtures || []).forEach(f => { f.id = uid('fx'); f.wall = ids[f.wall] || f.wall; });
   r.ctRuns = Object.fromEntries(Object.entries(r.ctRuns || {}).map(([k, v]) => [k.split(':').map(p => ids[p] || p).join(':'), v]));
+  // 0.64.253: molding run edits are keyed by the run's first cabinet (c.<id>, b.<id>, a split piece <key>><cut>).
+  (r.genMolds || []).forEach(g => { g.wall = ids[g.wall] || g.wall; });
+  (r.soffits || []).forEach(s => { s.wall = ids[s.wall] || s.wall; }); // 0.64.430
+  r.moldRuns = Object.fromEntries(Object.entries(r.moldRuns || {}).map(([k, v]) => [k.replace(/^([cb])\.([^>]+)/, (m, t, id) => t + '.' + (ids[id] || id)), v]));
   return r;
 }
 function roomThumb(r) {
@@ -61,15 +67,24 @@ function renderJob() {
     </div>
     <div class="card stats"><div class="stat"><span class="eyebrow">Rooms</span><b>${S.rooms.reduce((a, r) => a + roomN(r), 0)}</b></div><div class="stat"><span class="eyebrow">Cabinets</span><b>${S.rooms.reduce((a, r) => a + r.cabinets.length * roomN(r), 0)}</b></div><div class="stat"><span class="eyebrow">Parts</span><b>${parts}</b></div><div class="stat"><span class="eyebrow">Machining ops</span><b>${ops}</b></div>${saveNote ? `<div class="warnbox">${esc(saveNote)}</div>` : ''}</div>
   </div>
+  ${typeof gplCard === 'function' ? `<div class="card cardbody">${gplCard()}</div>` : ''}
   ${(() => { const G = sameRoomGroups(); return G.length ? `<div class="card cardbody samerooms"><h3>${icon('copy')}Rooms drawn the same</h3><div class="note">These rooms are exact copies. Make each set one room with a count: it is drawn and edited once, and priced, cut and ordered that many times.</div>
     ${G.map(g => `<div class="samerow"><span><b>${esc(g[0].name)}</b> and ${g.length - 1} more: ${esc(g.slice(1).map(x => x.name).join(', '))}</span><button class="btn sm primary" data-act="room-join-same" data-id="${g[0].id}">Make one room ×${g.reduce((a, x) => a + roomN(x), 0)}</button></div>`).join('')}</div>` : ''; })()}
+  ${(() => { // 0.64.156: show the bid's rooms, the additions, or all; additions can be moved after the bid's rooms.
+    const nA = S.rooms.filter(r => r.add).length, sh = ui.roomShow || 'all';
+    if (!nA && sh === 'all') return `<div class="roomshow"><span class="note">Mark a room as an Addition (box on its card) to price it apart from the bid.</span></div>`;
+    const b = (k, l) => `<button role="tab" data-act="rooms-show" data-id="${k}" aria-selected="${sh === k}">${l}</button>`;
+    const outOfOrder = S.rooms.some((r, i) => r.add && S.rooms.slice(i + 1).some(x => !x.add));
+    return `<div class="roomshow"><div class="subtabs" role="tablist">${b('all', `All rooms (${S.rooms.length})`)}${b('bid', `Bid (${S.rooms.length - nA})`)}${b('add', `Additions (${nA})`)}</div>${outOfOrder ? `<button class="btn sm" data-act="rooms-adds-last">${icon('list')}Put additions last</button>` : ''}</div>`; })()}
   <div class="roomcards">${S.rooms.map((r, i) => {
+    const sh = ui.roomShow || 'all'; if ((sh === 'bid' && r.add) || (sh === 'add' && !r.add)) return '';
     const n = per[i], on = r.id === S.roomId, own = Object.keys(r.settings || {}).filter(k => r.settings[k]).length + Object.keys(r.params || {}).length;
     const dt = doorTpl(roomSet('doorT', r)), mt = cabMatT(roomSet('cabMatT', r));
-    return `<div class="card roomcard${on ? ' on' : ''}">
+    return `<div class="card roomcard${on ? ' on' : ''}${r.add ? ' addroom-on' : ''}">
       <button class="thumbbtn" data-act="room-open" data-id="${r.id}" aria-label="Open ${esc(r.name)}">${roomThumb(r)}</button>
       <div class="cardbody">
         <div class="pshead">${ctl('room:' + r.id, 'name', r.name, 'text', { label: 'Room name' })}<label class="roomn" title="How many of this room: drawn once, priced and cut this many times">×${ctl('room:' + r.id, 'count', roomN(r), 'int', { label: 'How many of ' + r.name })}</label>${on ? '<span class="chip cab">Open</span>' : ''}</div>
+        <label class="checkrow roomadd" title="Priced on its own, after the bid's rooms, and not in the bid total">${ctl('room:' + r.id, 'add', !!r.add, 'bool', { label: 'Addition: ' + r.name })} <span>Addition</span>${(() => { const k = r.add ? 0 : withRoom(r, () => S.cabinets.filter(c => c.add && !c.autoOf).length); return k ? `<span class="note">${k} item${k === 1 ? '' : 's'} marked addition</span>` : ''; })()}</label>
         <div class="note">${r.walls.length} walls · ${n.Base || 0} base · ${n.Wall || 0} wall · ${n.Tall || 0} tall</div>
         <div class="roomsum">${swatch(mat(doorStyle(dt.door).mat), 16)}<span>${esc(dt.name)}</span></div>
         <div class="roomsum">${swatch(mat(mt.carcass), 16)}<span>${esc(mt.name)}</span></div>
@@ -92,6 +107,7 @@ const SETTINGS = [
   { k: 'slide', label: 'Drawer slides', list: () => opts(hwOf('slide')), tab: 'hardware' },
   { k: 'hinge', label: 'Hinges', list: () => opts(hwOf('hinge')), tab: 'hardware' },
   { k: 'shelfpin', label: 'Shelf pins', list: () => opts(hwOf('shelfpin')), tab: 'hardware' },
+  { k: 'rod', label: 'Closet rods', list: () => opts(hwOf('rod')), tab: 'hardware' },
   { k: 'jointU', label: 'Joints, unfinished ends', list: () => opts(hwOf('joint')), tab: 'hardware' },
   { k: 'jointF', label: 'Joints, finished ends', list: () => opts(hwOf('joint')), tab: 'hardware' },
   { k: 'leg', label: 'Legs', list: () => opts(hwOf('leg')), tab: 'hardware' },
@@ -149,20 +165,20 @@ function matSetPick() {
 }
 /* ---------- Templates and hardware: picture tiles by category, like Mozaik ---------- */
 const TPL_CATS = [
-  ['fronts', 'Doors and fronts', ['doorT', 'doorJoint', 'grainDir', 'dt.door', 'dt.wallDoor', 'dt.drawerTop', 'dt.drawer', 'dt.drawerBot', 'dt.falseFront', 'pull', 'hinge']],
+  ['fronts', 'Doors and fronts', ['doorLib', 'doorT', 'doorJoint', 'grainDir', 'dt.door', 'dt.wallDoor', 'dt.drawerTop', 'dt.drawer', 'dt.drawerBot', 'dt.falseFront', 'pull', 'hinge', 'apl']],
   ['drawers', 'Drawers', ['drawerMatT', 'drawerWood', 'slide']],
-  ['box', 'Cabinet and panels', ['faceFrame', 'cabMatT', 'finish', 'panelDoor', 'panelStyle', 'shelfpin', 'jointU', 'jointF', 'leg', 'partT']],
-  ['tops', 'Tops and molding', ['countertop', 'molding']],
-  ['walls', 'Walls', ['wallPaint', 'wallFin', 'ceilPaint', 'wallThick', 'wallHeight']],
+  ['box', 'Cabinet and panels', ['faceFrame', 'cabMatT', 'finish', 'panelDoor', 'panelStyle', 'shelfpin', 'rod', 'jointU', 'jointF', 'leg', 'partT']],
+  ['tops', 'Tops and molding', ['countertop', 'molding', 'moldStack', 'trimStyle']],
+  ['walls', 'Walls', ['wallPaint', 'wallFin', 'roomDet', 'ceilPaint', 'wallThick', 'wallHeight']],
 ];
 // Look-only wall tiles (0.62.5): paint colors are Textures picks (walls, ceiling), the drywall finish is job.wallFin / room.wallFin.
 const TPL_PAINT = { wallPaint: ['Wall paint', 'walls'], ceilPaint: ['Ceiling paint', 'ceiling'] };
 const TPL_WALL = { wallThick: 'New wall thickness', wallHeight: 'Ceiling height' };
 // Styles inside the picked door template, shown as their own tiles like Mozaik's base door, wall door and drawer fronts.
 const TPL_DT = { door: ['Base door'], wallDoor: ['Wall door', 'Same as base door'], drawerTop: ['Top drawer front', 'Same as mid drawer fronts'], drawer: ['Mid drawer fronts'], drawerBot: ['Bottom drawer front', 'Same as mid drawer fronts'], falseFront: ['False front'] };
-const dtKeys = ks => ks.filter(k => !k.startsWith('dt.') && !TPL_PAINT[k] && k !== 'wallFin');
+const dtKeys = ks => ks.filter(k => k !== 'apl' && !k.startsWith('dt.') && !TPL_PAINT[k] && k !== 'wallFin' && k !== 'roomDet' && k !== 'moldStack' && k !== 'trimStyle');
 function stylePic(id, drawer, lc) {
-  const ds = doorStyle(id), c = lc || (mat(ds.mat) || {}).color || '#d8d2c4';
+  const ds = id && typeof id === 'object' ? id : doorStyle(id), c = lc || (mat(ds.mat) || {}).color || '#d8d2c4';
   return `<svg viewBox="0 0 120 90" aria-hidden="true">${drawer ? frontPic(ds, c, 14, 26, 92, 38, 24, 9.5) : frontPic(ds, c, 33, 5, 54, 80, 15, 22)}</svg>`;
 }
 // One front drawn with its depth: the field of a shaker sits low (shadow under the top rail and left stile, a light
@@ -175,8 +191,8 @@ function frontPic(ds, c, x, y, w, h, wd, ht) {
   lay.fields.forEach(fl => {
     const a = X(fl.x0), b = X(fl.x1), t = Y(fl.z1), u = Y(fl.z0), e = framed ? 1.6 : 0;
     if (framed) {
-      if (fl.pt === 'glass') o += `<rect x="${a}" y="${t}" width="${b - a}" height="${u - t}" fill="#cfe1ea"/><path d="M${a + 3} ${u - 4} L${a + 10} ${t + 4}" stroke="#fff" stroke-opacity=".7" stroke-width="1.5"/>`;
-      else if (fl.pt === 'open') o += `<rect x="${a}" y="${t}" width="${b - a}" height="${u - t}" fill="#2b2b2b" fill-opacity=".55"/>`;
+      // 0.64.280: glass of any kind, mesh, cane or open, in the opening's shape.
+      if (seeThruPt(fl.pt) && typeof inlaySVG === 'function') { o += inlaySVG(fl.pt, (fl.out || [[fl.x0, fl.z0], [fl.x1, fl.z0], [fl.x1, fl.z1], [fl.x0, fl.z1]]).map(([p, q]) => [X(p), Y(q)]), 0.6); if (fl.out) return; }
       // Sunk field: the frame shades its top and left inside edge, the bottom and right edges catch the light.
       o += poly([[a, t], [b, t], [b - e, t + e], [a + e, t + e], [a + e, u - e], [a, u]], 'rgba(0,0,0,.30)') + poly([[b, t], [b, u], [a, u], [a + e, u - e], [b - e, u - e], [b - e, t + e]], 'rgba(255,255,255,.75)');
       if (fl.pt === 'raised') {
@@ -187,7 +203,7 @@ function frontPic(ds, c, x, y, w, h, wd, ht) {
             + `<rect x="${ra}" y="${rt}" width="${+(rb - ra).toFixed(2)}" height="${+(ru - rt).toFixed(2)}" fill="none" stroke="#555" stroke-opacity=".35" stroke-width=".6"/>`; }
       }
     }
-    if (ds.design && ds.design !== 'none' && fl.pt !== 'glass' && fl.pt !== 'open' && typeof designLines === 'function')
+    if (ds.design && ds.design !== 'none' && !seeThruPt(fl.pt) && typeof designLines === 'function')
       designLines(ds, fl).forEach(l => { o += `<path d="M${X(l.x1)} ${Y(l.z1)} L${X(l.x2)} ${Y(l.z2)}" stroke="rgba(0,0,0,.35)" stroke-width=".9"/><path d="M${X(l.x1) + 0.9} ${Y(l.z1)} L${X(l.x2) + 0.9} ${Y(l.z2)}" stroke="rgba(255,255,255,.7)" stroke-width=".6"/>`; });
   });
   // The door's own edge: light along the top and left, a little shade along the bottom and right.
@@ -199,7 +215,7 @@ function buyFramedT(id) {
   const t = doorTpl(id); if (!t) return false;
   return ['door', 'wallDoor', 'drawerTop', 'drawer', 'drawerBot', 'falseFront'].some(k => {
     if (!t[k]) return false; const ds = doorStyle(t[k]);
-    return ds.type !== 'slab' && (ds.source === 'buyout' || ds.bwBuy || (typeof shopMadeDoorMat === 'function' && !shopMadeDoorMat(mat(ds.mat))));
+    return ds.type !== 'slab' && (ds.source === 'buyout' || ds.bwBuy || (typeof makerFor === 'function' && makerFor(withFinish(ds, null)).kind !== 'shop'));
   });
 }
 // A small drawing for each tile, in the colors of what is picked.
@@ -216,7 +232,7 @@ function tplPic(k, id, lc) {
     return svg(`<rect x="20" y="8" width="80" height="74" fill="${c}" stroke="#555"/><rect x="40" y="28" width="60" height="54" fill="#c9a676" stroke="#555"/>${mi ? '<path d="M20 8 L40 28" stroke="#555" stroke-width="1.4"/>' : '<path d="M40 8 V28" stroke="#555" stroke-width="1.4"/>'}`);
   }
   if (k === 'doorT') {
-    const t = doorTpl(id), ds = doorStyle(t.door), c = col(mat(ds.mat)), p = hw(t.pull);
+    const t = doorTpl(id), ds = doorStyle(doorSwapId(t.door)), c = col(mat(ds.mat)), p = hw(t.pull);
     return svg(`${frontPic(ds, c, 33, 5, 54, 80, 15, 22)}<rect x="78" y="34" width="3" height="22" rx="1.5" fill="${(typeof txqColor === 'function' && texPickOf('pulls') && pickColor(texPickOf('pulls'))) || (p && p.finish) || '#333'}"/>`);
   }
   if (k === 'drawerWood') { const c = col(mat(id));
@@ -231,6 +247,7 @@ function tplPic(k, id, lc) {
   if (k === 'panelDoor') { const ds = doorStyle(panelDoorPick(id, doorTpl(S.job.defaults.doorT), 'Base')), c = col(mat(ds.mat)); return svg(frontPic(ds, c, 44, 4, 32, 82, 12, 30)); }
   if (k === 'finish') { const f = finishList().find(x => x.id === id) || finishList()[0], m = f && mat(f.front); return svg(`<rect x="20" y="10" width="38" height="72" rx="1.5" fill="${col(m)}" stroke="#555"/><rect x="62" y="10" width="38" height="72" rx="1.5" fill="${col(m)}" stroke="#555"/><rect x="28" y="20" width="22" height="52" fill="none" stroke="#555" stroke-opacity=".45"/><rect x="70" y="20" width="22" height="52" fill="none" stroke="#555" stroke-opacity=".45"/>`); }
   if (k === 'panelStyle') return svg('<rect x="44" y="4" width="32" height="82" fill="#e8e1d2" stroke="#555"/><path d="M76 10 h14 M76 80 h14" stroke="var(--accent)" stroke-width="2"/>');
+  if (k === 'faceFrame' && id === INSET_ID) return svg('<rect x="36" y="6" width="48" height="78" fill="#e8e1d2" stroke="#555"/><rect x="40" y="10" width="40" height="70" fill="#f6f2ea" stroke="#555"/><rect x="46" y="16" width="28" height="58" fill="none" stroke="#555" stroke-opacity=".4"/>');
   if (k === 'faceFrame') { const t = (S.faceFrames || []).find(f => f.id === id); return t ? ffPic(t) : svg('<rect x="38" y="8" width="44" height="74" fill="#e8e1d2" stroke="#555"/><rect x="40" y="10" width="40" height="70" fill="none" stroke="#555" stroke-opacity=".4"/>'); }
   if (k === 'partT') return svg('<rect x="20" y="30" width="80" height="30" fill="#e8e1d2" stroke="#555"/><rect x="20" y="56" width="80" height="4" fill="var(--accent)"/><text x="60" y="80" text-anchor="middle" font-size="10" fill="currentColor">banded edge</text>');
   if (k === 'countertop') { const t = countertop(id), c = col(mat(t.mat)); return svg(`<path d="M10 40 L40 26 L112 26 L82 40 Z" fill="${c}" stroke="#555"/><path d="M10 40 L82 40 L82 48 L10 48 Z" fill="${c}" stroke="#555"/><path d="M82 40 L112 26 L112 34 L82 48 Z" fill="#000" fill-opacity=".15" stroke="#555"/>`); }
@@ -244,6 +261,7 @@ function tplPic(k, id, lc) {
   if (k === 'pull') { const p = id ? hw(id) : null, f = lc || (p && p.finish) || '#555'; return svg(`<rect x="26" y="40" width="68" height="7" rx="3.5" fill="${f}"/><rect x="34" y="46" width="5" height="10" fill="${f}"/><rect x="81" y="46" width="5" height="10" fill="${f}"/>${p ? '' : '<text x="60" y="76" text-anchor="middle" font-size="10" fill="currentColor">from door template</text>'}`); }
   if (k === 'slide') return svg('<rect x="12" y="34" width="96" height="9" rx="2" fill="#b7bcc4" stroke="#666"/><rect x="22" y="46" width="86" height="8" rx="2" fill="#d4d8de" stroke="#666"/><rect x="8" y="56" width="16" height="10" rx="2" fill="#e05252"/>');
   if (k === 'hinge') return svg('<circle cx="36" cy="46" r="15" fill="#c9ced6" stroke="#666"/><circle cx="36" cy="46" r="9" fill="#9aa1ab"/><rect x="48" y="40" width="44" height="12" rx="3" fill="#b7bcc4" stroke="#666"/><rect x="84" y="30" width="18" height="32" rx="2" fill="#d4d8de" stroke="#666"/>');
+  if (k === 'rod') { const r = hw(id) || hwOf('rod')[0] || {}, f = /metal/i.test(r.name || '') ? '#b7bcc4' : '#c8a46e'; return svg(`<rect x="10" y="20" width="8" height="56" fill="#e8e1d2" stroke="#555"/><rect x="102" y="20" width="8" height="56" fill="#e8e1d2" stroke="#555"/><rect x="18" y="38" width="84" height="10" rx="5" fill="${f}" stroke="#666"/>`); }
   if (k === 'shelfpin') return svg('<rect x="28" y="20" width="10" height="56" fill="#e8e1d2" stroke="#555"/><circle cx="33" cy="32" r="2" fill="#555"/><circle cx="33" cy="44" r="2" fill="#555"/><circle cx="33" cy="56" r="2" fill="#555"/><circle cx="33" cy="68" r="2" fill="#555"/><rect x="38" y="36" width="62" height="6" fill="#e8e1d2" stroke="#555"/><rect x="38" y="42" width="14" height="5" rx="2" fill="#9aa1ab"/>');
   if (k === 'jointU' || k === 'jointF') { const h = hw(id) || {}, dowel = /dowel/i.test(h.name || '');
     return svg(`<rect x="14" y="10" width="16" height="72" fill="#e8e1d2" stroke="#555"/><rect x="30" y="56" width="80" height="16" fill="#e8e1d2" stroke="#555"/>${dowel ? '<rect x="22" y="61" width="22" height="6" rx="3" fill="#c9a77a" stroke="#7a5c33"/>' : '<rect x="6" y="61" width="6" height="6" fill="#666"/><path d="M12 64 H58" stroke="#666" stroke-width="3" stroke-dasharray="3 2"/>'}${k === 'jointF' ? '<path d="M8 16 L14 10" stroke="#2563eb" stroke-width="3"/>' : ''}`); }
@@ -252,14 +270,19 @@ function tplPic(k, id, lc) {
   if (k === 'ceilPaint') return svg(`<path d="M8 6 H112 L92 30 H28 Z" fill="${lc}" stroke="#555"/><rect x="28" y="30" width="64" height="56" fill="#eceae5" stroke="#555"/><circle cx="60" cy="18" r="4" fill="#fff8e0" stroke="#999"/>`);
   if (k === 'wallFin') {
     const dots = id === 'knock' ? [[24, 22, 9], [58, 30, 12], [92, 20, 8], [36, 58, 11], [80, 62, 10], [104, 46, 6], [14, 74, 6]].map(([x, y, r]) => `<ellipse cx="${x}" cy="${y}" rx="${r}" ry="${r * 0.7}" fill="#d8d5ce" stroke="#b9b5ac"/>`).join('')
-      : id === 'orange' ? Array.from({ length: 90 }, (_, i) => `<circle cx="${(i * 37) % 104 + 8}" cy="${(i * 53) % 76 + 7}" r="1.4" fill="#bdb9b0"/>`).join('') : '';
+      : id === 'orange' ? Array.from({ length: 90 }, (_, i) => `<circle cx="${(i * 37) % 104 + 8}" cy="${(i * 53) % 76 + 7}" r="1.4" fill="#bdb9b0"/>`).join('')
+      // 0.64.510: plaster, soft overlapping trowel sweeps.
+      : id === 'plaster' ? [[14, 20, 30], [52, 14, 26], [86, 24, 30], [24, 52, 28], [62, 46, 32], [98, 60, 24], [40, 78, 26], [80, 80, 28]].map(([x, y, r], i) => `<path d="M${x} ${y} q${r / 2} ${i % 2 ? -8 : 8} ${r} 0" fill="none" stroke="#d3cfc6" stroke-width="5" stroke-linecap="round" opacity=".8"/>`).join('') : '';
     return svg(`<rect x="8" y="6" width="104" height="80" fill="#eceae5" stroke="#555"/>${dots}`);
   }
+  // 0.64.511: Room details: an outlet over the counter, a switch by the door, baseboard.
+  if (k === 'roomDet') { const on = id === 'on';
+    return svg(`<rect x="8" y="6" width="104" height="80" fill="#eceae5" stroke="#555"/><rect x="62" y="20" width="22" height="66" fill="#fff" stroke="#555"/><rect x="8" y="52" width="46" height="34" fill="#c9b08e" stroke="#555"/>${on ? '<rect x="24" y="38" width="8" height="11" rx="1" fill="#fff" stroke="#777"/><rect x="88" y="40" width="8" height="11" rx="1" fill="#fff" stroke="#777"/><rect x="84" y="80" width="28" height="6" fill="#fff" stroke="#777"/>' : ''}`); }
   if (k === 'wallThick') return svg('<rect x="44" y="8" width="32" height="76" fill="#3a4250"/><path d="M40 92 L80 92" stroke="currentColor"/>');
   if (k === 'wallHeight') return svg('<rect x="30" y="8" width="60" height="76" fill="#d9dcd8" stroke="#555"/><path d="M100 8 L100 84 M96 8 L104 8 M96 84 L104 84" stroke="currentColor"/>');
   return svg('');
 }
-// The sample cabinet in the settings preview, built with the picks of the room being edited.
+// The sample cabinet in the settings preview, built with the picks being edited (a room's, or the whole job's).
 let tplSampleArgs = null, tplViewer = null;
 function tplSample(prevId) {
   const c = sampleCab(), l = libItem(prevId);
@@ -299,13 +322,41 @@ function mountTpl3D(keep) {
 function renderTplTab() {
   // Like Mozaik, settings open on the room you are working in; Whole job sets what every room starts from.
   const scope = ui.tplScope === undefined || ui.tplScope === null ? curRoom() : ui.tplScope && roomById(ui.tplScope) ? roomById(ui.tplScope) : null, cat = TPL_CATS.find(c => c[0] === ui.tplCat) || TPL_CATS[0], d = S.job.defaults;
-  const r0 = scope || curRoom();
+  // The preview is built with the picks being edited: this room's, or the job's alone (no room's own picks on top).
+  const r0 = scope || jobScopeRoom();
   const tile = k => {
+    // 0.64.552: the job's appliques on doors and panels (decor.js decorAplTile).
+    if (k === 'apl') return typeof decorAplTile === 'function' ? decorAplTile() : '';
+    // 0.64.288: the job's door library. Picking one swaps every door style to that library's closest (doorSwapMap): styles only.
+    if (k === 'doorLib') {
+      const cur = jobDoorLib(), n = l => S.doorStyles.filter(x => doorLibOf(x) === l).length, sw = Object.keys(S.job.doorSwap || {}).length;
+      const dt = doorTpl(scope ? roomSet('doorT', scope) : d.doorT);
+      return `<div class="tpltile"><div class="tt-h">Door library</div><div class="tt-pic">${stylePic(doorSwapId(dt.door), false, typeof txqColor === 'function' ? txqColor('doorT', scope ? scope.id : '') : '')}</div>
+        <select data-act-change="door-lib-swap" aria-label="Door library for this job"><option value=""${cur ? '' : ' selected'}>All libraries (no swap)</option>${doorLibs().map(l => `<option value="${esc(l)}"${l === cur ? ' selected' : ''}>${esc(l)} (${n(l)} styles)</option>`).join('')}</select>
+        <div class="tt-f"><span class="tt-in">${sw ? `${sw} style${sw === 1 ? '' : 's'} swapped to ${esc(cur)}, whole job` : 'Swaps door styles only, whole job'}</span><button class="linkbtn" data-act="tab" data-id="doors">Door designer</button></div></div>`;
+    }
     if (k.startsWith('dt.')) {
-      const f = k.slice(3), [label, blank] = TPL_DT[f], dt = doorTpl(scope ? roomSet('doorT', scope) : d.doorT), v = dt[f] || '';
+      const f = k.slice(3), [label, blank0] = TPL_DT[f], dt = doorTpl(scope ? roomSet('doorT', scope) : d.doorT), v = dt[f] || '';
       const eff = v || (f === 'wallDoor' ? dt.door : dt.drawer);
-      return `<div class="tpltile"><div class="tt-h">${label}</div><div class="tt-pic">${stylePic(eff, /drawer|false/i.test(f), typeof txqColor === 'function' ? txqColor('doorT', scope ? scope.id : '') : '')}</div>${ctl('dtpl:' + dt.id, f, v, 'select', { options: [...(blank ? [{ v: '', l: blank }] : []), ...doorStyleOpts()], label })}
-        <div class="tt-f"><span class="tt-in">in ${esc(dt.name)}</span><button class="linkbtn" data-act="tab" data-id="doors">Door designer</button></div></div>`;
+      /* 0.64.379 (Ayden 2026-12-13, Argil (2): "I swapped it to 5 piece shaker and it still shows slabs on the top drawer
+         fronts"): a slot with no style of its own (Wall door "Same as base door", Top drawer front, Bottom drawer front) is
+         shown as what it really gets, and a pick on it gives the SLOT its own style. Before, with a job Door style pick on,
+         the tile took the style it falls back to (the mid drawer fronts' Routed shaker, swapped to 5-piece shaker), showed
+         that, and a pick swapped that style for the whole job: the shop's slab top drawer rule (slabTopDrawer) still made the
+         top drawers slabs while the tile said 5-piece shaker. A blank Top drawer front means the shop rule: a slab when
+         Settings › Shop has it on, else the mid drawer fronts. */
+      // 0.64.380 ("just what i select"): no shop slab top drawer any more, so a blank Top drawer front is the mid drawer fronts.
+      const shopSlab = false, blank = blank0, picDs = doorSwapId(eff);
+      // 0.64.288: with a door library swap on, the tile shows and picks the swapped style (S.job.doorSwap), not the template's.
+      const lib = jobDoorLib(), sw = (S.job.doorSwap || {})[eff] ? doorSwapId(eff) : '';
+      const slabOf = x => ({ ...DOOR_DEFAULTS, ...x }).type === 'slab';
+      if (v && sw || (v && lib && lib !== DOOR_MAIN_LIB && eff && doorLibOf(doorStyle(eff)) !== lib && S.doorStyles.some(x => doorLibOf(x) === lib && slabOf(x) === slabOf(doorStyle(eff))))) {
+        const opts = S.doorStyles.filter(x => doorLibOf(x) === lib || x.id === eff);
+        return `<div class="tpltile own"><div class="tt-h">${label}</div><div class="tt-pic">${stylePic(sw || eff, /drawer|false/i.test(f), typeof txqColor === 'function' ? txqColor('doorT', scope ? scope.id : '') : '')}</div><select data-act-change="door-swap-slot" data-from="${esc(eff)}" aria-label="${esc(label)}">${opts.map(x => `<option value="${esc(x.id)}"${x.id === (sw || eff) ? ' selected' : ''}>${esc(x.id === eff ? x.name + ' (no swap)' : x.name)}</option>`).join('')}</select>
+          <div class="tt-f"><span class="tt-own">${esc(lib)} swap</span><span class="tt-in">for ${esc(doorStyle(eff).name)}, whole job</span></div></div>`;
+      }
+      return `<div class="tpltile"><div class="tt-h">${label}</div><div class="tt-pic">${stylePic(picDs, /drawer|false/i.test(f), typeof txqColor === 'function' ? txqColor('doorT', scope ? scope.id : '') : '')}</div>${ctl('dtpl:' + dt.id, f, v, 'select', { options: [...(blank ? [{ v: '', l: blank }] : []), ...doorStyleOpts()], label })}
+        <div class="tt-f"><span class="tt-in">in ${esc(dt.name)}${!v && doorSwapId(eff) !== eff && !shopSlab ? ', ' + esc(doorStyle(doorSwapId(eff)).name) + ' (job swap)' : ''}</span><button class="linkbtn" data-act="tab" data-id="doors">Door designer</button></div></div>`;
     }
     if (TPL_PAINT[k]) {
       const [label, surf] = TPL_PAINT[k], col = (typeof txqColor === 'function' && txqColor(k, scope ? scope.id : '')) || (surf === 'ceiling' ? '#f2f0ec' : '#eceae5');
@@ -320,14 +371,44 @@ function renderTplTab() {
       return `<div class="tpltile${own ? ' own' : ''}"><div class="tt-h">Drywall finish</div><div class="tt-pic">${tplPic(k, wallFinOf(scope || null))}</div>${sel}
         <div class="tt-f">${own ? '<span class="tt-own">This room</span>' : ''}<span class="tt-in">Shows in Realistic 3D</span></div></div>`;
     }
+    if (k === 'roomDet') {
+      const own = scope && scope.roomDet, lbl = v => (ROOM_DETS.find(f => f[0] === v) || ROOM_DETS[0])[1];
+      const sel = scope ? ctl('room:' + scope.id, 'roomDet', scope.roomDet || '', 'select', { options: [{ v: '', l: 'Same as job (' + lbl(S.job.roomDet || 'off') + ')' }, ...ROOM_DETS.map(([v, l]) => ({ v, l }))], label: 'Room details for ' + scope.name })
+        : ctl('job', 'roomDet', S.job.roomDet || 'off', 'select', { options: ROOM_DETS.map(([v, l]) => ({ v, l })), label: 'Room details' });
+      return `<div class="tpltile${own ? ' own' : ''}"><div class="tt-h">Room details</div><div class="tt-pic">${tplPic(k, roomDetOf(scope || null))}</div>${sel}
+        <div class="tt-f">${own ? '<span class="tt-own">This room</span>' : ''}<span class="tt-in">Realistic 3D and Blender, not priced</span></div></div>`;
+    }
     if (TPL_WALL[k]) {
       const own = scope && scope[k] !== undefined && scope[k] !== S.job[k];
       return `<div class="tpltile${own ? ' own' : ''}"><div class="tt-h">${TPL_WALL[k]}</div><div class="tt-pic">${tplPic(k)}</div>${scope ? ctl('room:' + scope.id, k, scope[k] ?? S.job[k], 'len', { label: TPL_WALL[k] }) : ctl('job', k, S.job[k], 'len', { label: TPL_WALL[k] })}${own ? '<span class="tt-own">This room</span>' : ''}</div>`;
+    }
+    // 0.64.346 (Ayden 2026-12-11: "put it in tops and molding as well so i can access it and change it for the whole
+    // job"): the molding stack, the same tier list a run's editor shows (moldgrips.js mgTsHTML), for the job or this room.
+    if (k === 'trimStyle') return typeof trimTile === 'function' ? trimTile(scope) : '';
+    if (k === 'moldStack') {
+      if (typeof mgTsHTML !== 'function') return '';
+      const sc = scope ? 'room:' + scope.id : 'job', T = mgTs(sc), own = !!(scope && T && (T.own || moldStack(scope).ownUp));
+      const nOwn = (scope ? [scope] : S.rooms).reduce((n, r) => n + r.cabinets.filter(c => Array.isArray(c.moldTiers)).length, 0);
+      return `<div class="tpltile tt-wide${own ? ' own' : ''}"><div class="tt-h">Molding tiers <span class="muted">moldings stacked one on the other, bottom to top</span></div>${mgTsHTML(sc)}
+        <div class="tt-f">${own ? '<span class="tt-own">This room</span>' : ''}<span class="tt-in">${nOwn ? `${nOwn} cabinet${nOwn === 1 ? ' has its' : 's have their'} own tiers from a molding run; a change here makes ${nOwn === 1 ? 'it' : 'them'} follow ${scope ? 'the room' : 'the job'}.` : `Every crown run ${scope ? 'in ' + esc(scope.name) : 'in the job'} stacks these. A run's own Tiers list (Molding panel) changes just that run.`}</span><button class="linkbtn" data-act="tab" data-id="moldings">Edit library</button></div></div>`;
     }
     // Drawer wood only matters (and only shows) when the drawer boxes are a solid wood template.
     if (k === 'drawerWood' && !woodTpl(drawerMatT(scope ? roomSet('drawerMatT', scope) : d.drawerMatT))) return '';
     // Door joints only show when the doors are bought (buyout) and have a frame.
     if (k === 'doorJoint' && !buyFramedT(scope ? roomSet('doorT', scope) : d.doorT)) return '';
+    // 0.64.292 (Ayden 2026-12-08: "the template should just have the door styles that way i can just swap them"): the Door
+    // template tile is a list of door styles (the job's door library, or all). One pick is the style of EVERY front in the job,
+    // doors, drawer fronts and false fronts, slab or framed alike, so a slab template can't sit under a shaker pick. Only the style
+    // swaps (S.job.doorSwap, doorSwapAll): pulls, materials, finish and looks stay; prices follow the style picked.
+    if (k === 'doorT') {
+      const dt = doorTpl(scope ? roomSet('doorT', scope) : d.doorT), lib = jobDoorLib(), slots = doorTplSlotIds();
+      const tos = new Set(slots.map(doorSwapId)), cur = tos.size === 1 ? [...tos][0] : '';
+      const pool = lib && lib !== DOOR_MAIN_LIB && S.doorStyles.some(x => doorLibOf(x) === lib) ? S.doorStyles.filter(x => doorLibOf(x) === lib || x.id === cur) : doorPickList(S.doorStyles, cur ? [cur] : []);
+      const lc = typeof txqColor === 'function' ? txqColor('doorT', scope ? scope.id : '') : '';
+      return `<div class="tpltile${S.job.doorSwap ? ' own' : ''}"><div class="tt-h">Door style</div><div class="tt-pic">${stylePic(cur || doorSwapId(dt.door), false, lc)}</div>
+        <select data-act-change="door-swap-all" aria-label="Door style for every front"><option value=""${cur ? '' : ' selected'}>${cur ? 'Each front its own (' + esc(dt.name) + ')' : 'Mixed: ' + esc(dt.name)}</option>${pool.map(x => `<option value="${esc(x.id)}"${x.id === cur ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>${typeof txqBtn === 'function' ? txqBtn(k, scope ? scope.id : '') : ''}
+        <div class="tt-f"><span class="tt-in">Every door and drawer front, whole job</span><button class="linkbtn" data-act="tab" data-id="doors">Door designer</button></div></div>`;
+    }
     const sd = SETTINGS.find(x => x.k === k), list = sd.list(scope);
     const v = scope ? (scope.settings || {})[k] || '' : d[k] || '', eff0 = scope ? roomSet(k, scope) : d[k] || '';
     const eff = k === 'drawerWood' && !eff0 ? drawerMatT(scope ? roomSet('drawerMatT', scope) : d.drawerMatT).sides : eff0;
@@ -370,9 +451,9 @@ function renderDash() {
   const label = k => TPL_WALL[k] || SETTINGS.find(x => x.k === k).label.replace(' (edgebanding)', '');
   return `<div class="card dashcard"><div class="cardhead"><h3>${icon('home')}Rooms in this job</h3><div class="row-actions"><button class="btn" data-act="dash-csv">${icon('download')}Export</button><button class="btn primary" data-act="room-add">${icon('plus')}Add room</button></div></div>
     <div class="subtabs dashcats" role="tablist">${TPL_CATS.map(([id, l]) => `<button role="tab" data-act="dash-cat" data-id="${id}" aria-selected="${cat[0] === id}">${l}</button>`).join('')}</div>
-    <div class="tscroll"><table class="t dashtable"><thead><tr><th></th><th>Room</th><th class="r" title="How many of this room: drawn once, priced and cut this many times">How many</th><th class="r">Cabinets</th>${dtKeys(cat[2]).map(k => `<th>${label(k)}</th>`).join('')}<th></th></tr></thead><tbody>
+    <div class="tscroll"><table class="t dashtable"><thead><tr><th></th><th>Room</th><th class="r" title="How many of this room: drawn once, priced and cut this many times">How many</th><th title="Priced on its own, apart from the bid total">Addition</th><th class="r">Cabinets</th>${dtKeys(cat[2]).map(k => `<th>${label(k)}</th>`).join('')}<th></th></tr></thead><tbody>
     ${S.rooms.map((r, i) => `<tr class="${r.id === S.roomId ? 'on' : ''}"><td class="mv"><button class="btn sm iconbtn" data-act="room-move" data-id="${r.id}:-1" title="Move up" aria-label="Move ${esc(r.name)} up"${i ? '' : ' disabled'}>↑</button><button class="btn sm iconbtn" data-act="room-move" data-id="${r.id}:1" title="Move down" aria-label="Move ${esc(r.name)} down"${i < n - 1 ? '' : ' disabled'}>↓</button></td>
-      <td style="min-width:150px">${ctl('room:' + r.id, 'name', r.name, 'text', { label: 'Room name' })}</td><td style="width:70px">${ctl('room:' + r.id, 'count', roomN(r), 'int', { label: 'How many of ' + r.name })}</td><td class="n">${r.cabinets.length}</td>
+      <td style="min-width:150px">${ctl('room:' + r.id, 'name', r.name, 'text', { label: 'Room name' })}</td><td style="width:70px">${ctl('room:' + r.id, 'count', roomN(r), 'int', { label: 'How many of ' + r.name })}</td><td style="text-align:center">${ctl('room:' + r.id, 'add', !!r.add, 'bool', { label: 'Addition: ' + r.name })}</td><td class="n">${r.cabinets.length}</td>
       ${dtKeys(cat[2]).map(k => `<td style="min-width:${TPL_WALL[k] ? 100 : 190}px">${cell(r, k)}</td>`).join('')}
       <td><div class="row-actions nowrap"><button class="btn sm primary" data-act="room-open" data-id="${r.id}">Open</button><button class="btn sm" data-act="room-dup" data-id="${r.id}" title="Duplicate room">${icon('copy')}Copy</button><button class="btn sm danger" data-act="room-del" data-id="${r.id}" title="Delete room" aria-label="Delete room"${n < 2 ? ' disabled' : ''}>${icon('trash')}</button></div></td></tr>`).join('')}
     </tbody></table></div><div class="cardbody"><div class="note">Outlined picks are the room's own. "Job ·" picks follow Templates and hardware.</div></div></div>`;
@@ -381,7 +462,7 @@ function renderDash() {
 function dashCSV() {
   const ks = dtKeys(TPL_CATS.flatMap(c => c[2]));
   const name = (k, r) => { if (TPL_WALL[k]) return fmtLen(r[k] ?? S.job[k]); const sd = SETTINGS.find(x => x.k === k), id = roomSet(k, r); return ((sd.list(r).find(o => o.v === id) || {}).l) || (k === 'pull' ? 'From door template' : sd.blank || ''); };
-  const rows = [['Room', 'Cabinets', ...ks.map(k => TPL_WALL[k] || SETTINGS.find(x => x.k === k).label)], ...S.rooms.map(r => [r.name, r.cabinets.length, ...ks.map(k => name(k, r))])];
+  const rows = [['Room', 'Addition', 'Cabinets', ...ks.map(k => TPL_WALL[k] || SETTINGS.find(x => x.k === k).label)], ...S.rooms.map(r => [r.name, r.add ? 'Yes' : '', r.cabinets.length, ...ks.map(k => name(k, r))])];
   return rows.map(r => r.map(csvq).join(',')).join('\n');
 }
 function renderSettings() {
@@ -393,12 +474,12 @@ function renderSettings() {
     const shown = v => pd.type === 'len' ? fmtLen(v) : v;
     return `<tr><td>${pd.label}</td><td class="jobcol">${pd.type === 'select' ? ctl('jobp', pd.k, jv, 'select', { options: pd.options, label: pd.label }) : ctl('jobp', pd.k, jv, pd.type, { label: pd.label })}</td>
       ${rooms.map(r => { const own = has(r.params, pd.k); return `<td class="${own ? 'own' : ''}${r.id === ui.setRoom ? ' hl' : ''}">${pd.type === 'select'
-        ? ctl('roomp:' + r.id, pd.k, own ? r.params[pd.k] : '', 'select', { options: [{ v: '', l: 'Job: ' + ((pd.options.find(o => (o.v ?? o) === jv) || {}).l || jv) }, ...pd.options], label: pd.label + ' for ' + r.name })
+        ? ctl('roomp:' + r.id, pd.k, own ? r.params[pd.k] : '', 'select', { options: [{ v: '', l: 'Job: ' + ((pd.options.find(o => (o.v ?? o) === (jv ?? '')) || {}).l || jv) }, ...pd.options.filter(o => (o.v ?? o) !== '')], label: pd.label + ' for ' + r.name })
         : ctl('roomp:' + r.id, pd.k, own ? r.params[pd.k] : '', pd.type, { label: pd.label + ' for ' + r.name, ph: 'Job ' + shown(jv), blank: true })}</td>`; }).join('')}</tr>`;
   };
   const pRows = paramGroups(PARAM_DEFS).map(([g, gl, ds]) => pgroupRow(g, gl, rooms.length + 2, ds.length) + (paramShut(g) ? '' : ds.map(pRow).join(''))).join('');
   // One row of tabs like Mozaik's settings: the picture-tile groups first, then the rest.
-  const tabsS = [...TPL_CATS.map(([k, l]) => ['cat:' + k, l]), ['params', 'Construction'], ['rooms', 'Rooms'], ['vars', 'Variables'], ['look', 'Look and feel'], ['company', 'Company']];
+  const tabsS = [...TPL_CATS.map(([k, l]) => ['cat:' + k, l]), ['params', 'Construction'], ['rooms', 'Rooms'], ['vars', 'Variables'], ['look', 'Look and feel'], ['company', 'Company'], ...(typeof shopSetHtml === 'function' ? [['shop', 'Product rules']] : [])];
   if (!ui.setTab || ui.setTab === 'templates') ui.setTab = 'templates';
   const st = ui.setTab, cur = st === 'templates' ? 'cat:' + ((TPL_CATS.find(c => c[0] === ui.tplCat) || TPL_CATS[0])[0]) : st;
   const tp = st === 'templates' || st === 'params' ? renderTplTab() : null;
@@ -407,6 +488,7 @@ function renderSettings() {
     : st === 'vars' ? renderVars() + (typeof fxVarsExtra === 'function' ? fxVarsExtra() : '')
     : st === 'look' ? renderLook()
     : st === 'company' && typeof companyCard === 'function' ? companyCard()
+    : st === 'shop' && typeof shopSetHtml === 'function' ? shopSetHtml()
     : (typeof methodsBox === 'function' ? methodsBox() : '') + `<div class="card"><div class="cardhead"><h3>${icon('sliders')}Construction parameters</h3><span class="note">Leave a room cell blank to use the job value. Library templates and single cabinets can still override.</span></div>
     <div class="tscroll"><table class="t settable"><thead>${head}</thead><tbody>${pRows}</tbody></table></div></div>`;
   const keep3d = $('#tpl3d');
@@ -420,8 +502,30 @@ function renderSettings() {
     </section></div>`;
   if (tp && ui.tpl3d !== false) requestAnimationFrame(() => mountTpl3D(keep3d));
 }
+// 0.64.288: pick the job's door library and swap its door styles to it (doorSwapMap in core.js). Undo puts them back.
+function applyDoorLib(v) {
+  let n = 0;
+  mutate(() => { if (v) S.job.doorLib = v; else delete S.job.doorLib;
+    const m = doorSwapMap(v); n = Object.keys(m).length; if (n) S.job.doorSwap = m; else delete S.job.doorSwap; });
+  flash(!v ? 'Every door library shows; door styles are the templates\' own.' : n ? `Door styles swapped to the ${v} library's closest (${n}). Materials, finishes and pulls stay. Undo puts them back.` : `This job now uses the ${v} door library.`);
+}
+// Every door style the job's door templates use (doors, wall doors, drawer fronts, false fronts).
+function doorTplSlotIds() {
+  const ids = new Set(); S.doorTemplates.forEach(t => ['door', 'wallDoor', 'drawerTop', 'drawer', 'drawerBot', 'falseFront'].forEach(f => t[f] && S.doorStyles.some(x => x.id === t[f]) && ids.add(t[f])));
+  return [...ids];
+}
+// 0.64.292: one door style for every front in the job (blank = each front back to its template's own). Undo puts it back.
+function doorSwapAll(to) {
+  mutate(() => { const m = {}; if (to) doorTplSlotIds().forEach(id => { if (id !== to) m[id] = to; });
+    if (Object.keys(m).length) S.job.doorSwap = m; else delete S.job.doorSwap; });
+  flash(to ? `Every door and drawer front is now ${doorStyle(to).name}. Pulls, materials and finish stay. Undo puts them back.` : 'Every front is back to its door template\'s own style.');
+}
 document.addEventListener('change', e => {
   const ms = e.target.closest('[data-act-change="mat-set"]'); if (ms) { applyMatSet(ms.value); return; }
+  const dl = e.target.closest('[data-act-change="door-lib-swap"]'); if (dl) { applyDoorLib(dl.value); return; }
+  const ds = e.target.closest('[data-act-change="door-swap-slot"]');
+  if (ds) { const from = ds.dataset.from, to = ds.value; mutate(() => { const m = { ...(S.job.doorSwap || {}) }; if (!to || to === from) delete m[from]; else m[from] = to; if (Object.keys(m).length) S.job.doorSwap = m; else delete S.job.doorSwap; }); return; }
+  const da = e.target.closest('[data-act-change="door-swap-all"]'); if (da) { doorSwapAll(da.value); return; }
   const sc = e.target.closest('[data-act-change="tpl-scope"]'); if (sc) { ui.tplScope = sc.value || ''; renderSettings(); return; }
   const el = e.target.closest('[data-act-change="tpl-prev"]'); if (!el) return;
   ui.tplPrev = el.value; renderSettings();

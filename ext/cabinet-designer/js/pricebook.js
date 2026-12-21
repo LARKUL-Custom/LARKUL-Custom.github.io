@@ -29,6 +29,8 @@ function pbSource() {
     materials: S.materials, matTemplates: S.matTemplates, doorStyles: S.doorStyles, doorTemplates: S.doorTemplates, panels: S.panels,
     hardware: (S.hardware || []).map(h => { const { cabHoles, boxOps, cupExtra, plateHoles, ...rest } = h; return rest; }),
     countertops: S.countertops, moldings: S.moldings,
+    // 0.64.213: Settings › Shop (heights, toe, reveals, ceiling gap, slab top drawer, LED drop), read by Bid Reader.
+    ...(typeof shopSet === 'function' ? { shop: shopSet() } : {}),
     products: (S.library || []).filter(l => l.cat !== 'Shape').map(l => ({ id: l.id, name: l.name, cat: l.cat, group: typeof libGroup === 'function' ? libGroup(l) : '', w: l.w, h: l.h, d: l.d, elev: l.elev,
       ...(l.made ? { made: l.made } : {}), ...(l.folder ? { folder: l.folder } : {}), params: l.params, construction: l.construction })),
     // 0.63.90: the appliance library by name, so Bid Reader names appliance and window rows the way the import finds them.

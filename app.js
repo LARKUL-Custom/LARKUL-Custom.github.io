@@ -157,12 +157,11 @@ function showExtension(id) {
 function renderExtFrame(ext, frame) {
   const bar = `
     <div class="ext-bar">
-      <span>${esc(ext.icon)}</span><strong>${esc(ext.name)}</strong>
-      ${ext.version ? `<span class="tag">v${esc(ext.version)}</span>` : ''}
+      <span class="ext-bar-name">${esc(ext.name)}</span>
       <span class="grow"></span>
-      ${ext.canRun ? `<span class="status ${ext.process.status}">${ext.process.status}</span>` : ''}
-      <button class="btn ghost small" data-act="reload">Reload</button>
-      <a class="btn ghost small" href="${esc(ext.src)}" target="_blank" rel="noopener">Open in new window</a>
+      ${ext.canRun && ext.process.status !== 'running' ? `<span class="status ${ext.process.status}">${ext.process.status}</span>` : ''}
+      <button class="ext-bar-btn" data-act="reload" title="Reload" aria-label="Reload">↻</button>
+      <a class="ext-bar-btn" href="${esc(ext.src)}" target="_blank" rel="noopener" title="Open in new window" aria-label="Open in new window">⧉</a>
     </div>`;
 
   if (ext.error) {
@@ -173,7 +172,7 @@ function renderExtFrame(ext, frame) {
   } else if (ext.canRun && ext.process.status !== 'running') {
     frame.innerHTML = `${bar}<div class="ext-offline"><div>${esc(ext.name)} isn't running.</div><button class="btn primary" data-act="start">Start ${esc(ext.name)}</button></div>`;
   } else {
-    frame.innerHTML = `${bar}<iframe src="${esc(ext.src)}" title="${esc(ext.name)}" allow="clipboard-read; clipboard-write; fullscreen; microphone"></iframe>`;
+    frame.innerHTML = `${bar}<iframe src="${esc(ext.src)}" title="${esc(ext.name)}" allow="clipboard-read; clipboard-write; fullscreen; microphone; camera"></iframe>`;
   }
 
   frame.onclick = async (e) => {

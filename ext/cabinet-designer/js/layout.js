@@ -2,7 +2,7 @@
 'use strict';
 
 /* ---------- Settings ---------- */
-const LAYOUT_DEFAULTS = { snapReach: 4, grid: 1, angleSnap: 45, autoFillers: true, fillerW: 1.5, fillerReach: 3, autoPanels: true, panelReach: 1, autoLights: true, winOnly: false, fridgePanels: true, fitOpenings: true, fitMin: 9, fitMax: 36 };
+const LAYOUT_DEFAULTS = { snapReach: 4, grid: 1, angleSnap: 45, autoFillers: false, fillerW: 1.5, fillerReach: 3, autoPanels: false, panelReach: 1, autoLights: true, winOnly: false, fridgePanels: true, fitOpenings: true, fitMin: 9, fitMax: 36, blindCorners: true };
 const LAYOUT_FIELDS = [
   { k: 'snapReach', label: 'Snap reach', type: 'len', note: 'Cabinets jump to walls, other cabinets and lined-up edges inside this distance.' },
   { k: 'grid', label: 'Wall grid', type: 'len', note: 'Wall ends and lengths round to this.' },
@@ -15,6 +15,7 @@ const LAYOUT_FIELDS = [
   { k: 'fridgePanels', label: 'Automatic fridge panels', type: 'bool', note: 'A fridge with no wall or tall cabinet beside it gets a full-height panel on each open side, floor to the top of the cabinet over it. Cabinets butted against it slide over to make room. Delete a panel to leave that side bare; turning this off takes them all out.' },
   { k: 'panelReach', label: 'Counts as next to something within', type: 'len' },
   { k: 'panelItems', label: 'Panels as separate pieces', type: 'bool', note: 'Each automatic end panel is its own panel in the room that you can pick, move and size. It follows its cabinet until you change it; after that it stays where you put it. Delete one to leave that end bare.' },
+  { k: 'blindCorners', label: 'Blind corners in empty corners', type: 'bool', note: 'Jobs from Bid Reader (LARKUL rules): a dead corner becomes a blind corner base when the plain base beside it plus the empty corner makes one with 12" to 24" of doors, and the other run stops 1/2" to 6" past its face (that gap gets a filler). Off, the corner filler goes in as before. For corners you draw, see the Helper tab.' },
   { k: 'fitOpenings', label: 'Fit new cabinets to openings', type: 'bool', note: 'A cabinet dropped into a gap takes the width of the gap when it is inside the range below. It grows only between two cabinets; against a wall it only shrinks to fit.' },
   { k: 'fitMin', label: 'Narrowest fitted width', type: 'len' },
   { k: 'fitMax', label: 'Widest fitted width', type: 'len', note: 'Wider or narrower gaps keep the cabinet at its library size.' },
@@ -67,6 +68,72 @@ function panelItemWant(c, end) {
   const t = panelThick(c), ps = panelFor(c), D = endDepth(c, end) + ps.frontOverhang, dir = (end === 'L') === (c.side === 1) ? -1 : 1;
   return { wall: c.wall, side: c.side, off: r3(dir < 0 ? c.off - t : c.off + c.w), w: r3(t), h: r3(pc.z1 - pc.z0), elev: r3((c.elev || 0) + pc.z0), outset: r3((c.outset || 0) + d0), d: r3(D - d0) };
 }
+// 0.64.258 (Ayden 2026-12-07: "auto panels go into the cabinet next to it", "is it possible to just shrink the cabinet?"):
+// an end that shows only above or below the cabinet butted against it (a 15" upper beside a shorter 24" fridge upper, a tall
+// beside a base) got a panel standing in that cabinet's space. Now the cabinet that carries the panel gets narrower by the
+// panel's thickness at that end, so the panel fits in the cabinet's own spot and nothing else moves; the panel then runs the
+// end's full height (0.63.84 gap rule). c.pnShrink[end] = { t, w, off } remembers it: when the cabinet in the way goes, or
+// the panel is turned off, the cabinet grows back. Resized or moved by hand since, it is yours and stays as it is.
+// A strip in front of a shallower neighbour (LARKUL 9.9) is clear of it and changes nothing. Runs before panelItemSync.
+// 0.64.267 (Ayden 2026-12-07: "shrunk my hood cabinet instead of the two cabinets on each side", "the cabinets with the
+// panels need to shrink"): a hood is never made narrower. When a hood's end is the one blocked (a tall hood reaching past the
+// uppers beside it), the upper beside it shrinks instead. Pairs are worked out before anything changes, so the order the
+// cabinets were drawn in no longer decides which one shrinks. A hood this shrank before grows back when the job opens.
+const noShrink = c => !!hoodKind(c);
+const facingEnd = (k, dir) => (dir < 0) === (k.side === 1) ? 'R' : 'L'; // k's end that faces a cabinet on its dir side
+function panelRoomSync() {
+  let n = 0;
+  (S.rooms || []).forEach(r => {
+    const all = r.cabinets; r.cabinets = all.filter(k => !k.autoOf);
+    try {
+      withRoom(r, () => {
+        const dirOf = (c, end) => (end === 'L') === (c.side === 1) ? -1 : 1;
+        const recs = c => Object.values(c.pnShrink || {}).forEach(v => { v.w = c.w; v.off = c.off; });
+        const can = c => lay().autoPanels && !noAutoEnds(c);
+        // Is there a panel between c's end and the cabinet beside it that runs into one of them?
+        const clash = (c, end) => {
+          if (can(c) && !noShrink(c) && panelBlocker(c, end)) return true;
+          const d = dirOf(c, end);
+          return r.cabinets.some(k => k !== c && can(k) && panelBlocker(k, facingEnd(k, -d)) === c);
+        };
+        // 1. Shrunk ends that no longer need it (or a hood) grow back.
+        r.cabinets.forEach(c => ['L', 'R'].forEach(end => {
+          const sh = c.pnShrink && c.pnShrink[end]; if (!sh) return;
+          const drop = () => { delete c.pnShrink[end]; if (!Object.keys(c.pnShrink).length) delete c.pnShrink; };
+          if (Math.abs(c.w - sh.w) > 0.001 || Math.abs(c.off - sh.off) > 0.001) { drop(); return; } // changed by hand
+          const w0 = c.w, o0 = c.off, dir = dirOf(c, end);
+          c.w = r3(c.w + sh.t); if (dir < 0) c.off = r3(c.off - sh.t);
+          if (conflictsStrict(c) || (!noShrink(c) && clash(c, end))) { c.w = w0; c.off = o0; return; }
+          drop(); recs(c); n++;
+        }));
+        // 0.64.380 (Ayden 2026-12-13: "the panel's own cabinet shrinks, even if you sized it yourself. probably remove this
+        // one"): nothing is made narrower for a panel any more. A panel blocked by the cabinet beside it runs only where the end
+        // shows (0.63.84 gap rule); cabinets this shrank before grow back (step 1) to the size they were drawn.
+      });
+    } finally { r.cabinets = all; }
+  });
+  return n;
+}
+// The cabinet butted against this end (closer than the panel's thickness) that cuts its panel short, with its box reaching
+// back into the panel's depth, so the panel would stand in its spot in plan: or null.
+function panelBlocker(c, end) {
+  if (panelMode(c, end) === 'off') return null;
+  const pcs = panelPieces(c, end); if (!pcs) return null;
+  const dir = (end === 'L') === (c.side === 1) ? -1 : 1, t = panelThick(c), back = c.outset || 0;
+  const front = back + endDepth(c, end) + panelFor(c).frontOverhang;
+  const bands = pcs.flatMap(pc => pc.steps.map(q => ({ b0: back + q.d0 })));
+  return S.cabinets.find(k => {
+    if (k === c || k.autoOf || k.made || k.moz || k.wall !== c.wall || k.side !== c.side) return false;
+    if (typeof isFloatShelf === 'function' && isFloatShelf(k)) return false;
+    const gap = dir < 0 ? c.off - (k.off + k.w) : k.off - (c.off + c.w);
+    if (gap < -0.01 || gap > t - 0.01) return false;
+    // Beside this end (an upper over a base's open end is not), so it covers part of it and the panel stops at it.
+    if (!vOverlap(k, c)) return false;
+    const k0 = k.outset || 0, k1 = k0 + k.d;
+    // Its box reaches into the panel's depth: a shallower neighbour with the strip in front of it is clear.
+    return bands.some(bd => Math.min(k1, front) - Math.max(k0, bd.b0) > 0.01);
+  }) || null;
+}
 // 0.63.38 (Ayden 2026-11-24: "panels cant get more panels by the auto panel system, same thing with fillers"): a product
 // that is itself a panel, filler or leg never gets an automatic end panel or filler, and its ends have no Auto pick.
 // Shop-made and Mozaik products (end panels, panel fronts, fillers), the automatic panel pieces, anything classed
@@ -74,6 +141,10 @@ function panelItemWant(c, end) {
 const NO_ENDS_RE = /\b(?:filler|scribe|legs?|levelers?)\b|\bpanel\b/i;
 function noAutoEnds(c) {
   if (!c || c.made || c.moz || c.autoOf) return true;
+  return trimPiece(c);
+}
+// A filler, panel, scribe or leg standing in a run (by its library group or its name), not a cabinet with fronts.
+function trimPiece(c) {
   const l = c.libId && typeof libItem === 'function' && libItem(c.libId);
   if (l && typeof libGroup === 'function' && libGroup(l) === 'filler') return true;
   const n = String(c.name || '');
@@ -93,7 +164,8 @@ function wallFrame(w, s) {
   const g = wg(w);
   return p => ({ a: (p.x - w.x1) * g.u.x + (p.y - w.y1) * g.u.y, b: s * ((p.x - w.x1) * g.n.x + (p.y - w.y1) * g.n.y) });
 }
-function wallPoly(w) { const g = wg(w), h = w.thick / 2; return [wallPt(w, g, 1, -h, -h), wallPt(w, g, 1, g.L + h, -h), wallPt(w, g, 1, g.L + h, h), wallPt(w, g, 1, -h, h)]; }
+// 0.64.360: a wall's outline, its ends mitered where it meets another wall (wallEndCut, build.js).
+function wallPoly(w) { const g = wg(w), h = w.thick / 2, cs = wallEndCut(w, 'S'), ce = wallEndCut(w, 'E'); return [wallPt(w, g, 1, cs.lo, -h), wallPt(w, g, 1, ce.lo, -h), wallPt(w, g, 1, ce.hi, h), wallPt(w, g, 1, cs.hi, h)]; }
 // Applied panels set to "Always" (or an older yes) take room; automatic ones only show where there is room.
 // 0.63.20 (Ayden 2026-11-24: "turning off the automatic panels doesnt remove them from the job"): an end panel or filler
 // that came in with a Mozaik job is set to Always on its cabinet, but it is still one the program put there, so the
@@ -107,17 +179,37 @@ function obstacles(wallId, side, spec, excludeId) {
   const w = wall(wallId); if (!w) return [];
   const F = wallFrame(w, side), f = w.thick / 2 + (spec.outset || 0), b0 = f, b1 = f + spec.d, out = [];
   // 0.58.27: plain loop instead of four map() calls; this runs for every cabinet in the room on every neighbor check.
+  // 0.64.202 (Covered Bridge bay, Ayden 2026-12-04 "things that are slightly wrong"): only the part of the piece inside
+  // the cabinet's depth counts. A wall or cabinet at an angle (a 45 degree bay) used to block its whole length along this
+  // wall, so a banquette tight in a bay corner read as running 2-1/4" into the wall beside it.
   const add = (poly, kind, id) => {
+    let pts = [];
+    for (let i = 0; i < poly.length; i++) pts.push(F(poly[i]));
+    const clip = (P, keep, cut) => {
+      const o = [];
+      for (let i = 0; i < P.length; i++) {
+        const p = P[i], q = P[(i + 1) % P.length], kp = keep(p), kq = keep(q);
+        if (kp) o.push(p);
+        if (kp !== kq) { const t = (cut - p.b) / (q.b - p.b); o.push({ a: p.a + t * (q.a - p.a), b: cut }); }
+      }
+      return o;
+    };
+    pts = clip(pts, p => p.b >= b0, b0); pts = clip(pts, p => p.b <= b1, b1);
+    if (pts.length < 2) return;
     let al = Infinity, ah = -Infinity, bl = Infinity, bh = -Infinity;
-    for (let i = 0; i < poly.length; i++) { const p = F(poly[i]); if (p.a < al) al = p.a; if (p.a > ah) ah = p.a; if (p.b < bl) bl = p.b; if (p.b > bh) bh = p.b; }
+    for (const p of pts) { if (p.a < al) al = p.a; if (p.a > ah) ah = p.a; if (p.b < bl) bl = p.b; if (p.b > bh) bh = p.b; }
     if (Math.min(bh, b1) - Math.max(bl, b0) > 0.01) out.push({ a0: al, a1: ah, kind, id });
   };
   S.walls.forEach(k => {
     // 0.63.5: a wall's stone or panel detail is part of it for what stands beside it (walldetail.js).
     const sl = k.id !== w.id && k.detail && typeof wdSlabPoly === 'function' ? wdSlabPoly(k, spec) : null;
-    if (k.id !== w.id) add(sl ? wallPoly(k).concat(sl) : wallPoly(k), 'wall', k.id); capsOf(k).forEach(cp => add(capPoly(k, cp), 'wall', k.id)); });
+    if (k.id !== w.id) { add(wallPoly(k), 'wall', k.id); if (sl) add(sl, 'wall', k.id); } capsOf(k).forEach(cp => add(capPoly(k, cp), 'wall', k.id)); });
   S.cabinets.forEach(k => {
     if (k.id === excludeId || !vOverlap(k, spec)) return;
+    // 0.64.280 (Ayden 2026-12-07: "It is already against that side" with 21" of open wall, "moving to nearest free spot"
+    // with nothing there): a cabinet's own automatic end panel pieces (Panels as separate pieces) stand at its ends and
+    // follow it, so they are part of it, not something in its way. They read as a neighbour at 0" and pushed it away.
+    if (excludeId && k.autoOf && k.autoOf === excludeId) return;
     // 0.63.84 (Ayden 2026-11-26: "cant actually dragndrop a panel into this 3/4 gap"): a panel put down by hand takes the
     // place of an automatic end panel piece standing there (the cabinet then needs none, so panelItemSync drops it).
     if (k.autoOf && spec.made === 'panel' && !spec.autoOf) return;
@@ -136,17 +228,24 @@ function ownExtents(c, side) {
   const pt = panelThick(c), lo = side === 1 ? 'L' : 'R', hi = side === 1 ? 'R' : 'L';
   return [panelMode(c, lo) === 'on' ? pt : 0, panelMode(c, hi) === 'on' ? pt : 0];
 }
+// The room a wall keeps clear at this end (viewer's L / R) of a cabinet for its automatic filler: Layout's filler width, or 0.
+// None when that end's filler is set to Never; none at a corner cabinet's corner end, which goes tight to the return wall
+// (0.63.61); none for a piece that never gets a filler of its own (0.64.429, Ayden 2026-12-15: a BTH filler typed to
+// Right opening 0 stopped 1 1/2" off the wall, "Another cabinet or wall is in the way": fillersOf gives a filler, panel or
+// Mozaik product no filler, but placing still kept one's width clear for it). Every placing check asks this one.
+function wallPad(c, end) {
+  const ly = lay();
+  if (!ly.autoFillers || !c || noAutoEnds(c) || c['fill' + end] === 'off' || cornerEnd(c, end)) return 0;
+  return ly.fillerW;
+}
 // Offsets along the wall the cabinet's box may not start in, given what is already there.
-function blockedOffs(c, wallId, side, excludeId) {
+// inner: viewer's ends (a Set of 'L' / 'R') covered by other cabinets moving with it (groupmove.js), so no filler there.
+function blockedOffs(c, wallId, side, excludeId, inner) {
   // Pocket Doors go anywhere along the wall: they stand in front of what is there (pocketDoorsSync sets their outset).
   if (c && c.made === 'pocketdoors') return [];
-  const ly = lay(), [eLo, eHi] = ownExtents(c, side), out = [];
-  obstacles(wallId, side, c, excludeId).forEach(o => {
-    // A wall keeps a filler's width clear, unless that end's filler is set to Never.
-    // 0.63.61: a corner cabinet's corner end goes tight to the return wall (no filler there), so it sits on both walls.
-    const lo = side === 1 ? 'L' : 'R', hi = side === 1 ? 'R' : 'L', pad = e => o.kind === 'wall' && ly.autoFillers && c['fill' + e] !== 'off' && !cornerEnd(c, e) ? ly.fillerW : 0;
-    out.push([o.a0 - pad(hi) - c.w - eHi, o.a1 + pad(lo) + eLo]);
-  });
+  const [eLo, eHi] = ownExtents(c, side), out = [];
+  const lo = side === 1 ? 'L' : 'R', hi = side === 1 ? 'R' : 'L', pad = (o, e) => o.kind === 'wall' && !(inner && inner.has(e)) ? wallPad(c, e) : 0;
+  obstacles(wallId, side, c, excludeId).forEach(o => out.push([o.a0 - pad(o, hi) - c.w - eHi, o.a1 + pad(o, lo) + eLo]));
   return out;
 }
 // The free offset nearest to want, or null when the cabinet fits nowhere on that wall side.
@@ -177,8 +276,8 @@ function fitOpening(spec, wallId, side, t) {
   if (obs.some(o => t > o.a0 + e && t < o.a1 - e)) return null;
   const left = obs.filter(o => o.a1 <= t + e).sort((a, b) => b.a1 - a.a1)[0], right = obs.filter(o => o.a0 >= t - e).sort((a, b) => a.a0 - b.a0)[0];
   if (!left || !right) return null;
-  const pad = o => o.kind === 'wall' && ly.autoFillers ? ly.fillerW : 0;
-  const off = left.a1 + pad(left), w = Math.round((right.a0 - pad(right) - off) * 1000) / 1000;
+  const lo = side === 1 ? 'L' : 'R', hi = side === 1 ? 'R' : 'L', pad = (o, e) => o.kind === 'wall' ? wallPad(spec, e) : 0;
+  const off = left.a1 + pad(left, lo), w = Math.round((right.a0 - pad(right, hi) - off) * 1000) / 1000;
   if (w < ly.fitMin - e || w > ly.fitMax + e || Math.abs(w - spec.w) < e) return null;
   // It only grows to fill a gap between two cabinets; next to a wall it can shrink to fit but never grows.
   if (w > spec.w && (left.kind !== 'cab' || right.kind !== 'cab')) return null;
@@ -234,6 +333,16 @@ function dropOff(spec, wallId, side, want, off, px) {
   const L = wg(w).L; if (spec.w > L + 0.01) return null;
   return { off: Math.round(Math.max(0, Math.min(L - spec.w, want)) * 1000) / 1000, bad: true };
 }
+function hoodOverRange(spec, wallId, side, t, excludeId) {
+  if (!hoodKind(spec)) return null;
+  const rg = hoodRangeFor(wallId, side, t, spec.w, true);
+  if (!rg) return null;
+  const want = r3(rg.off + (rg.w - spec.w) / 2), L = wg(wall(wallId)).L;
+  if (want < -0.01 || want + spec.w > L + 0.01) return null;
+  // Only where it fits (an upper beside it would be run into): otherwise it snaps like any upper.
+  const off = findFree(spec, wallId, side, want, excludeId);
+  return off !== null && Math.abs(off - want) < 0.01 ? want : null;
+}
 function snapToWall(pt, spec, excludeId, delta, px) {
   let best = null;
   S.walls.forEach(w => {
@@ -242,7 +351,15 @@ function snapToWall(pt, spec, excludeId, delta, px) {
     if (!best || r.d < best.r.d) best = { w, r };
   });
   if (!best) return null;
-  const { w, r } = best;
+  return snapAtWall(best.w, best.r, spec, excludeId, delta, px);
+}
+// The same, on a wall already chosen (r = { side, t }: the side of it and the spot along it), e.g. the wall face under
+// the cursor in 3D (place3d.js).
+function snapAtWall(w, r, spec, excludeId, delta, px) {
+  // 0.64.280 (Ayden 2026-12-07): a hood dropped or dragged near a range or cooktop centres over it at its own width,
+  // like a wall cabinet would line up, instead of being squeezed into the opening between the uppers beside it.
+  const hd = hoodOverRange(spec, w.id, r.side, r.t, excludeId);
+  if (hd !== null) return { wall: w.id, side: r.side, off: hd };
   // A new cabinet over an opening takes the opening's width.
   const thin = !excludeId && thinGapSpot(spec, w.id, r.side, r.t, px);
   if (thin) return { wall: w.id, side: r.side, off: thin.off, ...(thin.bad ? { bad: true } : {}) };
@@ -344,7 +461,9 @@ function nearestAtNow(c, dir) {
 // A Mozaik filler placed beside a cabinet starts at the same outset as that cabinet's doors:
 // its face (the product's front) lines up with the door faces. Corner fillers and ceiling trim keep their own spot.
 // Returns the outset to use, or null when there is no cabinet touching either end.
+// 0.64.380: Settings › Product rules › Fillers (fillerFlush) can turn it off, for the shop or one job.
 function fillerFlushOutset(c) {
+  if (typeof ruleOn === 'function' && !ruleOn('fillerFlush')) return null;
   const d = c && c.moz && typeof mozDef === 'function' && mozDef(c.moz);
   if (!d || d.group !== 'filler' || /corner|ceiling/.test(c.moz) || !c.wall) return null;
   return inRoomOf(c, () => {
@@ -352,7 +471,9 @@ function fillerFlushOutset(c) {
     let best = null;
     obstacles(c.wall, c.side, { ...c, outset: 0, d: 999 }, c.id).forEach(o => {
       if (o.kind !== 'cab') return;
-      const nb = cab(o.id); if (!nb || nb.moz) return;
+      // 0.64.241 (Ayden 2026-12-04, Covered Bridge pantry: "bad base corner"): only a cabinet on the filler's own run sets
+      // its face. A blind corner on the other wall of the corner (24" deep) stood the filler 6" proud of the 18" run.
+      const nb = cab(o.id); if (!nb || nb.moz || nb.wall !== c.wall) return;
       const gap = Math.min(Math.abs(o.a0 - (c.off + c.w)), Math.abs(c.off - o.a1));
       if (gap > 1 + 0.01 || (best && gap >= best.gap)) return;
       best = { gap, nb };
@@ -406,8 +527,49 @@ function fillerGapFit(c) {
 }
 // A Mozaik filler just put down or moved: flush with the doors beside it, then across the gap it stands in.
 function fillerSettle(c) {
-  const fo = fillerFlushOutset(c); if (fo !== null) c.outset = fo;
+  const fo = fillerFlushOutset(c); if (fo !== null) { c.outset = fo; c.foAuto = fo; }
   const g = fillerGapFit(c); if (g) { c.off = g.off; c.w = g.w; }
+}
+// 0.64.196 (Ayden 2026-12-03, Covered Bridge: "gaps all over the scullery, i think its because he drew it as faceframe 1.5
+// and nothing got adjusted correctly when i swapped it"): Mozaik fillers brought in from a bid had no outset, so they stood
+// against the wall, 4" deep, and the cabinet sides beside them showed as a white gap at the front. A Mozaik filler with no
+// outset of its own (none, or the one this last set) stays flush with the fronts beside it, and follows them when the
+// construction changes (frameless 1/8" off the box, frameless inset flush with the box, face frame on the frame). An
+// outset typed in by hand is kept. Runs on opening a job and after every change.
+function fillerFrontSync() {
+  (S.rooms || []).forEach(r => withRoom(r, () => r.cabinets.forEach(c => {
+    if (!c.moz || (c.outset !== undefined && c.outset !== c.foAuto)) return;
+    const fo = fillerFlushOutset(c); if (fo === null) return;
+    if (c.outset !== fo) c.outset = fo;
+    c.foAuto = fo;
+  })));
+}
+// A Mozaik filler (not a corner filler or ceiling trim) with a frameless inset cabinet touching it on both ends on its run:
+// it fills the space between their boxes, flush with them, so its face is its own width (Mozaik's notched fillers widen the
+// face to 3" behind overlay doors to scribe to a wall; between inset boxes that would run into the cabinet beside it).
+function fillerBetween(c) {
+  const d = c && c.moz && typeof mozDef === 'function' && mozDef(c.moz);
+  if (!d || d.group !== 'filler' || /corner|ceiling/.test(c.moz) || !c.wall) return false;
+  const r = (S.rooms || []).find(x => x.cabinets.includes(c)), list = r ? r.cabinets : S.cabinets || [];
+  const isFl = k => k.moz && (mozDef(k.moz) || {}).group === 'filler';
+  const ins = k => typeof insetOn === 'function' && (r && typeof withRoom === 'function' ? withRoom(r, () => insetOn(k)) : insetOn(k));
+  const touch = right => list.some(k => k !== c && !isFl(k) && !k.autoOf && k.w > 1.01 && ins(k) && k.wall === c.wall && k.side === c.side && vOverlap(k, c)
+    && Math.abs(right ? k.off - (c.off + c.w) : k.off + k.w - c.off) < 0.06);
+  return touch(false) && touch(true);
+}
+// 0.64.564 (Ayden 2026-12-18, Covered Bridge scullery filler #424 between #412 and #414: "the corner filler goes too low,
+// the toe skins would actually fit in there and make the corner, mitered 45"): a base filler to the floor (Mozaik BTF)
+// standing in a run beside a cabinet with a toe skin stops at the toe, as Mozaik's toe-height filler (BTH) does, and the
+// toe skins run on under it (toeEnds): straight through between cabinets in line, mitered where the run turns a corner.
+// The toe height of the toe-skinned cabinets touching it on its run (the tallest), or 0 (it stays to the floor).
+const FILLER_TOE_TOUCH = 0.5;
+function fillerToeH(c) {
+  if (!c || !c.moz || !/-btf-(left|right)$/.test(c.moz) || !c.wall || (+c.elev || 0) > 0.01 || typeof toeFrame !== 'function') return 0;
+  const r = (S.rooms || []).find(x => x.cabinets.includes(c)), list = r ? r.cabinets : S.cabinets || [];
+  const run = () => list.filter(k => k !== c && !k.autoOf && k.wall === c.wall && k.side === c.side && Math.abs((+k.elev || 0) - (+c.elev || 0)) < 0.5
+    && (Math.abs(k.off - (c.off + c.w)) < FILLER_TOE_TOUCH || Math.abs(k.off + k.w - c.off) < FILLER_TOE_TOUCH) && toeFrame(k));
+  const ks = r && typeof withRoom === 'function' && !S.cabinets.includes(c) ? withRoom(r, run) : run();
+  return ks.reduce((m, k) => Math.max(m, +effParams(k).toeKickHeight || 0), 0);
 }
 // 0.63.89 (Ayden 2026-11-26: "our panels always line up with the doors at a default level, so almost always 7/8 so depth
 // plus 7/8"): a panel's front reaches the cabinet's depth plus the panel fit's front overhang (7/8" by default). How far
@@ -435,8 +597,102 @@ function panelFlushDepth(c) {
     return best ? r3(panelFlushOut(best.nb) - (c.outset || 0)) : null;
   });
 }
-// Fillers between a cabinet and a wall, by the viewer's end: [{ end, gap, a0, a1 }].
+// 0.64.196: a standing end panel placed flush with a cabinet beside it follows that cabinet's panel depth when the
+// construction changes (7/8" past the box frameless, flush with the side on frameless inset). One sized by hand to
+// anything else is kept. Runs on opening a job and after every change.
+function panelDepthSync() {
+  (S.rooms || []).forEach(r => withRoom(r, () => r.cabinets.forEach(c => {
+    if (c.made !== 'panel' || c.autoOf || c.autoFridge) return;
+    const pd = panelFlushDepth(c); if (pd === null || Math.abs(pd - c.d) < 0.001) return;
+    const was = Math.abs(pd + PANEL_FLUSH - c.d) < 0.01; // a frameless panel next to a cabinet now inset (back: pdAuto)
+    if (was || (c.pdAuto !== undefined && Math.abs(c.pdAuto - c.d) < 0.001)) { c.d = pd; c.pdAuto = pd; }
+  })));
+}
+// 0.64.529 (Ayden 2026-12-17, Covered Bridge scullery: the appliance garage's end showed under the upper's end panel, "same
+// idea for panels"): an end panel placed by hand at the end of a cabinet that has cabinets stacked on or under it (stackAt:
+// same end lined up, same depth) runs the whole stack as ONE piece, like the automatic panels (0.64.238) and the fillers
+// (fillerJoin). The stack stops at a cabinet whose end already has a placed panel of its own, and the panel only joins
+// when the whole stack fits its sheet. It follows the stack while untouched: pj0 is its own size, pjAuto the size it was
+// given; sized or moved up/down by hand it stays as set; Keep apart on the cabinet's end (joinOff) or pjOff stops it.
+const isPlacedEndPanel = P => !!(P && P.made === 'panel' && !P.autoOf && !P.autoFridge && P.wall && P.w <= 1.6);
+function placedPanelSpan(P) {
+  const base = P.pj0 || { elev: P.elev, h: P.h }; if (P.pjOff) return base;
+  return inRoomOf(P, () => {
+    if (!wall(P.wall)) return base;
+    const sd = P.side || 1, b0 = base.elev, b1 = base.elev + base.h;
+    let K = null, end = null;
+    (S.cabinets || []).forEach(k => {
+      if (K || k === P || k.autoOf || noAutoEnds(k) || k.wall !== P.wall || (k.side || 1) !== sd || Math.abs((k.outset || 0) - (P.outset || 0)) > 0.1) return;
+      const low = Math.abs(P.off + P.w - k.off) < 0.05, high = Math.abs(k.off + k.w - P.off) < 0.05; if (!low && !high) return;
+      // It is this cabinet's end panel: it covers the cabinet's end from its panel bottom to its top.
+      if (b0 > k.elev + Math.max(0, panelZ0(k)) + 0.5 || b1 < k.elev + k.h - 0.5) return;
+      K = k; end = low === (sd === 1) ? 'L' : 'R';
+    });
+    if (!K) return base;
+    const own = k => (S.cabinets || []).some(x => x !== P && isPlacedEndPanel(x) && x.wall === P.wall && (x.side || 1) === sd && Math.abs(x.off - P.off) < 0.05 && x.elev < k.elev + k.h - 0.5 && x.elev + x.h > k.elev + 0.5);
+    let lo = K, hi = K; const seen = new Set([K]);
+    for (let b = stackAt(lo, end, false); b && !seen.has(b) && !own(b); b = stackAt(lo, end, false)) { seen.add(b); lo = b; }
+    for (let b = stackAt(hi, end, true); b && !seen.has(b) && !own(b); b = stackAt(hi, end, true)) { seen.add(b); hi = b; }
+    if (lo === K && hi === K) return base;
+    const z0 = lo === K ? b0 : lo.elev + panelZ0(lo), z1 = hi === K ? b1 : hi.elev + hi.h;
+    let maxL = 96; try { maxL = stackMaxLen(K); } catch (_) {}
+    return z1 - z0 > maxL + 0.01 ? base : { elev: r3(z0), h: r3(z1 - z0) };
+  });
+}
+function panelStackSync() {
+  const eq = (a, b) => Math.abs(a.elev - b.elev) < 0.001 && Math.abs(a.h - b.h) < 0.001;
+  (S.rooms || []).forEach(r => withRoom(r, () => r.cabinets.forEach(P => {
+    if (!isPlacedEndPanel(P)) return;
+    if (P.pjAuto && !eq(P, P.pjAuto)) { delete P.pjAuto; delete P.pj0; } // sized or moved by hand: kept as set
+    const sp = placedPanelSpan(P);
+    if (eq(P, sp)) { if (P.pj0 && eq(P.pj0, sp)) { delete P.pj0; delete P.pjAuto; } return; }
+    if (!P.pj0) P.pj0 = { elev: P.elev, h: P.h };
+    P.elev = sp.elev; P.h = sp.h; P.pjAuto = { elev: sp.elev, h: sp.h };
+    if (eq(P.pj0, sp)) { delete P.pj0; delete P.pjAuto; }
+  })));
+}
+// 0.64.484 (Ayden 2026-12-16: "we use an L shaped piece identical system to our fillers where we have the filler and
+// return"): a filler is an L, the face board flush with the fronts and a return behind it. The return runs this far back
+// from the face board. Cmold is the same L laid on the cabinet tops (build.js moldLRet): one number for both.
+const FILLER_RET = 3;
+// Fillers between a cabinet and a wall, by the viewer's end: [{ end, gap, a0, a1, h, carried }].
+// 0.64.529 (Ayden 2026-12-17, Covered Bridge scullery: "the filler on this wall cabinet could have been one filler all the
+// way down and cover the appliance garage filler as well"): cabinets stacked one on the other (stackAt: same end lined up,
+// same depth) with the same filler at that end get ONE filler up the whole stack, like their end panels (0.64.238). The
+// bottom one's filler runs up (h = its height from the cabinet's bottom); the ones above keep theirs in the list for
+// where things end (tops, molding, dimensions) but marked carried (the id of the cabinet that makes it), and
+// fillersMade() leaves them out of the parts, drawings, price and counts. A stack too tall for the filler's sheet starts a
+// new filler where it no longer fits. Keep apart: the cabinet's end set apart (joinOff).
 function fillersOf(c) {
+  const own = fillersBase(c); if (!own.length) return own;
+  return own.map(fl => fillerJoin(c, fl));
+}
+const fillersMade = c => fillersOf(c).filter(f => !f.carried);
+// This end of the cabinet stays apart from cabinets stacked on or under it (no shared filler or end panel).
+const joinOff = (c, end) => !!(c && c.endApart && c.endApart[end]);
+function fillerJoin(c, fl) {
+  const same = k => { if (!k) return null; const f = fillersBase(k).find(x => x.end === fl.end); return f && Math.abs(f.a0 - fl.a0) < 0.05 && Math.abs(f.a1 - fl.a1) < 0.05 && f.wallId === fl.wallId ? f : null; };
+  const nx = (k, up) => { const b = stackAt(k, fl.end, up); return b && !joinOff(b, fl.end) && same(b) ? b : null; };
+  if (joinOff(c, fl.end)) return { ...fl, h: c.h };
+  // Down to the bottom of the stack whose fillers line up, then up from there in sheet-long pieces.
+  let root = c; const seen = new Set([c]);
+  for (let b = nx(root, false); b && !seen.has(b); b = nx(root, false)) { seen.add(b); root = b; }
+  if (root === c && !nx(c, true)) return { ...fl, h: c.h };
+  let maxL = 96; try { maxL = typeof sheetMaxLen === 'function' ? sheetMaxLen(mat(fillerMat(root))) : 96; } catch (_) {}
+  let head = root; const up = new Set();
+  for (let k = root; k && !up.has(k); k = nx(k, true)) {
+    up.add(k);
+    if (k !== head && k.elev + k.h - head.elev > maxL + 0.01) head = k;
+    if (k === c) {
+      if (head !== c) return { ...fl, h: c.h, carried: head.id };
+      let top = c.elev + c.h; const seen2 = new Set([c]);
+      for (let b = nx(c, true); b && !seen2.has(b) && b.elev + b.h - c.elev <= maxL + 0.01; b = nx(b, true)) { seen2.add(b); top = b.elev + b.h; }
+      return { ...fl, h: r3(top - c.elev) };
+    }
+  }
+  return { ...fl, h: c.h };
+}
+function fillersBase(c) {
   if (noAutoEnds(c)) return []; // a panel, filler or Mozaik product is its own filler or trim
   const ly = lay(); if (!c.wall || (!ly.autoFillers && fillMode(c, 'L') !== 'on' && fillMode(c, 'R') !== 'on')) return [];
   return inRoomOf(c, () => {
@@ -455,6 +711,15 @@ function fillersOf(c) {
 }
 // Does this end of the cabinet get an applied panel? end is the viewer's L or R.
 function hasPanel(c, end) { return !!panelPieces(c, end); }
+// Is this end covered by the one panel of a cabinet it is stacked on (0.64.238)? Then it has no panel of its own but its
+// fronts still stand off one (0.64.252: the upper's doors kept the 1/16 reveal while the panel ran up beside them).
+function panelCarried(c, end) {
+  const seen = new Set([c]);
+  for (let b = stackAt(c, end, false); b && !seen.has(b); b = stackAt(b, end, false)) {
+    seen.add(b); const pp = panelPieces(b, end); if (pp) return b.elev + pp[pp.length - 1].z1 > c.elev + 1;
+  }
+  return false;
+}
 // Where the panel at this end goes: null for none, else pieces [{ z0, z1, steps: [{ z0, z1, d0 }] }] in the cabinet's
 // own terms: z up from its bottom, d0 how far from its back the panel starts (0 = full depth). A full end panel is one
 // piece with one step at d0 0.
@@ -473,13 +738,76 @@ function withoutPieces(fn) {
 }
 let panelDrawing = 0;
 function drawnPanels(fn) { panelDrawing++; try { return fn(); } finally { panelDrawing--; } }
+// 0.64.238 (Ayden 2026-12-04, Covered Bridge: "panels need to go the whole length not just the cabinet side ... so there is
+// no seam and its one panel", "only for cabinets that are stacked on top of eachother"): where cabinets stand stacked
+// (one sitting right on the other, the same end lined up, the same depth), the bottom one's end panel runs on up the
+// whole stack as one piece and the ones on top get none at that end.
+// any: also a cabinet set apart at that end (joinOff), to offer joining it again.
+function stackAt(c, end, up, any) {
+  if (!c || !c.wall || c.autoOf || noAutoEnds(c) || (!any && joinOff(c, end))) return null;
+  const dir = (end === 'L') === ((c.side || 1) === 1) ? -1 : 1, at = k => dir < 0 ? k.off : k.off + k.w, top = c.elev + c.h;
+  return (S.cabinets || []).find(k => k !== c && !k.autoOf && !noAutoEnds(k) && (any || !joinOff(k, end)) && k.wall === c.wall && (k.side || 1) === (c.side || 1)
+    && Math.abs(at(k) - at(c)) < 0.3 && Math.abs((k.outset || 0) - (c.outset || 0)) < 0.1 && Math.abs(endDepth(k, end) - endDepth(c, end)) < 0.1
+    && (up ? Math.abs(k.elev - top) < 0.3 : Math.abs(k.elev + k.h - c.elev) < 0.3)) || null;
+}
+// 0.64.252 (bug check 2026-12-05): a stack's one panel stops at what a sheet can cut. A 90" pantry with an 18" upper on
+// it made one 108" panel (no warning, can't be cut from a 97" sheet); the cabinet that doesn't fit starts its own panel.
+// A cabinet on top only gives up its panel when the one below really carries it up past it.
+function stackMaxLen(c) {
+  try { const m = typeof panelFor === 'function' ? mat(panelFor(c).mat) : null; return typeof sheetMaxLen === 'function' ? sheetMaxLen(m) : Math.max(12, ((m && m.sheetL) || 97) - 1); } catch (_) { return 96; }
+}
 function panelPieces(c, end) {
+  const own = panelPiecesBase(c, end); if (!own) return own;
+  // Down to the bottom of the stack of cabinets that each have a panel at this end.
+  let root = c; const down = new Set([c]);
+  for (let b = stackAt(root, end, false); b && !down.has(b) && panelPiecesBase(b, end); b = stackAt(root, end, false)) { down.add(b); root = b; }
+  if (root === c && !stackAt(c, end, true)) return own;
+  // Up from there: each cabinet joins the panel below it while that panel reaches its bottom and still fits a sheet.
+  let head = null, out = null, open = false, mine = false; const seen = new Set();
+  for (let k = root; k && !seen.has(k); k = stackAt(k, end, true)) {
+    seen.add(k);
+    const kp = k === c ? own : panelPiecesBase(k, end); if (!kp) break;
+    const last = out && out[out.length - 1], z1 = head ? k.elev + k.h - head.elev : 0;
+    if (open && z1 - last.z0 <= stackMaxLen(head) + 0.01) {
+      const st = last.steps[last.steps.length - 1];
+      if (st.d0 === 0) st.z1 = z1; else last.steps.push({ z0: last.z1, z1, d0: 0 });
+      last.z1 = z1;
+      if (k === c) return null;
+      continue;
+    }
+    if (mine) break;
+    head = k; out = kp.map(pc => ({ ...pc, steps: pc.steps.map(q => ({ ...q })) })); open = Math.abs(out[out.length - 1].z1 - k.h) <= 0.01;
+    if (k === c) mine = true;
+  }
+  return mine ? out : own;
+}
+// 0.64.531 (Ayden 2026-12-17, Covered Bridge hutch #108 over base #101, ID-6.4: "the countertop is still overhanging this
+// side, i understand they want a panel to cover up this countertop side"): an end can be set to run its panel up through
+// the countertop (c.panelUp[end], Panels › Runs up past the top): the panel goes on up to the bottom of a cabinet standing
+// on the top at that end (a hutch, an appliance garage), else 1 1/2" past the box, and the top stops against it
+// (ctEndUp, build.js) instead of running over the panel and overhanging.
+function panelUpZ(c, end) {
+  if (!c.panelUp || !c.panelUp[end]) return null;
+  const dir = (end === 'L') === ((c.side || 1) === 1) ? -1 : 1, at = k => dir < 0 ? k.off : k.off + k.w, top = (c.elev || 0) + c.h;
+  const on = (S.cabinets || []).filter(k => k !== c && !k.autoOf && k.wall === c.wall && (k.side || 1) === (c.side || 1) && Math.abs(at(k) - at(c)) < 0.3 && (k.elev || 0) > top - 0.01 && (k.elev || 0) < top + 4);
+  if (on.length) return Math.min(...on.map(k => k.elev || 0)) - (c.elev || 0);
+  // 0.64.590 (Ayden 2026-12-18, Covered Bridge coco area: "there is a panel that is at the end of the base cabinet that goes
+  // up into the soffit"): with nothing standing on the top there, under a soffit the panel runs on up to the soffit's bottom.
+  const sb = typeof soffitBottomAt === 'function' ? soffitBottomAt(c.wall, c.side || 1, at(c)) : Infinity;
+  return isFinite(sb) && sb > top + 1.5 ? sb - (c.elev || 0) : c.h + 1.5;
+}
+function panelPiecesBase(c, end) {
+  const pcs = panelPiecesBase0(c, end), up = pcs && pcs.length ? panelUpZ(c, end) : null;
+  if (up === null || !(up > c.h)) return pcs;
+  return pcs.map((pc, i) => i < pcs.length - 1 || Math.abs(pc.z1 - c.h) > 0.01 ? pc : { ...pc, z1: up, steps: pc.steps.map((q, j) => j === pc.steps.length - 1 ? { ...q, z1: up } : q) });
+}
+function panelPiecesBase0(c, end) {
   const id = c.pItems && c.pItems[end], k = id && S.cabinets.find(x => x.id === id);
   if (k) {
     if (panelDrawing || k.autoOf !== c.id) return null;
     const r = S.rooms.find(x => x.cabinets.includes(c)); if (!r) return null;
     const all = r.cabinets; r.cabinets = all.filter(x => !x.autoOf);
-    try { return withRoom(r, () => panelPieces(c, end)); } finally { r.cabinets = all; }
+    try { return withRoom(r, () => panelPiecesBase(c, end)); } finally { r.cabinets = all; }
   }
   const own = panelPiecesOwn(c, end);
   const isl = islandPartner(c, end); if (!isl) return islandBackReach(c, end, own);
@@ -495,8 +823,9 @@ function panelPieces(c, end) {
 // 0.63.89 (Ayden 2026-11-26: "if the island has a back panel the sides overlap it always so it needs to go an extra 3/4"):
 // an island end panel runs back past the cabinet over the island's back panel (a panel shape on the other side of the
 // island line, across this end), so it covers the back panel's edge.
+// 0.64.380: Settings › Product rules › Islands (islBackOver) can turn it off, for the shop or one job.
 function islandBackReach(c, end, own) {
-  if (!own || !c.wall) return own;
+  if (!own || !c.wall || (typeof ruleOn === 'function' && !ruleOn('islBackOver'))) return own;
   const w = wall(c.wall); if (!w || !(w.hidden || w.island)) return own;
   const dir = (end === 'L') === (c.side === 1) ? -1 : 1, at = dir < 0 ? c.off : c.off + c.w;
   const bk = (S.shapes || []).filter(s => s.wall === c.wall && s.side === -c.side && s.plane === 'upright'
@@ -518,6 +847,7 @@ function islandBackReach(c, end, own) {
 // inside face, so the end panel covers the back panel's edge. Done once per panel (c.bkCover) and never again, so hand
 // changes to either stay. Only back panels that are plain upright boards (straight ends) are cut back.
 function islandBackCover(st) {
+  if (typeof ruleOn === 'function' && !ruleOn('islBackOver', st)) return 0;
   const isLeg = s => typeof shapeLeg === 'function' && shapeLeg(s), rooms = (st && st.rooms) || [];
   let n = 0;
   rooms.forEach(r => (r.cabinets || []).forEach(c => {
@@ -589,7 +919,20 @@ function applianceGap(c, dir, n) {
   });
 }
 // The bottom of an end panel, up from the cabinet's bottom: a base stops on its toe kick unless the fit runs to the floor.
-function panelZ0(c) { return c.cat === 'Wall' || panelFor(c).toFloor || !hasToe(c) ? 0 : effParams(c).toeKickHeight; }
+// 0.64.213 (Ayden 2026-12-04: upper end panels drop 1" only when the job has LED lights): a wall cabinet's end panel starts
+// below its box by the LED drop in Settings › Shop when the job has LED strips (shopset.js upperPanelDrop), to hide them.
+// 0.64.313 (Ayden 2026-12-09, Covered Bridge hutch "still odd"): a wall cabinet that SITS on the counter (hutch, appliance
+// garage) has no LED strip under it to hide and stands on the top, so its end panel starts at its own bottom: dropping it
+// ran the panel 1" down past the end of the top / into the stone.
+// 0.64.529: a wall cabinet whose bottom is at counter height (30" to 40") sits on a top whatever carries it: Covered Bridge's
+// scullery appliance garage stands on the corner's top, with no base under it on its own wall, and its panel dropped 1".
+function sitsOnCounter(c) {
+  const e = +c.elev || 0, sd = k => +k.side || 1;
+  if (c.cat === 'Wall' && e >= 30 && e <= 40) return true;
+  return (S.cabinets || []).some(k => k !== c && !k.autoOf && k.cat === 'Base' && k.wall === c.wall && sd(k) === sd(c) && !((+k.elev || 0) > 1)
+    && k.off < c.off + c.w - 0.05 && c.off < k.off + k.w - 0.05 && e >= k.h - 0.5 && e <= k.h + 3.5);
+}
+function panelZ0(c) { return c.cat === 'Wall' ? (sitsOnCounter(c) ? 0 : -(typeof upperPanelDrop === 'function' ? upperPanelDrop() : 0)) : panelFor(c).toFloor || !hasToe(c) ? 0 : effParams(c).toeKickHeight; }
 // How far a cabinet's front sticks out from the wall: box plus its doors (a product with no doors, just its box).
 function faceOut(k) {
   let ft = 0;
@@ -631,11 +974,14 @@ function endExposed(c, end, dir) {
     // A fridge panel that wants fillers too is set to Always.
     const kd = k.moz && typeof mozDef === 'function' && mozDef(k.moz);
     if (kd && kd.group === 'filler' && !/ceiling/.test(k.moz)) { wallHit = true; return; }
-    covers.push({ z0: Math.max(z0, k.elev - c.elev), z1: Math.min(c.h, k.elev + k.h - c.elev), d: Math.min(D, faceOut(k) - back) });
+    // 0.64.234 (Ayden 2026-12-04, Covered Bridge pantry: a stray piece under the joint of two uppers): two wall cabinets
+    // side by side both drop their ends by the LED drop, so the one beside covers that drop too (no 1" stub between them).
+    const kz0 = k.cat === 'Wall' && c.cat === 'Wall' ? panelZ0(k) : 0;
+    covers.push({ z0: Math.max(z0, k.elev + kz0 - c.elev), z1: Math.min(c.h, k.elev + k.h - c.elev), d: Math.min(D, faceOut(k) - back) });
     // A base's countertop covers the end too, up its thickness and out to its overhang (a tall beside a base run).
     if (k.cat === 'Base' && !k.noTop && curRoom().autoTops !== false && typeof countertop === 'function') {
       const tp = countertop(roomSet('countertop')) || {}, kt = k.elev + k.h - c.elev;
-      if (+tp.thick > 0) covers.push({ z0: Math.max(z0, kt), z1: Math.min(c.h, kt + +tp.thick), d: Math.min(D, (k.outset || 0) + k.d + (+tp.frontOverhang || 0) - back) });
+      if (+tp.thick > 0) covers.push({ z0: Math.max(z0, kt), z1: Math.min(c.h, kt + +tp.thick), d: Math.min(D, (k.outset || 0) + k.d + topOver() - back) });
     }
   });
   let out = null;
@@ -780,8 +1126,10 @@ function wallSnap(p, skip) {
   else S.walls.forEach(w => { if (!own.includes(w.id)) [[w.x1, w.y1], [w.x2, w.y2]].forEach(([x, y]) => { if (!skip || !samePt(x, y, skip)) pts.push({ x, y }); }); });
   if (ch) ch.pts.forEach(q => { if (!samePt(q.x, q.y, ui.drawing)) pts.push({ x: q.x, y: q.y }); });
   else if (ui.drawing && ui.drawing.first && !samePt(ui.drawing.first.x, ui.drawing.first.y, ui.drawing)) pts.push(ui.drawing.first);
+  // 0.64.363: a wall's center point is picked over its front and back corners near it (ATT_MID_PULL, views2d.js).
   let best = null, bd = reach;
-  pts.forEach(q => { const d = Math.hypot(p.x - q.x, p.y - q.y); if (d < bd) { bd = d; best = q; } });
+  const pull = typeof ATT_MID_PULL === 'number' ? ATT_MID_PULL * px : 0;
+  pts.forEach(q => { const d0 = Math.hypot(p.x - q.x, p.y - q.y), d = d0 - (q.att && q.att.kind === 'center' ? pull : 0); if (d0 < reach + pull && d < bd) { bd = d; best = q; } });
   if (best) return { x: best.x, y: best.y, at: true, att: best.att };
   // Starting a wall: the side of a wall (its center line or either face) is an attach point too.
   if (ui.drawWalls && !ui.drawing) { const sd = attachSide(p, reach, own); if (sd) return sd; }
@@ -815,6 +1163,17 @@ function setFromEnd(c, end, v) {
   const { lo, hi } = runLimits(c), left = end === 'L';
   c.off = r3((c.side === 1) === left ? lo + v : hi - v - c.w);
 }
+// 0.64.523 (Ayden 2026-12-17: "when i have the panels on and i say 2.25 from the right wall that includes the panel, right
+// now its still based on the cab"): how far a cabinet's end panel stands out past its box at that end (viewer's L / R): the
+// panel's thickness when the end has one (its own, an automatic piece, or the one the cabinet below carries up beside it),
+// else 0. Every distance typed or shown for placing a cabinet (From left / right wall, Left / Right opening, center, the
+// slider, the cabinet editor) reads from the outside of this panel, not the box.
+function endPanelOut(c, end) {
+  if (!c || !c.wall || c.autoOf) return 0;
+  return inRoomOf(c, () => hasPanel(c, end) || panelCarried(c, end) ? panelThick(c) : 0);
+}
+// From the wall face to the outside of the cabinet's end panel (to its box when that end has none).
+const fromEndOut = (c, end) => fromEnd(c, end) - endPanelOut(c, end);
 // The inside wall faces on one side of a wall, for placing things by "from the left wall" before a cabinet exists.
 // 0 from the left is the inside face of the wall at that end; the wall's thickness is behind it, never in front.
 const wallFaces = (wallId, side) => wall(wallId) ? runLimits({ id: null, wall: wallId, side, off: 0, w: 0, d: 1, h: 1, elev: 0, outset: 0 }) : { lo: 0, hi: 0 };
@@ -849,8 +1208,8 @@ function centerCab(c, inOpening) {
 // keeping a filler's width clear at each wall that meets this one.
 function autofillSpans(c) {
   const w = wall(c.wall); if (!w) return [];
-  const ly = lay(), L = wg(w).L, pad = o => o.kind === 'wall' && ly.autoFillers ? ly.fillerW : 0;
-  const obs = obstacles(c.wall, c.side, c, null).map(o => [o.a0 - pad(o), o.a1 + pad(o)]).sort((a, b) => a[0] - b[0]);
+  const L = wg(w).L, lo = c.side === 1 ? 'L' : 'R', hi = c.side === 1 ? 'R' : 'L', pad = (o, e) => o.kind === 'wall' ? wallPad(c, e) : 0;
+  const obs = obstacles(c.wall, c.side, c, null).map(o => [o.a0 - pad(o, hi), o.a1 + pad(o, lo)]).sort((a, b) => a[0] - b[0]);
   const out = []; let at = 0;
   obs.forEach(([a0, a1]) => { if (a0 > at) out.push([at, Math.min(a0, L)]); at = Math.max(at, a1); });
   if (at < L) out.push([at, L]);

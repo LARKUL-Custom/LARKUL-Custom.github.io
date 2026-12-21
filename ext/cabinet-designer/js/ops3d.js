@@ -63,7 +63,7 @@ function ops3dPlace(c) {
   const X = [1, 0, 0], Y = [0, 1, 0], Z = [0, 0, 1], nX = [-1, 0, 0], nY = [0, -1, 0], nZ = [0, 0, -1];
   const P = (pt, o, u, v, n, f0, f1, ex = {}) => ({ pt, o, u, v, n, f0, f1, ...ex });
   const b = buildParts(c), parts = b.parts.filter(q => q.cabId === c.id);
-  const p = effParams(c), mt = cabMatT(cabSet(c, 'cabMatT')), cm = mat(mt.carcass) || S.materials[0], t = cm.thick;
+  const p = effParams(c), mt = cabMatTOf(c), cm = mat(mt.carcass) || S.materials[0], t = cm.thick;
   const bm = mat(mt.back) || cm, bt = bm.thick;
   const ffr = faceFrame(c), W = c.w, H = c.h, D = c.d - (ffr ? ffr.thick : 0), tk = hasToe(c) ? p.toeKickHeight : 0;
   const sh = onFeet(c, p) ? tk : 0, zIn0 = tk + t, zIn1 = H - t, backY = D - p.backInset - bt;
@@ -93,7 +93,7 @@ function ops3dPlace(c) {
     else if (q.inq && q.inq.x !== undefined) put(P(q, [q.inq.x, 0, q.inq.z0], Z, Y, X, 'left', 'right'));
     else if (q.inq) put(P(q, [q.inq.x0, 0, q.inq.z], X, Y, Z, 'bottom', 'top'));
     else if (/nailer$/.test(nm) && q.jz) put(P(q, [between(q), q.jy - t / 2, q.jz[1]], X, nZ, Y, 'front', 'back'));
-    else if (nm === 'Back' && !angledCorner(c)) put(P(q, [lt + (iW - q.W) / 2, backY, zIn0 + dBot - (q.L - (zIn1 - zIn0 - dBot - dRear)) / 2], Z, X, Y, 'inside', 'outside'));
+    else if (nm === 'Back' && !angledCorner(c)) put(P(q, [lt + (iW - q.W) / 2, backY, backFullHeight(c, p) ? H - grooveClear(p) - q.L : zIn0 + dBot - (q.L - (zIn1 - zIn0 - dBot - dRear)) / 2], Z, X, Y, 'inside', 'outside'));
     else if (/^Blind corner inside panel/.test(nm) && bp) { const pcs = blindPieces(c, p, t, rails), d = /\(upper\)$/.test(nm) ? pcs[pcs.length - 1] : pcs[0]; if (d) put(P(q, [d.x, 0, midZ(d.z0, d.z1, q.L)], Z, Y, X, 'left', 'right')); }
     else if (/^Drawer partition/.test(nm)) { const k = +(nm.match(/(\d+)$/) || [0, 1])[1] - 1, d = dParts[k] || dParts[0]; if (d) put(P(q, [d.x, 0, midZ(d.z0, d.z1, q.L)], Z, Y, X, 'left', 'right')); }
     else if (nm === 'Vertical divider' && lay.divX !== null) put(P(q, [lay.divX - t / 2, 0, midZ(lay.zIn0, lay.zIn1, q.L)], Z, Y, X, 'left', 'right'));
@@ -137,7 +137,7 @@ function ops3dPlace(c) {
       if (bo) { const gd = (sd.ops.find(o => o.why === 'drawer bottom') || {}).depth || p.drawerBottomDado; put(P(bo, [bx.x0 + st - gd + (ow - 2 * st + 2 * gd - bo.W) / 2, y0 + st - gd, z + bx.rec], Y, X, Z, 'bottom', 'top', { front: f, box: 1 })); }
       // Face frame: spacers on the sides bring the runners out to the frame's opening.
       const sps = fq.filter((q, j) => j >= k && q.name === 'Drawer slide spacer' && !used.has(q));
-      if (sps[0] && ffr) { const q = sps[0], zc = bx.z + (sl.cabHoles[0] || { z: 0 }).z / 25.4; used.add(q);
+      if (sps[0] && ffr) { const q = sps[0], zc = bx.z + ((sl.cabHoles || [])[0] || { z: 0 }).z / 25.4; used.add(q);
         pls.push(P(q, [t, 0, zc - q.W / 2], Y, Z, X, 'outside', 'inside')); pls.push(P(q, [W - t, 0, zc + q.W / 2], Y, nZ, nX, 'outside', 'inside')); }
     }
   }

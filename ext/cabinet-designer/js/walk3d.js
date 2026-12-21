@@ -8,6 +8,11 @@
 // C crouches (eye down to 30", to look into base cabinets) and C again stands up; on a phone, the Crouch button.
 'use strict';
 const WALK = { on: false, eye: 66, crouchEye: 30, r: 9, speed: 54, fast: 120, vx: 0, vz: 0, turnV: 0 };
+// 0.64.607 (Ayden 2026-12-19: "when walking around and clicking items sometimes i highlight them in walk, that shouldnt
+// be possible"): while walking the 3D view is Walk's alone. Shift walks faster, and a click with Shift (or Ctrl) held
+// went to the 3D view's own Shift/Ctrl-click pick (quick.js) first, which picked the cabinet (blue) instead of opening
+// it. Every editing tool that listens on the page for presses on the 3D view asks this first and stays out of it.
+function walkOwns(e) { return WALK.on && !!(e && e.target && e.target.closest && e.target.closest('#room3d')); }
 // 0.64.99 (Ayden 2026-12-01: "when walking add a C to crouch button"): crouching is a toggle, so you can crouch and
 // then look round with the mouse or a finger. The eye eases down and up (WALK.eyeY) rather than jumping. Walls and
 // cabinets still block you as if standing, so you can't crouch under a wall cabinet and stand up inside it.
@@ -20,7 +25,7 @@ function walkCrouch(on) {
 }
 // 0.64.125 (Ayden 2026-12-01: "add keybinds for all of the walk tools with a tiny key below the word so they know what
 // to press"): each Walk bar button's word with its key in small letters under it (not on touch screens).
-const WALK_KEYS = { full: 'F', lights: 'L', winonly: 'O', walls: 'B', reset: 'R', crouch: 'C', stop: 'Esc', sun: '[ ]' };
+const WALK_KEYS = { prev: 'P', next: 'N', full: 'F', lights: 'L', winonly: 'O', walls: 'B', reset: 'R', crouch: 'C', stop: 'Esc', sun: '[ ]', bake: 'K' };
 function wkLabel(text, k) {
   const key = WALK_KEYS[k]; if (!key || matchMedia('(pointer: coarse)').matches) return text;
   return `<span class="wkl">${text}<kbd class="wkk">${key}</kbd></span>`;
@@ -50,6 +55,12 @@ function doorJoined(f) { return !!(f && f.leadsTo && f.leadsDoor && f.join !== f
 // next room"): a doorway set to See through lines the next room up behind it, but the rooms stay apart: each keeps its
 // own walls, floor and doorway, and the next room only shows through the opening (seeRooms3).
 function doorSee(f) { return doorJoined(f) && f.join === 'see'; }
+// 0.64.338 (Ayden 2026-12-11, Argil: walking into the laundry a loose kitchen wall stood beside the washer and dryer;
+// "lets actually add a hallway setting that way this cant happen"): a doorway set to Hallway joins the rooms like
+// Joined, but the next room stands a hallway away (house.js houseOf), never on top of this one, with the hallway between
+// the two doorways drawn (its own walls, ceiling and floor). Walk goes straight through it; the next room becomes the
+// open one halfway down the hallway.
+function doorHall(f) { return doorJoined(f) && f.join === 'hall'; }
 // The other half of a joined doorway: { r, g } (its room and door), or null.
 function doorPartner(f) {
   const r = doorJoined(f) && roomById(f.leadsTo), g = r && (r.fixtures || []).find(x => x.id === f.leadsDoor);
@@ -61,16 +72,85 @@ function doorPartner(f) {
 function doorLiveAt(rA, f, MA, p, MB) {
   if (doorSee(f) || doorSee(p.g)) return false;
   if (walkStairF(f) || walkStairF(p.g)) return false;
+  if (doorHall(f) || doorHall(p.g)) return !!doorHallAt(rA, f, MA, p, MB);
   const a = doorWhere(rA, f), b = doorWhere(p.r, p.g); if (!a || !b || !MA || !MB) return false;
   const qa = m2pt(MA, a.cx, a.cy), qb = m2pt(MB, b.cx, b.cy);
   return Math.hypot(qa.x - qb.x, qa.y - qb.y) < 2;
 }
+// 0.64.338: a Hallway pair as it stands in the scene: { L } (the hallway's length, wall face to wall face) when the other
+// half is straight out through this doorway's wall, else null. Read from where the rooms are, so the walk file (which
+// has no house.js) knows it too.
+// 0.64.445 (Ayden 2026-12-15: "when i set a hallway ... set what i want it to be like a L hallway a T hallway a four way
+// hallway and adjust things like that"): a shaped hallway (hallShapeOf) runs out of this doorway to where the ways meet,
+// then turns (hallTurnOf) to the other doorway. Also { pts } (this doorway, the meeting point, the other doorway, in the
+// scene) and L is the walk along it, wall face to wall face.
+function doorHallAt(rA, f, MA, p, MB) {
+  const a = doorWhere(rA, f), b = doorWhere(p.r, p.g); if (!a || !b || !MA || !MB) return null;
+  const qa = m2pt(MA, a.cx, a.cy), qb = m2pt(MB, b.cx, b.cy), n = m2dir(MA, -a.g.n.x * a.inn, -a.g.n.y * a.inn);
+  const dx = qb.x - qa.x, dy = qb.y - qa.y;
+  const t = hallShapeOf(f) === 'straight' ? 'on' : hallTurnOf(f), d = hallDir(n, t);
+  // The other doorway faces back along the way into it (its inside is on past it).
+  const nb = m2dir(MB, b.g.n.x * b.inn, b.g.n.y * b.inn); if (nb.x * d.x + nb.y * d.y < 0.99) return null;
+  if (t === 'on') {
+    const L = dx * n.x + dy * n.y - a.T / 2 - b.T / 2;
+    return Math.abs(dx * n.y - dy * n.x) < 2 && L > 1 ? { L, pts: [qa, qb] } : null;
+  }
+  // Out along n to the meeting point, then along d to the other doorway.
+  const sA = dx * n.x + dy * n.y, sB = dx * d.x + dy * d.y;
+  if (sA < a.T / 2 + 1 || sB < b.T / 2 + 1) return null;
+  const J = { x: qa.x + n.x * sA, y: qa.y + n.y * sA };
+  return { L: sA + sB - a.T / 2 - b.T / 2, pts: [qa, J, qb] };
+}
+// The hallway's shape on a Hallway doorway: 'straight', 'L' (one turn), 'T' (three ways meet) or 'X' (four ways).
+function hallShapeOf(f) { return f && ['L', 'T', 'X'].includes(f.hallShape) ? f.hallShape : 'straight'; }
+// The ways out of the meeting point, seen walking out of the doorway: turns in degrees, left positive ('back' is the way
+// back to this doorway).
+const HALL_ANG = { on: 0, left: 90, right: -90, back: 180 };
+const hallAngName = a => { a = ((Math.round(a) % 360) + 540) % 360 - 180; return a === 0 ? 'on' : a === 90 ? 'left' : a === -90 ? 'right' : 'back'; };
+// Which way the other room's doorway is from the meeting point: an L turns left or right; a T or four-way may also go
+// straight on.
+function hallTurnOf(f) {
+  const s = hallShapeOf(f), t = f && f.hallTurn;
+  if (s === 'straight') return 'on';
+  if (s === 'L') return t === 'left' ? 'left' : 'right';
+  return t === 'left' || t === 'right' || t === 'on' ? t : s === 'T' ? 'left' : 'on';
+}
+// The ways that end closed (no room at their end): a T's other way (left, right or straight on, not the other room's),
+// a four-way's other two.
+function hallSparesOf(f) {
+  const s = hallShapeOf(f), t = hallTurnOf(f), free = ['left', 'on', 'right'].filter(d => d !== t);
+  if (s === 'X') return free;
+  if (s !== 'T') return [];
+  const sp = f && f.hallSpare;
+  return [free.includes(sp) ? sp : t === 'on' ? 'right' : t === 'left' ? 'right' : 'left'];
+}
+// Way d seen from this doorway, as the other doorway sees it (walking out of its room, which goes off at turn t).
+const hallConv = (d, t) => hallAngName(HALL_ANG[d] - HALL_ANG[t] - 180);
+// Direction n (in the plan) turned to way t.
+function hallDir(n, t) {
+  const r = HALL_ANG[t] * Math.PI / 180, c = Math.round(Math.cos(r)), s = Math.round(Math.sin(r));
+  return { x: n.x * c + n.y * s, y: n.y * c - n.x * s };
+}
+// How far along a hallway (pts from doorWhere's doorway, first wall face 0) point q is, and how far off it.
+function hallAlong(hl, q, T0) {
+  let best = null, run = -T0;
+  for (let i = 0; i + 1 < hl.pts.length; i++) {
+    const a = hl.pts[i], b = hl.pts[i + 1], L = Math.hypot(b.x - a.x, b.y - a.y); if (L < 1e-6) continue;
+    const ux = (b.x - a.x) / L, uy = (b.y - a.y) / L, t = Math.max(0, Math.min(L, (q.x - a.x) * ux + (q.y - a.y) * uy));
+    const off = Math.hypot(q.x - a.x - ux * t, q.y - a.y - uy * t);
+    if (!best || off < best.off - 1e-6) best = { s: run + t, off };
+    run += L;
+  }
+  return best || { s: 0, off: Infinity };
+}
+// Both halves of a joined doorway are the same opening (one door, one casing), not two ends of a hallway.
+function doorOne(f, r) { const p = doorLive(f, r); return p && !doorHall(f) && !doorHall(p.g) ? p : null; }
 // f is a door of room r (the open room unless given): the joined half in the scene, { r, g }, or null.
 function doorLive(f, r = curRoom()) { const p = doorPartner(f); return p && r && doorLiveAt(r, f, walkM(r.id), p, walkM(p.r.id)) ? p : null; }
 // Both halves of a joined doorway are one door: it opens and shuts as one, under one name.
-function doorKey(f, r) { const p = doorLive(f, r); return p && p.g.id < f.id ? p.g.id : f.id; }
+function doorKey(f, r) { const p = doorOne(f, r); return p && p.g.id < f.id ? p.g.id : f.id; }
 // The door of a doorway that has a leaf to open: { f, r } with its own, else its partner's (the one drawn).
-function walkLeafDoor(f) { if (doorHasLeaf(f)) return { f, r: curRoom() }; const p = doorLive(f); return p && doorHasLeaf(p.g) ? { f: p.g, r: p.r } : null; }
+function walkLeafDoor(f) { if (doorHasLeaf(f)) return { f, r: curRoom() }; const p = doorOne(f); return p && doorHasLeaf(p.g) ? { f: p.g, r: p.r } : null; }
 const leafKey = l => doorKey(l.f, l.r);
 // Where a room is in the 3D scene (null when it isn't drawn there); the app and the walk file each answer houseM.
 function walkM(id) { return typeof houseM === 'function' ? houseM(id) : id === S.roomId ? M2_ID : null; }
@@ -80,6 +160,12 @@ function walkM(id) { return typeof houseM === 'function' ? houseM(id) : id === S
 // rooms further away hide. Done again on each step through a doorway. Lights aren't clipped.
 function walkRooms(v) {
   if (!v || !v.root || !v.renderer) return;
+  // 0.64.635: the cut below works on each part's own look; the baked look goes back on after (walkbake.js).
+  const baked = typeof BAKE === 'object' && BAKE.on && !bakeStale(v);
+  if (baked) bakeMats(v, false);
+  try { walkRooms0(v); } finally { if (baked) bakeMats(v, true); }
+}
+function walkRooms0(v) {
   const r = curRoom(), planes = {}, M = r && walkM(r.id);
   // 0.63.62 (Ayden 2026-11-25: "can still see the other side of things through the wall"): the cut is the open room's
   // whole box (its walls and their thickness) on this side of the doorway's wall, so a joined room drawn overlapping
@@ -130,10 +216,11 @@ function walkRooms(v) {
         if (pl && g.visible && o.visible && (ch || walkCutPt(pl, bx.setFromObject(o).getCenter(ctr)))) { o.visible = false; u.cutHide = true; }
         return;
       }
-      if (u.mat0) { [].concat(o.material).forEach(m => m.dispose && m.dispose()); o.material = u.mat0; delete u.mat0; }
+      // 0.64.237: the cut copies are kept (walkClip), not thrown away, so their looks stay ready for the next doorway.
+      if (u.mat0) { o.material = u.mat0; delete u.mat0; }
       if (!pl || !g.visible) return;
       u.mat0 = o.material;
-      const cl = m => { const k = m.clone(); k.clippingPlanes = pl; k.clipIntersection = !ch; return k; };
+      const key = id + (ch ? '|c' : '|p') + pl.length, cl = m => walkClip(m, key, pl, !ch);
       o.material = Array.isArray(o.material) ? o.material.map(cl) : cl(o.material);
     });
   });
@@ -168,7 +255,140 @@ function walkCutBox(pls, b) { return !!pls && pls.every(pl => pl.normal.x * (pl.
 // Puts each joined room's pieces back on their own looks (leaving Walk, or before the room is drawn again).
 function walkRoomsOff(v) {
   if (!v || !v.root) return; WALK.planes = null;
-  v.root.traverse(o => { const u = o.userData; if (u.cutHide) { o.visible = true; delete u.cutHide; } if (u.mat0) { [].concat(o.material).forEach(m => m.dispose && m.dispose()); o.material = u.mat0; delete u.mat0; } if (u.room && o.parent === v.root && !u.see) o.visible = true; });
+  v.root.traverse(o => { const u = o.userData; if (u.cutHide) { o.visible = true; delete u.cutHide; } if (u.mat0) { o.material = u.mat0; delete u.mat0; } if (u.room && o.parent === v.root && !u.see) o.visible = true; });
+  WALK_CL.forEach(c => c.forEach(k => k.dispose && k.dispose())); WALK_CL.clear();
+}
+// 0.64.237 (Ayden 2026-12-04: "when im going through doorways it freezes for a second"): each step through a joined
+// doorway made new cut copies of every look in the rooms round you and threw the old ones away, and the card had to
+// build the shader of each new copy again (about a second on a kitchen). Now each look's cut copy is made once per room
+// and kind of cut and kept for the whole walk; only its cut planes change. Thrown away when the walk ends.
+const WALK_CL = new Map();
+function walkClip(m, key, pl, inter) {
+  let c = WALK_CL.get(key); if (!c) WALK_CL.set(key, c = new Map());
+  let k = c.get(m);
+  // The look itself changed since (a picture arrived and gave it surface detail): copy it again.
+  if (k && k.userData.srcV !== m.version) { k.dispose(); k = null; }
+  if (!k) { k = m.clone(); k.userData.srcV = m.version; c.set(m, k); }
+  k.clippingPlanes = pl; k.clipIntersection = inter;
+  return k;
+}
+// 0.64.237: draw the whole scene once, out of sight, so every look's shader is built, every picture is sent to the card
+// and every shadow is drawn now, not the first time each thing comes into view (that was the stutter while looking round
+// and after stepping into the next room). Nothing is skipped for being off screen, and the hardware Walk hides in shut
+// cabinets is drawn too (it shows when one opens). The picture is drawn over on the next frame.
+function warm3d(v) {
+  if (!v || !v.ok || !v.renderer || !v.scene) return;
+  const r = v.renderer, culled = [], shown = [];
+  v.scene.traverse(o => {
+    if ((o.isMesh || o.isLine || o.isLineSegments || o.isPoints || o.isSprite) && o.frustumCulled) { o.frustumCulled = false; culled.push(o); }
+    // 0.64.538: and what is in a room out of sight (walkUnseenHide), so opening its door has nothing new to build.
+    if (o.userData && (o.userData.hwHide || o.userData.walkUnseen) && !o.visible) { o.visible = true; shown.push(o); }
+  });
+  const sh = r.shadowMap.autoUpdate, rooms = [];
+  try {
+    if (typeof seeRooms3 === 'function') seeRooms3(v);
+    if (v.beforeDraw) v.beforeDraw();
+    // 0.64.506 (Ayden 2026-12-16: walked into the Covered Bridge scullery, turned with the mouse, "decently long maybe
+    // around 10 seconds"): rooms two doorways away and See through rooms show only while their doorway is in view
+    // (walkChains3, seeRooms3: hidden from where this draw stands), so their cut looks (9 cut planes from the scullery)
+    // were never built here and were built one by one the first time you turned to face the doorway. They are drawn too.
+    v.root.children.forEach(g => { if ((g.userData.chain || g.userData.see) && !g.visible) { g.visible = true; rooms.push(g); } });
+    r.shadowMap.needsUpdate = true;
+    // 0.64.471: with the same lights as every frame (lightRig3), or this draw built looks for another light count.
+    if (typeof lightRig3 === 'function') lightRig3(v, true);
+    r.render(v.scene, v.cam);
+    if (v.real && typeof realAO === 'function') realAO(v);
+    if (typeof keepLooks3 === 'function') keepLooks3(v);
+  } catch (e) { console.warn('warm3d', e); }
+  finally {
+    if (typeof lightRigOff3 === 'function') lightRigOff3(v);
+    culled.forEach(o => { o.frustumCulled = true; }); shown.forEach(o => { o.visible = false; }); rooms.forEach(g => { g.visible = false; });
+    r.shadowMap.autoUpdate = sh; r.shadowMap.needsUpdate = true;
+  }
+}
+// 0.64.237: every room the walk can step into through a joined doorway is made ready too, the way it shows from each
+// side (whole, cut at the doorway, or seen further on), so stepping through has nothing new to build.
+// 0.64.467 (Ayden 2026-12-16: "make sure the loading icon at the beginning always spins while loading and maybe a
+// progress bar"): it was one long step (every room's looks built one after another in a single frame, the walk file also
+// built the first room's looks before that), so the page, the spinner too, froze until it was all done. Now it goes a
+// step at a time with frames in between: the pictures are sent to the card a few a frame (texWarm3), each room's looks
+// are handed to the card to build side by side (progPrep3) and waited for frame by frame (progReady3), then that room is
+// drawn once. prog(fraction) moves the loading bar. done() once all of it is ready.
+function walkWarmAll(v, done, prog) {
+  const fin = () => { if (done) done(); };
+  if (!v || !v.ok) return fin();
+  const start = S.roomId, ids = new Set([start]);
+  v.root.children.forEach(g => { const id = g.userData.room; if (id && !g.userData.see && roomById(id)) ids.add(id); });
+  const rooms = [...ids].filter(id => id !== start).concat([start]), N = 1 + rooms.length * 2;
+  let k = 0;
+  const say = () => { if (prog) prog(Math.min(1, ++k / N)); };
+  const live = () => WALK.on && WALK.v === v;
+  const next = f => requestAnimationFrame(() => setTimeout(f, 0));
+  // In room id for the length of fn (the walk itself stays in the start room between steps).
+  const inRoom = (id, fn) => { S.roomId = id; try { walkRooms(v); return fn(); } finally { S.roomId = start; walkRooms(v); } };
+  const room = i => {
+    if (!live()) return fin();
+    if (i >= rooms.length) { try { walkSolids(v); } catch (e) { console.warn('walkWarmAll', e); } return fin(); }
+    const id = rooms[i];
+    let list = null;
+    try { list = inRoom(id, () => warmPrep3(v)); } catch (e) { console.warn('walkWarmAll', e); }
+    say();
+    const t0 = performance.now();
+    const wait = () => {
+      if (!live()) return fin();
+      if (list && list.length && typeof progReady3 === 'function') { v.progWait = { list, t0 }; if (!progReady3(v) && performance.now() - t0 < 8000) return next(wait); }
+      try { inRoom(id, () => warm3d(v)); } catch (e) { console.warn('walkWarmAll', e); }
+      say(); next(() => room(i + 1));
+    };
+    next(wait);
+  };
+  if (typeof texWarm3 === 'function') texWarm3(v, () => { say(); next(() => room(0)); });
+  else { say(); room(0); }
+}
+// Hands every look the room needs (as warm3d shows it: nothing culled, hidden hardware shown) to the card to build side
+// by side. The programs being built, or null where the card can't (then warm3d builds them as before). any: hand them
+// over even then (the spare-moment warm-up of other rooms, preload.js roomsWarm3, has no draw after it).
+function warmPrep3(v, any) {
+  if (typeof progPrep3 !== 'function' || typeof progExt3 !== 'function' || (!any && !progExt3(v.renderer))) return null;
+  const shown = [];
+  v.scene.traverse(o => { if (o.userData && (o.userData.hwHide || o.userData.walkUnseen) && !o.visible) { o.visible = true; shown.push(o); } });
+  // 0.64.506: with the same lights as the draw (lightRig3), or the looks handed over were for another light count and the
+  // draw built its own one by one after all.
+  try { if (typeof seeRooms3 === 'function') seeRooms3(v); if (typeof lightRig3 === 'function') lightRig3(v, true); return progPrep3(v); }
+  finally { if (typeof lightRigOff3 === 'function') lightRigOff3(v); shown.forEach(o => { o.visible = false; }); }
+}
+// The loading screen over the walk; off() fades it away, set(fraction) moves its bar.
+function walkLoadScreen(text) {
+  const box = WALK.ui; if (!box) return { off() {}, set() {} };
+  // 0.64.607 (Ayden 2026-12-19: "a tiny loading screen with my logo on the front for when people download the html walk
+  // file so they know their walkthrough is loading"): a walk file sets WALK.loadHead (its logo and the job's name) and
+  // the screen is the file's own opening card (.wx-load) over the whole page, so the card the file opens with carries
+  // straight on into the walk getting ready: one logo screen from the first moment to the first step. The app keeps its own.
+  const brand = typeof WALK.loadHead === 'string', host = brand ? document.body : box;
+  let el = [...host.children].find(x => x.classList.contains('walkload'));
+  if (!el) { el = document.createElement('div'); el.className = brand ? 'walkload wx-load run' : 'walkload'; host.appendChild(el); }
+  el.innerHTML = brand ? `${WALK.loadHead}<span>${walkEsc(text)}</span><i class="wxbar"><em></em></i>` : `<div><i></i><span>${walkEsc(text)}</span></div><b><em></em></b>`;
+  el.style.transition = 'none'; el.style.opacity = '1'; el.style.display = 'flex';
+  const bar = el.querySelector('em'); let at = 0;
+  return { el, set(f) { f = Math.max(at, Math.min(1, f || 0)); at = f; if (bar) bar.style.transform = `scaleX(${f})`; },
+    off() { this.set(1); requestAnimationFrame(() => { el.style.transition = 'opacity .25s ease-out'; el.style.opacity = '0'; setTimeout(() => { if (el.style.opacity === '0') el.style.display = 'none'; }, 280); }); } };
+}
+// Waits (behind the loading screen) until every picture and model is in, then gets everything ready (walkWarmAll), then
+// calls done. The walk file has its pictures inside it, so there it only gets ready. scr: the loading screen (its bar:
+// the first third while pictures and models come in, the rest while the rooms get ready).
+function walkReady(v, done, scr) {
+  WALK.warming = true; WALK.vx = WALK.vz = 0;
+  const bar = f => { if (scr && scr.set) scr.set(f); };
+  const end = () => { WALK.warming = false; WALK.keys = {}; if (done) done(); };
+  const go = () => {
+    try { if (WALK.on && WALK.v === v) walkWarmAll(v, end, f => bar(0.33 + 0.67 * f)); else end(); }
+    catch (e) { console.warn('walkReady', e); end(); }
+  };
+  // Pictures and models still coming in: the most seen at once is the whole, so the bar fills as they arrive.
+  let peak = 0;
+  const watch = () => { if (!WALK.warming || typeof LOADS !== 'object') return; peak = Math.max(peak, LOADS.n); if (peak) bar(0.33 * (1 - LOADS.n / peak)); setTimeout(watch, 100); };
+  watch();
+  requestAnimationFrame(() => requestAnimationFrame(() => (typeof loadsSettled === 'function' ? loadsSettled(go, 25000) : go())));
 }
 // The walker in the open room's own plan: x, z and the way they face.
 function walkLocal() {
@@ -195,7 +415,11 @@ function doorLeafPose(o, t) {
   else if (d.kind === 'fold2') o.rotation.y = -2 * d.k * DOOR_FOLD * t;
   else o.rotation.y = d.k * DOOR_OPEN * t;
 }
-function doorToggle(id) { DOORS.goal[id] = DOORS.goal[id] ? 0 : 1; walkLoop(); }
+// 0.64.514: outside Walk the 3D view's open animation (animateOpen, view3d.js) swings them, so the Open button opens a
+// picked door too (fixtToggle, fixtures.js).
+function doorToggle(id) { DOORS.goal[id] = DOORS.goal[id] ? 0 : 1; if (WALK.on) walkLoop(); else if (typeof animateOpen === 'function') animateOpen(); }
+// The key a picked door or doorway opens by (its own leaves, else the linked door's in the room it leads to), or null.
+function fixtLeafKey(f) { const l = walkLeafDoor(f); return l ? leafKey(l) : null; }
 // Moves the door leaves toward open or shut; true while any is still moving.
 function doorStep(v, dt) {
   let moving = false;
@@ -250,9 +474,13 @@ function walkDoorways(v) {
     if (!roomById(f.leadsTo) || f.leadsTo === r.id || walkStairF(f)) continue;
     const d = doorWhere(r, f); if (!d) continue;
     const px = P.x - d.w.x1, pz = P.z - d.w.y1, along = px * d.g.u.x + pz * d.g.u.y, across = (px * d.g.n.x + pz * d.g.n.y) * d.inn;
-    const out = across < -(d.T / 2 + 6), was = WALK.door && WALK.door[f.id];
+    // 0.64.338: through a Hallway the next room becomes the open one halfway down it (and this one again on the way back).
+    const p = doorLive(f, r), hl = p && (doorHall(f) || doorHall(p.g)) && doorHallAt(r, f, M2_ID, p, m2mul(m2inv(walkM(r.id)), walkM(p.r.id))), side = hl ? 30 : 6;
+    // 0.64.445: along a shaped hallway, past half of the walk down it (round its turn), on its way.
+    const ha = hl && hallAlong(hl, { x: P.x, y: P.z }, d.T / 2);
+    const out = ha ? ha.s > hl.L / 2 && ha.off < 60 : across < -(d.T / 2 + 6), was = WALK.door && WALK.door[f.id];
     if (WALK.door) WALK.door[f.id] = out ? 'out' : 'in';
-    if (out && was === 'in' && along > d.a0 - 6 && along < d.a1 + 6) { if (doorLive(f, r)) walkCross(f); else walkGoRoom(f); return true; }
+    if (out && was === 'in' && (ha || (along > d.a0 - side && along < d.a1 + side))) { if (p) walkCross(f); else walkGoRoom(f); return true; }
   }
   return false;
 }
@@ -261,7 +489,7 @@ function walkDoorways(v) {
 function walkCross(f) {
   const to = roomById(f.leadsTo); if (!to) return;
   if (typeof roomQuiet === 'function') roomQuiet(to.id); else switchRoom(to.id);
-  WALK.door = {}; walkRooms(WALK.v); walkSolids(WALK.v);
+  WALK.door = {}; walkRooms(WALK.v); walkSolids(WALK.v); walkLgRoom(WALK.v);
   if (typeof houseLand3 === 'function') houseLand3(WALK.v);
   walkNote(to.name);
 }
@@ -278,7 +506,7 @@ function walkLevels(v) {
     const MB = walkM(id), q = m2pt(m2inv(MB), WALK.x, WALK.z), ws = (to.walls || []).filter(w => !w.hidden);
     if (ws.length) { const xs = ws.flatMap(w => [w.x1, w.x2]), ys = ws.flatMap(w => [w.y1, w.y2]); if (q.x < Math.min(...xs) - 6 || q.x > Math.max(...xs) + 6 || q.y < Math.min(...ys) - 6 || q.y > Math.max(...ys) + 6) continue; }
     if (typeof roomQuiet === 'function') roomQuiet(id); else switchRoom(id);
-    WALK.door = {}; walkRooms(v); walkSolids(v); walkNote(to.name);
+    WALK.door = {}; walkRooms(v); walkSolids(v); walkLgRoom(v); walkNote(to.name); walkRoomSel();
     return true;
   }
   return false;
@@ -291,39 +519,91 @@ function walkGoRoom(f) {
   if (!box) return walkGoRoomNow(f);
   if (WALK.going) return;
   WALK.going = true; WALK.vx = WALK.vz = 0;
-  let el = box.querySelector('.walkload'); if (!el) { el = document.createElement('div'); el.className = 'walkload'; box.appendChild(el); }
-  el.innerHTML = `<div><i></i><span>Loading ${esc(to.name)}…</span></div>`;
-  el.style.transition = 'none'; el.style.opacity = '1'; el.style.display = 'flex';
-  // Two frames so the screen is drawn before the room is built.
+  const scr = walkLoadScreen(`Loading ${to.name || 'room'}…`);
+  // Two frames so the screen is drawn before the room is built. 0.64.237: it stays until the room's pictures are in
+  // and everything in it is ready (walkReady), so the room doesn't stutter once the screen goes.
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    try { walkGoRoomNow(f); } finally {
-      WALK.going = false;
-      requestAnimationFrame(() => { el.style.transition = 'opacity .25s ease-out'; el.style.opacity = '0'; setTimeout(() => { if (el.style.opacity === '0') el.style.display = 'none'; }, 280); });
+    let ok = false;
+    try { walkGoRoomNow(f); ok = true; } finally {
+      if (ok && WALK.on) walkReady(WALK.v, () => { WALK.going = false; scr.off(); }, scr);
+      else { WALK.going = false; scr.off(); }
     }
   }));
+}
+// 0.64.246 (Ayden 2026-12-05: "i still freeze when in walk mode after attempting to enter other rooms ... for like 6
+// seconds"): changing rooms in Walk used switchRoom, which drew the whole house again twice on its own (once at once and
+// once a frame later) on top of the walk's own rebuild, and the doorway's open door made a fourth. Now the room changes
+// without touching the 3D view and the walk draws the new room once.
+function walkSwitch(id) {
+  if (typeof roomQuiet === 'function' && typeof renderRoom === 'function') { roomQuiet(id); if (roomViewer) roomViewer.fitted = true; }
+  else switchRoom(id);
 }
 function walkGoRoomNow(f) {
   const from = S.roomId, to = roomById(f.leadsTo); if (!to) return;
   const v = WALK.v, keepYaw = WALK.yaw;
   WALK.frame = to.id;
-  switchRoom(to.id); v.fitted = true;
+  walkSwitch(to.id); v.fitted = true;
   if (ui.viewMode !== '3d') return;
   if (S.roomId !== to.id) return;
-  buildRoom3D(); walkRooms(v); walkSolids(v); WALK.door = {}; WALK.fy = WALK.fyS = 0;
   // Step in through the door that leads back, a little way into the room, facing in.
   const g = (to.fixtures || []).find(x => x.id === f.leadsDoor) || (to.fixtures || []).find(x => x.leadsTo === from);
+  // Its door is open, the way you came through (set before the room is drawn, so it is drawn once).
+  const lg0 = g && walkLeafDoor(g);
+  if (lg0) { const key = leafKey(lg0); DOORS.goal[key] = 1; DOORS.t[key] = 1; }
+  buildRoom3D(); walkRooms(v); walkSolids(v); WALK.door = {}; WALK.fy = WALK.fyS = 0;
+  walkLights(v);
   const d = g && doorWhere(to, g);
   if (d) {
     const nx = d.g.n.x * d.inn, ny = d.g.n.y * d.inn, k = d.T / 2 + WALK.r + 14;
     walkSetLocal(d.cx + nx * k, d.cy + ny * k, Math.atan2(-nx, -ny));
-    // Its door is open, the way you came through.
-    const lg = walkLeafDoor(g);
-    if (lg) { const key = leafKey(lg); DOORS.goal[key] = 1; DOORS.t[key] = 1; buildRoom3D(); walkRooms(v); walkSolids(v); }
     if (walkHits(WALK.x, WALK.z)) for (let s = 6; s < 60 && walkHits(WALK.x, WALK.z); s += 6) walkSetLocal(d.cx + nx * (k + s), d.cy + ny * (k + s));
   } else { walkPlace(v); WALK.yaw = keepYaw; }
   WALK.vx = WALK.vz = 0; WALK.pitch = Math.max(-0.3, Math.min(0.3, WALK.pitch));
   walkCam(v); v.requestRender();
-  walkNote(to.name);
+  walkNote(to.name); walkRoomSel();
+}
+
+const walkEsc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// The rooms you can walk (any with walls or cabinets), in the job's order.
+function walkRoomList() { return (S.rooms || []).filter(r => (r.walls && r.walls.length) || (r.cabinets && r.cabinets.length) || (r.cabs && r.cabs.length)); }
+function walkRoomPick() {
+  const L = walkRoomList(); if (L.length < 2) return '';
+  const opts = L.map(r => `<option value="${walkEsc(r.id)}"${r.id === S.roomId ? ' selected' : ''}>${walkEsc(r.name || 'Room')}</option>`).join('');
+  return `<span class="walkroom"><button class="btn sm" data-walk="prev" title="Previous room (P)">${icon('chevl')}${wkLabel('Back', 'prev')}</button>`
+    + `<select aria-label="Room" title="Go to a room">${opts}</select>`
+    + `<button class="btn sm" data-walk="next" title="Next room (N)">${wkLabel('Next room', 'next')}${icon('chevr')}</button></span>`;
+}
+function walkRoomSel() { const s = WALK.ui && WALK.ui.querySelector('.walkroom select'); if (s) s.value = S.roomId; walkGroupBtns(); }
+function walkStepRoom(d) {
+  const L = walkRoomList(); if (L.length < 2) return;
+  const i = Math.max(0, L.findIndex(r => r.id === S.roomId));
+  walkJumpRoom(L[(i + d + L.length) % L.length].id);
+}
+// Straight to a room, doorway or not: the same short loading screen as stepping through an unjoined doorway, then you
+// stand in the middle of that room. The Walk file has its own way to show a room (wxGoRoom).
+function walkJumpRoom(id) {
+  const to = roomById(id); if (!to || WALK.going) return;
+  if (id === S.roomId) { walkRoomSel(); return; }
+  if (typeof wxGoRoom === 'function') { wxGoRoom(id); walkRoomSel(); return; }
+  const v = WALK.v, box = WALK.ui;
+  WALK.going = true; WALK.vx = WALK.vz = 0; WALK.keys = {};
+  const scr = walkLoadScreen(`Loading ${to.name || 'room'}…`);
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    let ok = false;
+    try {
+      DOORS.goal = {}; DOORS.t = {};
+      WALK.frame = id; walkSwitch(id); v.fitted = true;
+      if (ui.viewMode === '3d' && S.roomId === id) {
+        buildRoom3D(); walkRooms(v); walkSolids(v); WALK.door = {}; WALK.fy = WALK.fyS = 0;
+        walkLights(v);
+        walkPlace(v); WALK.vx = WALK.vz = 0; walkCam(v); v.requestRender();
+      }
+      walkRoomSel(); walkNote(to.name || 'Room'); ok = true;
+    } finally {
+      if (ok && WALK.on) walkReady(v, () => { WALK.going = false; scr.off(); }, scr);
+      else { WALK.going = false; scr.off(); }
+    }
+  }));
 }
 
 function walkToggle() { if (WALK.on) walkStop(); else walkStart(); }
@@ -331,7 +611,8 @@ function walkToggle() { if (WALK.on) walkStop(); else walkStart(); }
 function walkStart() {
   if (ui.viewMode !== '3d') { setView('3d'); requestAnimationFrame(() => walkStart()); return; }
   ensureRoomViewer(); const v = roomViewer; if (!v || !v.ok || WALK.on) return;
-  if (ui.sel) select(null);
+  // 0.64.607: cabinets picked with Shift/Ctrl (ui.multi) are let go too, not only the one picked (ui.sel).
+  if (ui.sel || (typeof multiIds === 'function' && multiIds().length)) select(null);
   // Every room joined to this one is drawn round it, in this room's plan, for the whole walk (WALK.frame).
   WALK.frame = S.roomId; WALK.pending = true;
   // The tour is in the Realistic look; it goes back to the plain look after if Walk turned it on.
@@ -339,7 +620,8 @@ function walkStart() {
   try {
     if (!ui.render3d || ui.hidden3d) { ui.render3d = true; ui.hidden3d = false; renderRoom(); }
     // Drawn again for the walk: joined rooms round it, open sides closed in, or the Lights tab's windows-only light off.
-    else if ((typeof houseOf === 'function' && !v.houseBuilt && houseOf(S.roomId).length > 1) || (typeof roomScene3 === 'function' && WALK.autoWalls === true && walkOpenSides(S.walls).segs.length)) buildRoom3D();
+    // 0.64.351: the 3D view's house is cut its own way (house.js houseCut3): Walk draws it again to cut it the Walk way.
+    else if ((typeof houseOf === 'function' && (typeof houseOn !== 'function' || houseOn()) && (!v.houseBuilt || v.houseCut) && houseOf(S.roomId).length > 1) || (typeof roomScene3 === 'function' && WALK.autoWalls === true && walkOpenSides(S.walls).segs.length)) buildRoom3D();
   } finally { WALK.pending = false; }
   WALK.v = v; WALK.saved = v.getView(); WALK.fov = v.persp.fov; WALK.room0 = S.roomId; WALK.door = {};
   v.cam = v.persp; v.controls.object = v.persp; v.controls.enabled = false;
@@ -349,25 +631,40 @@ function walkStart() {
   // rebuilt room, the sun). Before, every light's shadow was drawn again every frame, the biggest cost in a frame.
   // A high-resolution screen walks at one picture pixel per screen pixel (not two), a quarter of the work.
   WALK.pr0 = v.renderer.getPixelRatio(); if (WALK.pr0 > 1) { v.renderer.setPixelRatio(1); v.resize(); }
-  WALK.prW = v.renderer.getPixelRatio(); WALK.resOn = 0; WALK.resLv = 0; WALK.ft = 16;
+  WALK.prW = v.renderer.getPixelRatio(); WALK.resOn = 0; WALK.q = null;
   v.renderer.shadowMap.autoUpdate = false; v.renderer.shadowMap.needsUpdate = true;
   WALK.on = true; v.walk = true; WALK.keys = {}; WALK.stick = null; WALK.solids = null; WALK.vx = WALK.vz = WALK.turnV = 0;
   WALK.crouch = false; WALK.eyeY = WALK.eye; WALK.fy = WALK.fyS = 0;
-  walkRooms(v);
+  // 0.64.191: the walk starts with the room's lights as the 3D view's Light pick has them (Lights off/on is for the walk).
+  if (typeof lightsOffNow === 'function') WALK.dark = lightsOffNow();
+  walkBatchView(v); walkRooms(v);
+  walkLights(v);
   walkPlace(v);
   walkUI(v, true);
   walkCam(v); v.requestRender(); walkLoop();
   renderRoomWalkBtn();
+  // 0.64.237 (Ayden 2026-12-04: "even if i wait it doesnt load everything so it keeps stuttering"): a short loading
+  // screen while every picture and model comes in and every room is made ready, then a smooth walk.
+  const scr = walkLoadScreen('Getting the walk ready…'); WALK.going = true;
+  walkReady(v, () => { WALK.going = false; scr.off(); if (WALK.on) { walkCam(v); v.requestRender(); } }, scr);
 }
 
 function walkStop() {
   if (!WALK.on) return;
   walkFull(false); WALK.noLock = false; WALK.lockFails = 0;
   const v = WALK.v; WALK.on = false; v.walk = false; WALK.keys = {}; WALK.stick = null; WALK.vx = WALK.vz = WALK.turnV = 0;
+  // 0.64.635: baked light off first: every part's own shape and look back before the walk's own pieces go.
+  if (typeof bakeOff === 'function') bakeOff(v);
   if (WALK.raf) cancelAnimationFrame(WALK.raf); WALK.raf = 0;
+  // The time still easing toward the slider: it lands there (the 3D view after the walk shows the hour picked).
+  if (WALK.sunRaf) cancelAnimationFrame(WALK.sunRaf); WALK.sunRaf = 0;
+  if (WALK.sunTo !== undefined) { const h = WALK.sunTo; WALK.sunTo = undefined; if (typeof sunSet === 'function') sunSet(h); else SUN.hour = h; }
   // Lights back on: lights off is only for the walk.
-  if (WALK.dark || WALK.darkOn) { WALK.dark = false; walkLights(v, false); v.requestRender(); }
-  walkRoomsOff(v); walkHwShow(); walkResOff(v);
+  walkPlanOff(v);
+  { const off = typeof lightsOffNow === 'function' && lightsOffNow() && !!v.real; WALK.dark = false; walkLights(v, off); v.requestRender(); }
+  walkRoomsOff(v); walkUnbatch(v.root); v.hwc = null; walkHwShow(); walkResOff(v); walkShadowsOff(v);
+  // 0.64.528: ghost options hidden for the walk show again (as the drawing has them).
+  if (WALK.gplOff) { WALK.gplOff = {}; walkGplApply(v); }
   walkUI(v, false);
   v.renderer.shadowMap.autoUpdate = true; v.renderer.shadowMap.needsUpdate = true;
   if (WALK.pr0 > 1) { v.renderer.setPixelRatio(WALK.pr0); v.resize(); } WALK.pr0 = 0;
@@ -376,12 +673,15 @@ function walkStop() {
   // Doors go back to shut, and the joined rooms go (or are drawn round the room you ended up in, with House on).
   const doors = Object.keys(DOORS.goal).length; DOORS.goal = {}; DOORS.t = {};
   // The walls the Walk closed open sides with go, and the Lights tab's own light comes back.
-  if ((doors || v.houseBuilt || WALK.autoN) && ui.viewMode === '3d') buildRoom3D();
+  // 0.64.532 (Ayden 2026-12-17: "stopping walk was slow"): the room was built twice here (~1.9 s held on Covered Bridge):
+  // once for the walls and doors, then again by renderRoom to put back the look from before the walk. The look goes back
+  // first, so one build does both (renderRoom builds the 3D when it has the look to change, else buildRoom3D).
   WALK.frame = null;
+  const lw = WALK.lookWas, look = lw && ui.render3d && !ui.hidden3d && (!lw.render || lw.hidden);
+  if (look) { ui.render3d = lw.render; ui.hidden3d = lw.hidden; renderRoom(); }
+  else if ((doors || v.houseBuilt || WALK.autoN) && ui.viewMode === '3d') buildRoom3D();
   // Walked into another room: show it from the usual corner; else the view from before the walk.
-  if (S.roomId !== WALK.room0) { v.fitted = true; v.look(roomViewDir(0.75)); } else v.setView(WALK.saved);
-  const lw = WALK.lookWas;
-  if (lw && ui.render3d && !ui.hidden3d && (!lw.render || lw.hidden)) { ui.render3d = lw.render; ui.hidden3d = lw.hidden; renderRoom(); }
+  if (S.roomId !== WALK.room0) { v.fitted = true; v.lookRoom(roomViewDir(0.75)); } else v.setView(WALK.saved);
   renderRoomWalkBtn();
 }
 function renderRoomWalkBtn() { const b = $('#walk3d'); if (b) { b.innerHTML = `${icon('walk')}Walk`; b.setAttribute('aria-pressed', String(WALK.on)); } }
@@ -415,23 +715,41 @@ function walkCam(v) {
   v.persp.updateMatrixWorld();
   walkMoved();
 }
-// 0.64.6: moving draws the shade at half size (realAO); once still for a moment, one sharp frame.
+// 0.64.6: moving draws the shade at half size (realAO); once still for a moment, one sharp frame (camera only: 0.64.426).
 function walkMoved() {
   WALK.movedAt = performance.now(); clearTimeout(WALK.sharpT);
-  WALK.sharpT = setTimeout(() => { if (WALK.on && WALK.v) WALK.v.requestRender(); }, 300);
+  WALK.sharpT = setTimeout(() => { if (WALK.on && WALK.v) WALK.v.requestRender(true); }, 300);
 }
 
 /* ---------- What blocks the way ---------- */
 // Every solid mesh from knee to head height, kept as its own box and placement so turned walls and cabinets
 // block exactly where they stand (not a big square around them).
+// 0.64.467 (Ayden 2026-12-16: "a lot of moments when walking around and interacting where it just freezes"; "it was the
+// curtains this time"): while a door, drawer or curtain moved, every solid in the house was measured again every 150 ms
+// (about 25 ms each time on Covered Bridge, 5-7 times an opening). Now only the pieces that move (inside a door, drawer,
+// leaf or curtain group) are measured again (part = true); everything is measured when the room is built.
+function walkSolidsMoving(v) {
+  const L = WALK.solidsMov; if (!L || !WALK.solids || WALK.first !== v.root.children[0] || WALK.count !== v.root.children.length) return walkSolids(v);
+  const wb = new THREE.Box3(), done = new Set();
+  L.forEach(({ s, o, top }) => {
+    if (!done.has(top)) { done.add(top); top.updateMatrixWorld(true); }
+    wb.copy(s.box).applyMatrix4(o.matrixWorld);
+    s.m.copy(o.matrixWorld); s.inv.copy(o.matrixWorld).invert();
+    s.x0 = wb.min.x; s.x1 = wb.max.x; s.y0 = wb.min.y; s.y1 = wb.max.y; s.z0 = wb.min.z; s.z1 = wb.max.z;
+  });
+  WALK.at = performance.now();
+}
 function walkSolids(v) {
-  const out = [], wb = new THREE.Box3(), floors = []; v.root.updateMatrixWorld(true); WALK.doorIds = null;
+  const out = [], wb = new THREE.Box3(), floors = [], mov = []; v.root.updateMatrixWorld(true); WALK.doorIds = null;
+  // The outermost moving group a piece is in (a door's pivot, a drawer, a doorway leaf, a curtain), or null.
+  const moverOf = o => { let top = null; for (let p = o; p && p !== v.root; p = p.parent) { const u = p.userData; if (u.open || u.doorLeaf || u.openId) top = p; } return top; };
   // 0.64.107: what you can stand on besides the ground floor (stair treads, landings, the floor of a room upstairs).
   let lo = 0, hi = 0; v.root.children.forEach(g => { if (g.userData.room) { lo = Math.min(lo, g.position.y); hi = Math.max(hi, g.position.y); } });
   WALK.base = lo;
   v.root.traverse(o => {
     if (o.isMesh && o.userData.walkOn && walkSolid(o, true)) floors.push(o);
-    if (!o.isMesh || o.isSprite || o.userData.noBounds || o.userData.hlEdge || !walkSolid(o)) return;
+    // 0.64.450: a walk file's joined piece (wxBatch) is only for drawing; its own pieces, still there, are what you bump into.
+    if (!o.isMesh || o.isSprite || o.userData.noBounds || o.userData.batch || o.userData.hlEdge || !walkSolid(o)) return;
     if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
     const b = o.geometry.boundingBox; if (!b || b.isEmpty()) return;
     wb.copy(b).applyMatrix4(o.matrixWorld);
@@ -439,9 +757,11 @@ function walkSolids(v) {
     // A joined room's piece wholly in the cut (inside this room, this side of its doorway's wall) is cut away: it doesn't block either.
     const pl = WALK.on && WALK.planes && walkRoomOf(o) !== S.roomId && WALK.planes[walkRoomOf(o)] || null;
     if (walkCutBox(pl, wb)) return;
-    out.push({ pl, on: !!o.userData.walkOn, box: b.clone(), m: o.matrixWorld.clone(), inv: o.matrixWorld.clone().invert(), x0: wb.min.x, x1: wb.max.x, y0: wb.min.y, y1: wb.max.y, z0: wb.min.z, z1: wb.max.z });
+    const s = { pl, on: !!o.userData.walkOn, box: b.clone(), m: o.matrixWorld.clone(), inv: o.matrixWorld.clone().invert(), x0: wb.min.x, x1: wb.max.x, y0: wb.min.y, y1: wb.max.y, z0: wb.min.z, z1: wb.max.z };
+    out.push(s);
+    const top = moverOf(o); if (top) mov.push({ s, o, top });
   });
-  WALK.solids = out; WALK.floors = floors; WALK.first = v.root.children[0]; WALK.count = v.root.children.length; WALK.at = performance.now();
+  WALK.solids = out; WALK.floors = floors; WALK.solidsMov = mov; WALK.first = v.root.children[0]; WALK.count = v.root.children.length; WALK.at = performance.now();
 }
 function walkRoomOf(o) { for (let p = o; p; p = p.parent) if (p.userData.room) return p.userData.room; return null; }
 // A mesh you can bump into: shown (walls hidden by the cutaway still count), not a light, not see-through helpers.
@@ -456,6 +776,8 @@ function walkSolid(o, any) {
   // 2026-11-24); the wall behind them does. A doorway's casing, jambs or imported model never blocks it (an imported Mozaik door or opening is one mesh whose
   // box fills the whole opening, which stopped you there like an invisible wall). The wall beside it blocks, and a
   // door's own leaf does until you walk into it and it opens.
+  // 0.64.205: a Blacked out doorway is a wall to the walker.
+  if (o.userData.doorBlack) return true;
   if (!leaf && o.userData.fixtId && walkDoorIds().has(o.userData.fixtId)) return false;
   return true;
 }
@@ -559,13 +881,15 @@ function walkLoop() {
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
     // The room was rebuilt (a door opened, a change) or doors are still swinging: read the solids again.
     const rebuilt = v.root.children[0] !== WALK.first || v.root.children.length !== WALK.count;
-    if (rebuilt) walkRooms(v);
-    if (rebuilt || (typeof openAnim !== 'undefined' && openAnim && now - WALK.at > 150)) walkSolids(v);
+    if (rebuilt) { walkBatchView(v); walkRooms(v); }
+    if (rebuilt) walkSolids(v); else if (typeof openAnim !== 'undefined' && openAnim && now - WALK.at > 150) walkSolidsMoving(v);
     // A room drawn again comes with its lights on; the Walk's lights off goes back on it.
-    if (rebuilt && WALK.dark) walkLights(v);
-    const k = WALK.keys, fwd = (k.KeyW || k.ArrowUp ? 1 : 0) - (k.KeyS || k.ArrowDown ? 1 : 0), side = (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0), turn = (k.ArrowLeft || k.KeyQ ? 1 : 0) - (k.ArrowRight || k.KeyE ? 1 : 0);
+    // 0.64.522: and the walk's light plan (switches, other rooms, rooms out of sight, shadows) goes back on it.
+    if (rebuilt) walkLights(v);
+    // 0.64.237: no walking while the loading screen is up.
+    const k = WALK.going ? {} : WALK.keys, fwd = (k.KeyW || k.ArrowUp ? 1 : 0) - (k.KeyS || k.ArrowDown ? 1 : 0), side = (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0), turn = (k.ArrowLeft || k.KeyQ ? 1 : 0) - (k.ArrowRight || k.KeyE ? 1 : 0);
     let f = fwd, s = side;
-    if (WALK.stick) { f += -WALK.stick.y; s += WALK.stick.x; }
+    if (WALK.stick && !WALK.going) { f += -WALK.stick.y; s += WALK.stick.x; }
     // A tapped spot on the floor (0.64.26): walk toward it at the usual pace, easing in the last two feet; keys or the
     // stick take over.
     const G = WALK.goal;
@@ -613,22 +937,28 @@ function walkLoop() {
     WALK.fyS = climb ? WALK.fyS + (WALK.fy - WALK.fyS) * (1 - Math.exp(-dt * 12)) : WALK.fy || 0;
     if (moving && walkDoorways(v)) { if (!WALK.on) return; }
     const doors = doorStep(v, dt);
+    // 0.64.522: a door to another room opened (or shut all the way): that room's lights come on (or go off), no rebuild.
+    if ((doors || WALK.doorsMoving) && walkPlanKey() !== WALK.planKey) { walkLights(v); v.requestRender(); }
     // Shadows follow anything that moved this frame (and once more when it stops).
     const anim = typeof openAnim !== 'undefined' && !!openAnim;
-    // 0.64.8 (Ayden 2026-11-26: "slightly framey when i open doors or drawers"): while a door or drawer swings, its
-    // shadows are drawn again every 4th frame (each redraw draws the room once per shadow-casting light), and once
-    // more when it stops, so the opening itself stays smooth.
+    // 0.64.8 drew every shadow again every 4th frame of an opening; 0.64.454 spreads them out (walkShadowsSoon below).
     const moved = doors || anim;
-    WALK.shN = moved ? (WALK.shN || 0) + 1 : 0;
-    // The soft shading is worked out at half size while it swings too (as while walking), sharp again once it stops.
-    if (moved) walkMoved();
-    if (rebuilt || (moved && WALK.shN % 4 === 1) || (!doors && WALK.doorsMoving) || (!anim && WALK.animWas)) v.renderer.shadowMap.needsUpdate = true;
+    // 0.64.522 (Ayden 2026-12-17: "when i open a drawer all the lighting changes"): a door or drawer swinging counted as
+    // moving for the moving-picture check (moveQ3), and its frames are the slow ones (the shadows are drawn again), so
+    // every opening stepped the soft shading down to half size or off and the whole room's shading changed until it
+    // stopped. Only the camera moving (walking, turning, crouching) counts now: an opening draws exactly like standing
+    // still.
+    // 0.64.454: a rebuilt room draws every shadow at once; a door or drawer moving (and stopping) asks for them a light
+    // or two a frame instead (walkShadowsSoon), so no frame has to draw the room once per light.
+    if (rebuilt) v.renderer.shadowMap.needsUpdate = true;
+    else if (moved || (!doors && WALK.doorsMoving) || (!anim && WALK.animWas)) walkShadowsSoon(v);
     if (!anim && WALK.animWas) v.requestRender();
     WALK.animWas = anim;
     // Doors swinging: read where they are now and then, and once more when they stop.
-    if ((doors && now - WALK.at > 150) || (!doors && WALK.doorsMoving)) walkSolids(v);
+    if ((doors && now - WALK.at > 150) || (!doors && WALK.doorsMoving)) walkSolidsMoving(v);
     WALK.doorsMoving = doors;
-    if (moving || turning || rebuilt || ducking || climb) { walkCam(v); v.requestRender(); }
+    // 0.64.426: only the camera moved (unless the room was rebuilt): the shadows are kept (the walk file's draw reads it).
+    if (moving || turning || rebuilt || ducking || climb) { walkCam(v); v.requestRender(!rebuilt); }
     if (want || turn || moving || turning || ducking || climb || doors || (typeof openAnim !== 'undefined' && openAnim)) WALK.raf = requestAnimationFrame(step);
   };
   WALK.raf = requestAnimationFrame(step);
@@ -640,6 +970,177 @@ function walkLoop() {
 // seen, and the real Blum models are most of the triangles in a kitchen (about 270,000 of 320,000 in the Johnson
 // kitchen). While walking they are hidden until that cabinet opens (marked hwHide when the room is drawn: no glass,
 // no open shelf). Runs before every Walk frame (Viewer3D.draw), in the walk file too.
+/* ---------- Shadows a light or two a frame (0.64.454) ----------
+   Ayden 2026-12-16 ("anytime i open a cabinet it stutters"): each redraw of the shadows draws the room once for every
+   light that casts them (Covered Bridge: the sun, 4 cans and 4 lamps, each lamp 6 times, about 15,500 draws), and Walk
+   did that every 4th frame of an opening and again when it stopped (the walk file every frame of it): those frames were
+   the stutter. Now an opening asks for the shadows to be drawn again a light or two a frame, nearest the eye first, in
+   turn, so every frame costs about the same; each light's shadow is at most a few frames behind the door. Anything that
+   sets renderer.shadowMap.needsUpdate itself (a rebuilt room, the sun, a doorway) still gets every shadow at once.
+   Runs just before each Walk frame is drawn (Viewer3D.draw0), the walk file too. */
+const SH_PER_FRAME = 2;
+function walkShLights(v) {
+  const c = WALK.shL;
+  if (c && c.first === v.root.children[0] && c.n === v.root.children.length && c.sn === v.scene.children.length) return c.list;
+  const list = []; v.scene.traverse(o => { if (o.isLight && o.castShadow && o.shadow) list.push(o); });
+  WALK.shL = { first: v.root.children[0], n: v.root.children.length, sn: v.scene.children.length, list };
+  return list;
+}
+function walkShadowsSoon(v) {
+  const q = WALK.shQ || (WALK.shQ = []), eye = v.cam.position, wp = new THREE.Vector3();
+  const add = walkShLights(v).filter(l => !q.includes(l));
+  // The sun first (it reaches everything), then the nearest lights.
+  add.map(l => [l, l.isDirectionalLight ? -1 : l.getWorldPosition(wp).distanceTo(eye)]).sort((a, b) => a[1] - b[1]).forEach(([l]) => q.push(l));
+}
+function walkShadowStep(v) {
+  const sm = v.renderer.shadowMap; if (!sm.enabled) return;
+  const list = walkShLights(v);
+  list.forEach(l => { l.shadow.autoUpdate = false; });
+  const full = sm.needsUpdate && !WALK.shOnly; WALK.shOnly = false;
+  // 0.64.467: a light at 0 (the sun at night, Lights off) draws no shadow picture; it is drawn the first frame it is lit.
+  const lit = l => !(l.intensity > 0) ? (l.userData.shStale = true, false) : true;
+  // Lit again (Lights on, morning): its last picture still stands until its turn comes, a light or two a frame.
+  const back = list.filter(l => l.userData.shStale && l.intensity > 0);
+  if (back.length) { const q = WALK.shQ || (WALK.shQ = []); back.forEach(l => { l.userData.shStale = false; if (!q.includes(l)) q.push(l); }); }
+  if (WALK.shSun) { WALK.shSun = false; const s = list.find(l => l.isDirectionalLight); if (s && lit(s)) { s.shadow.needsUpdate = true; sm.needsUpdate = true; } }
+  if (full) { list.forEach(l => { if (lit(l)) l.shadow.needsUpdate = true; }); WALK.shQ = null; return; }
+  // 0.64.536: while a door or drawer moves, the still part of each shadow is kept and only what moves is drawn again.
+  if (walkShCacheStep(v, list, lit)) return;
+  const q = WALK.shQ; if (!q || !q.length) return;
+  q.splice(0, SH_PER_FRAME).forEach(l => { if (lit(l)) { l.shadow.needsUpdate = true; sm.needsUpdate = true; } });
+  if (q.length) v.requestRender(true);
+}
+/* ---------- Still shadows kept while a door or drawer moves (0.64.536) ----------
+   Ayden 2026-12-17 ("everytime i open doors in walk again it stutters and slows"): every frame of an opening drew the
+   whole house again for two shadow-casting lights (Covered Bridge: about 2,200 draws a frame on top of the 1,900 for
+   the picture), and each light's shadow was a few frames behind the door. Now each light's shadow picture is drawn once
+   without the things that are open or moving (kept in a copy of its own, WALK.shC), and each frame of the opening the
+   copy is put back and only the open and moving fronts and doors are drawn into it: every light's shadow follows the
+   door every frame, for a few dozen draws. A light's copy is made again when what is open, or what shows, changes
+   (another cabinet opening, its insides shown), two lights a frame. Same pictures; WebGL2 only (copied with
+   blitFramebuffer), else as before. Used by Walk and walk files. */
+const SH_MOVE_LAYER = 30;
+const SH_BUILD_PER_FRAME = 1;
+function walkShMovers(v) {
+  const roots = [], ids = [];
+  const T = typeof openT === 'object' ? openT : {}, O = (typeof ui === 'object' && ui.open) || {};
+  v.root.traverse(o => {
+    const u = o.userData; if (!o.visible) return;
+    if (u.open) { const id = u.cabId || u.openId; if (id && ((T[id] || 0) > 0 || O[id])) { roots.push(o); ids.push(id + (u.open.fk ? '|' + u.open.fk : '') + ':' + o.id); } }
+    else if (u.doorLeaf && typeof DOORS === 'object' && ((DOORS.t[u.doorLeaf.id] || 0) > 0 || DOORS.goal[u.doorLeaf.id])) { roots.push(o); ids.push('d' + u.doorLeaf.id + ':' + o.id); }
+  });
+  return { roots, ids };
+}
+function walkShCacheOK(v) {
+  const r = v.renderer; return !!(r.capabilities && r.capabilities.isWebGL2 && r.shadowMap.type !== THREE.VSMShadowMap && !(typeof aoCoarse === 'function' && aoCoarse()));
+}
+function walkShBlit(v, from, to) {
+  const r = v.renderer, gl = r.getContext(), P = r.properties, a = P.get(from).__webglFramebuffer, b = P.get(to).__webglFramebuffer;
+  if (!a || !b || Array.isArray(a) || Array.isArray(b)) return false;
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, a); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, b);
+  gl.blitFramebuffer(0, 0, from.width, from.height, 0, 0, to.width, to.height, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+  // Bound back to what three.js has bound (it keeps track and would not bind it again).
+  const cur = r.getRenderTarget(), fb = cur ? P.get(cur).__webglFramebuffer : null;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, Array.isArray(fb) ? fb[r.getActiveCubeFace()] : fb);
+  return true;
+}
+function walkShCacheOff() {
+  const C = WALK.shC; WALK.shC = null; if (!C) return;
+  C.forEach(e => { e.rt && e.rt.dispose(); });
+}
+// One light's shadow picture: the kept still part (built again when key changed), then what moves, drawn into it.
+function walkShLight(v, l, key, mv, build, draw) {
+  const r = v.renderer, sm = r.shadowMap, sh = l.shadow, C = WALK.shC || (WALK.shC = new Map());
+  let e = C.get(l);
+  const fresh = e && e.key === key && sh.map && e.rt.width === sh.map.width && e.rt.height === sh.map.height;
+  if (!fresh && !build) return false;
+  const smNeed = sm.needsUpdate, clear0 = r.clear;
+  try {
+    if (!fresh) {
+      // The still part: everything but what is open or moving, drawn the usual way, then copied.
+      mv.roots.forEach(o => { o.visible = false; });
+      try { sh.needsUpdate = true; sm.needsUpdate = true; draw([l], v.cam); } finally { mv.roots.forEach(o => { o.visible = true; }); }
+      if (!sh.map) return false;
+      if (!e || e.rt.width !== sh.map.width || e.rt.height !== sh.map.height) {
+        if (e) e.rt.dispose();
+        e = { rt: new THREE.WebGLRenderTarget(sh.map.width, sh.map.height, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), key: null }; C.set(l, e);
+        const was = r.getRenderTarget(); r.setRenderTarget(e.rt); r.setRenderTarget(was);
+      }
+      if (!walkShBlit(v, sh.map, e.rt)) return false;
+      e.key = key;
+      r.clear = () => {};                      // the still part is in the picture already
+    } else r.clear = () => { walkShBlit(v, e.rt, sh.map); };   // put the still part back in place of clearing
+    // Then only what moves (the shadow pass draws what the camera's layers allow: the movers' own layer).
+    const cam = WALK.shCam || (WALK.shCam = new THREE.PerspectiveCamera()); cam.layers.set(SH_MOVE_LAYER);
+    sh.needsUpdate = true; sm.needsUpdate = true; draw([l], cam);
+    return true;
+  } finally { r.clear = clear0; sh.needsUpdate = false; sm.needsUpdate = smNeed; }
+}
+// Decides, before the frame is drawn, which lights take the kept copy (WALK.shPlan); they are drawn inside the frame's
+// own shadow pass (walkShHook: three.js can only draw while a frame is being drawn).
+function walkShCacheStep(v, list, lit) {
+  WALK.shPlan = null;
+  const moving = (typeof openAnim !== 'undefined' && !!openAnim) || !!WALK.doorsMoving || !!(typeof DOORS === 'object' && Object.keys(DOORS.goal).some(id => Math.abs((DOORS.goal[id] || 0) - (DOORS.t[id] || 0)) > 1e-3));
+  // Stopped: the lights still waiting their turn (the last redraw when an opening ends) use their kept copy when it
+  // still holds; the others go the usual way.
+  const q = WALK.shQ || [];
+  if ((!moving && !(q.length && WALK.shC)) || !walkShCacheOK(v)) return false;
+  const mv = walkShMovers(v); if (!mv.roots.length) return false;
+  mv.roots.forEach(o => o.traverse(k => { if (k.isMesh || k.isLine) k.layers.enable(SH_MOVE_LAYER); }));
+  // What shows besides the movers (insides shown when a cabinet opens, a room shown through a door): its count.
+  let still = 0; v.root.traverseVisible(o => { if (o.isMesh && o.castShadow && !o.layers.isEnabled(SH_MOVE_LAYER)) still++; });
+  const key = [v.root.children[0] && v.root.children[0].id, v.root.children.length, still, mv.ids.sort().join(',')].join('|');
+  const C = WALK.shC, fresh = l => { const e = C && C.get(l); return !!(e && e.key === key && l.shadow.map && e.rt.width === l.shadow.map.width && e.rt.height === l.shadow.map.height); };
+  const plan = []; let builds = 0;
+  (moving ? list : q.slice()).forEach(l => {
+    if (!lit(l)) return;
+    if (fresh(l)) plan.push([l, false]);
+    // 0.64.632 (Ayden 2026-12-21, Tracy Argyle: "everytime i open something it freezes very shortly"): one light's
+    // still picture is made again a frame, not two: those frames drew the house once per light being made (Tracy's
+    // kitchen: 4,500 draws against 1,900 for a frame standing still), the short stop at the start of every opening.
+    else if (moving && builds < SH_BUILD_PER_FRAME) { builds++; plan.push([l, true]); }
+    else return;
+    const i = q.indexOf(l); if (i >= 0) q.splice(i, 1);
+  });
+  if (!plan.length) return moving;
+  WALK.shPlan = { v, key, mv, plan }; walkShHook(v);
+  v.renderer.shadowMap.needsUpdate = true;
+  if (builds) v.requestRender(true);
+  return moving;
+}
+function walkShHook(v) {
+  const sm = v.renderer.shadowMap; if (sm.walkHook) return;
+  const orig = sm.render; sm.walkHook = true;
+  sm.render = function (lights, scene, camera) {
+    const P = WALK.shPlan; WALK.shPlan = null;
+    if (P && P.v.renderer.shadowMap === sm) {
+      const draw = (L, cam) => orig.call(sm, L, scene, cam);
+      P.plan.forEach(([l, build]) => { try { walkShLight(P.v, l, P.key, P.mv, build, draw); } catch (e) { console.warn('walk shadow copy', e); l.shadow.needsUpdate = true; } });
+      sm.needsUpdate = lights.some(l => l.shadow && l.shadow.needsUpdate);
+    }
+    return orig.call(sm, lights, scene, camera);
+  };
+}
+// The time of day changed: only the sun's shadow is drawn again (the lamps' shadows don't depend on it).
+function walkSunShadow(v) { WALK.shSun = true; WALK.shOnly = true; v.requestRender(true); }
+function walkSunEase(v) {
+  WALK.sunRaf = 0; const to = WALK.sunTo; if (!WALK.on || to === undefined) return;
+  const d = to - SUN.hour, end = Math.abs(d) < 0.03, h = end ? to : SUN.hour + Math.sign(d) * Math.max(0.03, Math.abs(d) * 0.12);
+  SUN.hour = h;
+  if (typeof realLight === 'function') realLight(v);
+  // The sun's shadow already covers the walk's rooms (fitShadow): only its direction changes.
+  const c = v.sun.target.position, R = v.sun.shadow.camera.right || 60, dir = v.sunDir || new THREE.Vector3(-0.3, 1.9, 0.6).normalize();
+  v.sun.position.copy(c).addScaledVector(dir, R * 2);
+  WALK.sunN = (WALK.sunN || 0) + 1;
+  if (end || WALK.sunN % 3 === 0) walkSunShadow(v); else v.requestRender(true);
+  if (!end) { WALK.sunRaf = requestAnimationFrame(() => walkSunEase(v)); return; }
+  WALK.sunTo = undefined; WALK.sunN = 0;
+  try { if (typeof sunSet === 'function') localStorage.setItem('cabinet-designer.v2.sunhour', String(h)); } catch (_) {}
+  const l = document.getElementById('sunlbl'); if (l && typeof sunLabel === 'function') l.textContent = sunLabel(h);
+}
+// Every light draws its own shadow again on its own (when the walk ends).
+// 0.64.522: every light (the walk's light plan moves shadows from lamp to lamp, not only the ones listed last).
+function walkShadowsOff(v) { if (v && v.scene) v.scene.traverse(l => { if (l.isLight && l.shadow && !l.userData.rigPad) l.shadow.autoUpdate = true; }); WALK.shQ = null; WALK.shL = null; walkShCacheOff(); }
 function walkHwCull(v) {
   if (WALK.hwFirst !== v.root.children[0] || WALK.hwN !== v.root.children.length) {
     WALK.hw = []; v.root.traverse(o => { if (o.userData.hwHide) WALK.hw.push(o); });
@@ -648,25 +1149,231 @@ function walkHwCull(v) {
   const ot = typeof openT === 'object' ? openT : {}, uo = (typeof ui === 'object' && ui.open) || {};
   for (const o of WALK.hw) { const id = o.userData.cabId; o.visible = !!(uo[id] || ot[id] > 0); }
 }
-// 0.64.25: while moving, a slow computer draws the picture a little smaller (down to 55%) so the walk keeps up;
-// the frame time decides, checked every half second. Standing still always draws at full size, so the still look never changes.
-const WALK_RES = [1, 0.85, 0.7, 0.55];
-function walkRes(v) {
-  const now = performance.now(), moving = now - (WALK.movedAt || 0) < 250, gap = now - (WALK.lastDraw || 0);
-  WALK.lastDraw = now;
-  if (moving && gap < 100) WALK.ft = (WALK.ft || 16) * 0.85 + gap * 0.15;
-  if (moving && now - (WALK.resAt || 0) > 500) {
-    WALK.resAt = now; const lv = WALK.resLv || 0;
-    // Slower than about 42 frames a second: one step smaller. Keeping up with the screen for 2 s: try one step bigger.
-    if (WALK.ft > 24 && lv < WALK_RES.length - 1) { WALK.resLv = lv + 1; WALK.upAt = now; }
-    else if (WALK.ft < 18.5 && lv > 0 && now - (WALK.upAt || 0) > 2000) { WALK.resLv = lv - 1; WALK.upAt = now; }
+/* ---------- How sharp a moving picture is (0.64.426, one system for Walk and the walk file) ----------
+   Ayden 2026-12-15 ("get really blurry when you move even a little ... its rebuilding the lighting every time i even
+   shift my head"): moving frames were drawn smaller by two separate speed checks (Walk down to 55%, the walk file
+   started at 1100 px wide and went down to 20%), each fooled by the slow sharp frame drawn after every stop (counted
+   as a slow moving frame, so each little look round made the next one smaller), and each kept shrinking the picture
+   even on a computer where a smaller picture is no quicker (too many things to draw, not too many pixels).
+   Now one check (moveQ3) for both: moving starts at full sharpness with the soft shade at half size, and only steps
+   down when moving frames are really slow (only frames that follow a moving frame count). Each step first drops the
+   soft shade (it draws the whole room a second time), then the picture size, never below 70% (55% on a computer
+   with no graphics card, which may go to 20%). Steps that do not make frames quicker are taken back and not tried
+   again for 30 s. Keeping up for 1.5 s steps back up. Standing still is always full size with every light and shade. */
+// 0.64.454 (Ayden 2026-12-16: "if i move at all it rebuilds the whole scene"): nothing was built again, but every move
+// started with the soft shade at half size and every stop drew it full size again, so the shading changed each time
+// you moved and stopped. Moving now starts exactly like standing still (ao 'full'); half size is the first step down,
+// only on a computer that can't keep up.
+const MOVE_Q = [{ s: 1, ao: 'full' }, { s: 1, ao: true }, { s: 1, ao: false }, { s: 0.85, ao: false }, { s: 0.7, ao: false }, { s: 0.55, ao: false }, { s: 0.4, ao: false }, { s: 0.3, ao: false }, { s: 0.2, ao: false }];
+const MOVE_SLOW = 28, MOVE_OK = 19; // ms a frame: slower than ~36 a second steps down, keeping up with a 60 Hz screen steps up
+// q: the check's own state (one per view). moving: this frame is part of a move. floor: the lowest step allowed.
+// Returns the step for this frame (always 0, full, when still).
+function moveQ3(q, moving, now, floor) {
+  const gap = now - (q.last || 0);
+  if (moving && q.was && gap < 250) q.ft = q.ft ? q.ft * 0.8 + gap * 0.2 : gap;
+  q.last = now; q.was = moving;
+  if (!moving) { q.ft = 0; q.chk = null; return 0; }
+  const lv = q.lv || 0, low = Math.min(floor === undefined ? 4 : floor, MOVE_Q.length - 1);
+  if (q.stop !== undefined && now - q.stopAt > 30000) q.stop = undefined;
+  if (q.ft && now - (q.at || 0) > 500) {
+    q.at = now;
+    if (q.chk) {
+      // Stepping down: once frames are at least 10% quicker than before the first step, keep it. Not yet: one more step
+      // (a screen shows whole frames, so one small step may not show). Still no quicker at the lowest step: a smaller
+      // picture doesn't help on this computer, so back to where it started, not tried again for 30 s.
+      if (q.ft <= q.chk.ft * 0.9) q.chk = null;
+      else if (lv < low) { q.lv = lv + 1; q.upAt = now; }
+      else { q.lv = q.chk.lv; q.stop = q.chk.lv; q.stopAt = now; q.upAt = now; q.chk = null; }
+    } else if (q.ft > MOVE_SLOW && lv < low && (q.stop === undefined || lv < q.stop)) { q.chk = { lv, ft: q.ft }; q.lv = lv + 1; q.upAt = now; }
+    else if (q.ft < MOVE_OK && lv > 0 && now - (q.upAt || 0) > 1500) { q.lv = lv - 1; q.upAt = now; }
   }
-  const want = moving ? (WALK.resLv || 0) : 0;
-  if (want === (WALK.resOn || 0)) return;
-  WALK.resOn = want; const w = v.host.clientWidth, h = v.host.clientHeight; if (!w || !h) return;
-  v.renderer.setPixelRatio((WALK.prW || 1) * WALK_RES[want]); v.renderer.setSize(w, h, false);
+  return q.lv || 0;
 }
-function walkResOff(v) { if (WALK.resOn) { v.renderer.setPixelRatio(WALK.prW || 1); WALK.resOn = 0; v.resize(); } WALK.ft = 16; WALK.resLv = 0; }
+// The soft shade for a moving frame at step lv (realAO): '' full size, 'half', or 'off'.
+function moveAO3(lv, soft) { const a = MOVE_Q[lv].ao; return a === 'full' && !soft ? '' : a && !soft ? 'half' : 'off'; }
+function walkRes(v) {
+  const now = performance.now(), moving = now - (WALK.movedAt || 0) < 250, q = WALK.q || (WALK.q = {});
+  const want = moveQ3(q, moving, now);
+  // The soft shade: half size while moving, left out on the steps that drop it (realAO).
+  v.aoMove = moving ? moveAO3(want) : '';
+  const pr = (WALK.prW || 1) * MOVE_Q[want].s;
+  if (Math.abs(v.renderer.getPixelRatio() - pr) < 0.001) return;
+  WALK.resOn = want; const w = v.host.clientWidth, h = v.host.clientHeight; if (!w || !h) return;
+  v.renderer.setPixelRatio(pr); v.renderer.setSize(w, h, false);
+}
+function walkResOff(v) { if (WALK.resOn) { v.renderer.setPixelRatio(WALK.prW || 1); WALK.resOn = 0; v.resize(); } WALK.q = null; v.aoMove = ''; }
+// 0.64.428's walkKeepLooks (shaders kept while walking) is now keepLooks3 in view3d.js, for every view, all the time.
+/* ---------- Fewer things to draw (0.64.450) ----------
+   Ayden 2026-12-15 ("the walk file still runs very poorly ... anytime i open a cabinet it stutters"): every part of every
+   cabinet, every wall, trim and model came into the file as its own piece, and the graphics card is asked to draw each
+   piece on its own: Covered Bridge's kitchen was about 1,700 draws a frame, plus the soft shade drawing the room again,
+   plus about 1,650 more each time the shadows are drawn (the start and end of every door or drawer opening, the light,
+   the time of day). Each draw is a fixed cost whatever its size, so a room of thousands of small pieces is slow on any
+   computer, and the shadow redraw at the end of an opening was the stutter.
+   Now, as the file opens, the pieces that never move or hide on their own (a cabinet's box parts, walls, trim, tops,
+   models, and each door's or drawer's own parts) are joined into one piece per look in each group, the way a game draws
+   its level. A door, drawer, leaf, curtain or moving hinge part still moves as one piece (its parts are joined inside
+   it), room lights stay apart, and hardware joins only with its own cabinet's, so it still shows when that cabinet
+   opens. Each joined piece keeps its notes (which cabinet, which doorway), so a tap still finds the cabinet. The
+   original pieces stay in the scene, not drawn (layer 1), so walking still bumps into each one exactly as before.
+   0.64.454 (Ayden 2026-12-16: "Walk is still super stuttery"; "would it not be cheaper to build once and only rebuild what
+   has been affected?"): moved here from walkexport.js so the app's Walk does the same, once when the walk starts and
+   again only when the room is built again (walkLoop's rebuilt); walkUnbatch takes it apart when the walk ends, so the
+   3D view picks single parts as before. Notes that are things (not words or numbers) join only with the same thing;
+   a part's own name (part, endP, coFront) is left off the joined piece. */
+function walkBatch(root) {
+  // A piece that moves against the rest of its group (a door, drawer, leaf, curtain, hinge link, guide member) keeps its
+  // own place; the pieces inside it still join with each other (they move together). Room lights are left alone (Lights
+  // off and the cut at doorways change each one on its own). Hardware that shows when its cabinet opens joins only with
+  // the same cabinet's (their notes must match), so it still shows and hides as one.
+  // 0.64.470: a mirror's glass (u.mir) stays its own piece: it takes the mirror look each frame (real3d.js mirOn3).
+  const moves = o => { const u = o.userData; return !!(u.open || u.doorLeaf || u.openId || u.hwLink || u.hwHalf || u.hwP || u.mir); };
+  const attrSig = g => Object.keys(g.attributes).sort().map(k => { const a = g.attributes[k]; return k + a.itemSize + (a.isInterleavedBufferAttribute ? 'i' : ''); }).join(',');
+  const bins = new Map(), ids = new Map(), own = new Set(['part', 'endP', 'coFront']);
+  const noteKey = u => Object.keys(u).filter(k => !own.has(k)).sort().map(k => {
+    const x = u[k]; if (x === null || typeof x !== 'object' && typeof x !== 'function') return k + '=' + JSON.stringify(x);
+    if (!ids.has(x)) ids.set(x, ids.size); return k + '#' + ids.get(x);
+  }).join(';');
+  const visit = o => {
+    // Hidden until its cabinet opens (hwHide) still joins: the joined piece shows and hides the same way.
+    if (o.isLight || (o.visible === false && !o.userData.hwHide) || o.userData.layer === 'lights' || o.userData.batch) return;
+    o.children.forEach(visit);
+    if (moves(o) || !o.isMesh || o.layers.mask !== 1 || o.isSkinnedMesh || o.isInstancedMesh || o.children.length || !o.geometry || !o.parent) return;
+    const m = o.material, g = o.geometry;
+    if (!m || Array.isArray(m) || m.transparent || m.visible === false || !g.attributes.position || g.morphAttributes && Object.keys(g.morphAttributes).length) return;
+    if (Object.values(g.attributes).some(a => a.isInterleavedBufferAttribute)) return;
+    const k = [o.parent.id, m.uuid, attrSig(g), o.castShadow, o.receiveShadow, o.renderOrder, o.frustumCulled, noteKey(o.userData)].join('|');
+    let b = bins.get(k); if (!b) bins.set(k, b = []); b.push(o);
+  };
+  root.children.forEach(visit);
+  const nm = new THREE.Matrix3(), v3 = new THREE.Vector3();
+  let joined = 0, made = 0;
+  bins.forEach(list => {
+    if (list.length < 2) return;
+    let nv = 0, ni = 0;
+    list.forEach(o => { o.updateMatrix(); const g = o.geometry, n = g.attributes.position.count; nv += n; ni += g.index ? g.index.count : n; });
+    const g0 = list[0].geometry, out = new THREE.BufferGeometry(), idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+    const arrs = {};
+    Object.keys(g0.attributes).forEach(k => { arrs[k] = new Float32Array(nv * g0.attributes[k].itemSize); });
+    let vo = 0, io = 0;
+    list.forEach(o => {
+      const g = o.geometry, M = o.matrix, n = g.attributes.position.count, flip = M.determinant() < 0;
+      nm.getNormalMatrix(M);
+      for (const k in arrs) {
+        const a = g.attributes[k], sz = a.itemSize, dst = arrs[k];
+        for (let i = 0; i < n; i++) {
+          if (k === 'position') { v3.fromBufferAttribute(a, i).applyMatrix4(M); dst[(vo + i) * 3] = v3.x; dst[(vo + i) * 3 + 1] = v3.y; dst[(vo + i) * 3 + 2] = v3.z; }
+          else if (k === 'normal') { v3.fromBufferAttribute(a, i).applyMatrix3(nm).normalize(); dst[(vo + i) * 3] = v3.x; dst[(vo + i) * 3 + 1] = v3.y; dst[(vo + i) * 3 + 2] = v3.z; }
+          else for (let c = 0; c < sz; c++) dst[(vo + i) * sz + c] = a.getComponent ? a.getComponent(i, c) : a.array[i * sz + c];
+        }
+      }
+      // A mirrored piece is drawn with its faces turned (three.js does that for its own copy): the joined one turns them here.
+      const src = g.index ? g.index.array : null, cnt = src ? src.length : n;
+      for (let i = 0; i < cnt; i += 3) {
+        const a = src ? src[i] : i, b = src ? src[i + 1] : i + 1, c = src ? src[i + 2] : i + 2;
+        idx[io + i] = vo + a; idx[io + i + 1] = vo + (flip ? c : b); idx[io + i + 2] = vo + (flip ? b : c);
+      }
+      vo += n; io += cnt;
+    });
+    for (const k in arrs) out.setAttribute(k, new THREE.BufferAttribute(arrs[k], g0.attributes[k].itemSize));
+    out.setIndex(new THREE.BufferAttribute(idx, 1));
+    const o0 = list[0], mesh = new THREE.Mesh(out, o0.material);
+    mesh.visible = o0.visible; mesh.castShadow = o0.castShadow; mesh.receiveShadow = o0.receiveShadow; mesh.renderOrder = o0.renderOrder; mesh.frustumCulled = o0.frustumCulled;
+    mesh.userData = { ...o0.userData, batch: true }; own.forEach(k => delete mesh.userData[k]); delete mesh.userData.walkOn;
+    o0.parent.add(mesh);
+    // The pieces themselves stay for walking into (walkSolids) but are no longer drawn, shaded or shadowed.
+    list.forEach(o => o.layers.set(1));
+    joined += list.length; made++;
+  });
+  const wide = walkBatchWide(root, moves, attrSig);
+  return { joined, made, wide };
+}
+/* 0.64.538 (Ayden 2026-12-17: "find every major performance change ... in order of least impact to quality"): the
+   joining above stays inside each cabinet (each group), so a kitchen still drew one piece per look per cabinet: Covered
+   Bridge 827 still pieces in Walk. Now the still pieces of every cabinet, top and trim along the same wall (each part
+   of a room directly under it) are joined again into one per look: 827 -> about 70. What moves, hides or switches on its
+   own keeps out: doors, drawers, leaves and their parts (moves), hardware and insides shown when a cabinet opens
+   (hwHide), ghost options (gpl), lights, windows-only pieces (winOnly), mirrors, see-through rooms, see-through looks.
+   A tap finds the part itself (walkTap looks at the original pieces, kept for walking into), so it still opens the
+   cabinet it is on. Same picture. */
+function walkBatchWide(root, moves, attrSig) {
+  if (typeof WALK === 'object' && WALK.noWide) return { joined: 0, made: 0 };
+  const tops = []; const find = o => { if (o.userData.room && !o.isLight) { if (!o.userData.see) tops.push(o); return; } o.children.forEach(find); };
+  find(root);
+  const inv = new THREE.Matrix4(), M = new THREE.Matrix4(), nm = new THREE.Matrix3(), v3 = new THREE.Vector3();
+  let joined = 0, made = 0;
+  tops.forEach(R => {
+    R.updateMatrixWorld(true);
+    const bins = new Map();
+    const visit = o => {
+      const u = o.userData;
+      if (o.isLight || o.visible === false || u.hwHide || u.gpl || u.gplSub || u.winOnly || u.layer === 'lights' || u.see || u.chain || moves(o)) return;
+      o.children.forEach(visit);
+      if (!o.isMesh || o.layers.mask !== 1 || o.isSkinnedMesh || o.isInstancedMesh || !o.geometry || o.children.length) return;
+      const m = o.material, g = o.geometry;
+      if (!m || Array.isArray(m) || m.transparent || m.visible === false || !g.attributes.position || (g.morphAttributes && Object.keys(g.morphAttributes).length)) return;
+      if (Object.values(g.attributes).some(a => a.isInterleavedBufferAttribute)) return;
+      const k = [m.uuid, attrSig(g), o.castShadow, o.receiveShadow, o.renderOrder, o.frustumCulled].join('|');
+      let b = bins.get(k); if (!b) bins.set(k, b = []); b.push(o);
+    };
+    // The room's own parts: cabinets, tops, molding, models. Walls, ceilings, beams and soffits (cut at doorways and
+    // shown or hidden on their own), lights and anything already hidden keep out.
+    R.children.forEach(C => { const u = C.userData; if (C.isMesh || C.visible === false || u.wall || u.isCeil || u.cut || u.beam || u.soffit || u.lg || u.layer || u.batch) return; visit(C); });
+    {
+      const C = R;
+      inv.copy(C.matrixWorld).invert();
+      bins.forEach(list => {
+        if (list.length < 2) return;
+        let nv = 0, ni = 0;
+        list.forEach(o => { const g = o.geometry, n = g.attributes.position.count; nv += n; ni += g.index ? g.index.count : n; });
+        const g0 = list[0].geometry, out = new THREE.BufferGeometry(), idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni), arrs = {};
+        Object.keys(g0.attributes).forEach(k => { arrs[k] = new Float32Array(nv * g0.attributes[k].itemSize); });
+        let vo = 0, io = 0;
+        list.forEach(o => {
+          M.multiplyMatrices(inv, o.matrixWorld);
+          const g = o.geometry, n = g.attributes.position.count, flip = M.determinant() < 0; nm.getNormalMatrix(M);
+          for (const k in arrs) {
+            const a = g.attributes[k], sz = a.itemSize, dst = arrs[k];
+            for (let i = 0; i < n; i++) {
+              if (k === 'position') { v3.fromBufferAttribute(a, i).applyMatrix4(M); dst[(vo + i) * 3] = v3.x; dst[(vo + i) * 3 + 1] = v3.y; dst[(vo + i) * 3 + 2] = v3.z; }
+              else if (k === 'normal') { v3.fromBufferAttribute(a, i).applyMatrix3(nm).normalize(); dst[(vo + i) * 3] = v3.x; dst[(vo + i) * 3 + 1] = v3.y; dst[(vo + i) * 3 + 2] = v3.z; }
+              else for (let c = 0; c < sz; c++) dst[(vo + i) * sz + c] = a.getComponent ? a.getComponent(i, c) : a.array[i * sz + c];
+            }
+          }
+          const src = g.index ? g.index.array : null, cnt = src ? src.length : n;
+          for (let i = 0; i < cnt; i += 3) {
+            const a = src ? src[i] : i, b = src ? src[i + 1] : i + 1, c = src ? src[i + 2] : i + 2;
+            idx[io + i] = vo + a; idx[io + i + 1] = vo + (flip ? c : b); idx[io + i + 2] = vo + (flip ? b : c);
+          }
+          vo += n; io += cnt;
+        });
+        for (const k in arrs) out.setAttribute(k, new THREE.BufferAttribute(arrs[k], g0.attributes[k].itemSize));
+        out.setIndex(new THREE.BufferAttribute(idx, 1));
+        const o0 = list[0], mesh = new THREE.Mesh(out, o0.material);
+        mesh.castShadow = o0.castShadow; mesh.receiveShadow = o0.receiveShadow; mesh.renderOrder = o0.renderOrder; mesh.frustumCulled = o0.frustumCulled;
+        mesh.userData = { batch: true, wide: true, room: R.userData.room };
+        C.add(mesh);
+        // A piece joined before (one per look per cabinet) goes: it is in the new one; an original stays for walking into.
+        list.forEach(o => { if (o.userData.batch) { o.visible = false; o.userData.batchGone = true; } else o.layers.set(1); });
+        joined += list.length; made++;
+      });
+    }
+  });
+  return { joined, made };
+}
+// Takes the joined pieces out again and draws the originals (the 3D view picks and moves single parts).
+// The app's Walk: joined once per build of the room (the lists of what hides until opened are made again).
+function walkBatchView(v) {
+  if (!v || !v.root || WALK.noBatch) return;
+  try { WALK.batch = walkBatch(v.root); } catch (e) { WALK.batch = { err: String(e && e.message || e) }; }
+  WALK.hwFirst = null; v.hwc = null;
+}
+function walkUnbatch(root) {
+  const gone = [];
+  root.traverse(o => { if (o.userData.batch) gone.push(o); else if (o.isMesh && o.layers.mask === 2) o.layers.set(0); });
+  gone.forEach(o => { o.parent.remove(o); o.geometry.dispose(); });
+}
+
 function walkHwShow() { (WALK.hw || []).forEach(o => { o.visible = true; }); WALK.hw = null; WALK.hwFirst = null; }
 
 // Keys while walking go to the walk only (so W does not start drawing walls and F does not change the view).
@@ -684,7 +1391,9 @@ window.addEventListener('keydown', e => {
   if (e.code === 'KeyF' && !e.repeat) { walkFull(!walkIsFull()); return; }
   if (e.code === 'KeyC') { if (!e.repeat) walkCrouch(); return; }
   // 0.64.125: the rest of the Walk bar's buttons by key (the same as clicking them); [ and ] move the time of day.
-  const btn = { KeyL: 'lights', KeyO: 'winonly', KeyB: 'walls', KeyR: 'reset' }[e.code];
+  if ((e.code === 'KeyN' || e.code === 'KeyP') && !e.repeat && walkRoomList().length > 1) { walkStepRoom(e.code === 'KeyN' ? 1 : -1); return; }
+  if (/^Digit[1-9]$/.test(e.code) && !e.repeat) { const b = WALK.ui && WALK.ui.querySelectorAll('[data-lg],[data-gh]')[+e.code.slice(5) - 1]; if (b) b.click(); return; }
+  const btn = { KeyL: 'lights', KeyO: 'winonly', KeyB: 'walls', KeyR: 'reset', KeyK: 'bake' }[e.code];
   if (btn) { if (!e.repeat) { const b = WALK.ui && WALK.ui.querySelector(`[data-walk=${btn}]`); if (b) b.click(); } return; }
   if (e.code === 'BracketLeft' || e.code === 'BracketRight') {
     const r = WALK.ui && WALK.ui.querySelector('.walksun input');
@@ -697,7 +1406,23 @@ window.addEventListener('keyup', e => { if (WALK.on) { delete WALK.keys[e.code];
 window.addEventListener('blur', () => { WALK.keys = {}; WALK.stick = null; });
 
 /* ---------- Full screen with the mouse locked ---------- */
-function walkIsFull() { return !!WALK.on && !!WALK.v && (document.fullscreenElement === WALK.v.host.parentElement || document.pointerLockElement === WALK.v.renderer.domElement); }
+// 0.64.636 (Ayden 2026-12-21: "the fullscreen doesnt actually use the fullscreen on ipad"): iPad Safari goes full screen
+// through the webkit- names only (webkitRequestFullscreen, webkitFullscreenElement, webkitfullscreenchange), so the view
+// went full screen but Walk never saw it: the 'full' look and the resize never came and the 3D stayed its old size in a
+// black screen. Every full screen check now goes through walkFsEl() (either name), both change events are heard, and a
+// device that can't go full screen at all (iPhone Safari, or a page that may not) fills the whole browser window
+// instead (WALK.cssFull, class walk-fill on the view), with the same button to come back, since a finger has no Esc.
+function walkFsEl() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+function walkIsFull() { return !!WALK.on && !!WALK.v && (walkFsEl() === WALK.v.host.parentElement || !!WALK.cssFull || document.pointerLockElement === WALK.v.renderer.domElement); }
+function walkFill(on) {
+  const v = WALK.v; if (!v) return;
+  const card = v.host.parentElement;
+  WALK.cssFull = !!on;
+  card.classList.toggle('walk-fill', !!on);
+  if (WALK.ui) WALK.ui.classList.toggle('full', !!on || walkFsEl() === card);
+  if (!on) WALK.fullLeft = performance.now();
+  v.resize();
+}
 function walkFull(on) {
   const v = WALK.v; if (!v) return;
   const card = v.host.parentElement, el = v.renderer.domElement;
@@ -707,12 +1432,16 @@ function walkFull(on) {
     // 0.64.48: the mouse lock is asked for FIRST. Going full screen uses up the click, so a lock asked for after it
     // was always refused ("a user gesture is required") and the mouse only locked on the next click.
     walkLock();
-    try { const p = card.requestFullscreen ? card.requestFullscreen() : card.webkitRequestFullscreen && card.webkitRequestFullscreen(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
-    // 0.64.28: a phone that won't fill the screen (iPhone Safari allows it only for videos) says so.
-    setTimeout(() => { if (WALK.on && !document.fullscreenElement && !document.webkitFullscreenElement && matchMedia('(pointer: coarse)').matches) walkNote('This phone doesn\'t allow full screen here. Turn it sideways for a bigger view.'); }, 800);
+    const ask = card.requestFullscreen || card.webkitRequestFullscreen;
+    let p = null; try { p = ask ? ask.call(card) : null; } catch (_) { p = null; }
+    if (!ask) { walkFill(true); return; }
+    if (p && p.catch) p.catch(() => { if (WALK.on && !walkFsEl()) walkFill(true); });
+    // Older iPads answer with no promise: whether it worked shows a moment later.
+    setTimeout(() => { if (WALK.on && !walkFsEl() && !WALK.cssFull && document.pointerLockElement !== el) walkFill(true); }, 700);
   } else {
+    if (WALK.cssFull) walkFill(false);
     if (document.pointerLockElement === el) try { document.exitPointerLock(); } catch (_) {}
-    if (document.fullscreenElement === card) try { const p = document.exitFullscreen(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+    if (walkFsEl() === card) try { const out = document.exitFullscreen || document.webkitExitFullscreen; const q = out && out.call(document); if (q && q.catch) q.catch(() => {}); } catch (_) {}
   }
 }
 function walkLock() {
@@ -747,16 +1476,21 @@ document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === WALK.v.renderer.domElement;
   if (WALK.ui) WALK.ui.classList.toggle('locked', locked);
   if (locked) WALK.lockFails = 0;
-  if (!locked) { WALK.fullLeft = performance.now(); WALK.keys = {}; if (document.fullscreenElement === WALK.v.host.parentElement) walkFull(false); }
+  if (!locked) { WALK.fullLeft = performance.now(); WALK.keys = {}; if (walkFsEl() === WALK.v.host.parentElement) walkFull(false); }
   else walkNote('Move the mouse to look · click to open · Esc leaves full screen');
 });
-document.addEventListener('fullscreenchange', () => {
+function walkFsChange() {
   if (!WALK.v) return;
-  const full = document.fullscreenElement === WALK.v.host.parentElement;
-  if (WALK.ui) WALK.ui.classList.toggle('full', full);
+  const full = walkFsEl() === WALK.v.host.parentElement;
+  if (full && WALK.cssFull) walkFill(false);   // the real full screen came after all
+  if (WALK.ui) WALK.ui.classList.toggle('full', full || !!WALK.cssFull);
   if (!full) { WALK.fullLeft = performance.now(); if (document.pointerLockElement === WALK.v.renderer.domElement) try { document.exitPointerLock(); } catch (_) {} }
   WALK.v.resize();
-});
+  // iPad Safari lays the full screen view out a moment after the event: size it again once it has.
+  setTimeout(() => { if (WALK.v) WALK.v.resize(); }, 250);
+}
+document.addEventListener('fullscreenchange', walkFsChange);
+document.addEventListener('webkitfullscreenchange', walkFsChange);
 // A short note at the top that fades out.
 function walkNote(t) {
   const h = WALK.ui && WALK.ui.querySelector('.walkhint'); if (!h) return;
@@ -774,25 +1508,33 @@ function walkUI(v, on) {
   }
   const coarse = matchMedia('(pointer: coarse)').matches;
   const box = document.createElement('div'); box.className = 'walkui';
-  // 0.64.26: on a phone or tablet that allows it (Android; not iPhone), Full screen hides the browser's own bars.
-  const fullOk = !coarse || !!document.fullscreenEnabled;
-  box.innerHTML = `<div class="walkbar"><span class="walkhint">${coarse ? 'Stick or tap the floor to walk · drag to look · pinch to step · tap a cabinet to open it' : 'W A S D or arrows to walk · drag to look · click a cabinet to open it · each button\'s key is under its name'}</span>`
+  // 0.64.26: on a phone or tablet that allows it (Android, iPad), Full screen hides the browser's own bars; 0.64.636: one
+  // that doesn't (iPhone) fills the whole browser window instead, so every device gets the button.
+  const fullOk = true;
+  box.innerHTML = `<div class="walkbar"><span class="walkhint">${coarse ? 'Stick or tap the floor to walk · drag to look · pinch to step · tap a cabinet to open it · tap a light to turn it on or off' : 'W A S D or arrows to walk · drag to look · click a cabinet to open it · click a light to turn it on or off · each button\'s key is under its name'}</span>`
     + (fullOk ? `<button class="btn sm" data-walk="full" title="${coarse ? 'Fill the screen' : 'Fill the screen and look by moving the mouse (F). Esc comes back.'}">${icon('expand')}${wkLabel('Full screen', 'full')}</button>` : '')
     // 0.63.31 (Ayden 2026-11-24): the time of day and the room's lights, right in the Walk bar, to set before full screen.
     + (v.real && typeof SUN === 'object' ? `<label class="walksun" title="Time of day ([ earlier, ] later)">${coarse ? icon('sun') : `<span class="wkl">${icon('sun')}<kbd class="wkk">[ ]</kbd></span>`}<input type="range" min="5" max="22" step="0.25" value="${SUN.hour}" aria-label="Time of day"><span class="wst">${sunLabel(SUN.hour)}</span></label>` : '')
     + `<button class="btn sm walklights" data-walk="lights" aria-pressed="false" title="Turn the room's ceiling lights and LED strips off or on"></button>`
+    // 0.64.635: Baked light (walkbake.js): every lamp's light and shadows worked out once and kept on the surfaces.
+    + (v.real && typeof bakeOk === 'function' ? `<button class="btn sm" data-walk="bake" aria-pressed="false" title="Baked light (K): every lamp's light and soft shadows are worked out once and kept on the surfaces, so walking and opening doors and drawers never draw the lamps' shadows again. Takes a few seconds to bake; off goes back to live light. The sun and time of day stay live."></button>` : '')
+    // 0.64.464: the room's light switches (lights.js), one button each, keys 1 to 9.
+    + `<span class="walkgrps"></span>`
     // 0.64.1: Only through windows, the same setting as the Lights tab's (0.64.7), off unless turned on.
     + (v.real && typeof winSeal3 === 'function' ? `<button class="btn sm" data-walk="winonly" aria-pressed="false" title="Daylight only comes in through the windows (no sky light from outside the drawing), following the time of day. Lights you placed stay on; the automatic cans go off. Same setting as the Lights tab's."></button>` : '')
     // 0.64.1: the walls Walk puts along open sides of the room, on or off.
     + (typeof walkAutoWalls === 'function' && typeof roomScene3 === 'function' ? `<button class="btn sm" data-walk="walls" aria-pressed="false" title="Close in the open sides of the room with plain walls while walking, so you never look out into empty space. Only for the walk: nothing is added to the drawing."></button>` : '')
     + (v.real && typeof resetLighting === 'function' ? `<button class="btn sm" data-walk="reset" title="Reset lighting (R): 3 PM daylight, room lights on, automatic ceiling cans, Only through windows off">${icon('regen')}${wkLabel('Reset lighting', 'reset')}</button>` : '')
     + (coarse ? '' : `<button class="btn sm" data-walk="crouch" aria-pressed="false" title="Crouch down to look into the base cabinets (C). C again stands up."></button>`)
+    // 0.64.162 (Ayden 2026-12-01: "people need a way of going to the next room in walks"): the room you are in, with
+    // the previous and next rooms either side, right in the Walk bar (N and P), in the app and in the Walk file.
+    + walkRoomPick()
     + `<button class="btn sm" data-walk="stop" title="Stop walking (Esc)">${icon('close')}${wkLabel('Stop walking', 'stop')}</button></div><div class="walkdot"></div>`
     + (coarse ? '<div class="walkstick"><i></i></div><button class="btn walkcrouch" data-walk="crouch" aria-pressed="false" title="Crouch down to look into the base cabinets; tap again to stand up"></button>' : '');
   v.host.parentElement.appendChild(box); WALK.ui = box;
   WALK.hintT = setTimeout(() => { const h = box.querySelector('.walkhint'); if (h) h.classList.add('gone'); }, 6000);
   box.querySelector('[data-walk=stop]').addEventListener('click', e => { e.stopPropagation(); walkStop(); });
-  const fb = box.querySelector('[data-walk=full]'); if (fb) fb.addEventListener('click', e => { e.stopPropagation(); fb.blur(); walkFull(true); });
+  const fb = box.querySelector('[data-walk=full]'); if (fb) fb.addEventListener('click', e => { e.stopPropagation(); fb.blur(); walkFull(!walkIsFull()); });
   const sr = box.querySelector('.walksun input');
   if (sr) sr.addEventListener('input', e => { e.stopPropagation(); walkSunSet(v, +sr.value); });
   const rb = box.querySelector('[data-walk=reset]'); if (rb) rb.addEventListener('click', e => { e.stopPropagation(); rb.blur(); resetLighting(); });
@@ -800,17 +1542,29 @@ function walkUI(v, on) {
   if (wb) wb.addEventListener('click', e => {
     e.stopPropagation(); wb.blur();
     // The job's setting (undo brings it back); the room is drawn again by the change, the walker stays put.
-    mutate(() => { S.job.layout = { ...(S.job.layout || {}), winOnly: !lay().winOnly }; });
-    walkRooms(v); walkSolids(v); if (WALK.dark) walkLights(v); walkBarBtns(); walkCam(v); v.requestRender();
+    mutate(() => { const L = { ...(S.job.layout || {}) }; L.winOnly = !winOnlyNow(); delete L.noDay; S.job.layout = L; });
+    walkRooms(v); walkSolids(v); walkLights(v); walkBarBtns(); walkCam(v); v.requestRender();
     walkNote(lay().winOnly ? 'Daylight only through the windows' : 'Daylight as usual');
   });
   const ab = box.querySelector('[data-walk=walls]');
   if (ab) ab.addEventListener('click', e => { e.stopPropagation(); ab.blur(); WALK.autoWalls = !WALK.autoWalls; walkRebuild(v); walkNote(WALK.autoWalls ? (WALK.autoN ? 'Open sides closed in' : 'This room has no open sides') : 'Open sides left open'); });
+  box.addEventListener('click', e => {
+    const g = e.target.closest && e.target.closest('[data-gh]'); if (g) { e.stopPropagation(); g.blur(); walkGplToggle(v, g.dataset.gh); return; }
+    const b = e.target.closest && e.target.closest('[data-lg]'); if (!b) return; e.stopPropagation(); b.blur(); walkLgToggle(v, b.dataset.lg);
+  });
   walkBarBtns();
+  const rp = box.querySelector('.walkroom select');
+  if (rp) {
+    ['pointerdown', 'keydown'].forEach(k => rp.addEventListener(k, e => e.stopPropagation()));
+    rp.addEventListener('change', e => { e.stopPropagation(); rp.blur(); walkJumpRoom(rp.value); });
+    box.querySelectorAll('[data-walk=prev],[data-walk=next]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); b.blur(); walkStepRoom(b.dataset.walk === 'next' ? 1 : -1); }));
+  }
   const cb = box.querySelector('[data-walk=crouch]');
   if (cb) { walkCrouchBtn(); cb.addEventListener('pointerdown', e => e.stopPropagation()); cb.addEventListener('click', e => { e.stopPropagation(); cb.blur(); walkCrouch(); }); }
   const lb = box.querySelector('[data-walk=lights]');
   if (lb) { walkLightsBtn(); lb.addEventListener('click', e => { e.stopPropagation(); lb.blur(); WALK.dark = !WALK.dark; walkLights(v); walkLightsBtn(); v.requestRender(); }); }
+  const kb = box.querySelector('[data-walk=bake]');
+  if (kb) { walkBakeBtn(); kb.addEventListener('click', e => { e.stopPropagation(); kb.blur(); walkBakeToggle(v); }); }
 
   // Dragging looks; a short tap or click on a cabinet opens or closes it.
   const drags = new Map();
@@ -820,7 +1574,7 @@ function walkUI(v, on) {
     // Mouse locked: a click opens what is under the dot in the middle.
     if (locked()) { if (e.button === 0) { const r = el.getBoundingClientRect(); walkTap(v, r.left + r.width / 2, r.top + r.height / 2); } return; }
     // In full screen without the lock (it was refused or lost), a click locks it again.
-    if (document.fullscreenElement === v.host.parentElement && e.pointerType === 'mouse' && !WALK.noLock) { walkLock(); return; }
+    if (walkFsEl() === v.host.parentElement && e.pointerType === 'mouse' && !WALK.noLock) { walkLock(); return; }
     drags.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: performance.now(), touch: e.pointerType === 'touch' });
     // 0.64.26: two fingers on the screen pinch (no tap, no look); a new touch stops a walk to a tapped spot.
     if (drags.size > 1) { drags.forEach(d => { d.multi = true; }); WALK.pinchD = 0; }
@@ -832,7 +1586,7 @@ function walkUI(v, on) {
     if (locked()) {
       const k = 0.0022, mx = e.movementX || 0, my = e.movementY || 0; if (!mx && !my) return;
       WALK.yaw -= mx * k; WALK.pitch = Math.max(-1.35, Math.min(1.35, WALK.pitch - my * k));
-      walkCam(v); v.requestRender(); return;
+      walkCam(v); v.requestRender(true); return;
     }
     const d = drags.get(e.pointerId); if (!d) return;
     // 0.64.26: pinch apart to step forward, together to step back (like zooming in on a photo), against walls as walking.
@@ -841,14 +1595,14 @@ function walkUI(v, on) {
       const [a, b] = [...drags.values()], dist = Math.hypot(a.x - b.x, a.y - b.y);
       if (WALK.pinchD) {
         const step = (dist - WALK.pinchD) * 0.35, fx = -Math.sin(WALK.yaw), fz = -Math.cos(WALK.yaw);
-        if (Math.abs(step) > 0.01) { walkMove(fx * step, fz * step); walkDoorways(v); walkCam(v); v.requestRender(); }
+        if (Math.abs(step) > 0.01) { walkMove(fx * step, fz * step); walkDoorways(v); walkCam(v); v.requestRender(true); }
       }
       WALK.pinchD = dist; return;
     }
     const k = e.pointerType === 'touch' ? 0.006 : 0.0045;
     // Grab the view and pull it, like the normal 3D view and street view photos.
     WALK.yaw += (e.clientX - d.x) * k; WALK.pitch = Math.max(-1.3, Math.min(1.3, WALK.pitch + (e.clientY - d.y) * k));
-    d.x = e.clientX; d.y = e.clientY; walkCam(v); v.requestRender();
+    d.x = e.clientX; d.y = e.clientY; walkCam(v); v.requestRender(true);
   };
   const up = e => {
     const d = drags.get(e.pointerId); if (!d) return; drags.delete(e.pointerId);
@@ -877,8 +1631,15 @@ function walkUI(v, on) {
 }
 
 // Time of day from the Walk bar: the app's own slider (sunSet: saved, shadows fitted) or, in a walk file, just the sun.
+// 0.64.467 (Ayden 2026-12-16: "adjusting time is very bad on the walk as well ... can it be more gradual at all?"): in
+// Walk the slider (and [ ]) sets where the time is going (WALK.sunTo) and each frame moves the time a step toward it
+// (walkSunEase), so day turns to night gradually however fast the slider is dragged. A step only sets light strengths
+// and the sun's place (realLight): no rebuild, no new look (the sun keeps casting at night and the light count stays
+// the same), the room is not measured again, the frame is a camera-only one (no look check, no light rig check), and
+// the sun's shadow (about 1,000 draws on Covered Bridge) is drawn every third step and at the end, not every step.
 function walkSunSet(v, h) {
-  if (typeof sunSet === 'function') sunSet(h); else { SUN.hour = h; if (v.fitShadow) v.fitShadow(); v.requestRender(); }
+  if (WALK.on && v.walk && v.sun) { WALK.sunTo = h; if (!WALK.sunRaf) WALK.sunRaf = requestAnimationFrame(() => walkSunEase(v)); }
+  else if (typeof sunSet === 'function') sunSet(h); else { SUN.hour = h; if (v.fitShadow) v.fitShadow(); v.requestRender(); }
   const l = WALK.ui && WALK.ui.querySelector('.walksun .wst'); if (l) l.textContent = sunLabel(h);
   // The other time sliders on the page follow (the one beside Realistic, the walk file's bar).
   ['sunhour', 'wxsun'].forEach(id => { const r = document.getElementById(id); if (r && +r.value !== h) r.value = h; });
@@ -888,33 +1649,233 @@ function walkSunSet(v, h) {
 // and the sun stay. Only the Walk's look: nothing in the job changes, and it is undone when the walk stops.
 // Lamps keep their place in the scene (intensity 0, not hidden), so no shader has to be built again.
 const WALK_OFF = {};
+// 0.64.464: light switches (lights.js): a lamp or glow on a switch that is off (WALK.lgOff['<room id>:<switch id>'],
+// userData.lg on it or a group above it) goes off the same way, Lights off or not. u.lgOff tells realLight to leave it at 0.
+function walkLgKey(o) { for (let p = o; p; p = p.parent) if (p.userData && p.userData.lg) return p.userData.lg; return null; }
+// 0.64.477: and a joined room's lights are off while another room is the open one, unless that room's lights were
+// turned on from the others (WALK.lgAway, lights.js lightAwaySync).
+function walkLgIsOff(o) {
+  const k = walkLgKey(o); if (!k) return false;
+  if (WALK.lgOff && WALK.lgOff[k]) return true;
+  const rid = k.slice(0, k.indexOf(':'));
+  return !!(WALK.lgAway && WALK.lgAway[rid] && typeof S === 'object' && S && rid !== S.roomId);
+}
+function walkLgAny() { return (!!WALK.lgOff && Object.keys(WALK.lgOff).some(k => WALK.lgOff[k])) || walkLgAwayAny(); }
+// Some room in the scene other than the open one is dark from here (its lamps carry its room id in their lg tag).
+function walkLgAwayAny() { return !!WALK.lgAway && typeof S === 'object' && !!S && Object.keys(WALK.lgAway).some(r => WALK.lgAway[r] && r !== S.roomId); }
+// Into another room of the house (a joined doorway, the stairs): its lights come on, the room left goes dark. No rebuild.
+function walkLgRoom(v) { if (v) { walkLights(v); v.requestRender(); } if (typeof walkGroupBtns === 'function') walkGroupBtns(); }
 function walkLights(v, force) {
-  const dark = force === undefined ? !!WALK.dark : force;
+  const dark0 = force === undefined ? !!WALK.dark : force;
   const inLights = o => { for (let p = o; p; p = p.parent) if (p.userData.layer === 'lights') return true; return false; };
+  // 0.64.522: while walking, the rooms out of sight are worked out first (walkSeenRooms): their lights are off for now.
+  const plan = WALK.on && WALK.v === v;
+  if (plan) walkCullRooms(v);
   v.root.traverse(o => {
-    const u = o.userData;
-    if ((o.isPointLight && !u.winBounce) || (o.isLight && u.puck)) { if (u.lit0 === undefined) u.lit0 = o.intensity; o.intensity = dark ? 0 : u.lit0; return; }
+    const u = o.userData, sw = walkLgIsOff(o) || !!u.walkCull, dark = dark0 || sw;
+    // 0.64.477: and every lamp on a switch (the wall lights' spot lights were left on by Lights off and their switch).
+    if ((o.isPointLight && !u.winBounce) || (o.isLight && (u.puck || (!o.isAmbientLight && !o.isHemisphereLight && !o.isDirectionalLight && walkLgKey(o))))) { if (u.lit0 === undefined) u.lit0 = o.intensity; o.intensity = dark ? 0 : u.lit0; if (sw) u.lgOff = true; else delete u.lgOff; return; }
+    // 0.64.522: any other light of a room out of sight (a window's daylight in it) is off too while it can't be seen;
+    // Lights off leaves those as they are. u.lgOff keeps realLight (the time of day) from turning it back on.
+    if (o.isLight && !o.isAmbientLight && !o.isHemisphereLight && (u.walkCull || u.cull0 !== undefined)) {
+      if (u.walkCull) { if (u.cull0 === undefined) u.cull0 = o.intensity; o.intensity = 0; u.lgOff = true; }
+      else { o.intensity = u.cull0; delete u.cull0; delete u.lgOff; }
+      return;
+    }
     if (!o.isMesh || !inLights(o)) return;
     const m = u.litMat || o.material; if (!m || Array.isArray(m) || m.colorWrite === false) return;
+    // 0.64.502: a lit lampshade or diffuser (lights.js modelShades3) goes back to its own unlit look, not the plain grey.
+    if (u.shadeGlow) {
+      if (dark) { if (!u.litMat) { u.litMat = m; o.material = WALK_OFF[m.uuid] || (WALK_OFF[m.uuid] = Object.assign(m.clone(), { emissiveIntensity: 0 })); } }
+      else if (u.litMat) { o.material = u.litMat; delete u.litMat; }
+      return;
+    }
     if (m.blending === THREE.AdditiveBlending) { o.visible = !dark; return; }
     if (m.isMeshBasicMaterial && m.toneMapped === false) {
       if (dark) { u.litMat = m; o.material = WALK_OFF.m || (WALK_OFF.m = new THREE.MeshStandardMaterial({ color: 0xe8e6e1, roughness: 0.6 })); }
       else if (u.litMat) { o.material = u.litMat; delete u.litMat; }
     }
   });
-  WALK.darkOn = dark;
+  WALK.darkOn = dark0;
+  if (plan) walkShadowPlan(v);
+  // 0.64.635: Baked light: turned down with Lights off, baked again for a switch or a rebuilt room (walkbake.js).
+  if (plan && typeof bakeSync === 'function') bakeSync(v, dark0);
+}
+/* ---------- Lights of rooms you can't see cost nothing (0.64.522) ----------
+   Ayden 2026-12-17 ("in the joined room the walk can get a bit slow especially when you went into the other rooms and
+   turned on their lights then tried to open doors or drawers"; "if its on can we have it just not load when they arent in
+   that room or the room cant actually be seen in anyway"; "the pantry through the walkthrough can be seen when the door is
+   open so if i have the lights on its shows but when the door is closed its off"). A lit lamp costs every frame (each
+   part of the scene adds up its light) and every shadow redraw (each opening redraws the shadow pictures of every lit
+   lamp that casts one, a point lamp six times): a lamp in a room behind a shut door gave nothing you could see.
+   A room can be seen from the one you stand in when a way into it is open to the eye: a doorway with no door, a door
+   open (or opening, or not quite shut yet), a door with glass, and the stairs; on from there through more open ways, as
+   far as Walk shows rooms (4 doorways). The lights of every other room are off while it can't be seen (intensity 0, its
+   switches as they were), so they draw no shadow and add no light; they come back as they were the moment a door to them
+   opens. Nothing is built again: the same lamps, the same looks. */
+function walkSeenRooms() {
+  const r = curRoom(), seen = new Set(); if (!r) return seen;
+  seen.add(r.id); walkStairRooms(r).forEach(id => seen.add(id));
+  const q = [{ r, d: 0 }];
+  for (let i = 0; i < q.length; i++) {
+    const { r: a, d } = q[i]; if (d >= 4) continue;
+    (a.fixtures || []).forEach(f => {
+      const p = doorLive(f, a); if (!p || seen.has(p.r.id) || !walkSightThru(f, a, p)) return;
+      seen.add(p.r.id); q.push({ r: p.r, d: d + 1 });
+    });
+  }
+  return seen;
+}
+// A joined doorway (f of room r, p its other half) lets the eye through: no door in it, or its door open or moving, or
+// a door you can see through (French doors, glass or open panels).
+function walkSightThru(f, r, p) {
+  const leaf = typeof doorHasLeaf !== 'function' ? null : doorHasLeaf(f) ? { f, r } : p && doorHasLeaf(p.g) ? { f: p.g, r: p.r } : null;
+  if (!leaf) return true;
+  const k = doorKey(leaf.f, leaf.r);
+  return (DOORS.t[k] || 0) > 0.005 || !!DOORS.goal[k] || walkLeafSees(leaf.f);
+}
+function walkLeafSees(f) {
+  if (typeof doorType === 'function' && doorType(f) === 'french') return true;
+  const pt = f && f.pnl; return !!pt && pt !== 'solid' && (typeof seeThruPt !== 'function' || seeThruPt(pt));
+}
+// What the plan was made for: the room you're in and the rooms seen from it. walkLoop makes it again when this changes
+// (a door opened or shut, a step into the next room).
+function walkPlanKey() { return S.roomId + '|' + [...walkSeenRooms()].sort().join(','); }
+function walkCullRooms(v) {
+  const seen = walkSeenRooms(), here = S.roomId; WALK.planKey = here + '|' + [...seen].sort().join(',');
+  // A room's bounce light (its cans' light off the floor and counters, lights.js cans3) lights the whole scene, so only
+  // one shows: the room you're in (else the one the house was built round, as before).
+  let own = false; v.root.traverse(o => { if (o.isLight && o.userData.bounceRoom && walkRoomOf(o) === here) own = true; });
+  v.root.traverse(o => {
+    if (!o.isLight || o.userData.rigPad) return;
+    const u = o.userData, rid = walkRoomOf(o); if (!rid) return;
+    if (u.bounceRoom) { o.visible = own ? rid === here : u.bounceRoom === 'first'; return; }
+    if (seen.has(rid)) delete u.walkCull; else u.walkCull = true;
+  });
+  walkUnseenHide(v, seen);
+}
+/* 0.64.536 (Ayden 2026-12-17: "find every major performance change"): what is in a room you can't see (the pantry with
+   its door shut) was still drawn into every shadow picture (Covered Bridge: a third of each shadow redraw) and checked
+   every frame. Its cabinets, tops, molding and lights are hidden until a way to it opens (walkSeenRooms); its walls and
+   ceiling stay, so no light gets through where it couldn't before. */
+function walkUnseenHide(v, seen) {
+  v.root.children.forEach(g => {
+    const id = g.userData.room; if (!id || g.userData.see) return;
+    const hide = !seen.has(id) && id !== S.roomId;
+    g.children.forEach(c => {
+      const u = c.userData; if (u.wall || u.isCeil) return;
+      if (hide) { if (c.visible && !u.walkUnseen) { u.walkUnseen = true; c.visible = false; } }
+      else if (u.walkUnseen) { delete u.walkUnseen; c.visible = true; }
+    });
+  });
+}
+/* The shadows go with you (0.64.522). Ayden 2026-12-17 (Covered Bridge scullery: "the lighting on these cabinets looks
+   weird"): a house shares out 4 can shadows and 4 lamp shadows (lights.js LAMPS3), handed out room by room as it's built,
+   so a walk started in the kitchen gave all of them to the kitchen; the scullery's cans cast none (no shade under the
+   top, between the doors) and its bounce light was the kitchen's, off once you left it. Every lamp that could cast a
+   shadow is marked (u.shKind 'S' spot, 'P' point), and the same number of each kind casts as when the house was built
+   (so every look stays as built: three.js counts them), now the lit ones in the room you're in first, then the nearest
+   you can see. A lamp taking one draws its shadow picture that frame; lamps giving theirs up keep their last picture. */
+function walkShadowPlan(v) {
+  // 0.64.635: baked light: the lamps are out of the scene (their shadows are in the baked light).
+  if (typeof BAKE === 'object' && BAKE.on && !bakeStale(v)) return;
+  const first = v.root.children[0];
+  if (WALK.shCapOf !== first) {
+    WALK.shCapOf = first; WALK.shCap = { S: 0, P: 0 };
+    v.root.traverse(o => { const k = o.isLight && o.userData.shKind; if (!k) return; if (o.userData.sh0 === undefined) o.userData.sh0 = o.castShadow; if (o.castShadow) WALK.shCap[k]++; });
+  }
+  const here = S.roomId, eye = v.cam.position, wp = new THREE.Vector3(), L = { S: [], P: [] };
+  // Lit and in sight; the room you're in first, its wall lights before its cans (as the house hands them out), then the
+  // nearest. A lamp shining all round (point) draws its shadow six times over, so only the room you're in gets those.
+  v.root.traverse(o => {
+    const k = o.isLight && o.userData.shKind; if (!k) return;
+    const own = walkRoomOf(o) === here, ok = o.intensity > 0 && !o.userData.walkCull && (own || k !== 'P');
+    L[k].push([o, ok ? (own ? 0 : 1e6) + (o.userData.shWall ? 0 : 1e5) + o.getWorldPosition(wp).distanceTo(eye) : Infinity]);
+  });
+  const now = [];
+  ['S', 'P'].forEach(k => L[k].sort((a, b) => a[1] - b[1]).forEach(([l, d], i) => {
+    const on = i < WALK.shCap[k] && d < Infinity;
+    if (on && !l.castShadow) now.push(l);
+    l.castShadow = on;
+  }));
+  if (!now.length) return;
+  // Drawn this frame (walkShadowStep: shOnly keeps it from drawing all the others again too).
+  WALK.shL = null; now.forEach(l => { l.shadow.autoUpdate = false; l.shadow.needsUpdate = true; l.userData.shStale = false; });
+  WALK.shOnly = true; v.renderer.shadowMap.needsUpdate = true; v.requestRender(true);
+}
+// Out of Walk: every light as the room was built (no rooms out of sight, its own shadows, the first bounce light).
+function walkPlanOff(v) {
+  if (!v || !v.root) return;
+  v.root.traverse(o => {
+    if (!o.isLight) return; const u = o.userData;
+    if (u.bounceRoom) o.visible = u.bounceRoom === 'first';
+    if (u.sh0 !== undefined) { o.castShadow = u.sh0; delete u.sh0; }
+    if (u.walkCull) delete u.walkCull;
+  });
+  v.root.traverse(o => { if (o.userData.walkUnseen) { delete o.userData.walkUnseen; o.visible = true; } });
+  WALK.shCapOf = null; WALK.planKey = null;
+}
+// The switches of the room you stand in, as the 3D scene has them (its lamps' lg tags), so a walk file needs no list.
+function walkGroupList() {
+  const v = WALK.v, out = new Map(), pre = (S && S.roomId) + ':'; if (!v || !v.root) return [];
+  v.root.traverse(o => { const k = o.userData && o.userData.lg; if (k && k.startsWith(pre) && !out.has(k)) out.set(k, o.userData.lgName || 'Lights'); });
+  // In the Lights tab's order: the kinds (lights.js LG_KINDS), then switches made by hand.
+  const ord = ['cans', 'flush', 'pendants', 'walls', 'under', 'above', 'inside', 'toe'], at = k => { const i = ord.indexOf(k.slice(pre.length)); return i < 0 ? ord.length : i; };
+  return [...out].sort((a, b) => at(a[0]) - at(b[0])).map(([k, name]) => ({ k, name, off: !!(WALK.lgOff && WALK.lgOff[k]) }));
+}
+function walkGroupBtns() {
+  const box = WALK.ui && WALK.ui.querySelector('.walkgrps'); if (!box) return;
+  const G = walkGroupList(), esc2 = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // One switch only: Lights off already does it.
+  const lg = G.length > 1 ? G : [], O = walkGplList(), at = i => lg.length + i, coarse = matchMedia('(pointer: coarse)').matches;
+  box.innerHTML = (lg.length ? G.map((g, i) => `<button class="btn sm walkgrp${g.off ? '' : ' on'}" data-lg="${esc2(g.k)}" aria-pressed="${!g.off}" title="${esc2(g.name)}: ${g.off ? 'off' : 'on'} (${i < 9 ? 'key ' + (i + 1) : 'click'} to switch)">${icon('bulb')}${i < 9 && !matchMedia('(pointer: coarse)').matches ? `<span class="wkl">${esc2(g.name)}<kbd class="wkk">${i + 1}</kbd></span>` : esc2(g.name)}</button>`).join('') : '')
+    // 0.64.528: ghost options (ghostplans.js) shown in the drawing, each on or off for this walk; keys go on after the light switches.
+    + O.map((g, i) => `<button class="btn sm walkgrp walkgh${g.off ? '' : ' on'}" data-gh="${esc2(g.k)}" aria-pressed="${!g.off}" title="Option ${esc2(g.k)}: ${g.off ? 'hidden' : 'shown'} (${at(i) < 9 ? 'key ' + (at(i) + 1) : 'click'} to switch)">${icon(g.off ? 'eyeoff' : 'eye')}${at(i) < 9 && !coarse ? `<span class="wkl">${esc2(g.k)}<kbd class="wkk">${at(i) + 1}</kbd></span>` : esc2(g.k)}</button>`).join('');
+  walkGplApply(WALK.v);
+}
+/* 0.64.528 (Ayden 2026-12-17: "make that accessible in walk so they can walkthrough with options"): every ghost option
+   shown in the drawing (ghostplans.js) is in the 3D scene in a group of its own (userData.gpl = its name). In Walk and in
+   walk files each one has a button on the Walk bar (and a number key after the light switches) that shows or hides it
+   for this walk only: the job is not changed. Hidden, it is not drawn and you walk through where it stands.
+   Kept in this file because the walk file copies it in as it is. */
+function walkGplList() {
+  const v = WALK.v, out = new Set(); if (!v || !v.root) return [];
+  v.root.traverse(o => { const k = o.userData && o.userData.gpl; if (k) out.add(k); });
+  return [...out].map(k => ({ k, off: !!(WALK.gplOff && WALK.gplOff[k]) }));
+}
+function walkGplApply(v) {
+  if (!v || !v.root) return; let n = 0;
+  // 0.64.595: the job's pieces an option stands in for (userData.gplSub, ghostplans.js gplScene3) show while it is switched off.
+  v.root.traverse(o => { const u = o.userData || {}, k = u.gpl || u.gplSub; if (!k) return; const off = !!(WALK.gplOff && WALK.gplOff[k]), vis = u.gpl ? !off : off; if (o.visible !== vis) { o.visible = vis; n++; } });
+  if (n && WALK.on && typeof walkSolids === 'function') walkSolids(v);
+  // 0.64.635: what casts the baked shadows changed: baked again.
+  if (n && WALK.on && typeof bakeSync === 'function') bakeSync(v, !!WALK.darkOn);
+  if (n) v.requestRender();
+}
+function walkGplToggle(v, k) {
+  WALK.gplOff = { ...(WALK.gplOff || {}) }; if (WALK.gplOff[k]) delete WALK.gplOff[k]; else WALK.gplOff[k] = true;
+  walkGroupBtns(); walkGplApply(v); if (typeof clearDoorLimits === 'function') clearDoorLimits();
+  walkNote(k + (WALK.gplOff[k] ? ' hidden' : ' shown'));
+}
+// Flip a switch from the Walk bar: in the app the job's (saved, undo), in a walk file only for this look.
+function walkLgToggle(v, k) {
+  const name = (walkGroupList().find(g => g.k === k) || {}).name || 'Lights';
+  if (typeof lightGroupToggle === 'function') lightGroupToggle(k);
+  else { WALK.lgOff = { ...(WALK.lgOff || {}) }; if (WALK.lgOff[k]) delete WALK.lgOff[k]; else WALK.lgOff[k] = true; walkLights(v); v.requestRender(); walkGroupBtns(); }
+  walkNote(name + (WALK.lgOff && WALK.lgOff[k] ? ' off' : ' on'));
 }
 // The Walk bar's Only through windows and Close open sides buttons show what is on.
 function walkBarBtns() {
+  walkGroupBtns();
   const b = WALK.ui && WALK.ui.querySelector('[data-walk=winonly]');
-  const wo = typeof lay === 'function' && !!lay().winOnly;
+  const wo = typeof winOnlyNow === 'function' && winOnlyNow();
   if (b) { b.innerHTML = `${icon(wo ? 'check' : 'sun')}${wkLabel('Only through windows', 'winonly')}`; b.classList.toggle('on', wo); b.setAttribute('aria-pressed', String(wo)); }
   const a = WALK.ui && WALK.ui.querySelector('[data-walk=walls]'), on = WALK.autoWalls === true;
   if (a) { a.innerHTML = `${icon(on ? 'check' : 'wall')}${wkLabel('Close open sides', 'walls')}`; a.classList.toggle('on', on); a.setAttribute('aria-pressed', String(on)); }
 }
 // The room drawn again in the middle of a walk (a Walk bar setting changed): the walker stays put.
 function walkRebuild(v) {
-  buildRoom3D(); walkRooms(v); walkSolids(v); if (WALK.dark) walkLights(v);
+  buildRoom3D(); walkRooms(v); walkSolids(v); walkLights(v);
   // Closing a side in round where you stand would trap you: step back into the room.
   if (walkHits(WALK.x, WALK.z)) walkPlace(v);
   walkBarBtns(); walkCam(v); v.requestRender();
@@ -924,12 +1885,128 @@ function walkLightsBtn() {
   b.innerHTML = `${icon('bulb')}${wkLabel(WALK.dark ? 'Lights on' : 'Lights off', 'lights')}`; b.setAttribute('aria-pressed', String(!!WALK.dark)); b.title = WALK.dark ? 'Turn the room lights on' : 'Turn the room lights off';
 }
 
+/* ---------- One front at a time (0.64.349) ----------
+   Ayden 2026-12-11: "on trash cabinets when i open it i need to only open the top or bottom". A cabinet can open
+   whole (Open Cabinet, O, Open all) or front by front: a tap in Walk, or right-click › Open this front in 3D, opens
+   just the front that was hit, with every front linked to it (linkFronts: a false front, a bin), and another tap shuts it.
+   ui.openPart[id] lists the fronts open (their keys, frontAddr in build.js); none listed = the whole cabinet.
+   Kept in this file because the walk file (walkexport.js) copies it in as it is. */
+// The fronts that move together with the one a mesh belongs to: the outermost moving group (a door's pivot, a
+// drawer) and every moving group inside it (a bi-fold's second door). { id, keys } or null.
+function frontGroupKeys(obj) {
+  let top = null; for (let p = obj; p; p = p.parent) if (p.userData && p.userData.open && p.userData.open.fk && p.userData.cabId) top = p;
+  if (!top) return null;
+  const id = top.userData.cabId, list = (g, out = []) => { g.traverse(x => { const o = x.userData && x.userData.open; if (o && o.fk && !out.includes(o.fk)) out.push(o.fk); }); return out; };
+  // all: every moving front of the cabinet (its outermost group with that cabId), so one can shut on a cabinet open whole.
+  let cg = top; for (let p = top.parent; p && p.userData && p.userData.cabId === id; p = p.parent) cg = p;
+  const all = list(cg);
+  return { id, keys: frontPairKeys(id, list(top), all), all };
+}
+// 0.64.449 (Ayden 2026-12-15: "it opens one side or the other, sometimes both as it should"): doors that share one
+// opening are one pair and open and shut as one, wherever the tap lands: the doors of one section (a row of 2 doors)
+// and door sections tied by Opens after (a Mozaik Pair Doors leaf, frontOrder). Drawers, trash and false fronts still go
+// one at a time. keys/all are front keys (frontAddr: section:idx:type).
+// 0.64.454: a roll-out behind a door starts sliding out once the door is most of the way open (t 0.6) and is all the way
+// back in before the door swings past it shutting (the app's moveFront and the walk file alike).
+function rollOut3(t) { return ease(Math.max(0, (t - 0.6) / 0.4)); }
+// 0.64.629 (Ayden 2026-12-20: hidden spice racks in a hood bottom, "push to open ... they just slow glide down and can be
+// pushed back up and lock"): how far a pull-down unit (mozMeshes part.drop, kind 'drop') is shown down at open amount t
+// (0 up and locked .. 1 all the way down), inches, down = how far it travels. It takes DROP_DUR seconds (slow, the lift's
+// damper). First the push: it goes up 1/8" and lets go; then it glides, gathering speed slowly and easing to a soft stop.
+// Shutting runs the same way back: pushed up past shut by 1/8", where it clicks and locks, and settles.
+const DROP_DUR = 1.6, DROP_PUSH = 0.125;
+function dropY(t, down) {
+  if (!(t > 0)) return 0;
+  if (t < 0.12) return DROP_PUSH * Math.sin(Math.PI * t / 0.12);
+  const s = Math.min(1, (t - 0.12) / 0.88), e = (s * s * (3 - 2 * s) + 1 - Math.pow(1 - s, 3)) / 2;
+  return -e * down;
+}
+function frontPairKeys(id, keys, all) {
+  const door = k => /:door$/.test(k), sec = k => String(k).split(':')[0];
+  if (!keys.some(door) || !all) return keys;
+  const ord = cabOrder(id), waits = (a, b) => !!(ord && (ord[sec(a)] || []).some(s => inSec(sec(b), s)));
+  const tied = (a, b) => sec(a) === sec(b) || waits(a, b) || waits(b, a);
+  const out = keys.slice();
+  for (let i = 0; i < out.length; i++) if (door(out[i])) all.forEach(k => { if (door(k) && !out.includes(k) && tied(out[i], k)) out.push(k); });
+  return out;
+}
+const frontPartOn = (id, fk) => { const p = ui.openPart && ui.openPart[id]; return !p || p.includes(fk); };
+// Opens or shuts one front (keys = it and the fronts moving with it) of cabinet id.
+// 0.64.357: fronts that open after others (frontOrder in build.js): opening one opens the fronts it waits on too, and
+// shutting one shuts every front waiting on it.
+// The cabinet's order { section: [sections it opens after] } (the walk file carries it with the cabinet, c.order).
+function cabOrder(id) { const c = typeof cab === 'function' ? cab(id) : null; return !c ? null : c.order !== undefined ? c.order : typeof frontOrder === 'function' ? frontOrder(c) : null; }
+const inSec = (sec, a) => sec === a || sec.startsWith(a + '.');
+function frontOrderKeys(id, list, all, opening) {
+  const ord = cabOrder(id); if (!ord) return list;
+  const sec = k => String(k).split(':')[0], every = [...new Set([...(all || []), ...list])];
+  const leaders = k => { const a = ord[sec(k)]; return a ? every.filter(x => a.some(s => inSec(sec(x), s))) : []; };
+  const out = list.slice();
+  if (opening) { for (let i = 0; i < out.length; i++) leaders(out[i]).forEach(x => { if (!out.includes(x)) out.push(x); }); return out; }
+  let gone = true; while (gone) { gone = false; for (let i = out.length - 1; i >= 0; i--) if (leaders(out[i]).some(x => !out.includes(x))) { out.splice(i, 1); gone = true; } }
+  return out;
+}
+// Does this front wait on others (waits), or do others wait on it (first)? For the swing in turn (frontShownT).
+function frontOrderOf(id, fk) {
+  const ord = cabOrder(id); if (!ord) return null;
+  const sec = String(fk).split(':')[0];
+  return { waits: !!ord[sec], first: Object.values(ord).some(a => a.some(s => inSec(sec, s))) };
+}
+function frontToggle(id, keys, all) {
+  if (!keys || !keys.length) return;
+  const part = ui.openPart || (ui.openPart = {});
+  if (!ui.open[id]) { part[id] = frontOrderKeys(id, keys.slice(), all, true); frontToggle.keep = true; try { setOpen([id], true); } finally { frontToggle.keep = false; } return; }
+  // The whole cabinet is open: this front shuts and the rest stay open.
+  const p = part[id] || (all && all.length ? all : keys), shut = p.includes(keys[0]);
+  const np = frontOrderKeys(id, shut ? p.filter(k => !keys.includes(k)) : [...p, ...keys.filter(k => !p.includes(k))], all, !shut);
+  // The last open front shut: the cabinet closes (the list stays, so only that front swings back). 0.64.591: a roll-out
+  // of its own (ro<i>:0:rollout, behind another front) never stays out with every front shut: it goes in with them.
+  if (!np.length || (shut && np.every(k => /^ro\d+:0:rollout$/.test(k)))) { setOpen([id], false); return; }
+  part[id] = np;
+  if (typeof forgetOpen === 'function') forgetOpen(id);
+  if (typeof clearOpenSolve === 'function') clearOpenSolve(); else if (typeof clearDoorLimits === 'function') clearDoorLimits();
+  frontToggle.keep = true; try { setOpen([id], true); } finally { frontToggle.keep = false; }
+}
+// A cabinet opened whole (not by frontToggle) forgets which fronts were open on their own.
+function frontPartReset(id, wasOpen) { if (!wasOpen && ui.open[id] && !frontToggle.keep && ui.openPart) delete ui.openPart[id]; }
+// How far a moving front is shown open: its cabinet's amount t, but only as far as its own share has come (each front
+// eases to open or shut on its own when the fronts open change, at a drawer's pace). dt from the open animation.
+const openPF = {};
+function frontShownT(o, id, t, dt) {
+  const fk = o.userData.open && o.userData.open.fk; if (!fk || !id) return t;
+  const k = id + '|' + fk, goal = frontPartOn(id, fk) ? 1 : 0;
+  // A shut cabinet starts each front from where it should be; each front moves once a frame (fr) in every viewer.
+  const e = openPF[k] || (openPF[k] = { v: goal, fr: -1, t: 0 });
+  // 0.64.449 (Ayden 2026-12-15: "it will open one side partially and then close while the other side opens"): the
+  // snap has to happen when the cabinet STARTS opening (its last amount was 0), with the fronts open now. It used to
+  // happen at the last shut frame, with the fronts open then, so a door opened last time began each new opening open
+  // and swung shut while the door tapped now opened. A front going shut starts from where it is shown (never past t).
+  if (!(t > 0) || !(e.t > 0)) e.v = goal;
+  else if (e.v !== goal) {
+    if (goal === 0 && e.v > t) e.v = t;
+    if (dt && e.fr !== frontShownT.fr) e.v += Math.sign(goal - e.v) * Math.min(Math.abs(goal - e.v), dt / (o.userData.open.pace || 0.45))   // 0.64.629: a pull-down unit at its own pace;
+    if (e.v !== goal) frontShownT.moving = true;
+  }
+  e.fr = frontShownT.fr; e.t = t;
+  // 0.64.357: one opening after another swings in turn: the front it waits on opens first (in the first part of the
+  // swing) and it follows; shutting, it goes first. The views opened all the way show both open.
+  const v = Math.min(t, e.v); if (v >= 1 || v <= 0) return v;
+  const od = frontOrderOf(id, fk); if (!od) return v;
+  return od.waits ? Math.max(0, (v - 0.45) / 0.55) : od.first ? Math.min(1, v / 0.55) : v;
+}
+
 // Opens or closes the cabinet under the pointer when it is within reach of the room (12').
 function walkTap(v, cx, cy, touch) {
   const r = v.renderer.domElement.getBoundingClientRect();
   const rc = new THREE.Raycaster(); rc.setFromCamera(new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), v.cam);
   rc.far = 144;
-  const hit = rc.intersectObjects(v.root.children, true).find(h => h.object.isMesh && !h.object.isSprite && h.object.visible && walkSolid(h.object));
+  // 0.64.538: the parts themselves (kept for walking into, layer 1), not the joined pieces drawn for them, so a tap knows
+  // which cabinet and which part it is on (walkBatchWide joins whole walls).
+  rc.layers.enable(1);
+  const hit = rc.intersectObjects(v.root.children, true).find(h => h.object.isMesh && !h.object.isSprite && !h.object.userData.batch && h.object.visible && walkSolid(h.object));
+  // 0.64.464 (Ayden 2026-12-16: "a way to turn them on in walk as well without light switches ... so the customer can
+  // turn them on or off"): a click or tap on a light (a can, a pendant, a sconce) flips its switch, in the app and walk files.
+  const lk = walkLightAt(v, rc, hit ? hit.distance : Infinity); if (lk) { walkLgToggle(v, lk); return; }
   const fx = hit && hit.object.userData.fixtId && fixtById(hit.object.userData.fixtId);
   // A door leaf (this room's or a joined room's) opens wherever it is hit; a casing opens its doorway's door.
   let leaf = null; for (let p = hit && hit.object; p && !leaf; p = p.parent) leaf = p.userData.doorLeaf || null;
@@ -939,6 +2016,12 @@ function walkTap(v, cx, cy, touch) {
   // in front of it (a trim, a filler edge) took the ray first.
   const fh = walkFrontHit(v, rc, hit ? hit.distance + 2 : 144);
   if (key && !(fh && fh.d < hit.distance - 0.5)) { doorToggle(key); return; }
+  // 0.64.249: a curtain or blind (fixtures.js softMove) opens or closes where it is hit.
+  let sid = null; for (let p = hit && hit.object; p && !sid; p = p.parent) sid = p.userData.openId || null;
+  if (sid && !(fh && fh.d < hit.distance - 0.5)) { setOpen([sid]); walkLoop(); return; }
+  // 0.64.349: a tap on a front opens or shuts that front (and what is linked to it), not the whole cabinet.
+  const fg = hit && hit.object && frontGroupKeys(hit.object), fc = fg && cab(fg.id);
+  if (fc && openable(fc) && (!fh || fh.c.id === fg.id || hit.distance <= fh.d + 0.5)) { frontToggle(fg.id, fg.keys, fg.all); walkLoop(); return; }
   if (fh) { setOpen([fh.c.id]); walkLoop(); return; }
   const hr = hit && hit.object.userData.room, id = hit && (!hr || hr === S.roomId) && hit.object.userData.cabId, c = id && cab(id);
   if (c && openable(c)) { setOpen([c.id]); walkLoop(); return; }
@@ -948,6 +2031,19 @@ function walkTap(v, cx, cy, touch) {
     if (fl && fl.point.y < (WALK.fy || 0) + 2 && fl.distance > 12) { WALK.goal = { x: fl.point.x, z: fl.point.z, stuck: 0 }; walkLoop(); }
     else if (!hit || hit.point.y < (WALK.fy || 0) + 2) { rc.far = 600; const far = rc.intersectObjects(v.root.children, true).find(h => h.object.isMesh && h.object.visible && h.point.y < (WALK.fy || 0) + 2); if (far) { WALK.goal = { x: far.point.x, z: far.point.z, stuck: 0 }; walkLoop(); } }
   }
+}
+// The light switch key of the light the ray points at (a lamp or a glowing trim/bulb on a switch, within a few inches
+// of the ray, growing with distance so a far can is still easy to hit), not behind something solid. Null if none.
+function walkLightAt(v, rc, solidD) {
+  let best = null; const P = new THREE.Vector3(), o = rc.ray.origin, dir = rc.ray.direction;
+  v.root.traverse(x => {
+    if (!x.visible || x.isHemisphereLight || x.isAmbientLight || !(x.isLight || (x.isMesh && (x.userData.litMat || (x.material && x.material.toneMapped === false))))) return;
+    const k = walkLgKey(x); if (!k || !k.startsWith(S.roomId + ':')) return;
+    x.getWorldPosition(P); const t = P.clone().sub(o).dot(dir); if (t < 6 || t > 360 || t > solidD + 8) return;
+    const off = P.clone().sub(o).addScaledVector(dir, -t).length(), tol = 5 + 0.045 * t;
+    if (off <= tol && (!best || off / tol < best.s)) best = { k, s: off / tol };
+  });
+  return best && best.k;
 }
 // The nearest openable cabinet whose closed front face the ray crosses within maxD: { c, d } or null.
 function walkFrontHit(v, rc, maxD) {

@@ -39,20 +39,29 @@ function ctjApply(runs) {
     const t0 = fr.along(P0), t1 = fr.along(P1), lo = Math.min(t0, t1) - 1.5, hi = Math.max(t0, t1) + 1.5;
     if (fr.a1 >= lo && fr.a1 <= hi && fr.a0 < lo) return { end: 'E', gap: Math.abs(fr.a1 - t0) };
     if (fr.a0 >= lo && fr.a0 <= hi && fr.a1 > hi) return { end: 'S', gap: Math.abs(fr.a0 - t0) };
+    // 0.64.203: a short piece split off a top at the corner (all of it inside the corner) joins by the end at the corner.
+    const gE = Math.abs(fr.a1 - t0), gS = Math.abs(fr.a0 - t0);
+    if (fr.a0 >= lo && fr.a1 <= hi && Math.min(gE, gS) < 1.5) return gE < gS ? { end: 'E', gap: gE } : { end: 'S', gap: gS };
     return null;
   };
+  // 0.64.203 (tops split in two near a corner): every pair that could meet at a corner is found first, and the ends
+  // closest to the corner join first, so the piece at the corner gets it, not the one beside it.
+  const cand = [];
   for (let i = 0; i < on.length; i++) for (let j = i + 1; j < on.length; j++) {
     const A = F.get(on[i]), B = F.get(on[j]);
     if (A.w.id === B.w.id || Math.abs(A.r.top - B.r.top) > 0.5 || Math.abs(ctjCross(A.u, B.u)) < 0.25) continue;
     const P0 = ctjMeet(A.back, A.u, B.back, B.u), P1 = ctjMeet(A.front, A.u, B.front, B.u); if (!P0 || !P1) continue;
     const eA = endAt(A, P0, P1), eB = endAt(B, P0, P1); if (!eA || !eB) continue;
-    if (used.has(A.r.key + eA.end) || used.has(B.r.key + eB.end)) continue;
     // Each top has to sit on the side of the other wall that faces it.
     const far = (fr, e) => fr.at(e === 'E' ? fr.a0 : fr.a1, fr.f + fr.r.depth / 2);
     if (A.out(far(B, eB.end)) < A.f || B.out(far(A, eA.end)) < B.f) continue;
-    used.add(A.r.key + eA.end); used.add(B.r.key + eB.end);
-    corners.push({ A, B, eA: eA.end, eB: eB.end, P0, P1, gapA: eA.gap, gapB: eB.gap });
+    cand.push({ A, B, eA: eA.end, eB: eB.end, P0, P1, gapA: eA.gap, gapB: eB.gap, n: cand.length });
   }
+  cand.sort((a, b) => (a.gapA + a.gapB) - (b.gapA + b.gapB) || a.n - b.n).forEach(k => {
+    if (used.has(k.A.r.key + k.eA) || used.has(k.B.r.key + k.eB)) return;
+    used.add(k.A.r.key + k.eA); used.add(k.B.r.key + k.eB); delete k.n;
+    corners.push(k);
+  });
   // The joint each corner uses: what was picked, else mitered (jobs made from 0.60.8 on, S.job.ctMiter: Ayden 2026-11-20,
   // "mitered corner tops are standard"), else on older jobs the top that already reaches the wall runs through.
   corners.forEach(k => {
@@ -96,7 +105,7 @@ function ctjDiagFill(k) {
   if (!c) return;
   const w = wall(c.wall), g = wg(w), f = w.thick / 2 + (c.outset || 0), fc = cornerFaces(c)[0];
   const pt = (x, z) => wallPt(w, g, c.side, c.side === 1 ? c.off + x : c.off + c.w - x, f + z);
-  const ov = has(r, 'ovF') ? r.ovF : r.tpl.frontOverhang || 0, p0 = facePt(fc, 0, ov), p1 = facePt(fc, fc.len, ov);
+  const ov = has(r, 'ovF') ? r.ovF : topOver(), p0 = facePt(fc, 0, ov), p1 = facePt(fc, fc.len, ov);
   const D0 = pt(p0.x, p0.z), D1 = pt(p1.x, p1.z), du = { x: D1.x - D0.x, y: D1.y - D0.y };
   // Only when the inside corner of the two tops is behind the angled front (on the wall side of it).
   const side = q => ctjCross(du, { x: q.x - D0.x, y: q.y - D0.y });
@@ -183,12 +192,14 @@ function ctjEdgeCtx(id, x, y) {
     [4, 6, 18].forEach(v => { h += b('bs=' + v, `${fmtLen(v)} backsplash`, own && r.bs === v); });
     h += b('bs=', r.island ? 'Island default (none)' : `Style's backsplash${def ? ` (${fmtLen(def)})` : ' (none)'}`, !own);
     h += num('bs', r.bs, 'Height');
+    // 0.64.505 (Covered Bridge range wall, ID-6.3 "stone ledge 3-4" deep"): a shelf of the top's own stone on the backsplash.
+    if (r.bs > 0) h += num('bsLedge', r.bsLedge || 0, 'Ledge on top (depth)');
   } else if (part === 'front') {
     if (r.generic) { h += num('depth', r.depth, 'Depth'); const v = topOv(r, 'F'); if (v !== null) h += num('ovF', v, 'Overhang'); }
     else {
-      const sd = +r.tpl.frontOverhang || 0;
+      const sd = topOver();
       h += num('ovF', r.ovF, 'Overhang');
-      if (has(st, 'ovF')) h += b('ovF=', `Style's overhang (${fmtLen(sd)})`, false);
+      if (has(st, 'ovF')) h += b('ovF=', `Normal overhang (${fmtLen(sd)})`, false);
     }
   } else {
     const k = ctjCornerAt(r, part);
@@ -207,6 +218,15 @@ function ctjEdgeCtx(id, x, y) {
   // The top's other sides, left to right as you face the wall.
   const order = r.side === 1 ? ['S', 'back', 'front', 'E'] : ['E', 'back', 'front', 'S'];
   h += `<div class="ctx-sides" role="group" aria-label="Sides of this top">${order.map(p => `<button data-act="ctj-side" data-id="${esc(key + '|' + p)}" aria-pressed="${p === part}">${{ back: 'Back', front: 'Front' }[p] || ((p === 'S') === (r.side === 1) ? 'Left' : 'Right')}</button>`).join('')}</div>`;
+  // 0.64.591: the top's look (butcher block pictures first, any texture or color), this top or every top in the room.
+  if (typeof txqPick === 'function') { const q = txqPick('top', key); h += `<button role="menuitem" data-act="tsel-look" data-id="${esc(key)}">Look… <span class="muted">${esc(q.p ? texName(q.p) : 'style')}</span></button>`; }
+  // 0.64.239 (Ayden 2026-12-04: butcher block comes with its grain the long way): which way a wood top's grain runs.
+  if (typeof topIsWood === 'function' && topIsWood(r)) h += `<div class="ctx-note">Grain</div>${b('grain=', 'The long way (how it comes)', r.grain !== 'short')}${b('grain=short', 'The short way', r.grain === 'short')}`;
+  // Seat cushion (look only, never priced): how thick, and its fabric.
+  h += `<div class="ctx-note">Cushion (look only, not priced)</div>${[0, 2, 3, 4].map(t => b('cushion=' + (t || ''), t ? `${t}" cushion` : 'No cushion', (r.cushion || 0) === t)).join('')}`;
+  if (r.cushion > 0) h += CUSHION_FABRICS.map(f => b('cushFab=' + f.id, f.name, (r.cushFab || '') === f.id)).join('');
+  // 0.64.595: a placed top as a lift-up lid on a piano hinge along its back (a bench seat with storage under it).
+  if (r.generic) h += `<div class="ctx-note">Lift-up lid (piano hinge at the back)</div>${b('lid=' + (r.lid ? '' : 1), r.lid ? 'Not a lid' : 'Make it a lift-up lid', false)}${r.lid ? '<div class="ctx-note">Double-click it in 3D (or tap it in Walk) to open it</div>' : ''}`;
   // 0.63.78 (Ayden 2026-11-25): which tops are in the price, and a top's own $/sq ft (a custom butcher block).
   h += `<div class="ctx-note">Price</div>${b('price=' + (r.priced ? 0 : 1), r.priced ? 'Leave out of the price' : 'Put in the price', false)}${b('price=only', 'Only this top in the price', false)}`;
   if (r.priced) { const ph = typeof topRoomRate === 'function' ? topRoomRate(r.tpl) : ''; h += `<label class="ctx-in"><span>$/sq ft</span><input type="text" class="num cte-rate" inputmode="decimal" data-id="${esc(key)}" value="${esc(r.rate ?? '')}" placeholder="${esc(ph)}" aria-label="Dollars per square foot for this top"></label>`; }
@@ -239,6 +259,9 @@ function ctjTopAt(e) {
   if (el.closest('#plan')) {
     const p = toWorld(e), sz = planSize(), px = ui.view.w / Math.max(1, sz.w), hit = ctjSideAt(p, 6 * px); if (!hit) return null;
     const onCab = typeof hitCabs === 'function' && hitCabs(p).length > 0;
+    // 0.64.242: tops hidden in the plan (Tops panel shut) never open their own menu there, unless it is the picked one;
+    // a right-click on a cabinet still offers its top in the cabinet's menu.
+    if (!planTopsOn() && !(typeof topSelKey === 'function' && topSelKey() === hit.r.key)) return at(hit, false);
     return at(hit, !onCab || (/back|front/.test(hit.part) && hit.d <= 5 * px));
   }
   if (el.closest('#room3d') && typeof roomViewer !== 'undefined' && roomViewer && roomViewer.ok && roomViewer.hitTop) {
@@ -273,8 +296,13 @@ function ctjEdgeSet(key, k, v) {
     const o = ctjStore(r, true);
     if (k === 'price') { if (+v) delete o.price; else o.price = false; return; }
     if (k === 'rate') { if (v === '' || !isFinite(+v)) delete o.rate; else o.rate = +v; return; }
+    if (k === 'grain') { if (v === 'short') o.grain = 'short'; else delete o.grain; return; }
+    if (k === 'cushion') { if (+v > 0) o.cushion = Math.min(8, +v); else { delete o.cushion; delete o.cushFab; } return; }
+    if (k === 'cushFab') { if (v) o.cushFab = v; else delete o.cushFab; return; }
+    if (k === 'lid') { if (+v) o.lid = true; else { delete o.lid; delete o.lidOpen; } return; }
     if (v === '') delete o[k];
     else if (k === 'bs' || k === 'depth') o[k] = Math.max(0, +v || 0);
+    else if (k === 'bsLedge') { if (+v > 0) o[k] = Math.min(12, +v); else delete o[k]; }
     else if (/^ov[SEF]$/.test(k)) o[k] = +v || 0;
     else if (/^ss/.test(k)) o[k] = !!+v;
     else if (+v) o[k] = true; else delete o[k];
@@ -320,6 +348,8 @@ function ctjSize(key, k, v) {
   if (k === 'depth') { ctjEdgeSet(key, 'ovF', r3(r.ovF + v - r.depth)); return; }
   const j = r.joints || {}, right = r.side === 1 ? 'E' : 'S', left = right === 'E' ? 'S' : 'E', open = e => !j[e] && !r['block' + e];
   const e = open(right) ? right : open(left) ? left : right, ov = r3((r['ov' + e] || 0) + v - r.len);
+  // 0.64.431: a placed top's length moves its end (its own spot), like the item bar's Length.
+  if (r.generic) { mutate(() => { const g = topGen(r); if (!g) return; const dl = v - r.len; g.len = r3(Math.max(0.25, (+g.len || 0) + dl)); if (e === 'S') g.off = r3((+g.off || 0) - dl); topHand(g, e); }); return; }
   mutate(() => { const o = ctjStore(r, true); o['ov' + e] = Math.max(-(r.end - r.start) + 1, ov); });
 }
 document.addEventListener('change', e => {
@@ -334,6 +364,9 @@ document.addEventListener('change', e => {
 // The Tops page drawing works the same. An automatic top moves by its end overhangs (one grows as the other shrinks);
 // a top placed by hand moves its From wall start. Never refused: a top dragged into something shows there.
 const ctjTopsMode = () => ui.tab === 'room' && ui.dock === 'tops' && ui.dockOpen !== false && !ui.dockMin;
+// 0.64.242: the floor plan shows tops (and lets them take clicks) only in this mode, or while drawing a top with the
+// Tops button over the plan (Ayden 2026-12-04).
+const planTopsOn = () => !ui.printing && (ctjTopsMode() || (ui.tab === 'room' && ui.drawMold === 'top'));
 // Starts a top drag at plan point p (null when no top is there).
 function ctjDragStart(p, tol) {
   const hit = ctjSideAt(p, tol); if (!hit) return null;
@@ -345,7 +378,7 @@ function ctjDragStart(p, tol) {
 function ctjDragMove(d, p, fine) {
   const r = countertopRuns().find(q => q.key === d.key); if (!r) return;
   const st = fine ? 16 : 8, dt = Math.round((ctjFrame(r).along(p) - d.t0) * st) / st;
-  if (d.gen) { const g = (S.genTops || []).find(x => x.id === d.gen); if (g) g.off = r3(d.off + dt); return; }
+  if (d.gen) { const g = (S.genTops || []).find(x => x.id === d.gen); if (g) { g.off = r3(d.off + dt); topHand(g, 'S', 'E'); } return; }
   const o = S.ctRuns[d.key] = S.ctRuns[d.key] || {};
   o.ovS = r3(d.ovS - dt); o.ovE = r3(d.ovE + dt);
 }

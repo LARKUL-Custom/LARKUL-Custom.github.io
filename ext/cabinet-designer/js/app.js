@@ -52,7 +52,7 @@ function renderNow() {
     + `<button data-act="libmenu" id="libbtn" aria-haspopup="menu" aria-expanded="${!$('#libmenu').hidden}" aria-selected="${libOn}">${tabIcon('libs')}<span>${libOn ? [...LIB_TABS, ...HIDDEN_TABS].find(([k]) => k === ui.tab)[1] : 'Libraries'} ▾</span></button>`);
   setHTML($('#libmenu'), LIB_TABS.map(([k, l]) => `<button role="menuitem" data-act="tab" data-id="${k}" aria-current="${ui.tab === k}">${l}</button>`).join(''));
   const jn = $('#jobname'); if (document.activeElement !== jn) jn.value = S.job.name;
-  setHTML($('#roomsel'), S.rooms.map((r, i) => `<option value="${r.id}"${r.id === S.roomId ? ' selected' : ''}>${i + 1}. ${esc(roomLabel(r))}</option>`).join('') + '<option value="__add">+ Add room</option>');
+  setHTML($('#roomsel'), roomOptsHTML(true));
   TABS.forEach(([k]) => { $('#tab-' + k).hidden = ui.tab !== k; });
   if (ui.tab !== 'room') $('#quickedit').hidden = true;
   if (ui.tab !== 'room') $('#dock').innerHTML = '';
@@ -90,6 +90,8 @@ function renderLibNav(on) {
 }
 function select(sel, keepMulti) {
   ui.sel = sel; if (!keepMulti) { ui.multi = []; ui.multiW = []; }
+  ui.sofPick = null; // soffits.js: picking anything else drops the picked soffit
+  ui.beamPick = null; // beams.js: and the picked beam
   if (sel && sel.type === 'cab') { const c = cab(sel.id); if (c) ui.elevWall = c.wall; }
   renderRoom();
 }
@@ -125,7 +127,9 @@ function classFields(ref, o) {
 function libGroup(l) {
   // Shop-made products (desk, slat wall, privacy panel…) were saved as 'made', a group the lists never showed: they are Specialty.
   if (l.group) return l.group === 'made' ? 'special' : l.group;
-  if (l.cat === 'Wall') return /hood/i.test(l.name) ? 'hood' : 'wall';
+  // 0.64.303 (Ayden 2026-12-08, the Wall Hood Cabinet: "thats just a cabinet, i would remove it from hoods"): a hood is a hood
+  // product (Mozaik hood or group 'hood'), never a wall cabinet guessed from its name.
+  if (l.cat === 'Wall') return 'wall';
   return l.cat === 'Tall' ? 'tall' : 'base';
 }
 function libFolder(l) {
@@ -154,9 +158,9 @@ function productTree() {
   const mv = ui.libView;
   const all = mv ? modelTreeItems(mv) : S.library.filter(l => l.cat !== 'Shape').map(l => ({ key: l.id, g: libGroup(l), f: libFolder(l), name: l.name, html: libButton(l, 'lib-pick', ui.placing === l.id) }))
     .concat((S.shapeLib || []).map(l => ({ key: 'shape:' + l.id, g: shapeGroup(l), f: shapeFolder(l), name: l.name, html: shapeButton(l) })))
-    .concat(fixtTreeItems());
+    .concat(fixtTreeItems()).concat(typeof decorTreeItems === 'function' ? decorTreeItems() : []);
   const wrap = x => `<div class="lw">${x.html}<button class="favbtn${favs.includes(x.key) ? ' on' : ''}" data-act="lib-fav" data-id="${esc(x.key)}" title="${favs.includes(x.key) ? 'Remove from Favorites' : 'Add to Favorites'}" aria-label="Favorite ${esc(x.name)}">★</button></div>`;
-  const groups = mv ? modelGroups(mv) : [...LIB_GROUPS, FIXT_GROUP], gname = g => (groups.find(([k]) => k === g) || [])[1] || '';
+  const groups = mv ? modelGroups(mv) : [...LIB_GROUPS, FIXT_GROUP, ...(typeof DECOR_GROUP !== 'undefined' && DECOR_LIB.length ? [DECOR_GROUP] : [])], gname = g => (groups.find(([k]) => k === g) || [])[1] || '';
   const hit = x => !q || x.name.toLowerCase().includes(q) || gname(x.g).toLowerCase().includes(q) || x.f.toLowerCase().includes(q);
   const list = all.filter(hit);
   const head = (k, label, n, shut, cls) => `<button class="${cls}" data-act="lib-fold" data-id="${esc(k)}" aria-expanded="${!shut}"><span class="arr" aria-hidden="true">${shut ? '▸' : '▾'}</span><span>${label}</span>${n ? `<span class="ct">${n}</span>` : ''}</button>`;
@@ -166,7 +170,7 @@ function productTree() {
     const items = list.filter(x => x.g === g); if (q && !items.length) return '';
     const shut = !q && fold[g], folders = [...new Set(items.map(x => x.f))];
     const inner = !items.length ? '<div class="note show">Nothing here yet.</div>' : folders.length === 1 ? `<div class="grp">${items.map(wrap).join('')}</div>`
-      : folders.map(f => { const fk = g + '/' + f, fs = !q && (fk in fold ? fold[fk] : g.startsWith('mdl')), fi = items.filter(x => x.f === f); return `<div class="lfold">${head(fk, esc(f), fi.length, fs, 'lfold-h')}${fs ? '' : `<div class="grp">${fi.map(wrap).join('')}</div>`}</div>`; }).join('');
+      : folders.map(f => { const fk = g + '/' + f, fs = !q && (fk in fold ? fold[fk] : g.startsWith('mdl') || g === 'decor'), fi = items.filter(x => x.f === f); return `<div class="lfold">${head(fk, esc(f), fi.length, fs, 'lfold-h')}${fs ? '' : `<div class="grp">${fi.map(wrap).join('')}</div>`}</div>`; }).join('');
     return `<div class="lgrp lg-${g}">${head(g, gl, items.length, shut, 'lgrp-h')}${shut ? '' : inner}</div>`;
   }).join('');
   // libtop: the picture, library switch and search stay put at the top while the tree under them scrolls.
@@ -252,7 +256,7 @@ function renderFull3d() {
   const vs = curRoom().views || [], c = ui.sel && ui.sel.type === 'cab' && cab(ui.sel.id);
   const it = (id, label, on) => `<button class="fv${on ? ' on' : ''}" data-act="fv" data-id="${esc(id)}">${label}</button>`;
   side.innerHTML = `<div class="fullhead"><h2 class="ph2">${icon('cube')}${esc(curRoom().name)}</h2></div>
-    <div class="eyebrow">Views</div>${it('persp', 'Perspective')}${it('iso', 'Isometric')}${it('top', 'Top down')}${it('fit', 'Whole room')}
+    <div class="eyebrow">Views</div>${it('persp', 'Perspective')}${it('iso', 'Isometric')}${it('top', 'Top down')}${it('close', 'Close up')}${it('fit', 'Whole room')}
     ${S.walls.length ? `<div class="eyebrow">Walls</div>${S.walls.map(w => it('wall:' + w.id, `Facing ${wallName(w)}`)).join('')}` : ''}
     <div class="eyebrow">Saved views</div>${vs.map(v => it('saved:' + v.id, esc(v.name), v.id === ui.view3d)).join('') || '<div class="note show">None yet. Use Save view at the top.</div>'}
     ${c ? `<div class="eyebrow">Selected</div><div class="fvsel">${esc(c.name)} ${esc(LBL[c.id] || '')}</div>${it('sel', 'Zoom to it')}<button class="fv" data-act="ed-open" data-id="${c.id}">Cabinet editor</button>` : ''}
@@ -269,6 +273,32 @@ function toggleFull3d(on = !ui.full3d) {
   ui.full3d = on; if (on && ui.viewMode !== '3d') { setView('3d'); return; }
   renderRoom(); requestAnimationFrame(() => { if (roomViewer) { roomViewer.resize(); roomViewer.requestRender(); } });
 }
+// The Open all / Open Cabinet / Open Door button (what is open and what is picked).
+function renderOpenCtl() {
+  const anyOpen = S.cabinets.some(c => ui.open[c.id]);
+  const oc = ui.sel && ui.sel.type === 'cab' && cab(ui.sel.id), ocOn = oc && openable(oc);
+  // 0.64.249: a picked curtain or blind opens with the same button.
+  const of0 = ui.sel && ui.sel.type === 'fixt' && typeof softMoves === 'function' && fixtById(ui.sel.id), of = of0 && (of0.kind === 'window' ? winCover(of0) : of0), ofOn = of && softMoves(of);
+  // 0.64.514: a picked room door (the walk-through cabinet doors too) opens with it as well (fixtToggle).
+  const odOn = !ofOn && of0 && typeof fixtDoorKey === 'function' && fixtDoorKey(of0), odNow = odOn && fixtOpenNow(of0);
+  setHTML($('#openctl'), `<button data-act="open-all" aria-pressed="${anyOpen}" title="Open or close every door and drawer in this room">${vic('Open all')}<span>${anyOpen ? 'Close All' : 'Open All'}</span></button>`
+    + (ofOn ? `<button data-act="fixt-open" data-id="${of0.id}" aria-pressed="${softOpenNow(of)}" title="Open or close the selected ${softUp(softMoveOf(of)) ? 'blind' : 'curtain'} (O, or double-click it)">${vic('Open all')}<span>${softUp(softMoveOf(of)) ? (softOpenNow(of) ? 'Lower Blind' : 'Raise Blind') : (softOpenNow(of) ? 'Close Curtain' : 'Open Curtain')}</span></button>`
+    : odOn ? `<button data-act="fixt-open" data-id="${of0.id}" aria-pressed="${odNow}" title="Open or close the selected door (O, or double-click it in 3D)">${vic('Open all')}<span>${odNow ? 'Close Door' : 'Open Door'}</span></button>`
+    : `<button data-act="open-toggle" data-id="${ocOn ? oc.id : ''}" aria-pressed="${!!(ocOn && ui.open[oc.id])}"${ocOn ? '' : ' disabled'} title="${ocOn ? 'Open or close the doors and drawers of the selected cabinet (O)' : 'Select a cabinet with doors or drawers, or a curtain or blind, to open it'}">${vic('Open all')}<span>${ocOn && ui.open[oc.id] ? 'Close Cabinet' : 'Open Cabinet'}</span></button>`));
+}
+// 0.64.585 (Ayden 2026-12-18: "fix the walk, when opening doors it freezes again and stutters"): opening or shutting a
+// door or drawer redrew the whole room screen (renderRoom): the side panel, the item list and the bottom panel, whose
+// Molding tab works out every molding run of the room (Covered Bridge kitchen 220 ms on his PC), Tops 20 ms, Helper
+// 30 ms. Nothing there shows what is open, so every tap on a front in Walk (and in the 3D view) froze the picture for
+// that long before the door began to move. Only what shows what is open is drawn again now: the Open buttons, the plan
+// or elevation on screen (open doors drawn) and the cabinet editor's front picture.
+function renderOpenState() {
+  if (ui.tab !== 'room') return;
+  renderOpenCtl();
+  if (ui.viewMode === 'plan') renderPlan();
+  if (ui.viewMode === 'elev') renderElev();
+  if (ui.quick) renderQuick();
+}
 function renderRoom() {
   // Opening or closing fronts (setOpen) changes nothing that is built: the shut fronts and the 3D room stay as they are.
   const keep = renderRoom.keep3d; renderRoom.keep3d = false;
@@ -276,30 +306,36 @@ function renderRoom() {
   if (ui.tab !== 'room') return;
   LBL = labels();
   renderSources();
+  if (typeof gplBar === 'function') gplBar(); // 0.64.528: drawing into a ghost option
   // View bar pills, from the main screen design: views, Draw, dimensions, open all.
-  setHTML($('#viewmode'), [['plan', 'Plan view (1)', 'Plan'], ['elev', 'Elevation view (2)', 'Elevation'], ['3d', '3D view (3)', '3D']].map(([k, l, ic]) => `<button data-act="viewmode" data-id="${k}" aria-pressed="${ui.viewMode === k}" title="${l}" aria-label="${l}">${vic(ic)}</button>`).join(''));
+  setHTML($('#viewmode'), [['plan', 'Plan view (1)', 'Plan'], ['elev', 'Elevation view (2)', 'Elevation'], ['3d', '3D view (3)', '3D']].map(([k, l, ic]) => `<button data-act="viewmode" data-id="${k}" aria-pressed="${ui.viewMode === k}" title="${l}" aria-label="${l}">${vic(ic)}</button>`).join('')
+    // 0.64.469: the 3D in a window of its own, to watch on the second screen while working in plan or elevation (pop3d.js).
+    + (typeof pop3Open === 'function' && !isPhone() ? `<button data-act="pop3d" class="pop3btn" aria-pressed="${pop3On()}" title="${pop3On() ? '3D is in its own window. Click to put it back here.' : '3D in its own window: drag it to your other screen and watch the 3D build as you work in the plan or elevation'}" aria-label="3D in its own window">${vic('Pop out')}</button>` : ''));
   setHTML($('#dimctl'), `<span class="seglbl" title="Dimensions">${vic('Dimensions')}</span>` + [['cab', 'Cabinet', 'Show cabinet sizes'], ['fronts', 'Door', 'Show door and drawer front sizes']].map(([k, l, t]) => `<button data-act="dims" data-id="${k}" aria-pressed="${!!ui.dims[k]}" title="${t}">${l}</button>`).join('') + (typeof vChainBtn === 'function' ? vChainBtn() : '') + (typeof mdBtn === 'function' ? mdBtn() : ''));
-  const anyOpen = S.cabinets.some(c => ui.open[c.id]), dm = ui.drawMold;
+  const dm = ui.drawMold;
   const drawBtn = (act, on, ic, l, t) => `<button data-act="${act}" aria-pressed="${on}" title="${t}" class="drawbtn">${on ? icon('check') : vic(ic)}<span>${on ? 'Done' : l}</span></button>`;
-  setHTML($('#drawctl'), `<span class="seglbl">Draw</span>${drawBtn('walls-draw', !!ui.drawWalls, 'Walls', 'Walls', 'Draw walls (W). Right-click or Esc stops.')}${drawBtn(dm === true ? 'gmold-stop' : 'gmold-draw', dm === true, 'Molding', 'Molding', 'Draw molding runs along the walls. Right-click or Esc stops.')}${drawBtn(dm === 'top' ? 'gmold-stop' : 'gtop-draw', dm === 'top', 'Tops', 'Tops', 'Draw countertops along the walls. Right-click or Esc stops.')}`);
-  const oc = ui.sel && ui.sel.type === 'cab' && cab(ui.sel.id), ocOn = oc && openable(oc);
-  setHTML($('#openctl'), `<button data-act="open-all" aria-pressed="${anyOpen}" title="Open or close every door and drawer in this room">${vic('Open all')}<span>${anyOpen ? 'Close All' : 'Open All'}</span></button>`
-    + `<button data-act="open-toggle" data-id="${ocOn ? oc.id : ''}" aria-pressed="${!!(ocOn && ui.open[oc.id])}"${ocOn ? '' : ' disabled'} title="${ocOn ? 'Open or close the doors and drawers of the selected cabinet (O)' : 'Select a cabinet with doors or drawers to open it'}">${vic('Open all')}<span>${ocOn && ui.open[oc.id] ? 'Close Cabinet' : 'Open Cabinet'}</span></button>`);
+  setHTML($('#drawctl'), `<span class="seglbl">Draw</span>${drawBtn('walls-draw', !!ui.drawWalls, 'Walls', 'Walls', 'Draw walls (W). Right-click or Esc stops.')}${drawBtn(dm === true ? 'gmold-stop' : 'gmold-draw', dm === true, 'Molding', 'Molding', 'Draw molding runs along the walls. Right-click or Esc ends a run; again stops drawing.')}${drawBtn(dm === 'top' ? 'gmold-stop' : 'gtop-draw', dm === 'top', 'Tops', 'Tops', 'Draw countertops along the walls. Right-click or Esc ends a top; again stops drawing.')}`);
+  renderOpenCtl();
   // Every cabinet and shape in the room by name and number, grouped by wall, to select without clicking it.
   const cur = ui.sel && (ui.sel.type === 'cab' ? ui.sel.id : ui.sel.type === 'shape' ? 'shape:' + ui.sel.id : ui.sel.type === 'fixt' ? 'fixt:' + ui.sel.id : ui.sel.type === 'top' ? 'top:' + ui.sel.id : '');
   const topsN = countertopRuns().filter(r => r.on);
   const byWall = w => [...S.cabinets.filter(c => c.wall === w.id).sort((a, b) => a.off - b.off).map(c => [c.id, `${c.name} ${LBL[c.id]}`]), ...(S.shapes || []).filter(x => x.wall === w.id).map(x => ['shape:' + x.id, x.name || 'Shape']), ...(S.fixtures || []).filter(x => x.wall === w.id).map(x => ['fixt:' + x.id, fixtName(x)]), ...topsN.filter(r => r.wall === w.id).map(r => ['top:' + r.key, `Countertop: ${r.generic ? r.name || 'Top' : 'Top ' + (topsN.indexOf(r) + 1)}`])];
   setHTML($('#itemsel'), `<option value="">Select item…</option>` + S.walls.map(w => { const it = byWall(w); return it.length ? `<optgroup label="${wallName(w)}">${it.map(([v, l]) => `<option value="${v}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`).join('')}</optgroup>` : ''; }).join(''));
   $('#views').dataset.mode = ui.viewMode;
-  $('#v3sel').disabled = !(ui.sel && ui.sel.type === 'cab');
+  if (typeof psSync === 'function') psSync();
+  // 0.64.514: Zoom to selected doubles as Close up (the middle of the room) when no cabinet is picked: no new button.
+  { const b = $('#v3sel'), on = !!(ui.sel && ui.sel.type === 'cab'); b.disabled = false; b.dataset.id = 'close'; b.textContent = on ? 'Zoom to selected' : 'Close up'; b.title = on ? 'Zoom in on the picked cabinet' : 'Back to the middle of this room, close up (Fit shows everything)'; }
   const wi = S.walls.findIndex(w => w.id === ui.elevWall), nb = d => S.walls.length > 1 && wi >= 0 ? S.walls[((wi + d) % S.walls.length + S.walls.length) % S.walls.length] : null;
   [[-1, '#elevprev'], [1, '#elevnext']].forEach(([d, sel]) => { const b = $(sel), w = nb(d); b.hidden = !w; if (w) { b.title = (d < 0 ? 'Previous: ' : 'Next: ') + wallName(w); b.querySelector('span').textContent = wallName(w); } });
   renderLayers3d();
   renderViews3d();
   $('#render3d').innerHTML = `${icon('sun')}Realistic`; $('#render3d').setAttribute('aria-pressed', String(!!ui.render3d && !ui.hidden3d));
-  { const sp = $('#sunpick'), real = !!ui.render3d && !ui.hidden3d; if (sp) { sp.hidden = !real; const r = $('#sunhour'); if (r && typeof SUN !== 'undefined' && +r.value !== SUN.hour) r.value = SUN.hour; const l = $('#sunlbl'); if (l && typeof sunLabel === 'function') l.textContent = sunLabel(SUN.hour); } }
+  { const st = typeof steadyNow === 'function' && steadyNow(), sb = $('#steady3d'); if (sb) { sb.innerHTML = `${icon(st ? 'check' : 'sun')}Steady light`; sb.hidden = !(ui.render3d && !ui.hidden3d); sb.classList.toggle('on', st); sb.setAttribute('aria-pressed', String(st)); } }
+  { const sp = $('#sunpick'), real = !!ui.render3d && !ui.hidden3d && !(typeof steadyNow === 'function' && steadyNow()); if (sp) { sp.hidden = !real; const r = $('#sunhour'); if (r && typeof SUN !== 'undefined' && +r.value !== SUN.hour) r.value = SUN.hour; const l = $('#sunlbl'); if (l && typeof sunLabel === 'function') l.textContent = sunLabel(SUN.hour); } }
+  { const b = $('#lightsoff3d'); if (b) { const off = typeof lightsOffNow === 'function' && lightsOffNow(); b.innerHTML = `${icon('bulb')}${off ? 'Lights on' : 'Lights off'}`; b.hidden = !(ui.render3d && !ui.hidden3d) || (typeof steadyNow === 'function' && steadyNow()); b.classList.toggle('on', off); b.setAttribute('aria-pressed', String(off)); } }
   if (typeof renderRoomWalkBtn === 'function') renderRoomWalkBtn();
   { const b = $('#photo3d'); if (b) { b.innerHTML = `${icon('camera')}Photo render`; b.hidden = !(ui.render3d && !ui.hidden3d); } }
+  { const b = $('#blender3d'); if (b) { b.innerHTML = `${icon('download')}Blender`; b.hidden = !(ui.render3d && !ui.hidden3d); } }
   $('#hidden3d').innerHTML = `${icon('cube')}Hidden line`; $('#hidden3d').setAttribute('aria-pressed', String(!!ui.hidden3d));
   $('[data-act=snap3d]').innerHTML = `${icon('camera')}Save image`;
   { const b = $('[data-act=walkexp]'); if (b) b.innerHTML = `${icon('walk')}Walk file`; }
@@ -311,12 +347,17 @@ function renderRoom() {
   if (ui.viewMode === 'elev') renderElev();
   renderProps(); renderDock(); renderQuick();
   if (ui.viewMode === '3d' && !(keep && roomViewer)) { ensureRoomViewer(); buildRoom3D(); }
+  else if (typeof pop3On === 'function' && pop3On()) { if (!keep) pop3Soon(); pop3Bar(); }
   if (ui.viewMode !== 'plan') renderHint();
+  // 0.64.506: the Realistic 3D of this room (floor plan, elevation) and the other rooms got ready in spare moments.
+  if (typeof roomsWarmSoon === 'function') roomsWarmSoon();
 }
 function ensureRoomViewer() {
   if (roomViewer) return;
   roomViewer = new Viewer3D($('#room3d'), id => { if (id && String(id).startsWith('top:')) { topSelect(id.slice(4)); return; } if (id) select({ type: shapeById(id) ? 'shape' : fixtById(id) ? 'fixt' : 'cab', id }); else if (ui.sel) select(null); });
-  roomViewer.onDouble = id => shapeById(id) ? editShape(id) : fixtById(id) ? null : openQuick(id);
+  // 0.64.365: the 3D view keeps its shadows while only the camera moves, and skips hardware hidden in shut cabinets (view3d.js).
+  if (roomViewer.ok) { roomViewer.shKeep = true; roomViewer.hwKeep = true; }
+  roomViewer.onDouble = id => shapeById(id) ? editShape(id) : fixtById(id) ? (typeof fixtToggle === 'function' && fixtToggle(fixtById(id)), null) : openQuick(id);
   viewers.push(roomViewer);
 }
 
@@ -362,6 +403,7 @@ function renderPropsBody(el = $('#props')) {
     <div class="stats3"><div class="t-wall"><b>${S.walls.length}</b><span>walls</span></div><div class="t-base"><b>${n.Base || 0}</b><span>base</span></div><div class="t-upper"><b>${n.Wall || 0}</b><span>wall</span></div><div class="t-tall"><b>${n.Tall || 0}</b><span>tall</span></div></div>
     ${saveNote ? `<div class="warnbox">${esc(saveNote)}</div>` : ''}</div>
   <div class="psec">${fld('Room name', 'room:' + rm.id, 'name', rm.name, 'text')}
+    <label class="checkrow">${ctl('room:' + rm.id, 'add', !!rm.add, 'bool', { label: 'Addition' })} <span>Addition: priced on its own, apart from the bid total</span></label>
     ${fld('How many of this room', 'room:' + rm.id, 'count', roomN(rm), 'int')}<div class="note">${roomN(rm) > 1 ? `Drawn once, counted ${roomN(rm)} times in pricing, the Quote, cut lists, the CNC file and orders. Changes here are in every one.` : 'For identical rooms (like 13 units the same): draw it once and put how many here. It is priced and cut that many times.'}</div>
     <div class="note">Click a cabinet or a wall to edit it. Room settings are on the Settings tab, under Job dashboard.</div><button class="btn" data-act="set-dash">${icon('home')}Job dashboard</button>
     ${S.job.labelStyle !== 'type' ? `<div class="note">Cabinets here are numbered #${rm.block || ''}01 and up. They keep their numbers as you edit; renumber to put them back in wall order.</div><button class="btn" data-act="renumber">${icon('list')}Renumber cabinets</button>` : ''}</div>
@@ -374,6 +416,8 @@ function wallProps(w) {
   const g = wg(w), cs = S.cabinets.filter(c => c.wall === w.id);
   return `<div class="psec"><div class="pshead"><h2 class="ph2">${icon('wall')}${wallName(w)}</h2><button class="btn danger" data-act="wall-del" data-id="${w.id}">${icon('trash')}Delete wall</button></div>
     <div class="note">${nCab(cs.length)} on this wall${cs.length ? '. Deleting the wall removes them.' : ''}</div></div>
+  ${typeof wallFxBox === 'function' ? wallFxBox(w) : ''}
+  ${typeof soffitWallBox === 'function' ? soffitWallBox(w) : ''}
   ${ptabs('wall', [['size', 'Wall settings', 'ruler']])}
   <div class="psec box">${secHead('ruler', 'Size and angle', 'teal')}${fld('Inside length', 'wall:' + w.id, 'len', insideLen(w), 'len')}${fld('Thickness', 'wall:' + w.id, 'thick', w.thick, 'len')}${fld('Ceiling height', 'wall:' + w.id, 'height', w.height, 'len')}
     ${fld('Angle (degrees)', 'wall:' + w.id, 'angle', wallAngle(w), 'num')}${angleDial(w)}
@@ -406,7 +450,7 @@ function capRows(w) {
   const ends = es === 1 ? [['S', 'Left'], ['E', 'Right']] : [['E', 'Left'], ['S', 'Right']];
   return ends.map(([end, label]) => {
     const cp = { ...capDefaults(w), side: es, ...(w['cap' + end] || {}) }, R = 'wcap:' + w.id + ':' + end;
-    if (wallEndJoined(w, end)) return `<div class="capbox"><b>${label} end</b> <span class="muted">joins another wall, so it can't have an end cap</span></div>`;
+    if (!capEndFree(w, end, cp.side)) return `<div class="capbox"><b>${label} end</b> <span class="muted">another wall joins it on that side, so it can't have an end cap</span></div>`;
     return `<div class="capbox${cp.on ? ' on' : ''}"><label class="checkrow">${ctl(R, 'on', cp.on, 'bool', { label: label + ' end cap' })} <b>${label} end cap</b></label>
       ${cp.on ? `<div class="grid2">${fld('Length', R, 'len', cp.len, 'len')}${fld('Thickness', R, 'thick', cp.thick, 'len')}${fld('Height', R, 'height', cp.height, 'len')}</div>${fld('Sticks out', R, 'side', cp.side, 'selnum', { options: sides })}` : ''}</div>`;
   }).join('') + (w.caps || []).map((cp, i) => {
@@ -439,10 +483,20 @@ function endRows(c) {
   if (typeof noAutoEnds === 'function' && noAutoEnds(c)) return '<div class="note">A panel or filler never gets automatic end panels or fillers of its own.</div>';
   const fl = fillersOf(c);
   return ['L', 'R'].map(end => {
-    const f = fl.find(x => x.end === end), now = f ? `Filler ${fmtLen(f.gap)}` : hasPanel(c, end) ? 'End panel' : 'Nothing', pick = endChoice(c, end);
+    const f = fl.find(x => x.end === end), pick = endChoice(c, end);
+    // 0.64.529: a filler or end panel shared with the cabinets stacked on or under this one (one piece up the stack).
+    const carried = (f && f.carried) || (!f && !hasPanel(c, end) && typeof panelCarried === 'function' && panelCarried(c, end) && 'panel');
+    const placedJoin = S.cabinets.some(P => P.pjAuto && P.pj0 && P.wall === c.wall && (P.side || 1) === (c.side || 1) && (((end === 'L') === ((c.side || 1) === 1)) ? Math.abs(P.off + P.w - c.off) < 0.05 : Math.abs(c.off + c.w - P.off) < 0.05) && P.elev < c.elev + c.h - 0.5 && P.elev + P.h > c.elev + 0.5);
+    const now = f ? (f.carried ? `Filler ${fmtLen(f.gap)}, one piece with ${LBL[f.carried] || 'the cabinet'} below` : f.h > c.h + 0.01 ? `Filler ${fmtLen(f.gap)}, one piece ${fmtLen(f.h)} tall up the stack` : `Filler ${fmtLen(f.gap)}`)
+      : hasPanel(c, end) ? 'End panel' : carried ? 'End panel of the cabinet below runs up it' : placedJoin ? 'Placed end panel, one piece up the stack' : 'Nothing';
+    const stacked = typeof stackAt === 'function' && (stackAt(c, end, true, true) || stackAt(c, end, false, true)), apart = typeof joinOff === 'function' && joinOff(c, end);
+    // Offered only where a piece is shared up the stack now, or the end was set apart.
+    const shared = apart || (f && (f.carried || f.h > c.h + 0.01)) || carried || (panelPieces(c, end) || []).some(pc => pc.z1 > c.h + 0.01) || placedJoin;
+    const joinBtn = stacked && shared ? `<button class="endjoin" data-act="cab-apart" data-id="${c.id}:${end}" aria-pressed="${!apart}" title="${apart ? 'Kept apart: this end has its own filler and end panel. Join to run one piece up the cabinets stacked on and under it' : 'One filler and one end panel run up the cabinets stacked on and under it at this end. Split to give this cabinet its own'}">${apart ? 'Join up the stack' : 'Split at the stack'}</button>` : '';
     return `<div class="endrow"><div class="endhead"><b title="Now: ${now}">${end === 'L' ? 'Left' : 'Right'}<span class="endw"> end</span></b><span class="note">${now}</span></div>
       <div class="seg" role="group" aria-label="${end === 'L' ? 'Left' : 'Right'} end">${END_CHOICES.map(([k, l]) => `<button data-act="cab-end" data-id="${c.id}:${end}:${k}" aria-pressed="${pick === k}">${l}</button>`).join('')}</div>
-      ${f ? fld('Filler width', 'cabpos:' + c.id, end, r3(f.gap), 'len') : ''}</div>`;
+      ${f ? fld('Filler width', 'cabpos:' + c.id, end, r3(f.gap), 'len') : ''}${joinBtn}
+      ${!f && hasPanel(c, end) && c.cat === 'Base' ? `<div class="seg"><button data-act="cab-panelup" data-id="${c.id}:${end}" aria-pressed="${!!(c.panelUp && c.panelUp[end])}" title="The panel runs on up through the countertop to the cabinet standing on it (a hutch), and the top stops against it">Panel runs up past the top</button></div>` : ''}</div>`;
   }).join('');
 }
 function cabProps(c) {
@@ -512,9 +566,15 @@ function qeOpening(c, i, part) {
     <div class="note">${f ? `${fmtLen(f.x1 - f.x0, 1)} wide × ${fmtLen(f.z1 - f.z0, 1)} high${n > 1 ? `, ${n} side by side` : ''}` : ''}${fr.overfull ? ' · The openings add up to more than the cabinet. Make one shorter or use * on one.' : ''}</div>
     <div class="qe-picks">
     ${face ? `${pick('Type', 'type', typeOpts, typeNow)}
-      ${row.type === 'door' && n === 1 ? pick('Hinge', 'hinge', [['', 'Default'], ['L', 'Left'], ['R', 'Right']], row.hinge || '') : ''}
+      ${row.type === 'door' && n === 1 ? pick('Hinge', 'hinge', [['', 'Default'], ['L', 'Left'], ['R', 'Right'], ['T', 'Top (lifts up)']], row.hinge || '') : ''}
+      ${row.type === 'drawer' ? `<label class="qe-pick" title="Lower the front's top by this much so you see into the drawer over it (the box stays full height)"><span>Front drop</span>${fctl(R, i + '.drop', row.drop === undefined || row.drop === null ? '' : row.drop, 'len', { ph: String(rowDrop(c, { ...row, drop: '' })), blank: true, label: 'Front drop' })}</label>` : ''}
+      ${row.type === 'drawer' ? `<label class="qe-pick" title="A plumbing (U-shaped) drawer: a notch this wide out of the back of the box for the sink drain. Blank = a plain box."><span>Plumbing notch</span>${fctl(R, i + '.plumbW', row.plumbW || '', 'len', { ph: 'none', blank: true, label: 'Plumbing notch width' })}</label>
+        ${+row.plumbW > 0 ? `<label class="qe-pick" title="How far the notch reaches forward from the back of the box"><span>Notch depth</span>${fctl(R, i + '.plumbD', row.plumbD || '', 'len', { ph: '12', blank: true, label: 'Notch depth' })}</label>
+        <label class="qe-pick" title="Moves the notch right of the drawer's centre (negative = left)"><span>Notch off centre</span>${fctl(R, i + '.plumbX', row.plumbX || '', 'len', { ph: '0', blank: true, label: 'Notch off centre' })}</label>` : ''}` : ''}
       ${row.type === 'false' ? pick('Pull', 'pull', [['', 'None'], ['1', 'Drawer pull']], (f ? f.pull : row.pull) ? '1' : '') : ''}
       ${row.type === 'open' ? '' : `<label class="qe-pick"><span>Style</span>${fctl(R, i + '.style', row.style || '', 'select', { options: styleOpts, label: 'Style' })}</label>`}
+      ${row.type === 'open' ? '' : pick('Panel', 'pnl', [['', row.type === 'door' && c.pnl ? `Cabinet · ${(PANEL_SWAPS.find(p => p.v === c.pnl) || {}).l || ''}` : 'As the style'], ...PANEL_SWAPS.slice(1).map(p => [p.v, p.l])], row.pnl || '')}
+      ${row.type === 'open' ? '' : pick('Opening shape', 'pshape', [['', 'As the style'], ...CUT_SHAPES.filter(p => p.v !== 'custom').map(p => [p.v || 'square', p.l])], row.pshape || '')}
       ${typeof mwSpot === 'function' && mwSpot(c, i) ? `<label class="qe-pick"><span>Microwave opening</span>${fctl('cab:' + c.id, 'mwH', mwClear(c), 'len', { label: 'Microwave opening height' })}</label>`
         : `<label class="qe-pick"><span>Height</span>${fctl(R, i + '.h', row.h, 'rowh', { ph: '*', label: 'Height' })}</label>`}` : ''}
     ${inner ? intContents(c, i) : ''}
@@ -531,6 +591,7 @@ document.addEventListener('change', e => {
       if (v === 'door1' || v === 'door2') { row.type = 'door'; row.count = v === 'door2' ? 2 : 1; if (v === 'door2') delete row.hinge; }
       else if (v !== 'doorN') { if (row.type === 'door' && (row.count | 0) > 1 && v !== 'drawer') row.count = 1; row.type = v; }
     } else if (key === 'hinge') { if (v) row.hinge = v; else delete row.hinge; }
+    else if (key === 'pnl' || key === 'pshape') { if (v) row[key] = v; else delete row[key]; }
     else if (key === 'pull') row.pull = !!v; // 0.64.3: false = no pull (a sink base's top false front has one unless told)
   });
 });
@@ -578,7 +639,7 @@ function renderQuick() {
 // Tabs of the details dock: what each one shows depends on what is selected.
 function dockTabs() {
   // A picked item's ends (Auto, Filler, Panel, None) are in its item bar, so there is no Ends tab (Ayden 2026-11-24).
-  return [['item', 'Item', 'ruler'], ['tops', 'Tops', 'stack'], ['molding', 'Molding', 'stack'], ['tex', 'Textures', 'palette'], ['room', 'Room', 'home'], ['lights', 'Lights', 'sun'], ['layout', 'Layout', 'magnet'], ...(typeof helperDock === 'function' ? [['helper', helperTabLabel(), 'hint']] : [])];
+  return [['item', 'Item', 'ruler'], ['tops', 'Tops', 'stack'], ['molding', 'Molding', 'stack'], ['tex', 'Textures', 'palette'], ['room', 'Room', 'home'], ['lights', 'Lights', 'sun'], ['layout', 'Layout', 'magnet'], ...(typeof applDock === 'function' ? [['appl', 'Appliances', 'appl']] : []), ...(typeof helperDock === 'function' ? [['helper', helperTabLabel(), 'hint']] : [])];
 }
 function renderDock() {
   const el = $('#dock'); if (!el) return;
@@ -592,6 +653,8 @@ function renderDock() {
     if (was !== ui.dockOpen) requestAnimationFrame(relayoutView);
   }
   if (!tabs.some(([k]) => k === ui.dock)) ui.dock = tabs[0][0];
+  // 0.64.242: the plan shows tops only with the Tops panel open, so it redraws when that opens or shuts.
+  if (typeof planTopsOn === 'function') { const tm = planTopsOn(); if (ui.planTopsWas !== undefined && tm !== ui.planTopsWas) requestAnimationFrame(() => { const pl = $('#plan'); if (ui.tab === 'room' && pl && pl.getBoundingClientRect().width) renderPlan(); }); ui.planTopsWas = tm; }
   // Hidden panel (desktop, Ayden 2026-11-24 "a collapsible option for when you just want to view the program"):
   // a thin strip with the tab names and Show panel; clicking any of them opens it again. Remembered on this computer.
   if (ui.dockMin === undefined) { try { ui.dockMin = localStorage.getItem(KEY + '.dockmin') === '1'; } catch (_) { ui.dockMin = false; } }
@@ -620,8 +683,9 @@ function dockBody(k) {
   if (k === 'tops') return `${roomCycleRow('dock-rooms')}${typeof topOpRow === 'function' ? topOpRow() : ''}${autoTopsCard(countertopRuns(), opts(S.countertops))}${genTopsCard(opts(S.countertops))}<div class="row-actions"><button class="btn sm" data-act="tab" data-id="countertops">Countertop styles</button></div>`;
   if (k === 'lights') return lightsCard();
   if (k === 'helper') return helperDock();
+  if (k === 'appl') return applDock();
   if (k === 'tex') return texDock();
-  if (k === 'molding') return `<div class="card cardbody">${autoMoldBox(moldingRuns())}</div>${typeof moldLookCard === 'function' ? moldLookCard() : ''}${genMoldsCard()}<div class="row-actions"><button class="btn sm" data-act="tab" data-id="moldings">Molding library and totals</button></div>`;
+  if (k === 'molding') return `${typeof moldRunsCard === 'function' ? moldRunsCard() : ''}<div class="card cardbody">${autoMoldBox(moldingRuns())}</div>${typeof moldLookCard === 'function' ? moldLookCard() : ''}${genMoldsCard()}${typeof soffitBox === 'function' ? `<div class="card cardbody">${soffitBox()}</div>` : ''}${typeof beamBox === 'function' ? `<div class="card cardbody">${beamBox()}</div>` : ''}<div class="row-actions"><button class="btn sm" data-act="tab" data-id="moldings">Molding library and totals</button></div>`;
   if (k === 'room') return roomDockBody();
   if (k === 'item') { const x = multiIds().length < 2 && typeof xItem === 'function' && xItem(); return x ? itemBarX(x) : multiIds().length > 1 ? multiBar() : itemBar(c); }
   if (k === 'layout') {
@@ -640,6 +704,8 @@ function dockBody(k) {
     ${fld('Drawer materials', R, 'drawerMatT', c.drawerMatT || '', 'select', { options: setOpts('drawerMatT', opts(S.matTemplates.drawer), 'cab') })}
     ${woodTpl(drawerMatT(cabSet(c, 'drawerMatT'))) ? fld('Drawer wood', R, 'drawerWood', c.drawerWood || '', 'select', { options: [...setOpts('drawerWood', woodOpts(woodThick(drawerMatT(cabSet(c, 'drawerMatT'))), c.drawerWood), 'cab'), ...woodOtherOpt()] }) : ''}
     ${fld('Door template', R, 'doorT', c.doorT || '', 'select', { options: setOpts('doorT', doorTplOpts(), 'cab') })}
+    ${fld('Door panels', R, 'pnl', c.pnl || '', 'select', { options: PANEL_SWAPS })}
+    ${fld('Door opening shape', R, 'pshape', c.pshape || '', 'select', { options: [{ v: '', l: 'As the style' }, ...CUT_SHAPES.filter(p => p.v !== 'custom').map(p => ({ v: p.v || 'square', l: p.l }))] })}
     ${fld('Pulls', R, 'pull', c.pull || '', 'select', { options: setOpts('pull', opts(hwOf('pull')), 'cab') })}
     ${fld('Drawer slide', R, 'slide', c.slide || '', 'select', { options: setOpts('slide', opts(hwOf('slide')), 'cab') })}
     ${fld('Hinge', R, 'hinge', c.hinge || '', 'select', { options: setOpts('hinge', opts(hwOf('hinge')), 'cab') })}
@@ -662,9 +728,17 @@ function dockBody(k) {
 }
 
 /* ---------- Placing and applying ---------- */
+// 0.64.280 (Ayden 2026-12-07: placing uppers): a new wall cabinet hangs with its top lined up with the nearest upper on
+// that wall side (like paste, clip.js pasteElevs), kept under the ceiling line; hoods and anything else keep their own.
+function placeElev(l, g) {
+  const e0 = +l.elev || 0;
+  if (!l || l.cat !== 'Wall' || !g || !wall(g.wall) || hoodKind(l) || typeof pasteElevs !== 'function') return e0;
+  const e = pasteElevs({ ...l, w: g.w || l.w, elev: e0 }, g.wall, g.side, g.off)[0];
+  return isFinite(e) ? e : e0;
+}
 function placeCabinet(libId, g) {
   const l = libItem(libId); if (!l || !g) return;
-  let nc; mutate(() => { nc = newCab(S, l, g.wall, g.side, g.off); if (g.w) nc.w = g.w; if (g.cside && nc.corner) nc.corner = { ...nc.corner, side: g.cside }; S.cabinets.push(nc); fillerSettle(nc); { const pd = typeof panelFlushDepth === 'function' && panelFlushDepth(nc); if (pd) nc.d = pd; } if (l.lights && l.lights.length) addCabStrips(nc.id, l.lights); if (l.sinkOn && nc.wall && typeof sinkOnCab === 'function') sinkOnCab(nc, l.sinkOn); });
+  let nc; mutate(() => { nc = newCab(S, l, g.wall, g.side, g.off); if (g.w) nc.w = g.w; { const e = placeElev(l, g); if (Math.abs(e - (nc.elev || 0)) > 0.01 && Math.abs((findFree({ ...nc, elev: e }, nc.wall, nc.side, nc.off, nc.id) ?? -1e9) - nc.off) < 0.01) nc.elev = e; } if (g.cside && nc.corner) nc.corner = { ...nc.corner, side: g.cside }; S.cabinets.push(nc); fillerSettle(nc); { const pd = typeof panelFlushDepth === 'function' && panelFlushDepth(nc); if (pd) nc.d = pd; } if (l.lights && l.lights.length) addCabStrips(nc.id, l.lights); if (l.sinkOn && nc.wall && typeof sinkOnCab === 'function') sinkOnCab(nc, l.sinkOn); });
   ui.sel = { type: 'cab', id: nc.id }; ui.elevWall = g.wall; renderRoom();
 }
 function applyPayload(cabId, kind, val) {
@@ -708,17 +782,22 @@ document.addEventListener('pointermove', e => {
   e.preventDefault();
   dnd.chip.style.transform = `translate(${e.clientX + 12}px, ${e.clientY + 12}px)`;
   const t = dndTarget(e);
+  // 0.64.280: in 3D the product goes on the wall face under the cursor (place3d.js), shown as a see-through box.
+  const in3 = t.where === '3d' && typeof p3CabSpot === 'function';
+  if (!in3 && roomViewer && roomViewer.p3g) p3GhostOff(roomViewer);
   if (dnd.kind === 'fixt') {
-    const f = fixtNew(dnd.val), at = !f ? null : t.where === 'elev' ? fixtElevSpot(f, t.ep, t.cab) : t.p && (t.where === 'plan' || t.where === '3d') ? fixtSpot(f, t.p, ui.px) : null;
+    const f = fixtNew(dnd.val), at = !f ? null : t.where === 'elev' ? fixtElevSpot(f, t.ep, t.cab) : in3 ? p3FixtSpot(roomViewer, e.clientX, e.clientY, f) : t.p && (t.where === 'plan' || t.where === '3d') ? fixtSpot(f, t.p, ui.px) : null;
     ui.fixtGhost = at ? Object.assign(f, at) : null; dnd.over = t.where;
+    if (in3) p3GhostFixt(roomViewer, ui.fixtGhost);
     if (ui.viewMode === 'plan') renderPlan(); else if (ui.viewMode === 'elev') renderElev();
   } else if (dnd.kind === 'shape') {
     ui.shapeGhost = t.where === 'elev' ? shapeElevSpot(dnd.val, t.ep) : null; dnd.over = t.where; dnd.p = t.p;
     if (ui.viewMode === 'elev') renderElev();
   } else if (dnd.kind === 'lib') {
     const l = libItem(dnd.val);
-    ui.ghost = !l ? null : t.where === 'elev' ? elevGhost(l, t.ep) : t.p && (t.where === 'plan' || t.where === '3d') ? snapToWall(t.p, l, null, 0, ui.px) : null;
+    ui.ghost = !l ? null : t.where === 'elev' ? elevGhost(l, t.ep) : in3 ? p3CabSpot(roomViewer, e.clientX, e.clientY, l, null, 0) : t.p && (t.where === 'plan' || t.where === '3d') ? snapToWall(t.p, l, null, 0, ui.px) : null;
     ui.ghostLib = dnd.val; dnd.over = t.where;
+    if (in3 && l) p3GhostCab(roomViewer, l, ui.ghost);
     if (ui.viewMode === 'plan') renderPlan(); else if (ui.viewMode === 'elev') renderElev();
   } else {
     const nd = t.cab || null;
@@ -728,6 +807,7 @@ document.addEventListener('pointermove', e => {
 // A finger drag the browser takes over (a scroll) ends without a pointerup: drop the drag there too.
 document.addEventListener('pointercancel', () => {
   dndPending = null; if (!dnd) return;
+  if (roomViewer && roomViewer.p3g) p3GhostOff(roomViewer);
   dnd.chip.remove(); dnd = null; document.body.classList.remove('dragging'); ui.ghost = null; ui.ghostLib = null; ui.fixtGhost = null; ui.shapeGhost = null; ui.dropCab = null; redrawView();
 });
 document.addEventListener('pointerup', dndDrop);
@@ -737,6 +817,7 @@ function dndDrop() {
   dndPending = null;
   if (!dnd) return;
   const d = dnd; dnd = null; d.chip.remove(); document.body.classList.remove('dragging');
+  if (roomViewer && roomViewer.p3g) p3GhostOff(roomViewer);
   ui.suppressClick = true; setTimeout(() => { ui.suppressClick = false; }, 0);
   // Let go over a drawing with nowhere for it to go: say so instead of dropping it without a word.
   const noRoom = () => { if (d.over) flash('There is no room for that there.'); };
@@ -749,7 +830,7 @@ function dndDrop() {
 }
 
 // Doors and drawers: true opens, false closes, undefined flips each one.
-const openable = c => c.made === 'pocketdoors' || computeFronts(c).some(f => f.type === 'door' || f.type === 'drawer');
+const openable = c => c.made === 'pocketdoors' || (c.made === 'samplebox' && madeMp(c).style === 'chest') || computeFronts(c).some(f => f.type === 'door' || f.type === 'drawer') || (!!c.moz && typeof mozDrawers === 'function' && mozDrawers(c).length > 0) || (typeof mozDropsOf === 'function' && mozDropsOf(c));
 // 0.63.31: the 3D room is not built again: the doors and drawers already in it swing and slide (animateOpen), so a
 // cabinet opens smoothly even in a big room and in Walk. Only which fronts are open is worked out again.
 // Each open cabinet remembers when it was opened (a number, counting up): what was open first keeps its room (openSolve).
@@ -758,10 +839,11 @@ function setOpen(ids, v) {
   if (ui.tab === 'room') clearOpenSolve(); else clearDoorLimits();
   const turn = ++openTurn;
   ids.forEach(id => { const was = !!ui.open[id]; if (v === undefined ? !ui.open[id] : v) ui.open[id] = ui.open[id] || turn; else delete ui.open[id];
+    if (typeof frontPartReset === 'function') frontPartReset(id, was);
     if (was !== !!ui.open[id] && typeof forgetOpen === 'function') forgetOpen(id); });
   animateOpen();
   if (ui.tab === 'designer') renderDesigner();
-  else if (ui.tab === 'room') { renderRoom.keep3d = true; renderRoom(); }
+  else if (ui.tab === 'room') renderOpenState();
 }
 
 /* ---------- Right-click menu on a cabinet ---------- */
@@ -786,24 +868,44 @@ function shapeAtPt(e) {
     return q.x >= x0 - 0.5 && q.x <= x0 + b.w + 0.5 && -q.y >= (s.elev || 0) - 0.5 && -q.y <= (s.elev || 0) + h + 0.5; });
   return s ? s.id : null;
 }
+// 0.64.598: "More…" in a right-click menu opens the rest of it in place (and keeps the menu on screen).
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('#ctxmenu .ctxmore-btn'); if (!b) return;
+  e.stopPropagation(); const m = $('#ctxmenu'), box = m.querySelector('.ctxmore'); if (!box) return;
+  box.hidden = false; b.remove();
+  const r = m.getBoundingClientRect(); m.style.top = Math.max(8, Math.min(r.top, innerHeight - r.height - 8)) + 'px';
+  const f = box.querySelector('[role=menuitem]'); if (f) f.focus({ preventScroll: true });
+}, true);
 function hideCtx() { const m = $('#ctxmenu'); if (m && !m.hidden) { m.hidden = true; m.classList.remove('splmenu'); } }
 function showCtx(id, x, y) {
+  ui.ctxClient = { clientX: x, clientY: y };
   // 0.63.79: a leg or other shape (the 3D view picks those too) has its own menu.
   if (!cab(id) && typeof showShapeCtx === 'function' && (S.shapes || []).some(s => s.id === id)) { showShapeCtx(id, x, y); return; }
   const c = cab(id); if (!c) return;
   if (inMulti(id)) { showMultiCtx(x, y); return; }
   select({ type: 'cab', id });
   const m = $('#ctxmenu'), item = (act, label, extra = '') => `<button role="menuitem" data-act="${act}" data-id="${id}"${extra}>${label}</button>`;
-  m.innerHTML = `<div class="ctxhead">${esc(LBL[id] || '')} · ${esc(c.name)}</div>`
-    + item('ed-open', 'Cabinet editor', ' data-kb="Double-click"') + (typeof isHood === 'function' && isHood(c) ? item('hood-open', 'Hood maker…') : '')
-    + (openable(c) ? item('open-toggle', ui.open[id] ? 'Close doors and drawers' : 'Open doors and drawers', ' data-kb="O"') : '')
-    + item('light-draw-one', cabStrips(id).some(x => x.where === stripWhereFor(c)) ? 'Remove LED strip' : 'Add LED strip', ` data-kb="${esc((STRIP_SPOTS.find(x => x.v === stripWhereFor(c)) || {}).l || '')}"`) + (cabStrips(id).length ? item('light-copy', 'Copy its lights') : '') + (lightClip && lightClip.length ? item('light-paste', `Paste lights (${lightClip.length})`) : '')
-    + (hasFace(c) ? item('multi-faces', 'Faces…') + item('multi-doors', 'Door style…') : '')
+  // 0.64.598 (Ayden 2026-12-19: "so many options way too many"): the menu shows only what's used most (editor, open,
+  // the top that was clicked, copy/cut/paste/duplicate, delete). Everything else sits under "More", which opens in place.
+  const topHere = ui.ctxTop && typeof ctjSideName === 'function' ? (() => { const [k, p] = ui.ctxTop.split('|'), r = countertopRuns().find(q => q.key === k); return r ? `<button role="menuitem" data-act="tsel-pick" data-id="${esc(k)}">Move or size the countertop</button>` + `<button role="menuitem" data-act="ctj-side" data-id="${esc(ui.ctxTop)}">Countertop: ${ctjSideName(r, p).toLowerCase()}</button>` : ''; })() : '';
+  const more = item('light-draw-one', cabStrips(id).some(x => x.where === stripWhereFor(c)) ? 'Remove LED strip' : 'Add LED strip', ` data-kb="${esc((STRIP_SPOTS.find(x => x.v === stripWhereFor(c)) || {}).l || '')}"`) + (cabStrips(id).length ? item('light-copy', 'Copy its lights') : '') + (lightClip && lightClip.length ? item('light-paste', `Paste lights (${lightClip.length})`) : '')
+    + (hasFace(c) ? item('multi-faces', 'Faces…') + item('multi-doors', 'Door style…') + item('multi-panels', 'Door panels (glass…)…') : '')
     + (typeof splitTargets === 'function' && splitTargets(c, null).some(t => t.info) ? item('spl-open', 'Split vertical or horizontal…') : '')
     + (toeSkinable(c) ? item('toe-toggle', toeSkinIsOn(c) ? 'Toe skin off' : 'Add toe skin') : '')
+    + item('te-start', 'Edit top shape here')
     + item('q-copyset', 'Copy settings') + (typeof setClip !== 'undefined' && setClip ? item('q-pasteset', 'Paste settings') : '')
-    + (ui.ctxTop && typeof ctjSideName === 'function' ? (() => { const [k, p] = ui.ctxTop.split('|'), r = countertopRuns().find(q => q.key === k); return r ? `<button role="menuitem" data-act="tsel-pick" data-id="${esc(k)}">Move or size the countertop</button><button role="menuitem" data-act="ctj-side" data-id="${esc(ui.ctxTop)}">Countertop: ${ctjSideName(r, p).toLowerCase()}</button>` : ''; })() : '')
-    + item('te-start', 'Edit top shape here') + item('cab-zoom3d', 'Zoom to it in 3D') + item('clip-copy', 'Copy', ' data-kb="Ctrl+C"') + item('clip-cut', 'Cut', ' data-kb="Ctrl+X"') + item('cab-dup', 'Duplicate', ' data-kb="Ctrl+D"') + item('cab-to-designer', 'Open in Designer')
+    + (curRoom().add ? '' : item('add-toggle', c.add ? 'Put back in the bid' : 'Mark as addition'))
+    + item('noprice-toggle', c.noPrice ? 'Put back in the price' : 'Not in the price (drawn only)')
+    + (typeof gplCtxItems === 'function' ? gplCtxItems([id]) : '')
+    + (typeof cgCtxItems === 'function' ? cgCtxItems(id) : '')
+    + item('cab-zoom3d', 'Zoom to it in 3D') + item('cab-to-designer', 'Open in Designer');
+  m.innerHTML = `<div class="ctxhead">${esc(LBL[id] || '')} · ${esc(c.name)}</div>`
+    + item('ed-open', 'Cabinet editor', ' data-kb="Double-click"') + (typeof isHood === 'function' && isHood(c) ? item('hood-open', 'Hood maker…') : '')
+    + (openable(c) && ui.ctxHit && ui.ctxHit.id === id && ui.ctxHit.keys ? item('open-front', ui.open[id] && frontPartOn(id, ui.ctxHit.keys[0]) ? 'Close this front' : 'Open this front', ` data-keys="${esc(ui.ctxHit.keys.join(' '))}" data-all="${esc((ui.ctxHit.all || []).join(' '))}"`) : '')
+    + (openable(c) ? item('open-toggle', ui.open[id] ? 'Close doors and drawers' : 'Open doors and drawers', ' data-kb="O"') : '')
+    + topHere
+    + item('clip-copy', 'Copy', ' data-kb="Ctrl+C"') + item('clip-cut', 'Cut', ' data-kb="Ctrl+X"') + (clip ? item('clip-paste-here', `Paste ${clipName()} here`, ' data-kb="Ctrl+V"') : '') + item('cab-dup', 'Duplicate', ' data-kb="Ctrl+D"')
+    + `<button role="menuitem" class="ctxmore-btn" aria-expanded="false">More…</button><div class="ctxmore" hidden>${more}</div>`
     + item('cab-del', 'Delete', ' class="danger"');
   m.hidden = false; m.classList.remove('splmenu'); m.dataset.ctxAt = `${x},${y}`;
   const r = m.getBoundingClientRect();
@@ -818,9 +920,10 @@ function showWallCtx(wid, a, x, y) {
   ui.ctxClient = { clientX: x, clientY: y };
   const es = elevSide(w), L = wg(w).L, from = es === 1 ? a : L - a, m = $('#ctxmenu');
   const item = (act, id, label) => `<button role="menuitem" data-act="${act}" data-id="${id}">${label}</button>`;
-  const end = side => (es === 1) === (side === 'L') ? 'S' : 'E', on = side => (w['cap' + end(side)] || {}).on || wallEndJoined(w, end(side));
+  const end = side => (es === 1) === (side === 'L') ? 'S' : 'E', on = side => (w['cap' + end(side)] || {}).on || !capEndFree(w, end(side), capSideOf(w, end(side)));
   m.innerHTML = `<div class="ctxhead">${esc(wallName(w))}</div>` + item('capx-add', `${wid}:${r3(a)}`, `Add end cap here (${fmtLen(Math.max(0, from), 1)} from left)`)
     + (on('L') ? '' : item('cap-end', `${wid}:${end('L')}`, 'Add left end cap')) + (on('R') ? '' : item('cap-end', `${wid}:${end('R')}`, 'Add right end cap'))
+    + (typeof WALL_FX === 'object' ? item('wall-fx', `${wid}:${WALL_FX.window}:${r3(a)}`, 'Add window here') + item('wall-fx', `${wid}:${WALL_FX.door}:${r3(a)}`, 'Add door here') + item('wall-fx', `${wid}:${WALL_FX.opening}:${r3(a)}`, 'Add doorway here') + (WALL_FX.mirror ? item('wall-fx', `${wid}:${WALL_FX.mirror}:${r3(a)}`, 'Add mirror here') : '') : '')
     + (clip ? item('clip-paste-at', `${wid}:${r3(a)}`, `Paste ${clipName()} here`) : '') + item('wall-sel', wid, 'Wall details');
   m.hidden = false;
   const r = m.getBoundingClientRect();
@@ -833,23 +936,30 @@ function showPasteCtx(x, y) {
   m.innerHTML = `<button role="menuitem" data-act="clip-paste-pt" data-kb="Ctrl+V">Paste ${clipName()} here</button>`;
   m.hidden = false; m.style.left = Math.min(x, innerWidth - 220) + 'px'; m.style.top = Math.min(y, innerHeight - 60) + 'px';
 }
-// The wall under a right-click and the along-wall spot clicked, in plan or elevation.
+// The wall under a right-click and the along-wall spot clicked, in plan, elevation or 3D: { wid, a, side, y }
+// (side: the face clicked; y: the height clicked, NaN in the plan). 0.64.496: 3D too (the wall face under the pointer).
 function wallAt(e) {
   const el = document.elementFromPoint(e.clientX, e.clientY); if (!el) return null;
-  if (el.closest('#plan')) { const p = toWorld(e), wid = hitWall(p); if (!wid) return null; const r = segDist(p, wall(wid)); return { wid, a: Math.max(0, Math.min(r.g.L, r.t)) }; }
+  if (el.closest('#plan')) { const p = toWorld(e), wid = hitWall(p); if (!wid) return null; const r = segDist(p, wall(wid)); return { wid, a: Math.max(0, Math.min(r.g.L, r.t)), side: r.side, y: NaN }; }
   const svg = el.closest('#elev'), w = wall(ui.elevWall);
   if (svg && w && svg.getScreenCTM()) {
     const q = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse()), L = wg(w).L;
     if (q.x < 0 || q.x > L) return null;
-    return { wid: w.id, a: elevSide(w) === 1 ? q.x : L - q.x };
+    return { wid: w.id, a: elevSide(w) === 1 ? q.x : L - q.x, side: elevSide(w), y: -q.y };
+  }
+  if (el.closest('#room3d') && typeof p3WallHit === 'function' && roomViewer && roomViewer.ok) {
+    const h = p3WallHit(roomViewer, e.clientX, e.clientY); if (!h) return null;
+    return { wid: h.w.id, a: h.t, side: h.side, y: h.y };
   }
   return null;
 }
 document.addEventListener('pointerdown', e => {
   if (!e.target.closest('#ctxmenu')) hideCtx();
   // 0.63.60 (Ayden 2026-11-25): no right-click menu (or picking) on the 3D while walking.
-  const walking = typeof WALK === 'object' && WALK.on && e.target.closest('#room3d');
-  ctxDown = e.button === 2 && !walking && !ui.drawWalls && !ui.placing && e.target.closest('#plan,#elev,#room3d') ? { x: e.clientX, y: e.clientY } : null;
+  const walking = typeof walkOwns === 'function' && walkOwns(e);
+  // 0.64.309: no menu while a drawing tool is on (drawing molding or tops, placing lights too): right-click belongs to
+  // the tool there (it ends the run), and the cabinet menu it used to open covered the plan and ate the next click.
+  ctxDown = e.button === 2 && !walking && !drawToolOn() && e.target.closest('#plan,#elev,#room3d') ? { x: e.clientX, y: e.clientY } : null;
   // 0.63.79: the shape under the press (picking it can redraw the view before the button comes up).
   if (ctxDown && !e.target.closest('#room3d')) ctxDown.shape = shapeAtPt(e);
 }, true);
@@ -871,7 +981,7 @@ document.addEventListener('pointerup', e => {
   const sh = typeof showShapeCtx === 'function' ? d.shape || shapeAtPt(e) : null; if (sh) { showShapeCtx(sh, e.clientX, e.clientY); return; }
   ui.ctxPt = e.target.closest && e.target.closest('#plan') ? toWorld(e) : null;
   const wa = wallAt(e); if (wa) showWallCtx(wa.wid, wa.a, e.clientX, e.clientY);
-  else if (clip && ui.ctxPt) showPasteCtx(e.clientX, e.clientY);
+  else if (clip && (ui.ctxPt || (e.target.closest && e.target.closest('#room3d')))) { ui.ctxClient = { clientX: e.clientX, clientY: e.clientY }; showPasteCtx(e.clientX, e.clientY); }
 }, true);
 document.addEventListener('contextmenu', e => { if (e.target.closest('#plan,#elev,#room3d,#ctxmenu')) e.preventDefault(); });
 // Tops tab: right-click (or click) a corner of the tops for its joint; right-click anywhere on a top for its nearest side.
@@ -889,7 +999,7 @@ let hold = null;
 const dropHold = () => { if (hold) { clearTimeout(hold.t); hold = null; } };
 document.addEventListener('pointerdown', e => {
   dropHold();
-  if (e.pointerType !== 'touch' || !e.isPrimary || ui.drawWalls || ui.placing || !e.target.closest('#plan,#elev,#room3d') || (typeof WALK === 'object' && WALK.on && e.target.closest('#room3d'))) return;
+  if (e.pointerType !== 'touch' || !e.isPrimary || drawToolOn() || !e.target.closest('#plan,#elev,#room3d') || (typeof walkOwns === 'function' && walkOwns(e))) return;
   const at = { clientX: e.clientX, clientY: e.clientY };
   hold = { x: e.clientX, y: e.clientY, t: setTimeout(() => {
     hold = null;
@@ -915,7 +1025,13 @@ function redrawView() { if (ui.viewMode === 'plan') renderPlan(); else if (ui.vi
 // The drawing got a new size (panel opened, shut or grew): the plan and elevation draw again to fit; the 3D view sizes
 // itself (its own ResizeObserver), so its room isn't built again. 0.63.31: that rebuild came along with opening a
 // cabinet (the panel refits) and made Walk stutter on big jobs.
-function relayoutView() { if (ui.viewMode !== '3d') redrawView(); }
+// 0.64.569 (Ayden 2026-12-18: "it doesnt startup nice"): opening a job asked for the plan ten times in its first seconds
+// (the job check opening the Helper panel, the panel fitting its height, the plan's own size watcher, each a full
+// redraw of the house: about a second on Covered Bridge). The plan and elevation now draw again only when their size
+// really is new; a size watcher that fires with the same size, or a second ask for the same new size, draws nothing.
+const viewDrawnAt = { plan: '', elev: '' };
+function viewSizeNew(kind) { const el = $('#' + kind); if (!el) return true; const r = el.getBoundingClientRect(); return r.width + 'x' + r.height !== viewDrawnAt[kind]; }
+function relayoutView() { if (ui.viewMode !== '3d' && viewSizeNew(ui.viewMode)) redrawView(); }
 function flash(text) {
   if (inHub()) { Hub.notify(text); return; }
   const t = $('#toast'); t.textContent = text; t.hidden = false; clearTimeout(flash.tm); flash.tm = setTimeout(() => { t.hidden = true; }, 1800);
@@ -932,6 +1048,17 @@ function removeFrom(listName, id, fallbackFields) {
   const f = S[listName][0] && S[listName][0].id;
   fallbackFields.forEach(([arr, key]) => arr().forEach(o => { if (o[key] === id) o[key] = f; }));
 }
+// 0.64.532 (Ayden 2026-12-17: "i spam clicked walk off" and a Photo render started, then stopping it froze the screen):
+// clicks made while the screen was held (a room being built, Walk stopping) wait in line and land after it, on whatever
+// is under the mouse by then (the Walk bar had gone, so the 3D bar's Photo render button). A click on the views (the
+// view bar, the 3D, the Walk bar) that waited more than STALE_CLICK ms to arrive was made on a screen that wasn't
+// answering, so it is dropped: the button does what the screen showed when it was clicked, or nothing.
+const STALE_CLICK = 400;
+function clickStale(e) { return !!(e && e.isTrusted && e.timeStamp > 0 && performance.now() - e.timeStamp > STALE_CLICK); }
+document.addEventListener('click', e => {
+  if (!clickStale(e) || !e.target || !e.target.closest || !e.target.closest('#views')) return;
+  e.stopPropagation(); e.preventDefault();
+}, true);
 document.addEventListener('click', e => {
   if (ui.suppressClick) return;
   const el = e.target.closest('[data-act]'); if (!el) return;
@@ -939,6 +1066,8 @@ document.addEventListener('click', e => {
   const a = el.dataset.act, id = el.dataset.id, ref = el.dataset.ref;
   const selCab = () => ui.sel && ui.sel.type === 'cab' ? ui.sel.id : null;
   if (/^multi-|^light-paste-multi$/.test(a) && multiAct(a)) return;
+  if (/^cg-/.test(a) && typeof cgAct === 'function' && cgAct(a, id)) return;
+  if (/^gpl-/.test(a) && typeof gplAct === 'function' && gplAct(a, id)) return;
   if (/^cut-pk-/.test(a) && cutPickAct(a)) return;
   if (/^pe-/.test(a) && typeof partsTabAct === 'function' && partsTabAct(a, id)) return;
   if (/^ct-/.test(a) && typeof cncToolsAct === 'function' && cncToolsAct(a, id)) return;
@@ -953,10 +1082,13 @@ document.addEventListener('click', e => {
   if (/^(rl|rvar|jfield|fx)-/.test(a) && typeof fxAct === 'function' && fxAct(a, id, el)) return;
   if (/^te-/.test(a) && typeof topEditAct === 'function' && topEditAct(a, id)) return;
   if (/^fixt-/.test(a) && typeof fixtAct === 'function' && fixtAct(a, id)) return;
+  if (/^appl-/.test(a) && typeof applAct === 'function' && applAct(a, id)) return;
   if (/^hood-/.test(a) && typeof hoodAct === 'function' && hoodAct(a, id)) return;
   if (/^help-/.test(a) && typeof helpAct === 'function' && helpAct(a, id, el)) return;
   if (/^ctj-/.test(a) && typeof ctjAct === 'function' && ctjAct(a, id)) return;
   if (/^(spl|psd)-/.test(a) && typeof splitCtxAct === 'function' && splitCtxAct(a, id, el)) return;
+  if (/^tsel-/.test(a) && typeof topGripAct === 'function' && topGripAct(a, id)) return;
+  if (/^mg-/.test(a) && typeof moldGripAct === 'function' && moldGripAct(a, id, el)) return;
   if (/^tsel-/.test(a) && typeof topSelAct === 'function' && topSelAct(a, id)) return;
   switch (a) {
     case 'tab': goTab(id); break;
@@ -985,6 +1117,7 @@ document.addEventListener('click', e => {
       if (!selCab()) { flash('Select a cabinet first, or drag this onto one.'); break; }
       applyPayload(selCab(), kind, rest.join(':')); break;
     }
+    case 'trim-col-all': if (typeof trimColorsAll === 'function') { trimColorsAll(id); render(); } break; // 0.64.574 Trim style colors
     case 'viewmode': setView(id); break;
     case 'dims': ui.dims[id] = !ui.dims[id]; try { localStorage.setItem(KEY + '.dims', JSON.stringify(ui.dims)); } catch (_) {} renderRoom(); break;
     case 'v3': ensureRoomViewer(); view3dPreset(roomViewer, id); break;
@@ -1008,7 +1141,7 @@ document.addEventListener('click', e => {
       ui.sel = null; if (roomViewer) roomViewer.fitted = false; flash('Room deleted. Undo brings it back.'); break;
     }
     case 'dash-cat': ui.dashCat = id; renderSettings(); break;
-    case 'dash-csv': saveFile(new Blob([dashCSV()], { type: 'text/csv' }), `${fileSafe(S.job.name) || 'job'} rooms.csv`, 'Cabinet Designer'); break;
+    case 'dash-csv': saveFile(new Blob([dashCSV()], { type: 'text/csv' }), `${fileSafe(S.job.name) || 'job'} rooms.csv`, 'Cabinet Designer', 'plans'); break;
     case 'room-move': { const [rid, dir] = id.split(':'), i = S.rooms.findIndex(r => r.id === rid), j = i + +dir; if (i < 0 || j < 0 || j >= S.rooms.length) break; mutate(() => { const [r] = S.rooms.splice(i, 1); S.rooms.splice(j, 0, r); }); break; }
     case 'renumber': mutate(() => renumberRoom(curRoom())); flash('Cabinets renumbered in wall order'); break;
     // Rebuild clears Leave off but keeps deleted tops (o.del) deleted.
@@ -1022,12 +1155,20 @@ document.addEventListener('click', e => {
     case 'gmold-draw': startMoldDraw(); break;
     case 'gtop-draw': startMoldDraw('top'); break;
     case 'light-strips': addStrips(id); break;
-    case 'light-strip-sel': { const c = ui.sel && cab(ui.sel.id); if (c) mutate(() => S.lights.push({ id: uid('lt'), kind: 'strip', cab: c.id, where: c.cat === 'Wall' ? 'under' : 'toe', temp: 'warm' })); break; }
+    case 'light-strip-sel': { const c = ui.sel && cab(ui.sel.id); if (c) mutate(() => S.lights.push({ id: uid('lt'), kind: 'strip', cab: c.id, where: c.cat === 'Wall' ? 'under' : 'toe' })); break; }
     case 'light-del': mutate(() => { S.lights = S.lights.filter(l => l.id !== id); }); break;
     case 'light-clear': mutate(() => { S.lights = S.lights.filter(l => l.kind !== id); }); break;
     case 'light-grid': case 'light-regen': regenCeilLights(); break;
     case 'light-reset': resetLighting(); break;
-    case 'light-winonly': mutate(() => { S.job.layout = { ...(S.job.layout || {}), winOnly: !lay().winOnly }; }); break;
+    case 'lights-off3d': toggleLightsOff(); break;
+    case 'steady3d': toggleSteady(); break;
+    case 'light-winonly': mutate(() => { const L = { ...(S.job.layout || {}) }; L.winOnly = !winOnlyNow(); delete L.noDay; S.job.layout = L; }); break;
+    case 'lg-toggle': lightGroupToggle(id); break;
+    case 'lg-all': lightGroupsAll(id === 'on'); break;
+    case 'lg-room': lightRoomOn(id); break;
+    case 'lg-add': lightGroupAdd(); break;
+    case 'lg-del': lightGroupDel(id); break;
+    case 'lg-edit': ui.lgEdit = !ui.lgEdit; render(); break;
     case 'light-list': ui.lightList = ui.lightList === id ? null : id; render(); break;
     case 'light-place': startLightPlace(); break;
     case 'light-draw': startStripDraw(); break;
@@ -1053,17 +1194,27 @@ document.addEventListener('click', e => {
     case 'hidden3d': ui.hidden3d = !ui.hidden3d; if (ui.hidden3d) ui.render3d = false; try { localStorage.setItem(KEY + '.hidden', ui.hidden3d ? '1' : '0'); localStorage.setItem(KEY + '.render', ui.render3d ? '1' : '0'); } catch (_) {} renderRoom(); break;
     case 'snap3d': saveRoomImage(); break;
     case 'photo3d': photoOpen(); break;
+    case 'blender3d': blenderExport(); break;
     // 0.64.38 (Ayden 2026-11-27: "when i click walk file ask me if its for mobile or pc"): PC is the full detail file,
     // Phone the light one.
     case 'walkexp': {
       const m = $('#ctxmenu'), b = $('[data-act=walkexp]'), r = b ? b.getBoundingClientRect() : { left: 200, bottom: 120 };
-      m.innerHTML = `<div class="ctxhead">Walk file for…</div><button role="menuitem" data-act="walkexp-pc" title="Full detail: Blum hinges, guides and locks, the outside view, shadows and soft shading">${icon('monitor')}Computer (full detail)</button><button role="menuitem" data-act="walkexp-phone" title="Light: simple hardware, no outside view, made for a phone's smaller graphics">${icon('phone')}Phone (light)</button>`;
+      m.innerHTML = `<div class="ctxhead">Walk file for…</div><button role="menuitem" data-act="walkexp-pc" title="Full detail: Blum hinges, guides and locks, the outside view, shadows and soft shading">${icon('monitor')}Computer (full detail)</button><button role="menuitem" data-act="walkexp-phone" title="Light: simple hardware, no outside view, made for a phone's smaller graphics">${icon('phone')}Phone (light)</button>`
+        // 0.64.500 (Ayden 2026-12-16): the file for interior designers. View only: look around, walk, lights, time of day,
+        // Photo render and Blender, in LARKUL Viewer (the web link or the Windows app). No prices, parts or settings.
+        + `<div class="ctxhead">Interior designer</div><button role="menuitem" data-act="walkexp-designer" title="A .cdview file they open in LARKUL Viewer (${esc(VIEWER_URL)} or the Windows app): look around, walk, lights, time of day, Photo render and Blender. View only: no prices, parts or settings go in.">${icon('user')}Send to designer (view only)</button>`
+        // 0.64.358 (Ayden 2026-12-11: "an ar file could be very cool" … "that top bar is getting pretty full"): the iPhone AR
+        // file is made from this menu too (arexport.js), no new button on the 3D bar.
+        + `<div class="ctxhead">iPhone AR (in their own kitchen)</div>` + arScopes().map(s => `<button role="menuitem" data-act="arexp" data-id="${esc(s.id)}" title="A .usdz file: on an iPhone or iPad, tap it in Mail, Messages or Files and pick AR to stand it on their floor at its real size">${icon('cube')}${esc(s.label)}</button>`).join('');
       placeCtx(m, r.left, r.bottom + 4); break;
     }
     case 'walkexp-pc': walkExport({ phone: false }); break;
     case 'walkexp-phone': walkExport({ phone: true }); break;
+    case 'walkexp-designer': walkExport({ designer: true }); break;
+    case 'arexp': arExport(id || 'room'); break;
     case 'walk3d': walkToggle(); break;
     case 'full3d': toggleFull3d(); break;
+    case 'pop3d': if (pop3On()) setView('3d'); else pop3Open(); break;
     case 'layers-all': ui.layers = {}; ui.wallOp = 1; saveLayers3d(); break;
     case 'layers-faces': ui.layers = { box: false, drawerBox: false, tops: false, molding: false, ceiling: false }; saveLayers3d(); break;
     case 'layers-inside': ui.layers = { fronts: false, pulls: false, ceiling: false, tops: false }; saveLayers3d(); break;
@@ -1077,7 +1228,14 @@ document.addEventListener('click', e => {
     case 'elev-step': stepElev(+id); break;
     case 'elev-flip': { const w = wall(ui.elevWall); if (w) mutate(() => { w.viewSide = -elevSide(w); }); break; }
     case 'open-toggle': setOpen([id]); break;
+    // 0.64.349: one front (and what is linked to it), from the right-click menu on a front in 3D.
+    case 'open-front': { const k = (el.dataset.keys || '').split(' ').filter(Boolean); if (k.length) frontToggle(id, k, (el.dataset.all || '').split(' ').filter(Boolean)); break; }
     case 'toe-toggle': { const c = cab(id); if (c) setToeSkin([id], !toeSkinIsOn(c)); break; }
+    case 'add-toggle': { const c = cab(id); if (c) setAddition([id], !c.add); break; }
+    // 0.64.174: drawn for looks only, $0 on the bid (pricing.js roomPart).
+    case 'noprice-toggle': { const c = cab(id); if (c) { const on = !c.noPrice; mutate(() => { if (on) c.noPrice = true; else delete c.noPrice; }); flash(on ? 'Not in the price: drawn only' : 'Back in the price'); } break; }
+    case 'rooms-adds-last': { const b = S.rooms.filter(r => !r.add), a = S.rooms.filter(r => r.add); if (!a.length) break; mutate(() => { S.rooms.splice(0, S.rooms.length, ...b, ...a); }); flash(`${a.length} addition${a.length === 1 ? '' : 's'} moved after the bid's rooms`); break; }
+    case 'rooms-show': ui.roomShow = id; render(); break;
     case 'open-all': { const ids = S.cabinets.filter(openable).map(c => c.id); setOpen(ids, !ids.some(k => ui.open[k])); break; }
     case 'cab-zoom3d': select({ type: 'cab', id }); setView('3d'); requestAnimationFrame(() => requestAnimationFrame(() => { if (roomViewer) view3dPreset(roomViewer, 'sel'); })); break;
     case 'shelf-step': { const o = resolve(ref); if (o) mutate(() => { o.shelfCount = Math.max(0, Math.min(12, (+el.dataset.v || 0) + (+id))); }); break; }
@@ -1135,7 +1293,8 @@ document.addEventListener('click', e => {
     case 'pt-del': mutate(() => { S.partTemplates = S.partTemplates.filter(x => x.id !== id); unsetPick('partT', id, S.partTemplates[0].id); }); break;
     case 'pt-kind': { const [tid, kind] = id.split(':'), v = el.dataset.v; mutate(() => { const t = partTpl(tid); t.rules = t.rules || {}; t.rules[kind] = v ? { L1: v, L2: v, W1: v, W2: v } : {}; }); break; }
     case 'eb-add': foldOpen('eb/'); mutate(() => S.edgebands.push({ id: uid('eb'), name: 'New edgeband', thickMM: 0.5, width: 0.875, color: '#d8c49a', rollCost: EB_ROLL.cost, rollFt: EB_ROLL.ft })); break;
-    case 'eb-del': mutate(() => {
+    // 0.64.250: the Matching band is the shop standard and comes back on every load, so it can't be deleted.
+    case 'eb-del': if (id === EB_MATCH || id === EB_WHITE) { flash(`The ${id === EB_MATCH ? 'Matching' : 'White'} band is the shop standard. Pick another band in a part template instead.`); break; } mutate(() => {
       S.edgebands = S.edgebands.filter(x => x.id !== id);
       S.partTemplates.forEach(t => Object.values(t.rules || {}).forEach(r => EDGE_KEYS.forEach(k => { if (r[k] === id) r[k] = ''; })));
     }); break;
@@ -1278,13 +1437,14 @@ document.addEventListener('click', e => {
     case 'ed-gridset': { const [k, v] = id.split(':'); ui['edGrid' + k] = v; renderQuick(); break; }
     case 'ed-grid-apply': { const c = qeCab(); if (c && c.rows[+id]) { mutate(() => edGridSplit(c, +id)); ui.edGrid = false; renderQuick(); } break; }
     case 'clip-copy': case 'clip-cut': ui.sel = { type: 'cab', id }; hideCtx(); clipCopy(a === 'clip-cut'); break;
-    case 'clip-paste-pt': hideCtx(); clipPaste(ui.ctxPt ? { p: ui.ctxPt } : null); break;
+    case 'clip-paste-pt': hideCtx(); clipPaste(ui.ctxPt ? { p: ui.ctxPt } : ui.ctxClient ? clipAtClient(ui.ctxClient) : null); break;
+    // 0.64.496: right-click Paste here on a cabinet: at the pointer, so a taken spot goes to the nearest open one.
+    case 'clip-paste-here': hideCtx(); clipPaste(ui.ctxClient ? clipAtClient(ui.ctxClient) : null); break;
     case 'clip-paste-at': {
-      // On a wall: the side clicked in the plan, or the side the elevation looks at.
+      // On a wall: the face and height clicked (plan, elevation or 3D, wallAt).
       const [wid, at] = id.split(':'), w = wall(wid); hideCtx(); if (!w) break;
-      const side = ui.viewMode === 'plan' && ui.ctxPt ? segDist(ui.ctxPt, w).side : elevSide(w);
-      const q = ui.viewMode !== 'plan' && ui.ctxClient && typeof elevPoint === 'function' ? elevPoint(ui.ctxClient) : null;
-      clipPaste({ wid, a: +at, side, y: q ? -q.y : NaN }); break;
+      const wa = ui.ctxClient ? wallAt(ui.ctxClient) : null, ok = wa && wa.wid === wid;
+      clipPaste({ wid, a: +at, side: ok ? wa.side : elevSide(w), y: ok ? wa.y : NaN }); break;
     }
     case 'cab-dup': {
       const c = cab(id), off = findFree(c, c.wall, c.side, c.off + c.w, null);
@@ -1293,9 +1453,10 @@ document.addEventListener('click', e => {
       ui.sel = { type: 'cab', id: nc.id }; render(); break;
     }
     case 'cab-center': case 'cab-center-open': {
-      const c = cab(id), was = c.off;
-      mutate(() => { centerCab(c, a === 'cab-center-open'); if (!settle(c)) c.off = was; });
-      flash(Math.abs(c.off - was) > 0.001 ? (a === 'cab-center' ? 'Centered on the wall' : 'Centered in the opening') : 'It is already there, or there is no room to move it'); break;
+      // 0.64.429: one cabinet, or the picked group it is in as one block (groupmove.js).
+      const c = cab(id); if (!c) break; const was = c.off, many = isGroupMove(c);
+      mutate(() => { const r = centerSet(c, a === 'cab-center-open'); if (!r.free) shiftSet(moveAll(moveSet(c)), -r.got); });
+      flash(Math.abs(c.off - was) > 0.001 ? (a === 'cab-center' ? 'Centered on the wall' : 'Centered in the opening') : `${many ? 'They are' : 'It is'} already there, or there is no room to move ${many ? 'them' : 'it'}`); break;
     }
     case 'cab-autofill': {
       // One click fills the empty space on this wall, at this cabinet's height, with cabinets like it.
@@ -1313,12 +1474,13 @@ document.addEventListener('click', e => {
     }
     case 'cab-push-L': case 'cab-push-R': {
       // Slide it until it touches its neighbour (or the wall) on that side, like Mozaik's clearance arrows.
-      const c = cab(id), was = c.off, end = a.slice(-1);
-      mutate(() => { setOpenGap(c, end, 0); if (!settle(c)) c.off = was; });
-      if (Math.abs(c.off - was) < 0.001) flash('It is already against that side'); break;
+      const c = cab(id); if (!c) break; const was = c.off, end = a.slice(-1);
+      mutate(() => { const r = moveSetGap(c, end, 0); if (!r.free) shiftSet(moveAll(moveSet(c)), -r.got); });
+      if (Math.abs(c.off - was) < 0.001) flash(`${isGroupMove(c) ? 'They are' : 'It is'} already against that side`); break;
     }
     case 'cab-pocket': { const c = cab(id); if (!c) break; const on = c.pocket !== 'on'; mutate(() => { if (on) c.pocket = 'on'; else delete c.pocket; }); flash(on ? 'Pocket doors on' : 'Pocket doors off'); break; }
     case 'cab-false': { const c = cab(id); if (!c) break; const on = c.falseFront !== 'on'; mutate(() => { if (on) c.falseFront = 'on'; else delete c.falseFront; }); flash(on ? 'False fronts on: every front is glued on, no hinges, slides, drawer boxes, shelves or inserts' : 'False fronts off'); break; }
+    case 'cab-pxset-clear': { const c = cab(id); if (c) mutate(() => { delete c.pxSet; }); flash('Every amount is worked out again'); break; }
     case 'cab-finint': { const c = cab(id); if (!c) break; const on = !c.finInt; mutate(() => { if (on) c.finInt = true; else delete c.finInt; }); flash(on ? 'Finished interior on' : 'Finished interior off'); break; }
     case 'cab-flip': {
       if ((cab(id) || {}).noMirror) { flash('Flip is turned off for this cabinet (Info tab).'); break; }
@@ -1334,8 +1496,15 @@ document.addEventListener('click', e => {
     case 'cab-to-designer': { const c = cab(id); mutate(() => { S.designer = { ...designCabFrom(c), sourceLib: null, name: c.name + ' (custom)' }; }); goTab('designer'); break; }
     case 'capx-add': { const [wid, a] = id.split(':'); addCustomCap(wid, a === '' ? NaN : +a); break; }
     case 'capx-del': { const [wid, cid] = id.split(':'), w = wall(wid); if (w) mutate(() => { w.caps = (w.caps || []).filter(x => x.id !== cid); }); break; }
+    case 'cab-panelup': { const [cid, end] = id.split(':'), c = cab(cid); if (c) mutate(() => { const u = { ...(c.panelUp || {}) }; if (u[end]) delete u[end]; else u[end] = 1; if (Object.keys(u).length) c.panelUp = u; else delete c.panelUp; }); break; }
+    // 0.64.529: keep this end apart from the cabinets stacked on or under it (own filler and end panel), or join it again.
+    case 'cab-apart': { const [cid, end] = id.split(':'), c = cab(cid); if (c) mutate(() => {
+      const on = !joinOff(c, end), ap = k => { k.endApart = { ...(k.endApart || {}) }; if (on) k.endApart[end] = 1; else delete k.endApart[end]; if (!Object.keys(k.endApart).length) delete k.endApart; };
+      ap(c); if (!on) [stackAt(c, end, true, true), stackAt(c, end, false, true)].forEach(k => { if (k) ap(k); });
+    }); break; }
     case 'cab-end': { const [cid, end, k] = id.split(':'), c = cab(cid), ch = END_CHOICES.find(x => x[0] === k); if (c && ch) mutate(() => { c.endHand = { ...(c.endHand || {}), [end]: 1 }; c['fill' + end] = ch[2]; c['panel' + end] = ch[3]; }); break; }
-    case 'cap-end': { const [wid, end] = id.split(':'), w = wall(wid); if (w && !wallEndJoined(w, end)) { mutate(() => { w['cap' + end] = { ...capDefaults(w), side: elevSide(w), ...(w['cap' + end] || {}), on: true }; settleWall(w); }); select({ type: 'wall', id: wid }); } break; }
+    case 'cap-end': { const [wid, end] = id.split(':'), w = wall(wid); if (w && capEndFree(w, end, capSideOf(w, end))) { mutate(() => { w['cap' + end] = { ...capDefaults(w), side: elevSide(w), ...(w['cap' + end] || {}), on: true }; settleWall(w); }); select({ type: 'wall', id: wid }); } break; }
+    case 'wall-fx': { const [wid, pid, a] = id.split(':'); fixtAddOnWall(pid, wid, a === '' ? NaN : +a); break; }
     case 'wall-sel': select({ type: 'wall', id }); ui.elevWall = id; renderRoom(); break;
     case 'wall-del': mutate(() => { S.walls = S.walls.filter(w => w.id !== id); S.cabinets = S.cabinets.filter(c => c.wall !== id); S.fixtures = (S.fixtures || []).filter(f => f.wall !== id); }); ui.sel = null; render(); break;
     case 'face': { const o = resolve(ref), fp = FACE_PRESETS.find(f => f.id === id); if (o && fp) mutate(() => { o.rows = clone(fp.rows); }); break; }
@@ -1350,6 +1519,8 @@ document.addEventListener('click', e => {
     case 'part': { const now = Date.now(), dbl = ui.cutClick && ui.cutClick.i === id && now - ui.cutClick.t < 450; ui.cutClick = { i: id, t: now }; ui.partSel = id; renderCutlist(); if (dbl) { const p = cutScope().parts.find((q, i) => q.cabId + '#' + i === id); if (p && cab(p.cabId)) openPartEdit(p.cabId, peKeyOf(p)); } break; }
     case 'cut-edit-part': { const [cid, ...k] = id.split('|'); openPartEdit(cid, k.join('|')); break; }
     case 'lib-sel': ui.libSel = id; renderLibrary(); break;
+    case 'lib-grp': ui.libGrp = id; pickState().pickQ.prod = ''; renderLibrary(); break;
+    case 'lib-prices': ui.libPs = priceSheet().id; goTab('prices'); break;
     case 'pg-fold': foldToggle(id); render(); break;
     case 'lib-dup': { const l = libItem(id), nl = { ...clone(l), id: uid('l'), name: l.name + ' copy' }; mutate(() => S.library.push(nl)); ui.libSel = nl.id; render(); break; }
     case 'lib-del': mutate(() => { S.library = S.library.filter(x => x.id !== id); }); break;
@@ -1379,8 +1550,13 @@ document.addEventListener('click', e => {
     case 'mat-del': {
       const inUse = JSON.stringify({ t: S.matTemplates, d: S.doorStyles, p: S.panels, c: S.countertops, m: S.moldings }).includes('"' + id + '"');
       if (inUse) { el.textContent = 'In use'; el.disabled = true; break; }
-      mutate(() => { S.materials = S.materials.filter(m => m.id !== id); }); break;
+      // 0.64.335: its other thicknesses stay, on their own.
+      mutate(() => { S.materials = S.materials.filter(m => m.id !== id); S.materials.forEach(m => { if (m.sizeOf === id) delete m.sizeOf; }); }); break;
     }
+    // 0.64.335: Materials › Size › Sizes available (matsizes.js).
+    case 'mat-size-add': mutate(() => matSizeAdd(mat(id))); break;
+    case 'mat-size-del': { const j = id.lastIndexOf(':'), m = mat(id.slice(0, j)); if (m && Array.isArray(m.sizes)) mutate(() => { m.sizes.splice(+id.slice(j + 1), 1); if (!m.sizes.length) delete m.sizes; }); break; }
+    case 'mat-thick-off': { const m = mat(id); if (m) mutate(() => { delete m.sizeOf; }); break; }
     case 'tex-clear': mutate(() => { mat(id).texture = null; }); renderTexPick(); break;
     case 'tex-lib': openTexPick(id); break;
     case 'tex-close': closeTexPick(); break;
@@ -1413,6 +1589,10 @@ document.addEventListener('click', e => {
     case 'door-cat': ui.doorShut = { ...(ui.doorShut || {}), [id]: !(ui.doorShut || {})[id] }; renderDoors(); break;
     case 'door-3d': ui.door3d = !ui.door3d; renderDoors(); break;
     case 'door3d-view': ui.door3dView = id; if (doorViewer) doorViewer.fitted = null; buildDoor3D(); break;
+    case 'tmk-add': mutate(() => { if (!Array.isArray(S.topMakers) || !S.topMakers.length) S.topMakers = TOP_MAKERS0.map(x => ({ ...x })); S.topMakers.push({ id: uid('tmk'), name: 'New countertop maker', kind: 'buy' }); }); render(); break;
+    case 'tmk-del': mutate(() => { S.topMakers = (S.topMakers || TOP_MAKERS0.map(x => ({ ...x }))).filter(x => x.id !== id || ['shop', 'fab', 'others'].includes(x.id)); S.countertops.forEach(t => { if (t.maker === id) delete t.maker; }); }); render(); break;
+    case 'dmk-add': mutate(() => { if (!Array.isArray(S.doorMakers) || !S.doorMakers.length) S.doorMakers = DOOR_MAKERS0.map(x => ({ ...x })); S.doorMakers.push({ id: uid('dmk'), name: 'New door maker', kind: 'buy', list: '', each: 0, rate: 0, min: 0 }); }); renderDoors(); break;
+    case 'dmk-del': mutate(() => { S.doorMakers = (S.doorMakers || DOOR_MAKERS0.map(x => ({ ...x }))).filter(x => x.id !== id || x.id === 'shop'); S.doorStyles.forEach(d => { if (d.makerPaint === id) delete d.makerPaint; if (d.makerHard === id) delete d.makerHard; }); }); renderDoors(); break;
     case 'door-del': mutate(() => removeFrom('doorStyles', id, [[() => S.doorTemplates, 'door'], [() => S.doorTemplates, 'drawer'], [() => S.doorTemplates, 'falseFront']])); break;
     case 'dtpl-add': { const t0 = S.doorTemplates.find(inJobDoorLib) || S.doorTemplates[0], nt = { ...clone(t0), id: uid('door'), name: 'New door template' }; if (jobDoorLib()) nt.lib = jobDoorLib(); else delete nt.lib; mutate(() => S.doorTemplates.push(nt)); pickState().pick.doorT = nt.id; render(); break; }
     case 'dtpl-dup': { const t = S.doorTemplates.find(x => x.id === id), nt = { ...clone(t), id: uid('door'), name: t.name + ' copy', ...(jobDoorLib() ? { lib: jobDoorLib() } : {}) }; mutate(() => S.doorTemplates.push(nt)); pickState().pick.doorT = nt.id; render(); break; }
@@ -1424,7 +1604,7 @@ document.addEventListener('click', e => {
     case 'dlib-del': {
       const l = jobDoorLib(); if (!l || l === DOOR_MAIN_LIB) break;
       const n = [...S.doorStyles, ...S.doorTemplates].filter(x => doorLibOf(x) === l).length;
-      mutate(() => { [...S.doorStyles, ...S.doorTemplates].forEach(x => { if (doorLibOf(x) === l) delete x.lib; }); S.doorLibs = (S.doorLibs || []).filter(x => x !== l); delete S.job.doorLib; });
+      mutate(() => { [...S.doorStyles, ...S.doorTemplates].forEach(x => { if (doorLibOf(x) === l) delete x.lib; }); S.doorLibs = (S.doorLibs || []).filter(x => x !== l); delete S.job.doorLib; delete S.job.doorSwap; });
       flash(`Deleted the ${l} library.${n ? ` Its ${n} style${n === 1 ? '' : 's'} and template${n === 1 ? '' : 's'} moved to Main.` : ''}`); break;
     }
     case 'dtpl-del': mutate(() => { S.doorTemplates = S.doorTemplates.filter(x => x.id !== id); unsetPick('doorT', id, S.doorTemplates[0].id); }); break;
@@ -1439,14 +1619,14 @@ document.addEventListener('click', e => {
     case 'hw-sel': { const h = hw(id); if (h) pickState().pick['hw-' + h.kind] = id; renderHardware(); break; }
     case 'hw-add': {
       const base = hwOf(id)[0];
-      const blank = { slide: hwOf('slide')[0], hinge: hwOf('hinge')[0], pull: hwOf('pull')[0], shelfpin: hwOf('shelfpin')[0], joint: defaultJoints()[0], leg: { kind: 'leg', feet: true, ...LEG_DEF } }[id];
-      mutate(() => { S.hardware.push(base || blank ? { ...clone(base || blank), id: uid('hw'), name: 'New ' + ({ slide: 'drawer slide', hinge: 'hinge', pull: 'pull', shelfpin: 'shelf pin', joint: 'joint template', leg: 'leg' }[id] || 'hardware') } : { id: uid('hw'), kind: 'other', name: 'New hardware', perCabinet: 1, cats: ['Base', 'Wall', 'Tall'] }); const nh = S.hardware[S.hardware.length - 1]; pickState().pick['hw-' + nh.kind] = nh.id; });
+      const blank = { slide: hwOf('slide')[0], hinge: hwOf('hinge')[0], pull: hwOf('pull')[0], shelfpin: hwOf('shelfpin')[0], joint: defaultJoints()[0], leg: { kind: 'leg', feet: true, ...LEG_DEF }, rod: { kind: 'rod', perFt: '' } }[id];
+      mutate(() => { S.hardware.push(base || blank ? { ...clone(base || blank), id: uid('hw'), name: 'New ' + ({ slide: 'drawer slide', hinge: 'hinge', pull: 'pull', shelfpin: 'shelf pin', joint: 'joint template', leg: 'leg', rod: 'closet rod' }[id] || 'hardware') } : { id: uid('hw'), kind: 'other', name: 'New hardware', perCabinet: 1, cats: ['Base', 'Wall', 'Tall'] }); const nh = S.hardware[S.hardware.length - 1]; pickState().pick['hw-' + nh.kind] = nh.id; });
       break;
     }
     case 'hw-dup': { const h = hw(id), nid = uid('hw'); mutate(() => S.hardware.push({ ...clone(h), id: nid, name: h.name + ' copy' })); pickState().pick['hw-' + h.kind] = nid; break; }
     case 'hw-del': mutate(() => {
       const k = hw(id).kind; S.hardware = S.hardware.filter(h => h.id !== id); const f = hwOf(k)[0];
-      if (['slide', 'hinge', 'pull', 'shelfpin', 'leg'].includes(k)) unsetPick(k, id, k === 'pull' ? '' : f && f.id);
+      if (['slide', 'hinge', 'pull', 'shelfpin', 'leg', 'rod'].includes(k)) unsetPick(k, id, k === 'pull' ? '' : f && f.id);
       if (k === 'joint') ['jointU', 'jointF'].forEach(j => unsetPick(j, id, f && f.id));
       if (k === 'pull') S.doorTemplates.forEach(t => { if (t.pull === id) t.pull = f && f.id; if (t.drawerPull === id) t.drawerPull = f && f.id; });
     }); break;
@@ -1468,22 +1648,35 @@ document.addEventListener('click', e => {
       const mid = q('mold').value, gt = q('gap').value.trim(), gap = gt === '' ? Infinity : parseLen(gt), tall = q('tall').checked;
       if (gt !== '' && !isFinite(gap)) { q('note').textContent = 'Enter a distance, like 12 or 6 1/2.'; break; }
       ui.qmGap = isFinite(gap) ? gap : ''; ui.qmTall = tall; let n = 0;
-      mutate(() => { curRoom().settings.molding = mid === S.job.defaults.molding ? '' : mid; S.cabinets.forEach(c => { const w = wall(c.wall); if (!w) return; if ((c.cat === 'Wall' || (tall && c.cat === 'Tall')) && w.height - (c.elev + c.h) <= gap + 1e-6) { c.molding = mid; n++; } }); });
+      // 0.64.346: the cabinets it builds on follow the room's tiers (Settings › Tops and molding, the list above).
+      mutate(() => { curRoom().settings.molding = mid === S.job.defaults.molding ? '' : mid; S.cabinets.forEach(c => { if (!wall(c.wall) || c.autoOf) return; if (c.moldPick && molding(c.molding)) return; if (!isFinite(moldCeilGap(c)) && molding(c.molding) && !c.moldPick) { c.molding = null; delete c.moldTiers; return; } if ((cabKind(c) === 'Wall' || (tall && cabKind(c) === 'Tall')) && moldCeilGap(c) <= gap + 1e-6 && isFinite(moldCeilGap(c))) { c.molding = mid; delete c.moldTiers; n++; } }); });
       flash(n ? `Molding added to ${nCab(n)}` : 'No upper cabinets are that close to the ceiling'); break;
     }
-    case 'mold-clear': mutate(() => S.cabinets.forEach(c => { c.molding = null; })); break;
+    case 'mold-clear': mutate(() => S.cabinets.forEach(c => { c.molding = null; delete c.moldTiers; delete c.moldPick; })); break;
     case 'bmold-quick': {
       // 0.63.46: every base (and tall) cabinet standing on the floor gets the base molding; islands too unless unticked.
       const box = el.closest('.bm-box'), q = k => box.querySelector('.bm-' + k), mid = q('mold').value, tall = q('tall').checked, isl = q('isl').checked;
       ui.bmMold = mid; ui.bmTall = tall; ui.bmIsl = isl; let n = 0;
       const onFloor = c => (c.cat === 'Base' || (tall && c.cat === 'Tall')) && (+c.elev || 0) < 1 && !c.autoOf;
       const island = c => { const w = wall(c.wall); return !!(w && (w.island || w.hidden)); };
-      mutate(() => S.cabinets.forEach(c => { if (!wall(c.wall) || !onFloor(c) || (!isl && island(c))) return; c.baseMold = mid; n++; }));
+      // 0.64.481: island posts (a thick made panel, filed Tall) and legs on the floor get it too: it wraps round them (postMoldRuns).
+      const post = c => typeof moldPostCab === 'function' && moldPostCab(c) && (+c.elev || 0) < 1;
+      mutate(() => {
+        S.cabinets.forEach(c => { if (!wall(c.wall) || !(onFloor(c) || post(c)) || (!isl && island(c)) || (c.moldPick && molding(c.baseMold))) return; c.baseMold = mid; n++; });
+        (S.shapes || []).forEach(s => { if (typeof moldPostShape !== 'function' || !moldPostShape(s) || !wall(s.wall) || (+s.elev || 0) >= 1 || (!isl && island(s))) return; s.baseMold = mid; n++; });
+      });
       flash(n ? `Base molding added to ${nCab(n)}` : 'No base cabinets on the floor in this room'); break;
     }
-    case 'bmold-clear': mutate(() => S.cabinets.forEach(c => { c.baseMold = null; })); break;
+    case 'bmold-clear': mutate(() => { S.cabinets.forEach(c => { c.baseMold = null; delete c.moldPick; }); (S.shapes || []).forEach(s => { delete s.baseMold; }); }); break;
     case 'exp-fmt': ui.exportFmt = id; renderExport(); break;
     case 'exp-units': ui.exportUnits = id; renderExport(); break;
+    // 0.64.288: Mozaik door list pasted a section at a time, read into Bywater's CSV (mozBywaterRead in tabs.js).
+    case 'mozbw-read': {
+      const v = ($('#mozpaste') || {}).value || '', g = id => (($('#' + id) || {}).value || '');
+      ui.mozPick = { style: g('mozpk-style'), wood: g('mozpk-wood'), grain: g('mozpk-grain') };
+      if (v.trim()) ui.mozPaste = (ui.mozPaste ? ui.mozPaste + '\n' : '') + '@pick ' + JSON.stringify(ui.mozPick) + '\n' + v;
+      renderExport(); break; }
+    case 'mozbw-clear': ui.mozPaste = ''; renderExport(); break;
     case 'door-export': mutate(() => { S.doorExport = id; }); flash(`Buyout doors export for ${(DOOR_EXPORTS.find(x => x.v === id) || {}).l}`); break;
     case 'exp-download': {
       const name = exportFileName(), ln = document.createElement('a'), u = URL.createObjectURL(new Blob([expFull || $('#exptext').value], { type: /\.csv$/.test(name) ? 'text/csv' : 'application/json' }));
@@ -1498,8 +1691,10 @@ document.addEventListener('click', e => {
     case 'save-files': {
       const job = S.job.name.replace(/[^\w -]/g, '').trim() || 'job', name = exportFileName();
       // The parts file goes next to the CIX files CNC Cutlist writes for the job.
-      const folder = ui.exportFmt === 'cnc' ? `CNC/${job}` : 'Cabinet Designer';
-      hubSaveOver(new File([expFull || $('#exptext').value], name), folder).then(() => flash(`Saved to Files › ${folder.replace('/', ' › ')}`), err => flash('Could not save: ' + err.message));
+      // Everything else goes in the job's own Exports folder (0.64.167).
+      const f = new File([expFull || $('#exptext').value], name);
+      (ui.exportFmt === 'cnc' ? hubSaveOver(f, `CNC/${job}`).then(() => `Files › CNC › ${job}`) : saveToJob(f, 'files'))
+        .then(w => flash(`Saved to ${w}`), err => flash('Could not save: ' + err.message));
       break;
     }
     case 'cnc-save': case 'cnc-download': {
@@ -1542,8 +1737,13 @@ function stepElev(dir) {
   renderRoom();
 }
 function setView(id) {
-  ui.viewMode = id; if (id !== '3d') ui.full3d = false; renderRoom();
-  requestAnimationFrame(() => { if (id === 'plan') fitView(); else if (id === 'elev') renderElev(); else if (roomViewer) { roomViewer.resize(); buildRoom3D(); } });
+  // 0.64.469: the 3D comes back from its own window (pop3d.js), and is built again only if something changed while it was out.
+  const back = id === '3d' && typeof pop3Back === 'function' && pop3Back(false, true), same = back && pop3Key() === POP3.key;
+  if (id !== '3d') ui.view2d = id;
+  ui.viewMode = id; if (id !== '3d') ui.full3d = false; if (same) renderRoom.keep3d = true; renderRoom();
+  // 0.64.506: renderRoom just above built the 3D already; it was built a second time here on every switch to 3D. Only a
+  // build made before its box had a size (fitted to the wrong shape) is made again.
+  requestAnimationFrame(() => { if (id === 'plan') fitView(); else if (id === 'elev') renderElev(); else if (roomViewer) { roomViewer.resize(); if (!same && (roomViewer.builtBlind || !roomViewer.root.children.length)) buildRoom3D(); } });
 }
 document.addEventListener('pointerdown', e => { const m = $('#libmenu'); if (!m.hidden && !e.target.closest('#libmenu,#libbtn')) { m.hidden = true; const b = $('#libbtn'); if (b) b.setAttribute('aria-expanded', 'false'); } });
 function designCabFrom(c) {
@@ -1583,8 +1783,7 @@ document.addEventListener('change', e => {
 // 0.64.77: the job's door library, and naming a new one.
 document.addEventListener('change', e => {
   if (e.target.id !== 'dlib-pick') return;
-  const v = e.target.value; mutate(() => { if (v) S.job.doorLib = v; else delete S.job.doorLib; });
-  flash(v ? `This job now uses the ${v} door library.` : 'This job now shows every door library.');
+  applyDoorLib(e.target.value);
 });
 document.addEventListener('keydown', e => {
   if (e.target.id !== 'dlib-name') return;
@@ -1618,7 +1817,7 @@ function renderViews3d() {
   if (!vs.some(v => v.id === ui.view3d)) ui.view3d = '';
   el.innerHTML = ui.viewNaming
     ? `<input type="text" id="view3d-name" value="${esc('View ' + (vs.length + 1))}" aria-label="Name for this view" maxlength="40"><button class="btn sm primary" data-act="view3d-ok">Save</button><button class="btn sm" data-act="view3d-cancel">Cancel</button>`
-    : `<select id="view3d-pick" aria-label="Saved views"><option value="">${vs.length ? 'Views…' : 'No saved views'}</option>${vs.map(v => `<option value="${v.id}"${v.id === ui.view3d ? ' selected' : ''}>${esc(v.name)}</option>`).join('')}</select>
+    : `<select id="view3d-pick" aria-label="Saved views"><option value="">${vs.length ? 'Views…' : 'No saved views'}</option>${vs.map(v => `<option value="${v.id}"${v.id === ui.view3d ? ' selected' : ''}>${esc(v.name)}</option>`).join('')}<option value="best:make">${vs.some(v => v.best) ? 'Make best shots again' : 'Make best shots (best angle + close ups)'}</option></select>
       <button class="btn sm" data-act="view3d-save" title="Save this camera angle with the room">${icon('eye')}Save view</button>${ui.view3d ? `<button class="btn sm" data-act="view3d-del" title="Delete this saved view">${icon('trash')}</button>` : ''}`;
 }
 function saveView3d() {
@@ -1636,6 +1835,8 @@ function saveView3d() {
 }
 document.addEventListener('change', e => {
   if (e.target.id !== 'view3d-pick') return;
+  // 0.64.535: the room's best shots (bestshots.js), saved as views.
+  if (e.target.value === 'best:make') { e.target.value = ui.view3d || ''; if (typeof bestShotsSave === 'function') bestShotsSave(); return; }
   ui.view3d = e.target.value; const vw = (curRoom().views || []).find(x => x.id === ui.view3d);
   if (vw && roomViewer) roomViewer.setView(vw);
   renderViews3d();
@@ -1647,8 +1848,8 @@ document.addEventListener('keydown', e => {
 // Click a library cabinet, then click a wall: one placement (Shift keeps placing). null stops.
 function placeMode(id) {
   ui.placing = id; ui.drawWalls = false; ui.drawing = null; ui.typed = ''; ui.ghost = null; ui.fixtGhost = null; ui.shapeGhost = null; ui.ghostBlocked = false;
-  // The elevation places products too, so only the 3D view switches to the plan.
-  if (id && ui.viewMode === '3d') { ui.viewMode = 'plan'; requestAnimationFrame(fitView); }
+  // 0.64.280: the 3D view places products too (click the wall face, place3d.js); the plan, elevation and 3D all stay put.
+  if (!id && roomViewer && roomViewer.p3g) p3GhostOff(roomViewer);
   if (ui.tab !== 'room') { ui.tab = 'room'; render(); requestAnimationFrame(() => renderRoom()); } else renderRoom();
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && ui.quick) { e.stopImmediatePropagation(); if (ui.ed3Big) ed3Act('ed-big3d'); else closeQuick(); } }, true);
@@ -1678,12 +1879,14 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'Escape' && !$('#ctxmenu').hidden) { hideCtx(); return; }
   if (e.key === 'Escape' && ui.topEdit) { ui.topEdit = null; renderPlan(); return; }
-  if (e.key === 'Escape' && ui.drawMold) { stopMoldDraw(); return; }
+  if (e.key === 'Escape' && ui.drawMold) { moldDrawBack(); return; }
   if (e.key === 'Escape' && ui.placeLight) { stopLightPlace(); return; }
   if (e.key === 'Escape') { if (ui.drawWalls) stopWalls(); else if (ui.placing) placeMode(null); else if (ui.full3d && ui.viewMode === '3d' && !ui.sel) toggleFull3d(false); else { ui.measure = null; select(null); } return; }
   if (e.key === 'w' || e.key === 'W') { if (ui.drawWalls) stopWalls(); else startWalls(); }
   else if (e.key === 'f' || e.key === 'F') toggleFull3d();
   else if ((e.key === 'o' || e.key === 'O') && ui.sel && ui.sel.type === 'cab') { const c = cab(ui.sel.id); if (c && openable(c)) setOpen([c.id]); }
+  else if ((e.key === 'o' || e.key === 'O') && ui.sel && ui.sel.type === 'fixt') { const f = fixtById(ui.sel.id); if (f && typeof fixtToggle === 'function') fixtToggle(f); }
+  else if (/^Arrow/.test(e.key) && typeof nudgeKey === 'function' && nudgeKey(e)) { /* 0.64.429: moved the picked cabinet or group */ }
   else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && ui.viewMode === 'elev') { e.preventDefault(); stepElev(e.key === 'ArrowLeft' ? -1 : 1); }
   else if (e.key === '1' || e.key === '2' || e.key === '3') setView(['plan', 'elev', '3d'][+e.key - 1]);
   else if ((e.key === 'Delete' || e.key === 'Backspace') && ui.sel) { e.preventDefault(); deleteSelected(); }
@@ -1703,7 +1906,14 @@ function deleteSelected() {
   render();
 }
 // Ends whatever drawing or placing is going on (walls, a cabinet being placed, molding or tops, lights, a top's shape).
-const drawingNow = () => !!(ui.drawWalls || ui.placing || ui.drawMold || ui.placeLight || ui.topEdit);
+// A drawing tool that takes the plan's clicks and right-clicks (walls, a cabinet being placed, molding or tops, lights).
+function drawToolOn() { return !!(ui.drawWalls || ui.placing || ui.drawMold || ui.placeLight); }
+// 0.64.553 (Ayden 2026-12-18: "while im trying to draw a beam it keeps selecting the molding im trying to run into"): every
+// tool that takes the plan's clicks for itself (the ones above, plus drawing beams, soffits, floor areas and Measure). Pickers
+// that listen on the whole page (molding run grips, moldgrips.js) stand back while one is on; before, only the tools above
+// were known there, so a beam end clicked on a molding run picked the run instead.
+const planToolOn = () => drawToolOn() || !!(ui.beamDraw || ui.sofDraw || ui.flrDraw || ui.mdim);
+const drawingNow = () => drawToolOn() || !!ui.topEdit;
 function stopDrawing() {
   if (ui.drawWalls) stopWalls();
   if (ui.placing) placeMode(null);
@@ -1727,6 +1937,8 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if
 (async function boot() {
   S = await loadState();
   if (typeof keepJobOffCeiling === 'function') keepJobOffCeiling();
+  if (typeof helpOnOpen === 'function') helpOnOpen();
+  if (typeof missEnsureBase === 'function') try { missEnsureBase(); } catch (_) {}
   await loadPrices();
   try { const t = localStorage.getItem(KEY + '.tab'); if (t && TABS.some(x => x[0] === t)) ui.tab = t; } catch (_) {}
   try { const d = JSON.parse(localStorage.getItem(KEY + '.dims')); if (d) ui.dims = { ...ui.dims, ...d }; } catch (_) {}
@@ -1736,17 +1948,17 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if
   try { ui.dockOpen = localStorage.getItem(KEY + '.dock') === '1'; } catch (_) {}
   // The Products tree opens with every group closed; folders inside keep how they were left.
   ui.libFold = Object.fromEntries([...LIB_GROUPS, FIXT_GROUP].map(([g]) => [g, true]).concat(FIXT_FOLDERS.map(f => ['fixt/' + f, true])));
-  try { const rs = localStorage.getItem(KEY + '.rail'); ui.railShut = rs === null ? matchMedia('(pointer: coarse) and (max-width: 960px)').matches : rs === '1'; ui.libFold = JSON.parse(localStorage.getItem(KEY + '.fold') || '{}'); [...LIB_GROUPS, FIXT_GROUP].forEach(([g]) => ui.libFold[g] = true); FIXT_FOLDERS.forEach(f => { if (!(('fixt/' + f) in ui.libFold)) ui.libFold['fixt/' + f] = true; }); ui.propsShut = localStorage.getItem(KEY + '.side') !== '0'; const ly = JSON.parse(localStorage.getItem(KEY + '.layers') || 'null'); if (ly) { ui.layers = ly.layers || {}; ui.wallOp = ly.wallOp ?? 1; ui.cutaway = ly.hideWalls ?? true; } } catch (_) {}
-  try { ui.render3d = localStorage.getItem(KEY + '.render') === '1'; ui.hidden3d = localStorage.getItem(KEY + '.hidden') === '1'; } catch (_) {}
+  try { const rs = localStorage.getItem(KEY + '.rail'); ui.railShut = rs === null ? matchMedia('(pointer: coarse) and (max-width: 960px)').matches : rs === '1'; ui.libFold = JSON.parse(localStorage.getItem(KEY + '.fold') || '{}'); [...LIB_GROUPS, FIXT_GROUP, ['decor']].forEach(([g]) => ui.libFold[g] = true); FIXT_FOLDERS.forEach(f => { if (!(('fixt/' + f) in ui.libFold)) ui.libFold['fixt/' + f] = true; }); ui.propsShut = localStorage.getItem(KEY + '.side') !== '0'; const ly = JSON.parse(localStorage.getItem(KEY + '.layers') || 'null'); if (ly) { ui.layers = ly.layers || {}; ui.wallOp = ly.wallOp ?? 1; ui.cutaway = ly.hideWalls ?? true; } } catch (_) {}
+  try { ui.render3d = localStorage.getItem(KEY + '.render') === '1'; ui.hidden3d = localStorage.getItem(KEY + '.hidden') === '1'; ui.house3d = localStorage.getItem(KEY + '.house3d') === '1'; } catch (_) {}
   initPlan(); initElev();
   $('#quickedit').addEventListener('pointerdown', e => { if (e.target.id === 'quickedit') closeQuick(); });
   $('#roomsel').addEventListener('change', e => {
     const v = e.target.value;
     if (v === '__add') { addRoom(); ui.sel = null; if (roomViewer) roomViewer.fitted = false; goTab('room'); startWalls(); flash('New room. Click in the plan to start drawing walls.'); }
-    else switchRoom(v);
+    else roomMenuPick(v);
   });
-  new ResizeObserver(() => { if (ui.tab === 'room' && ui.viewMode === 'plan') renderPlan(); }).observe($('#plan'));
-  new ResizeObserver(() => { if (ui.tab === 'room' && ui.viewMode === 'elev') renderElev(); }).observe($('#elev'));
+  new ResizeObserver(() => { if (ui.tab === 'room' && ui.viewMode === 'plan' && viewSizeNew('plan')) renderPlan(); }).observe($('#plan'));
+  new ResizeObserver(() => { if (ui.tab === 'room' && ui.viewMode === 'elev' && viewSizeNew('elev')) renderElev(); }).observe($('#elev'));
   render();
   requestAnimationFrame(() => { if (ui.tab === 'room') fitView(); });
 })();

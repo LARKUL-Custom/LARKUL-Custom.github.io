@@ -1,0 +1,373 @@
+// 0.64.237 (Ayden 2026-12-04: "when i load into a job even if i wait it doesnt load everything so it keeps stuttering
+// while loading things"): pictures, models and the texture list come in a moment after a room is drawn, and the card only
+// gets each picture and builds each look the first time it is on screen, so turning round or walking stuttered for a while.
+// Here every load is counted (loadsBusy), so the 3D view can wait until all of it is in and then draw the whole room once
+// behind the scenes (warm3d in walk3d.js): after that, nothing new has to be got ready while you look round.
+const LOADS = { n: 0, at: 0 };
+(function () {
+  const M = typeof THREE === 'object' && THREE.DefaultLoadingManager; if (!M || M.cdCount) return; M.cdCount = true;
+  const s = M.itemStart, e = M.itemEnd;
+  M.itemStart = function (url) { LOADS.n++; return s.call(this, url); };
+  M.itemEnd = function (url) { LOADS.n = Math.max(0, LOADS.n - 1); LOADS.at = performance.now(); return e.call(this, url); };
+})();
+// A picture read with new Image() (not through three's loaders) counts as loading until it is in (or fails).
+function imgTrack(img) {
+  LOADS.n++;
+  let done = false; const end = () => { if (done) return; done = true; LOADS.n = Math.max(0, LOADS.n - 1); LOADS.at = performance.now(); };
+  img.addEventListener('load', end); img.addEventListener('error', end);
+  return img;
+}
+// Something still coming in that will change the 3D room: a picture, a model, the texture list, or a rebuild waiting to run.
+function loadsBusy() {
+  if (LOADS.n > 0) return true;
+  if (typeof rebuild3dSoon === 'function' && rebuild3dSoon.t) return true;
+  if (typeof modelGeo === 'object' && modelGeo) for (const k in modelGeo) if (modelGeo[k] && typeof modelGeo[k].then === 'function') return true;
+  if (typeof texLibLoading !== 'undefined' && texLibLoading && typeof TEXLIB !== 'undefined' && !TEXLIB) return true;
+  return false;
+}
+// Calls back once nothing has been loading for a moment (a load that finishes often starts the next one), or after max ms.
+function loadsSettled(cb, max = 20000) {
+  const t0 = performance.now(); let calm = 0;
+  const tick = () => {
+    const now = performance.now();
+    calm = !loadsBusy() && now - LOADS.at > 120 ? calm + 1 : 0;
+    if (calm >= 3 || now - t0 > max) return cb(now - t0 > max);
+    setTimeout(tick, 60);
+  };
+  tick();
+}
+// The 3D view (not walking): once its room is drawn and everything it needs is in, it is drawn once whole behind the
+// scenes, when the computer has a spare moment, so the first look round doesn't stutter. Once per drawn room.
+function warmSoon(v) {
+  if (!v || !v.ok || !v.real || typeof warm3d !== 'function') return;
+  const first = v.root.children[0];
+  if (!first || v.warmed === first) return;
+  clearTimeout(warmSoon.t);
+  warmSoon.t = setTimeout(() => loadsSettled(() => {
+    if (!v.ok || !v.real || v.root.children[0] !== first || (typeof WALK === 'object' && (WALK.on || WALK.warming))) return;
+    const go = () => { if (v.root.children[0] === first && v.real) { warm3d(v); v.warmed = first; v.requestRender(); } };
+    // 0.64.407: the pictures of parts not on screen yet go to the card a few per frame first, so the whole-room draw has
+    // nothing left to send (the looks are already built, progGate3).
+    const idle = () => { if (typeof requestIdleCallback === 'function') requestIdleCallback(go, { timeout: 1500 }); else go(); };
+    if (typeof texWarm3 === 'function') texWarm3(v, () => { if (v.root.children[0] === first && v.real) idle(); }); else idle();
+  }), 250);
+}
+
+/* ---------- 0.64.407: loading spread over time, shaders made ahead ----------
+   Ayden 2026-12-14: "in the realistic view and when things load it starts to slow down and stutter if not screen freeze
+   until things are done ... maybe storing the shaders so it doesnt need to constantly reload". Four things held the screen
+   while a room came in: (1) every new look (shader) was built one after the other inside the first frame that showed it,
+   the screen waiting on each; (2) every picture that arrived in the same moment was unpacked and sent to the card in the
+   same frame; (3) the made-up pictures (plank floor, drawn wood grain and stone, stained veneers) were worked out pixel by
+   pixel on the screen's own thread; (4) the room was rebuilt once per batch of models as they trickled in.
+   Here: looks are handed to the card ahead of time all at once (it builds them side by side) and the old picture stays up
+   until they are ready (progPrep3/progReady3, used by Viewer3D.draw); pictures are unpacked off the screen's thread and sent
+   to the card a few per frame (texPace3); made-up and stained pictures are worked out by a helper thread (picWork3). The
+   desktop app also keeps up to 256 MB of built looks on disk between runs (desktop/main.js), so a look is built once. */
+
+// Pictures handed to the 3D a few per frame: at most about one 2048 x 2048 picture's worth of pixels each frame.
+const PACE = { q: [], raf: 0, px: 4.5e6 };
+function texPace3(px, fn) {
+  PACE.q.push([Math.max(1, px || 1), fn]);
+  if (!PACE.raf) PACE.raf = requestAnimationFrame(texPump3);
+}
+function texPump3() {
+  PACE.raf = 0; let used = 0;
+  while (PACE.q.length && (!used || used + PACE.q[0][0] <= PACE.px)) {
+    const [px, fn] = PACE.q.shift(); used += px;
+    try { fn(); } catch (e) { console.warn('texPace3', e); }
+  }
+  if (PACE.q.length) PACE.raf = requestAnimationFrame(texPump3);
+}
+// Every picture three.js reads from a file: unpacked (decode) away from the screen's thread, then given to its texture in
+// its turn. The texture and its onLoad see the picture exactly as before, a frame or two later; until then it counts as
+// still loading (loadsBusy, Print's picture wait).
+(function () {
+  const TL = typeof THREE === 'object' && THREE.TextureLoader; if (!TL || TL.prototype.cdPaced) return; TL.prototype.cdPaced = true;
+  TL.prototype.load = function (url, onLoad, onProgress, onError) {
+    const texture = new THREE.Texture(), m = this.manager, loader = new THREE.ImageLoader(m), tag = 'paced:' + url;
+    loader.setCrossOrigin(this.crossOrigin); loader.setPath(this.path);
+    m.itemStart(tag);
+    loader.load(url, image => {
+      const give = () => texPace3((image.naturalWidth || image.width) * (image.naturalHeight || image.height), () => {
+        texture.image = image; texture.needsUpdate = true;
+        try { if (onLoad) onLoad(texture); } finally { m.itemEnd(tag); }
+      });
+      if (image && typeof image.decode === 'function') image.decode().then(give, give); else give();
+    }, onProgress, e => { m.itemEnd(tag); if (onError) onError(e); });
+    return texture;
+  };
+})();
+
+// Looks (shader programs) made ahead. Once per change of the scene, every look the scene can need (also hidden parts and
+// parts off screen) is handed to the card in one go; the card builds them side by side while the old picture stays up,
+// then the frame is drawn. Without the card's "parallel shader compile" this still hands them over in one go.
+function progExt3(r) {
+  if (r.cdPsc === undefined) { try { r.cdPsc = r.getContext().getExtension('KHR_parallel_shader_compile') || null; } catch (_) { r.cdPsc = null; } }
+  return r.cdPsc;
+}
+function progPrep3(v) {
+  const r = v.renderer, sc = v.scene, cam = v.cam; if (!r || !sc || !cam) return null;
+  // What changes a look besides the material: the lights (how many of each kind, which cast shadows) and the renderer.
+  const lit = {};
+  sc.traverseVisible(o => { if (o.isLight && o.layers.test(cam.layers)) { const k = o.type + (o.castShadow ? '+' : ''); lit[k] = (lit[k] || 0) + 1; } });
+  const sig = [r.shadowMap.enabled, r.shadowMap.type, r.toneMapping, r.outputEncoding, !!sc.environment, !!sc.fog, r.localClippingEnabled, JSON.stringify(lit)].join('|');
+  const seen = v.progSeen || (v.progSeen = new Set()); if (seen.size > 50000) seen.clear();
+  const objs = [];
+  sc.traverse(o => {
+    const ms = o.material; if (!ms) return;
+    const g = o.geometry, a = (g && g.attributes) || {}, f = o.type + (o.receiveShadow ? 1 : 0) + (a.color ? 1 : 0) + (a.tangent ? 1 : 0) + (a.uv2 ? 1 : 0) + (g && g.morphAttributes && Object.keys(g.morphAttributes).length ? 1 : 0);
+    let add = false;
+    // 0.64.506: a look cut by its own planes (rooms cut at their doorways) is left to the draw: three.js's compile() builds
+    // it with the cut-plane count of whatever was drawn last (it never sets them up), a wasted shader the draw then builds
+    // again with the right count (warm3d draws them ahead in Walk).
+    (Array.isArray(ms) ? ms : [ms]).forEach(m => { if (!m || (r.localClippingEnabled && m.clippingPlanes && m.clippingPlanes.length)) return; const k = m.uuid + m.version + f + sig; if (!seen.has(k)) { seen.add(k); add = true; } });
+    if (add) objs.push(o);
+  });
+  if (!objs.length) return null;
+  const before = new Set(r.info.programs);
+  // A stand-in for the scene that lights and surrounds the same way but only lists the parts with a new look.
+  const px = v.progProxy && v.progProxy.cdOf === sc ? v.progProxy : (v.progProxy = Object.assign(Object.create(sc), { cdOf: sc }));
+  px.traverse = cb => objs.forEach(cb);
+  const chk = r.debug.checkShaderErrors; r.debug.checkShaderErrors = false;
+  try { r.compile(px, cam); } catch (e) { console.warn('progPrep3', e); } finally { r.debug.checkShaderErrors = chk; }
+  return r.info.programs.filter(p => !before.has(p));
+}
+// True once every look handed over is built (or after 6 s, or when the card can't tell): then the frame is drawn.
+function progReady3(v) {
+  const w = v.progWait; if (!w) return true;
+  const r = v.renderer, gl = r.getContext(), ext = progExt3(r);
+  const done = !ext || performance.now() - w.t0 > 6000 || w.list.every(p => !p.program || gl.getProgramParameter(p.program, ext.COMPLETION_STATUS_KHR));
+  if (!done) return false;
+  v.progWait = null;
+  // The error report three.js gives when it builds a look itself (checkShaderErrors), for the looks built here.
+  w.list.forEach(p => { try { if (p.program && gl.getProgramParameter(p.program, gl.LINK_STATUS) === false) console.error('THREE.WebGLProgram: Shader Error - ' + gl.getProgramInfoLog(p.program)); } catch (_) {} });
+  return true;
+}
+// Called at the top of Viewer3D.draw for a frame: false = keep the picture on screen and try again next frame.
+function progGate3(v) {
+  if (v.progDirty && !v.progWait) {
+    const now = performance.now();
+    // Door swings and other moving frames ask for this every frame; looking every 200 ms is plenty.
+    if (!v.progAt || now - v.progAt > 200 || v.progNow) {
+      v.progDirty = false; v.progNow = false; v.progAt = now;
+      const list = progPrep3(v);
+      if (list && list.length && progExt3(v.renderer)) v.progWait = { list, t0: now };
+    }
+  }
+  return progReady3(v);
+}
+
+// Pictures not on the card yet (parts off screen, hidden parts) sent a few per frame, then done().
+function texWarm3(v, done) {
+  const r = v.renderer, list = [], seen = new Set();
+  const tex = t => {
+    if (!t || !t.isTexture || seen.has(t) || t.isRenderTargetTexture || t.isCubeTexture || !t.image || t.version < 1) return; seen.add(t);
+    if (r.properties.get(t).__version !== t.version) list.push(t);
+  };
+  v.scene.traverse(o => [].concat(o.material || []).forEach(m => { if (m) ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'alphaMap', 'emissiveMap', 'bumpMap', 'lightMap', 'displacementMap'].forEach(k => tex(m[k])); }));
+  if (!list.length) return done();
+  const step = () => {
+    if (!v.ok) return done();
+    const t0 = performance.now();
+    while (list.length && (performance.now() - t0 < 6)) { const t = list.shift(); try { if (r.properties.get(t).__version !== t.version) r.initTexture(t); } catch (_) {} }
+    if (list.length) requestAnimationFrame(step); else done();
+  };
+  requestAnimationFrame(step);
+}
+
+// A helper thread for picture work. The made-up pictures (floor, wood, stone) are written by their own functions (pure
+// pixel loops in view3d.js), sent to the thread as text; a stained veneer is read and recolored there. Anything that can't
+// run there (an old browser, a page that forbids it) is done here like before.
+const PICW = { w: null, n: 0, cb: {}, bad: false };
+function picWorker3() {
+  if (PICW.w || PICW.bad) return PICW.w;
+  try {
+    if (typeof Worker !== 'function' || typeof OffscreenCanvas !== 'function') throw new Error('no worker');
+    const fns = ['noise2', 'floorPixels', 'woodPixels', 'stonePixels', 'wallFinPixels'].map(n => typeof window[n] === 'function' ? window[n].toString() : '').join('\n');
+    const src = `'use strict';\nconst hexRGB = ${hexRGB.toString()};\n${fns}\n` + `
+const MAKE = { floorPixels: typeof floorPixels === 'function' ? floorPixels : null, woodPixels: typeof woodPixels === 'function' ? woodPixels : null, stonePixels: typeof stonePixels === 'function' ? stonePixels : null, wallFinPixels: typeof wallFinPixels === 'function' ? wallFinPixels : null };
+onmessage = async e => {
+  const q = e.data;
+  try {
+    let d;
+    if (q.make) { d = new Uint8ClampedArray(q.w * q.h * 4); MAKE[q.make](d, q.w, q.h, ...q.args); }
+    else {
+      const bm = await createImageBitmap(q.blob), oc = new OffscreenCanvas(q.w, q.h), x = oc.getContext('2d');
+      x.drawImage(bm, 0, 0, q.w, q.h); if (bm.close) bm.close();
+      d = x.getImageData(0, 0, q.w, q.h).data;
+      const L = q.lut; for (let i = 0; i < d.length; i += 4) { d[i] = L[0][d[i]]; d[i + 1] = L[1][d[i + 1]]; d[i + 2] = L[2][d[i + 2]]; }
+    }
+    postMessage({ id: q.id, d }, [d.buffer]);
+  } catch (err) { postMessage({ id: q.id, err: String(err && err.message || err) }); }
+};`;
+    const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    w.onmessage = e => { const f = PICW.cb[e.data.id]; delete PICW.cb[e.data.id]; if (f) f(e.data); };
+    w.onerror = () => { PICW.bad = true; const cbs = PICW.cb; PICW.cb = {}; Object.values(cbs).forEach(f => f({ err: 'worker failed' })); };
+    PICW.w = w;
+  } catch (_) { PICW.bad = true; }
+  return PICW.w;
+}
+// Sends job q to the helper thread; done({ d } or { err }). False when there is no helper thread (do it here instead).
+// A job with url: the picture is fetched here (the page's own way to its files) and handed over as it came.
+function picWork3(q, done) {
+  const w = picWorker3(); if (!w) return false;
+  const id = ++PICW.n; LOADS.n++;
+  PICW.cb[id] = res => { LOADS.n = Math.max(0, LOADS.n - 1); LOADS.at = performance.now(); done(res); };
+  const send = m => { try { w.postMessage(m); } catch (e) { const f = PICW.cb[id]; delete PICW.cb[id]; if (f) f({ err: String(e) }); } };
+  if (q.url) fetch(q.url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }).then(blob => send({ ...q, url: undefined, blob, id }), e => { const f = PICW.cb[id]; delete PICW.cb[id]; if (f) f({ err: String(e) }); });
+  else send({ ...q, id });
+  return true;
+}
+// A made-up picture w x h by maker (floorPixels / woodPixels / stonePixels / wallFinPixels with args): a canvas now, in its plain color
+// (fill), with the real pixels put in once the helper thread has them; then every texture showing it is sent again.
+// Same pixels as working them out here, which is what happens without a helper thread.
+function lateCanvas3(w, h, maker, args, fill) {
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const g = cv.getContext('2d');
+  const put = d => { const img = g.createImageData(w, h); img.data.set(d); g.putImageData(img, 0, 0); };
+  const here = () => { const d = new Uint8ClampedArray(w * h * 4); window[maker](d, w, h, ...args); put(d); };
+  g.fillStyle = 'rgb(' + hexRGB(fill).join(',') + ')'; g.fillRect(0, 0, w, h); cv.cdLate = true;
+  const sent = picWork3({ make: maker, w, h, args }, res => {
+    if (res.err) here(); else put(res.d);
+    cv.cdLate = false;
+    texPace3(w * h, () => canvasRefresh3(cv));
+  });
+  if (!sent) { here(); cv.cdLate = false; }
+  return cv;
+}
+// Every texture that shows canvas cv (in a 3D view, or kept for the next build) is sent to the card again.
+function canvasRefresh3(cv) {
+  const hit = m => { if (m) ['map', 'bumpMap', 'roughnessMap', 'normalMap'].forEach(k => { const t = m[k]; if (t && t.image === cv) t.needsUpdate = true; }); };
+  if (typeof matCache3 === 'object') Object.values(matCache3).forEach(hit);
+  if (typeof grainAcross3 === 'function' && grainAcross3.c) grainAcross3.c.forEach(hit);
+  if (typeof realFloor3 === 'function' && realFloor3.m) hit(realFloor3.m);
+  if (typeof viewers !== 'undefined') viewers.forEach(v => { if (v && v.scene) v.scene.traverse(o => { if (o.material) [].concat(o.material).forEach(hit); }); if (v && v.requestRender) v.requestRender(); });
+}
+
+/* ---------- 0.64.506: the other rooms got ready in spare moments ----------
+   Ayden 2026-12-16: "while other rooms are the focus we can subtly load other rooms at a very low rate to not affect
+   performance so when we swap room for the first time in realistic mode it doesnt stop for a little", and "while im just
+   sitting in floor plan before i even click 3d can you load the realistic view". A room seen for the first time in
+   Realistic still waited on what only that room has: its models and pictures came in after it was drawn (so it was built
+   twice), its pictures went to the card, and its first build filled the caches (Covered Bridge scullery: 2 builds and 1.0 s
+   of building, 21 pictures sent; the second visit 1 build, 0.08 s, 2 pictures).
+   Now, in spare moments (no click, key, wheel or drag for 1.5 s, nothing loading, no frame waiting, no walk, print or walk
+   file), one room at a time is built into a stand-in that shares the 3D view's card but has its own scene, out of sight:
+   its models and pictures are read in, then it is built again with them, its looks are handed to the card (the same
+   lights as the view, lightRig3) and its pictures sent a few a frame (texWarm3); then the stand-in is let go. Opening the
+   room later builds it once from warm caches with nothing new to read, build or send. With the 3D view not up (floor plan,
+   elevation), the room you're in goes first. Each room once per job and look; nothing here changes what is drawn. */
+const RW3 = { t: 0, input: 0, done: new Set(), job: null, busy: false, quiet: new Set(), run: null };
+(function () {
+  if (typeof addEventListener !== 'function') return;
+  const mark = e => { if (e.type !== 'pointermove' || e.buttons) RW3.input = performance.now(); };
+  ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchstart'].forEach(k => addEventListener(k, mark, { capture: true, passive: true }));
+})();
+// What the warm-up is for: the Realistic look as the 3D view would show it (plain 3D and hidden line are quick already).
+function roomsWarmKey() {
+  if (typeof ui !== 'object' || !ui.render3d || ui.hidden3d) return null;
+  return [JSON.stringify(ui.layers || {}), ui.wallOp, !!ui.cutaway, typeof steadyNow === 'function' && steadyNow() ? 's' : ''].join('|');
+}
+// Asked for after every 3D build and every redraw of the room page; the timer starts again each time (so it waits while
+// you work).
+function roomsWarmSoon(ms = 1500) {
+  if (typeof THREE !== 'object' || typeof buildRoomScene !== 'function') return;
+  clearTimeout(RW3.t); RW3.t = setTimeout(roomsWarmTick, ms);
+}
+// Nothing else is going on.
+function roomsWarmFree(v) {
+  if (performance.now() - RW3.input < 1500 || document.hidden || loadsBusy()) return false;
+  if (typeof WALK === 'object' && (WALK.on || WALK.pending || WALK.warming)) return false;
+  if ((typeof WX === 'object' && WX.busy)) return false;
+  if (v && (v.raf || v.progWait || v.lost)) return false;
+  // The room on screen comes first: its own warm-up (warmSoon) is done.
+  if (v && ui.viewMode === '3d' && v.real && v.root.children[0] && v.warmed !== v.root.children[0]) return false;
+  return true;
+}
+function roomsWarmTick() {
+  RW3.t = 0;
+  if (RW3.run) return;
+  const key = roomsWarmKey(); if (!key || typeof S !== 'object' || !S.rooms || ui.tab !== 'room') return;
+  if (RW3.job !== S.job) { RW3.job = S.job; RW3.done.clear(); }
+  const shown = ui.viewMode === '3d' || (typeof pop3On === 'function' && pop3On());
+  // The room you're in is ready once the 3D view has drawn it; with no 3D up it is warmed first.
+  if (shown) RW3.done.add(S.roomId + '|' + key);
+  const todo = [S.rooms.find(r => r.id === S.roomId), ...S.rooms].filter(r => r && (r.walls || []).length && !RW3.done.has(r.id + '|' + key));
+  if (!todo.length) return;
+  if (typeof ensureRoomViewer === 'function') ensureRoomViewer();
+  const v = roomViewer; if (!v || !v.ok) return;
+  if (!roomsWarmFree(v)) return roomsWarmSoon(1000);
+  const id = todo[0].id;
+  RW3.run = { id, key, v };
+  const idle = f => (typeof requestIdleCallback === 'function' ? requestIdleCallback(f, { timeout: 4000 }) : setTimeout(f, 50));
+  // Each step waits for a spare moment; anything else starting in between puts the room back for later.
+  const step = (f, ms = 0) => setTimeout(() => idle(() => {
+    const r = RW3.run; if (!r || r.id !== id) return;
+    if (roomViewer !== v || roomsWarmKey() !== key || RW3.job !== S.job || !roomById(id)) return roomsWarmEnd(false);
+    if (!roomsWarmFree(v)) return step(f, 800);
+    try { f(); } catch (e) { console.warn('roomsWarm3', e); roomsWarmEnd(true); }
+  }), ms);
+  // 1: built once so its models and pictures start coming in. 2: once they're in, built again and got ready.
+  step(() => { roomStandInOff3(roomStandIn3(v, id), v); step(() => {
+    const w = roomStandIn3(v, id, true);
+    const t0 = performance.now(), list = RW3.run.list || [];
+    const sent = () => { roomStandInOff3(w, v); roomsWarmEnd(true); };
+    const wait = () => {
+      const p = RW3.run; if (!p || p.id !== id) return roomStandInOff3(w, v);
+      if (list.length && !progReady3(Object.assign(Object.create(w), { progWait: { list, t0 } })) && performance.now() - t0 < 8000) return setTimeout(wait, 100);
+      texWarm3(w, sent);
+    };
+    wait();
+  }, 300); });
+}
+function roomsWarmEnd(ok) {
+  const r = RW3.run; RW3.run = null; if (!r) return;
+  if (ok) RW3.done.add(r.id + '|' + r.key);
+  roomsWarmSoon(ok ? 800 : 1500);
+}
+// Builds room id into a stand-in of the 3D view v: the same card (renderer), its own scene and lights, nothing drawn.
+// ready: also hand its looks to the card. Everything the build sets for the view itself (which room is open, the house
+// layout, the lights shared out) is put back as it was.
+function roomStandIn3(v, id, ready) {
+  const w = Object.create(v);
+  Object.assign(w, { real: false, fitted: true, walk: false, raf: 0, progWait: null, progProxy: null, progDirty: false, houseBuilt: false, houseCut: false, beforeDraw: null, wallCuts: {}, hwc: null, warmed: null, mirT: 0 });
+  w.requestRender = () => {}; w.look = () => {};
+  // The view's lights as it draws them: the same high-water counts (lightRig3), so the looks match.
+  if (!v.rig) v.rig = { grp: new THREE.Group(), pads: {}, hi: [{}, {}], used: {} };
+  w.rig = { grp: new THREE.Group(), pads: {}, hi: v.rig.hi, used: {} };
+  // The view already Realistic: the stand-in takes the look without marking the shared materials for a rebuild.
+  w.setReal = function (on) { if (v.real === on) this.realLook(on); else Viewer3D.prototype.setReal.call(this, on); };
+  w.initScene();
+  const r = v.renderer, keepR = [r.shadowMap.enabled, r.shadowMap.type, r.shadowMap.autoUpdate, r.shadowMap.needsUpdate, r.toneMapping, r.toneMappingExposure, r.localClippingEnabled];
+  const keep = { room: S.roomId, R3, rv: roomViewer, house: typeof HOUSE3 === 'object' ? { ...HOUSE3 } : null, ceil: typeof AUTO_CEIL === 'object' ? AUTO_CEIL.n : 0, autoN: typeof WALK === 'object' ? WALK.autoN : 0 };
+  RW3.busy = true;
+  try {
+    S.roomId = id; R3 = true; roomViewer = w;
+    const hi0 = JSON.stringify(v.rig.hi);
+    buildRoomScene(w);
+    if (ready) {
+      const list = typeof warmPrep3 === 'function' ? warmPrep3(w, true) : null;
+      if (typeof keepLooks3 === 'function') keepLooks3(w);
+      if (RW3.run) RW3.run.list = list || [];
+      // A room with more lights of a kind than the view has drawn raised the view's light layout: the view hands its own
+      // looks for it to the card now, while nothing is going on (lightRig3 marks it), not on the next turn of the camera.
+      if (JSON.stringify(v.rig.hi) !== hi0) setTimeout(() => v.requestRender(), 0);
+    }
+  } finally {
+    RW3.busy = false;
+    S.roomId = keep.room; R3 = keep.R3; roomViewer = keep.rv;
+    if (keep.house) Object.assign(HOUSE3, keep.house);
+    if (typeof AUTO_CEIL === 'object') AUTO_CEIL.n = keep.ceil;
+    if (typeof WALK === 'object') WALK.autoN = keep.autoN;
+    [r.shadowMap.enabled, r.shadowMap.type, r.shadowMap.autoUpdate, r.shadowMap.needsUpdate, r.toneMapping, r.toneMappingExposure, r.localClippingEnabled] = keepR;
+  }
+  return w;
+}
+// Lets the stand-in go: its own pieces' buffers are freed; anything it shares with the view (a kept piece) stays.
+function roomStandInOff3(w, v) {
+  const live = new Set(); v.scene.traverse(o => { if (o.geometry) live.add(o.geometry); });
+  w.root.traverse(o => { if (o.geometry && !live.has(o.geometry)) o.geometry.dispose(); });
+  while (w.root.children.length) w.root.remove(w.root.children[0]);
+  w.scene = w.root = null;
+}

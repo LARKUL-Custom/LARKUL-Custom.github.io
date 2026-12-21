@@ -31,6 +31,8 @@ function parseLen(str) {
   let mm = false;
   if (/mm$/.test(str)) { mm = true; str = str.replace(/mm$/, '').trim(); }
   let m, v;
+  // 0.64.437: feet and inches the way drawings write them (3'-2", 2' 10 1/2, 1'), before this NaN.
+  if (!mm && (m = str.match(/^(\d+(?:\.\d+)?)\s*['’]\s*-?\s*(.*)$/))) { const r = m[2].trim(), i = r ? parseLen(r) : 0; return i >= 0 ? +m[1] * 12 + i : NaN; }
   if ((m = str.match(/^(-?\d+)[\s-]+(\d+)\/(\d+)$/))) v = (+m[1] < 0 ? -1 : 1) * (Math.abs(+m[1]) + m[2] / m[3]);
   else if ((m = str.match(/^(\d+)\/(\d+)$/))) v = m[1] / m[2];
   else if (/^-?\d*\.?\d+$/.test(str)) v = parseFloat(str);
@@ -48,12 +50,15 @@ const PARAM_DEFS = [
   { k: 'toeSkin', g: 'base', label: 'Toe skin', type: 'select', cats: ['Base', 'Tall'], options: [{ v: 'on', l: 'Add automatically (3/4, finish material)' }, { v: 'off', l: 'Leave off' }] },
   { k: 'toeKickHeight', g: 'base', label: 'Toe kick / feet height', type: 'len', cats: ['Base', 'Tall'] },
   { k: 'toeKickSetback', g: 'base', label: 'Toe kick / toe skin setback', type: 'len', cats: ['Base', 'Tall'] },
+  { k: 'toeFlush', g: 'base', label: 'Toe skin flush with the fronts (furniture plinth, on legs)', type: 'select', cats: ['Base', 'Tall'], options: [{ v: '', l: 'Set back' }, { v: 'on', l: 'Flush with the fronts' }] },
+  { k: 'toeArch', g: 'base', label: 'Arched toe skin: rise (blank = straight, on legs)', type: 'len', cats: ['Base', 'Tall'] },
+  { k: 'toeFootW', g: 'base', label: 'Arched toe skin: foot width at each end', type: 'len', cats: ['Base', 'Tall'] },
   { k: 'toeSkinMaxL', g: 'base', label: 'Toe skin stock length (longer ones split)', type: 'len', cats: ['Base', 'Tall'] },
   // 0.57.0 (bids): an ADA toe kick is 9" high and at least 6" deep (adaParams in bidprod.js).
   { k: 'ada', g: 'base', label: 'ADA toe kick (9" high, 6" deep)', type: 'select', cats: ['Base', 'Tall'], options: [{ v: '', l: 'Off' }, { v: 'on', l: 'On' }] },
   { k: 'feetCount', g: 'base', label: 'Feet per cabinet (0 = automatic)', type: 'int', cats: ['Base', 'Tall'] },
   { k: 'stretcherWidth', g: 'box', label: 'Top stretcher width', type: 'len', cats: ['Base'] },
-  { k: 'sinkApron', g: 'box', label: 'Sink base front: upright apron this tall (0 = flat stretcher)', type: 'len', cats: ['Base'] },
+  { k: 'sinkApron', g: 'box', label: 'Sink cabinets: apron behind the false front this tall (0 = flat stretcher)', type: 'len', cats: ['Base'] },
   // 0.55.44, from Ayden's Mozaik library: a stretcher under the top drawer of a stack, a fixed shelf over a stack with a door above.
   { k: 'drawerRails', g: 'box', label: 'Stretchers and fixed shelves at face splits (drawer stacks and door stops)', type: 'select', options: [{ v: 'on', l: 'Add automatically (like Mozaik)' }, { v: 'off', l: 'Leave off' }] },
   // 0.55.15 (Ayden 2026-11-09): every cabinet gets top and bottom nailers unless its back or construction says otherwise.
@@ -81,6 +86,11 @@ const PARAM_DEFS = [
   { k: 'frontSideReveal', g: 'fronts', label: 'Front side reveal', type: 'len' },
   { k: 'frontTopReveal', g: 'fronts', label: 'Front top reveal', type: 'len' },
   { k: 'frontBottomReveal', g: 'fronts', label: 'Front bottom reveal', type: 'len' },
+  { k: 'insetReveal', g: 'fronts', label: 'Inset reveal (frameless inset, all round and between fronts)', type: 'len' },
+  // 0.64.196 (Ayden 2026-12-03): drawer pulls centred or near the top (drawerPullDown in build.js). Not in SHOP_PARAMS, so a
+  // blank pick follows the door template (Drawer from top) and old jobs stay the same.
+  { k: 'drawerPullAt', g: 'fronts', label: 'Drawer pulls', type: 'select', options: [{ v: '', l: 'From door template' }, { v: 'center', l: 'Centered on the front' }, { v: 'top', l: 'Near the top of the front' }] },
+  { k: 'drawerPullTop', g: 'fronts', label: 'Drawer pull down from the top (near the top; blank = middle of the top rail, 2" on slabs)', type: 'len' },
   { k: 'hingeSide', g: 'fronts', label: 'Single door hinge side', type: 'select', options: ['L', 'R'] },
   { k: 'hingeInset', g: 'fronts', label: 'Hinge from top of door', type: 'len' },
   { k: 'hingeInsetB', g: 'fronts', label: 'Hinge from bottom of door', type: 'len' },
@@ -93,7 +103,7 @@ const PARAM_DEFS = [
 const PARAM_GROUPS = [['base', 'Legs and toe kick'], ['box', 'Cabinet construction'], ['shelves', 'Shelves'], ['fronts', 'Doors and drawer fronts'], ['drawers', 'Drawer boxes']];
 const SHOP_PARAMS = {
   baseType: 'feet', toeSkin: 'on', feetCount: 0, toeKickHeight: 4, toeKickSetback: 3, stretcherWidth: 4, nailers: 'both', nailerWidth: 4, backInset: 0.8125, dadoDepth: 0.25, sinkApron: 7, grooveClear: 0.03125,
-  shelfCount: 1, shelfFrontSetback: 0.25, pinZoneInset: 2.5, shelfDrill: 'set', shelfHoles: 5, frontGap: 0.125, doorOff: 0.125, frontSideReveal: 0.0625,
+  shelfCount: 1, shelfFrontSetback: 0.0625, pinZoneInset: 2.5, shelfDrill: 'set', shelfHoles: 5, frontGap: 0.125, doorOff: 0.125, frontSideReveal: 0.0625,
   frontTopReveal: 0.125, frontBottomReveal: 0.125, hingeSide: 'L', hingeInset: 4, hingeInsetB: 4, pocketGap: 2, drawerBottomDado: 0.25, toeSkinMaxL: 96, shelfMinSep: 0, backLBMinW: 0, backLBThru: 'blind', drawerBox: 'dovetail', dovetailPin: 0, drawerRails: 'on',
 };
 const R = (type, h, count = 1) => ({ type, h, count });
@@ -112,16 +122,17 @@ const FACE_PRESETS = [
 ];
 // Interior inserts a cabinet can hold. Roll-outs, dividers and tray dividers make parts; the rest go on the hardware list.
 const INSERT_TYPES = [
-  { id: 'rollout', name: 'Roll-out shelves', fields: ['n', 'h'], def: { n: 2, h: 4 }, hint: 'Drawer boxes on slides behind the doors, spaced evenly in the bottom door opening.' },
+  { id: 'rollout', name: 'Roll-out shelves', fields: ['n', 'h', 'z'], def: { n: 2, h: 4 }, hint: 'Drawer boxes on slides behind the doors, spaced evenly in the bottom door opening. Up from bottom places one at its own height (a hidden drawer at the top over a waste bin: the bin stops under it).' },
   { id: 'divider', name: 'Vertical divider', fields: ['x'], def: { x: '*' }, hint: 'Full-height partition. Adjustable shelves are split in two.' },
-  { id: 'traydiv', name: 'Tray dividers', fields: ['n'], def: { n: 3 }, hint: 'Upright slats for baking sheets and trays.' },
-  { id: 'trash', name: 'Pull-out waste bin', fields: ['name'], def: { name: 'Double 35 qt pull-out waste bin' } },
+  { id: 'traydiv', name: 'Tray dividers', fields: ['n', 'thick', 'dado'], def: { n: 3, thick: 0.25, dado: 'on' }, hint: 'Upright slats for baking sheets and trays, spaced evenly across the opening. Dadoed: they sit in grooves cut in the cabinet bottom and top, as wide as the divider is thick.' },
+  { id: 'trash', name: 'Pull-out waste bin', fields: ['name', 'canH'], def: { name: 'Double 35 qt pull-out waste bin' }, hint: 'Can height: the cans it holds (taller cans, a taller frame); empty = as tall as the bin frame.' },
   { id: 'lazy', name: 'Lazy susan', fields: ['name'], def: { name: 'Lazy susan, 2 shelf' } },
   { id: 'rotray', name: 'Roll-out trays', fields: ['n', 'h'], def: { n: 1, h: 2.5 }, hint: 'Low-sided roll-outs on slides behind the doors.' },
   { id: 'roshelf', name: 'Roll-out shelves (lip only)', fields: ['n', 'h'], def: { n: 1, h: 1.5 }, hint: 'A shelf on slides with a small lip all round.' },
   { id: 'rod', name: 'Closet rod', fields: ['name'], def: { name: 'Closet rod' }, hint: 'A rod across the opening, with a pair of flanges. Goes on the hardware list with its length.' },
   { id: 'separator', name: 'Separator', fields: ['x'], def: { x: '*' }, hint: 'An upright panel splitting this one opening.' },
   { id: 'pullout', name: 'Full-height pull-out', fields: ['name'], def: { name: 'Pull-out' }, hint: 'A pull-out that fills its opening, like a spice, paper towel or organizer pull-out. Goes on the hardware list.' },
+  { id: 'drawerins', name: 'Drawer insert', fields: ['name'], def: { name: 'Drawer insert' }, hint: 'Sits in a drawer box: spice tray, cutlery or utility tray, knife block, peg board (woodins.js). Drop it on a drawer. Goes on the hardware list and shows in the drawer in 3D.' },
   { id: 'other', name: 'Accessory (hardware list only)', fields: ['name'], def: { name: 'Accessory' }, hint: 'Corbels, utensil organizers and other bought pieces that build nothing. Goes on the hardware list with its name.' },
 ];
 // Part kinds for edgebanding. Edges follow the part's machining coordinates:
@@ -135,7 +146,8 @@ const PART_KINDS = [
   { id: 'back', name: 'Back', edges: { L1: 'Left', L2: 'Right', W1: 'Bottom', W2: 'Top' } },
   { id: 'toekick', name: 'Toe kick', edges: { L1: 'Bottom', L2: 'Top', W1: 'Left end', W2: 'Right end' } },
   { id: 'ladder', name: 'Ladder base rails and rungs', edges: { L1: 'Bottom', L2: 'Top', W1: 'End 1', W2: 'End 2' } },
-  { id: 'shelf', name: 'Adjustable shelves', edges: { L1: 'Front', L2: 'Back', W1: 'Left end', W2: 'Right end' } },
+  { id: 'shelf', name: 'Fixed shelves', edges: { L1: 'Front', L2: 'Back', W1: 'Left end', W2: 'Right end' } },
+  { id: 'adjShelf', name: 'Adjustable shelves', edges: { L1: 'Front', L2: 'Back', W1: 'Left end', W2: 'Right end' } },
   { id: 'divider', name: 'Dividers', edges: { L1: 'Front', L2: 'Back', W1: 'Bottom', W2: 'Top' } },
   { id: 'door', name: 'Doors and false fronts', edges: { L1: 'Left', L2: 'Right', W1: 'Bottom', W2: 'Top' } },
   { id: 'drawerFront', name: 'Drawer fronts', edges: { L1: 'Left', L2: 'Right', W1: 'Bottom', W2: 'Top' } },
@@ -149,8 +161,20 @@ const PART_KINDS = [
 ];
 const partKind = id => PART_KINDS.find(k => k.id === id) || PART_KINDS[0];
 const EB_ROLL = { cost: 25, ft: 600 };
+// 0.64.250 RULE (Ayden 2026-12-05: "as a standard we do matching edgebanding to the color or stain to look better"): the
+// Matching band takes the color or stain of what it is on (ebMatchLook), so one band stands for every finish color.
+const EB_MATCH = 'eb-match';
+const ebMatchBand = () => ({ id: EB_MATCH, name: 'Matching (finish color or stain)', match: true, thickMM: 1, width: 0.875, color: '#9c9f8a' });
+// 0.64.443: adjustable shelves have their own band rule (part kind adjShelf). The White band stays in the library to pick.
+// 0.64.453 RULE (Ayden 2026-12-16: "the inside shelves should follow material color, like white melamine is white and this
+// pelee island would have pelee island"): shelves are banded Matching, and Matching on a shelf is the shelf's own material
+// as it shows inside the box (ebMatchLook), so the 0.64.443 white rule and its painted exception are one rule now.
+const EB_WHITE = 'eb-white';
+const ebWhiteBand = () => ({ id: EB_WHITE, name: 'White 1 mm', thickMM: 1, width: 0.875, color: '#f4f4f1' });
 function defaultEdgebands() {
   return [
+    ebMatchBand(),
+    ebWhiteBand(),
     { id: 'eb-maple', name: 'Maple veneer 0.5 mm', thickMM: 0.5, width: 0.875, color: '#e2c896' },
     { id: 'eb-oak', name: 'White oak veneer 0.5 mm', thickMM: 0.5, width: 0.875, color: '#c9a77a' },
     { id: 'eb-pvc', name: 'PVC 1 mm, match fronts', thickMM: 1, width: 0.875, color: '#f1f0ec' },
@@ -161,11 +185,11 @@ function defaultPartTemplates() {
   const e = (L1 = '', L2 = '', W1 = '', W2 = '') => ({ L1, L2, W1, W2 }), all = b => e(b, b, b, b);
   return [
     { id: 'pt-std', name: 'Standard: front edges', rules: {
-      side: e('eb-maple'), topbot: e('eb-maple'), stretcher: e('eb-maple'), shelf: e('eb-maple'), divider: e('eb-maple'), spacer: e('', '', 'eb-maple'),
-      door: all('eb-pvc'), drawerFront: all('eb-pvc'), applied: all('eb-pvc'), drawerBox: e('', 'eb-birch') } },
+      side: e(EB_MATCH), topbot: e(EB_MATCH), stretcher: e(EB_MATCH), shelf: e(EB_MATCH), adjShelf: e(EB_MATCH), divider: e(EB_MATCH), spacer: e('', '', 'eb-maple'),
+      door: all(EB_MATCH), drawerFront: all(EB_MATCH), applied: all(EB_MATCH), drawerBox: e('', 'eb-birch') } },
     { id: 'pt-exposed', name: 'Exposed: fronts plus top and bottom ends', rules: {
-      side: e('eb-maple', '', 'eb-maple', 'eb-maple'), topbot: e('eb-maple'), stretcher: e('eb-maple'), shelf: e('eb-maple'), divider: e('eb-maple', '', '', 'eb-maple'), spacer: e('', '', 'eb-maple'),
-      door: all('eb-pvc'), drawerFront: all('eb-pvc'), applied: all('eb-pvc'), drawerBox: e('', 'eb-birch'), toekick: e('', '', 'eb-maple', 'eb-maple') } },
+      side: e(EB_MATCH, '', EB_MATCH, EB_MATCH), topbot: e(EB_MATCH), stretcher: e(EB_MATCH), shelf: e(EB_MATCH), adjShelf: e(EB_MATCH), divider: e(EB_MATCH, '', '', EB_MATCH), spacer: e('', '', 'eb-maple'),
+      door: all(EB_MATCH), drawerFront: all(EB_MATCH), applied: all(EB_MATCH), drawerBox: e('', 'eb-birch'), toekick: e('', '', EB_MATCH, EB_MATCH) } },
     { id: 'pt-none', name: 'No edgebanding', rules: {} },
   ];
 }
@@ -176,8 +200,32 @@ function ensureEdgeLibs(s) {
   s.edgebands.forEach(b => { if (b.rollCost == null) b.rollCost = EB_ROLL.cost; if (b.rollFt == null) b.rollFt = EB_ROLL.ft; });
   if (!Array.isArray(s.partTemplates) || !s.partTemplates.length) s.partTemplates = defaultPartTemplates();
   if (s.job && s.job.defaults && !s.job.defaults.partT) s.job.defaults.partT = s.partTemplates[0].id;
+  // 0.64.250: matching banding is the shop standard. Every saved job gets the Matching band once, and its part templates
+  // band the cabinet's own show edges with it (box front edges, shelves, dividers, fronts, panels, fillers, toe kicks).
+  // Drawer boxes, roll-out spacers, backs and ladder bases keep their own band. A band picked after this stays.
+  if (!s.edgebands.some(b => b.id === EB_MATCH)) { const mp = s.edgebands.find(b => b.id === 'eb-maple') || {}; s.edgebands.unshift({ ...ebMatchBand(), rollCost: mp.rollCost ?? EB_ROLL.cost, rollFt: mp.rollFt ?? EB_ROLL.ft }); }
+  if (!s.ebMatch) {
+    s.ebMatch = 1;
+    (s.partTemplates || []).forEach(t => Object.entries(t.rules || {}).forEach(([k, r]) => { if (!EB_MATCH_KINDS.includes(k) || !r) return; EDGE_KEYS.forEach(e => { if (r[e]) r[e] = EB_MATCH; }); }));
+  }
+  // 0.64.443: the White band is the shop standard for adjustable shelves. Until now one "shelf" rule banded fixed and
+  // adjustable shelves alike; each saved part template gets an adjustable shelf rule once, white on the edges its shelf
+  // rule banded. A band picked for adjustable shelves after this stays.
+  if (!s.edgebands.some(b => b.id === EB_WHITE)) { const mp = s.edgebands.find(b => b.id === 'eb-maple') || {}; const i = s.edgebands.findIndex(b => b.id === EB_MATCH); s.edgebands.splice(i + 1, 0, { ...ebWhiteBand(), rollCost: mp.rollCost ?? EB_ROLL.cost, rollFt: mp.rollFt ?? EB_ROLL.ft }); }
+  if (!s.ebAdjWhite) {
+    s.ebAdjWhite = 1;
+    (s.partTemplates || []).forEach(t => { if (!t.rules || t.rules.adjShelf) return; const r = t.rules.shelf || {}; t.rules.adjShelf = Object.fromEntries(EDGE_KEYS.map(e => [e, r[e] ? EB_WHITE : ''])); });
+  }
+  // 0.64.453: shelves band in their own material color (Matching). The white the 0.64.443 step put on adjustable shelves
+  // becomes Matching once per job; a band picked after this stays.
+  if (!s.ebShelfMatch) {
+    s.ebShelfMatch = 1;
+    (s.partTemplates || []).forEach(t => { const r = t.rules && t.rules.adjShelf; if (r) EDGE_KEYS.forEach(e => { if (r[e] === EB_WHITE) r[e] = EB_MATCH; }); });
+  }
   return s;
 }
+// The part kinds whose banding matches the cabinet (the rest are inside the drawers or behind the box).
+const EB_MATCH_KINDS = ['side', 'topbot', 'stretcher', 'shelf', 'divider', 'door', 'drawerFront', 'frame', 'applied', 'filler', 'toekick', 'faceFrame'];
 // Door designer: frame, panel and panel design options. Older door styles get these defaults.
 const DOOR_DEFAULTS = {
   stile: 2.25, rail: 2.25, midRails: 0, midRailW: 0, midStiles: 0, midStileW: 0, pocketDepth: 0.25, tenon: 0.375,
@@ -220,24 +268,52 @@ const DOOR_EXPORTS = [{ v: 'bywater', l: 'Bywater' }, { v: 'form', l: 'Order for
 const doorExportOf = s => DOOR_EXPORTS.some(x => x.v === s.doorExport) ? s.doorExport : 'bywater';
 // Bywater's dropdown values, letter for letter (their import fails on anything else). First of each list is the shop standard.
 const BYWATER = {
-  product: ['Engineered Panel', 'Hardwood Slab', '5 Piece Melamine'],
+  // 0.64.286: glass doors (every opening see-through) go on as Bywater's Glass Ready products, panel profile cut for glass.
+  product: ['Engineered Panel', 'Hardwood Slab', '5 Piece Melamine', 'Glass Ready', 'Glass Ready - Mullions'],
   folder: ['Left'],
   wood: ['Oak White', 'Oak White (Rift)', 'Oak White (Qtr Sawn)', 'Oak White (Rustic)', 'Oak Red', 'Oak Red (Rift)', 'Maple', 'Maple Soft (Paint Grade)', 'Alder', 'Alder (Rustic)', 'Black Walnut', 'Cherry', 'Hickory Calico', 'Poplar', 'Sapele',
     // Bywater's melamine colors (5 Piece Melamine), letter for letter from their order page 2026-11-18.
     'Pearl White 043', 'Polar White', 'White', 'Drift Loud G92', 'Gregio Notte G86', 'Gregio Pine W29', 'Morning Fog 596', 'Natural Elm 574', 'Natural Rustik G88', 'Takase Teak 529', 'Midnight Run L39', 'Natural Halifax Oak H1180 ST37', 'Vicenza Oak', 'Fog Grey KMD722', 'Natural Maple KMD748', 'Willow Velvet', 'Non Stocked Color (Additional charges will be added)'],
   face: ['Vertical Grain', 'Horizontal Grain', 'V-Groove 2" Apart', '1/8" Square Groove 2" Apart'],
-  profile: ['P4- 1/4" Flat Panel', 'P3- 3/8" Flat Panel', 'P2- 4 Step', 'P5- Scoop', 'P27- Ogee'],
+  profile: ['P4- 1/4" Flat Panel', 'P3- 3/8" Flat Panel', 'P2- 4 Step', 'P5- Scoop', 'P27- Ogee', 'Cut for Glass', 'Glass Mullions', 'P14- 1-1/4" Step Bevel'],
   panel: ['1/4" Oak White Veneer', '1/4" MDF No Veneer', '3/8" MDF No Veneer', '3/4" HDM No Veneer', '1/4" Oak White (Rift) Veneer', '1/4" Maple Veneer',
     // 0.64.108: a veneer panel to match each wood, letter for letter from Bywater's Engineered Panel form 2026-12-01.
     '1/4" Oak White (Rustic) Veneer', '1/4" Oak White (Qtr Sawn) Veneer', '1/4" Oak Red Veneer', '1/4" Oak Red (Rift) Veneer', '1/4" Alder Veneer', '1/4" Alder (Rustic) Veneer',
     '1/4" Black Walnut Veneer', '1/4" Cherry Veneer', '1/4" Hickory Calico Veneer', '1/4" Sapele Veneer'],
-  sr: ['SR3- Square', 'SR1- 1/4" Bead', 'SR4- Bevel', 'SR6- Centered Square', 'SR22- Inverted Square'],
+  sr: ['SR3- Square', 'SR1- 1/4" Bead', 'SR4- Bevel', 'SR6- Centered Square', 'SR22- Inverted Square', 'SR24- Step Bevel', 'SR25- 3/4" Drop Bevel', 'SR26- Bevel Deep'],
   edge: ['E2- None', 'E4- Eased Top', 'E5- 1/4" Bevel', 'E7- 1/4" Round', 'E18- 1/8" Radius'],
 };
 const DOOR_TYPES = [{ v: 'slab', l: 'Slab (one flat piece)' }, { v: 'routed', l: 'One-piece routed (CNC carves the frame look)' }, { v: 'twopiece', l: 'Two-piece (CNC cuts the 3/4 frame, separate recessed panel)' }, { v: 'fivepiece', l: 'Stiles and rails with a separate panel' }];
 // Doors whose frame is cut from one sheet on the CNC.
 const cncFramed = ds => ds.type === 'routed' || ds.type === 'twopiece';
-const PANEL_TYPES = [{ v: 'flat', l: 'Flat panel' }, { v: 'raised', l: 'Raised panel' }, { v: 'insert', l: 'Separate panel (set in from the back)' }, { v: 'glass', l: 'Glass' }, { v: 'open', l: 'Open (no panel)' }];
+/* 0.64.280 (Ayden 2026-12-07: "allow me to change the panels if i wanted to, to like cut through and glass and whatever i want";
+   "i want to be able to swap doors to glass when i want or whatever i want"). What can fill an opening: a panel, nothing
+   (cut through and open), or an inlay: a bought piece set into a rabbet from the back (glass of every kind, metal mesh, cane).
+   Inlays are priced per sq ft of the opening (Settings › Shop › Glass and inserts; these are only the starting numbers) and go
+   on the hardware list by size. fill/line = the 2D drawing, c3/op/rough = the 3D look. */
+const INLAYS = {
+  glass: { l: 'Clear glass', bom: 'Glass', rate: 12, fill: '#cfe3ec', c3: 0xbcd9e8, op: 0.3, rough: 0.05 },
+  frosted: { l: 'Frosted glass', bom: 'Frosted glass', rate: 16, fill: '#e6eef1', c3: 0xeef4f6, op: 0.82, rough: 0.6 },
+  seeded: { l: 'Seeded glass (bubbles)', bom: 'Seeded glass', rate: 24, fill: '#d6e6e4', c3: 0xcfe2df, op: 0.38, rough: 0.12, dots: 1 },
+  reeded: { l: 'Reeded (fluted) glass', bom: 'Reeded glass', rate: 28, fill: '#dbe8ee', c3: 0xdde9ee, op: 0.62, rough: 0.3, flutes: 1 },
+  mesh: { l: 'Metal mesh (grille)', bom: 'Metal mesh', rate: 30, fill: '#8d8f8c', c3: 0x7b7d7a, op: 0.75, rough: 0.45, metal: 1, grid: 1 },
+  cane: { l: 'Cane webbing', bom: 'Cane webbing', rate: 14, fill: '#d8bf8a', c3: 0xc9ab70, op: 0.9, rough: 0.8, grid: 1 },
+};
+const isInlay = pt => !!INLAYS[pt];
+const isGlassPt = pt => pt === 'glass' || pt === 'frosted' || pt === 'seeded' || pt === 'reeded';
+// Cut through the door: nothing solid in the opening (an inlay or nothing at all).
+const seeThruPt = pt => isInlay(pt) || pt === 'open';
+// A style (after any swap) with an inlay in any opening: you see into the cabinet through it.
+const dsHasInlay = ds => !!ds && ds.type !== 'slab' && (isInlay(ds.panelType) || (ds.fieldPanels || []).some(isInlay));
+const PANEL_TYPES = [{ v: 'flat', l: 'Flat panel' }, { v: 'raised', l: 'Raised panel' }, { v: 'insert', l: 'Separate panel (set in from the back)' },
+  ...Object.entries(INLAYS).map(([v, o]) => ({ v, l: o.l })), { v: 'open', l: 'Open (cut through, nothing in it)' }];
+// The shape of an opening: square (the opening itself) or a shape cut inside it (the frame fills the rest).
+// 'custom' = the style's own points (cutPts), in % of the opening across and up from its bottom left corner.
+const CUT_SHAPES = [{ v: '', l: 'Square (the whole opening)' }, { v: 'arch', l: 'Arch top' }, { v: 'cathedral', l: 'Cathedral (pointed top)' }, { v: 'round', l: 'Circle' },
+  { v: 'oval', l: 'Oval' }, { v: 'diamond', l: 'Diamond' }, { v: 'octagon', l: 'Octagon' }, { v: 'custom', l: 'My own shape (points)' }];
+// The quick swap on one door, an opening or a whole cabinet's doors (Panel pick): keep the style's panels, a solid panel,
+// or any see-through fill. A style is a shape; this only changes what is in its openings, so no extra styles get made.
+const PANEL_SWAPS = [{ v: '', l: 'As the style' }, { v: 'solid', l: 'Solid panel' }, ...PANEL_TYPES.filter(p => seeThruPt(p.v))];
 const PANEL_DESIGNS = [{ v: 'none', l: 'Plain' }, { v: 'vgroove', l: 'Vertical V-grooves' }, { v: 'hgroove', l: 'Horizontal V-grooves' }, { v: 'beadboard', l: 'Beadboard' }, { v: 'xbrace', l: 'X brace (farmhouse)' },
   { v: 'provincial', l: 'French Provincial bead (curved corners)' }, { v: 'beadline', l: 'Bead line border' }];
 const EDGE_PROFILES = [{ v: 'square', l: 'Square' }, { v: 'eased', l: 'Eased' }, { v: 'bevel', l: 'Bevel' }, { v: 'roundover', l: 'Roundover' }, { v: 'ogee', l: 'Ogee' }];
@@ -260,7 +336,40 @@ const DOOR_PRESETS = [
 // Inserts that fill a door opening, so it can't also have adjustable shelves.
 const SHELF_BLOCKERS = ['rollout', 'rotray', 'roshelf', 'traydiv', 'trash', 'lazy', 'pullout'];
 const insertType = id => INSERT_TYPES.find(t => t.id === id) || INSERT_TYPES[INSERT_TYPES.length - 1];
-const HW_KINDS = [['slide', 'Drawer slides'], ['hinge', 'Hinges'], ['pull', 'Pulls and knobs'], ['shelfpin', 'Shelf pins'], ['joint', 'Joint templates'], ['leg', 'Legs'], ['other', 'Other hardware']];
+// 0.64.386 (Ayden 2026-12-14, Argil (2) Butlers Pantry: two Wolf warming drawers charged $60 each as Mozaik "other"
+// inserts: "then remove the 120"): an accessory named for an appliance (a maker like Wolf, Sub-Zero, Miele, or a kind
+// like warming drawer, microwave, wine cooler) is the client's appliance in the opening, not something the shop sells.
+// It stays on the hardware list by name, at $0, and the Quote check does not ask for its cost.
+const APPLIANCE_RE = /\b(wolf|sub-?zero|miele|thermador|bosch|viking|monogram|kitchenaid|jenn-?air|frigidaire|samsung|lg|fisher\s*(&|and)?\s*paykel|dacor|bertazzoni|u-line|zline|sharp|whirlpool|electrolux|speed\s*queen|ge\s+(profile|cafe|café|appliances)|caf[eé]\s+appliances|true\s+residential|perlick|marvel|scotsman|asko|gaggenau|la\s*cornue|bluestar|smeg)\b|warming\s+drawer|microwave|\boven\b|refrigerat|\bfridge\b|\bfreezer\b|dish\s*washer|ice\s*maker|wine\s*(cooler|fridge|column)|beverage\s*(center|cooler|fridge)|coffee\s*(system|maker|machine)|\bwasher\b|\bdryer\b|cook\s*top|\brange\b|hood\s*(insert|liner|blower)/i;
+const isApplianceName = n => APPLIANCE_RE.test(String(n || ''));
+const HW_KINDS = [['slide', 'Drawer slides'], ['hinge', 'Hinges'], ['pull', 'Pulls and knobs'], ['shelfpin', 'Shelf pins'], ['joint', 'Joint templates'], ['leg', 'Legs'], ['rod', 'Closet rods'], ['other', 'Other hardware']];
+// 0.64.395 (Ayden 2026-12-12/14, Argil (2) Master Closet: "plain wood rods, any wood, $4 a ft"; Hardware Resources sells only
+// metal ones): closet rods are hardware priced by the foot (perFt). The job's or room's Closet rods pick (Settings ›
+// Templates and hardware › Cabinet and panels) is the rod every closet rod in it is: a Closet rod insert and a Mozaik
+// closet product's metal ClosetRod alike, each listed with its length (rodBomName) and priced length x perFt (hwLibCost).
+const CLOSET_RODS = [
+  { id: 'hw-rod-wood', kind: 'rod', name: 'Wood closet rod', perFt: 4 },
+  { id: 'hw-rod-metal', kind: 'rod', name: 'Metal closet rod (Hardware Resources)', perFt: '' },
+];
+// 0.64.473 (Ayden 2026-12-16): what holds a Sheppard bracket shelf up (mozprod.js shelfHold): its Sheppard metal bracket,
+// priced by backplate length (prices by size, none given yet), or a wood ladder at $30.
+// 0.64.493: Sheppard 1 1/2" Hollow Shelf Floating Bracket list prices by width, read 2026-12-16 on sheppardbrackets.com, with the
+// support rods by the shelf's depth (mozprod.js sheppardRod): 9" rods (same price as 6") and 4" rods. Their widest is 70", so
+// 82" has no price.
+const SHEPPARD_PRICES = { 10: 41, 16: 50, 22: 55, 28: 64, 34: 68, 40: 95, 46: 101, 58: 122, 70: 143 };
+const SHEPPARD_PRICES4 = { 10: 34, 16: 43, 22: 50, 28: 58, 34: 62, 40: 88, 46: 95, 58: 116, 70: 135 };
+// 0.64.595 (Ayden 2026-12-19, Covered Bridge bench: secret drawers "like push to open but dont look obvious"): push to open
+// in place of a pull. Picked like any pull (cabinet, door template, or one opening on the Face tab): nothing is drawn or
+// drilled on the front, and the front's one push latch goes on the hardware list at its price (an estimate to start:
+// Blum TIP-ON for TANDEM, which runs on TANDEM slides without soft close; change it in Edit prices › Hardware).
+const PUSH_OPEN = { id: 'hw-push', kind: 'pull', cost: 15, name: 'Push to open, no pull (Blum TIP-ON)', ccMM: 0, lengthMM: 0, holeDiaMM: 0, finish: '#2b2b2b', push: true };
+const SHELF_HOLDERS = [
+  { id: 'hw-sheppard', kind: 'other', name: 'Sheppard metal bracket', sizes: [10, 16, 22, 28, 34, 40, 46, 58, 70, 82], prices: { ...SHEPPARD_PRICES }, rodPrices: { 4: { ...SHEPPARD_PRICES4 }, 9: { ...SHEPPARD_PRICES } } },
+  { id: 'hw-ladder', kind: 'other', name: 'Wood ladder bracket', cost: 30 },
+];
+const rodBomName = (h, L) => `${h.name}, ${fmtLen(L)}"`;
+// The length back out of a rod line (inches), or null when the line is not this rod's.
+function rodBomLen(h, k) { const pre = h.name + ', '; if (!k.startsWith(pre) || !k.endsWith('"')) return null; const v = parseLen(k.slice(pre.length, -1)); return isFinite(v) && v > 0 ? v : null; }
 // Joint templates: how the box is fastened together. Female holes go in the face of the side (or the panel a divider lands on),
 // male holes in the end of the panel that butts into it. A depth of 0 drills through. Sizes are inches.
 const JOINT_LOC = { front: 2, back: 2, maxGap: 8 };
@@ -315,6 +424,9 @@ const LEG_DEF = { inToe: 3.9685, inFin: 2.1969, inUnfin: 1.4094, inBack: 3.9685,
 const CLIPTOP_MOZAIK = { kind: 'hinge', name: 'Blum CLIP top BLUMOTION 110° full overlay', cupDiaMM: 35, cupDepthMM: 13, cupEdgeMM: 3,
   cupExtra: [{ dx: -22.5, dy: 9.5, dia: 8, depth: 13 }, { dx: 22.5, dy: 9.5, dia: 8, depth: 13 }],
   plateHoles: [{ dz: -16, y: 37, dia: 5, depth: 12.7 }, { dz: 16, y: 37, dia: 5, depth: 12.7 }], max2: 42, max3: 80, cost: 3.5, plateCost: 1 };
+// 0.64.185: the inset version for Frameless inset cabinets (faceframe.js). Same cup and dowels; the plate holes are 37 mm
+// back from the door's inside face, so on the cabinet side they land 37 mm + the door's thickness from the front edge.
+const CLIPTOP_INSET = { ...CLIPTOP_MOZAIK, name: 'Blum CLIP top BLUMOTION 110° inset (71B3750)', inset: true };
 // Hafele Axilo 78 square screw-in leg: centre 39.5 mm in from the toe skin, ends and back; four 5 mm marks per leg on
 // a 64 mm square, offset 13 mm toward the cabinet's middle; at most 34" apart; $2 each (Ayden 2026-11-19: pays $1.60, rounded up).
 const AXILO78_MOZAIK = { kind: 'leg', name: 'Hafele Axilo 78 square screw-in', feet: true, inToe: 5.3151, inFin: 2.3151, inUnfin: 2.3051, inBack: 4, maxSep: 34,
@@ -383,16 +495,13 @@ function seed() {
     },
     doorStyles: [
       { id: 'd-slab-wo', name: 'Slab, white oak', type: 'slab', mat: 'm-wo', stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-back' },
-      { id: 'd-slab-mdf', name: 'Slab, paint grade', type: 'slab', mat: 'm-mdf', stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-back' },
       { id: 'd-rshaker', name: 'Routed shaker (one-piece MDF)', type: 'routed', mat: 'm-mdf', stile: 2.25, rail: 2.25, pocketDepth: 0.25, tenon: 0, panelMat: 'm-back' },
-      { id: 'd-rshaker-sage', name: 'Routed shaker, sage', type: 'routed', mat: 'm-mdf-sage', stile: 2.25, rail: 2.25, pocketDepth: 0.25, tenon: 0, panelMat: 'm-back' },
       { id: 'd-5pc', name: '5-piece shaker, white oak', type: 'fivepiece', mat: 'm-wo', stile: 2.25, rail: 2.25, pocketDepth: 0, tenon: 0.375, panelMat: 'm-back' },
       { id: 'd-raised', name: 'Raised panel, white oak', type: 'fivepiece', mat: 'm-wo', stile: 2.5, rail: 2.5, pocketDepth: 0, tenon: 0.375, panelMat: 'm-wo', panelType: 'raised', raiseW: 1.75, insideProfile: 'ogee', edgeProfile: 'roundover' },
       { id: 'd-vslab', name: 'V-groove slab, paint grade', type: 'slab', mat: 'm-mdf', stile: 0, rail: 0, pocketDepth: 0, tenon: 0, panelMat: 'm-back', design: 'vgroove', grooveSpacing: 3, grooveW: 0.25, grooveDepth: 0.125 },
     ],
     doorTemplates: [
-      { id: 'door-shaker', name: 'Shaker, paint grade', door: 'd-rshaker', drawer: 'd-rshaker', falseFront: 'd-slab-mdf', minFrameHeight: 7, pull: 'hw-pull128', drawerPull: 'hw-pull128', pullFromEdge: 2, pullFromEnd: 3, drawerPullFromTop: 0 },
-      { id: 'door-sage', name: 'Shaker, sage', door: 'd-rshaker-sage', drawer: 'd-rshaker-sage', falseFront: 'd-rshaker-sage', minFrameHeight: 7, pull: 'hw-pull128', drawerPull: 'hw-pull128', pullFromEdge: 2, pullFromEnd: 3, drawerPullFromTop: 0 },
+      { id: 'door-shaker', name: 'Shaker, paint grade', door: 'd-rshaker', drawer: 'd-rshaker', falseFront: 'd-slab-wo', minFrameHeight: 7, pull: 'hw-pull128', drawerPull: 'hw-pull128', pullFromEdge: 2, pullFromEnd: 3, drawerPullFromTop: 0 },
       { id: 'door-oak', name: 'Rift oak slab', door: 'd-slab-wo', drawer: 'd-slab-wo', falseFront: 'd-slab-wo', minFrameHeight: 99, pull: 'hw-pull96', drawerPull: 'hw-pull96', pullFromEdge: 2, pullFromEnd: 3, drawerPullFromTop: 2 },
       { id: 'door-5pc', name: '5-piece oak, slab drawers', door: 'd-5pc', drawer: 'd-slab-wo', falseFront: 'd-slab-wo', minFrameHeight: 99, pull: 'hw-knob', drawerPull: 'hw-pull128', pullFromEdge: 2, pullFromEnd: 3, drawerPullFromTop: 0 },
     ],
@@ -403,18 +512,20 @@ function seed() {
     hardware: [
       { id: 'hw-563h', ...clone(TANDEM_563H) },
       { id: 'hw-optima', ...clone(WURTH_OPTIMA) },
-      { id: 'hw-ball', kind: 'slide', name: 'Full-ext ball bearing side mount', notes: '1/2" clearance per side, for 1/2" drawer sides.', lengths: [12, 14, 16, 18, 20, 22],
-        sideThickMM: 12.7, widthDeductMM: 25.4, bottomRecessMM: 6.35, bottomClearMM: 6, topClearMM: 20, rearClearMM: 10,
-        cabHoles: [{ ref: 'front', y: 37, z: 22, dia: 5, depth: 12 }, { ref: 'rear32', y: 0, z: 22, dia: 5, depth: 12 }],
-        boxOps: [{ part: 'side', type: 'bore', edge: '', x: 37, y: 22, inset: 0, dia: 5, depth: 8 }], bomExtra: '' },
+      { id: 'hw-ball', ...clone(HRMAX_303FU) },
       { id: 'hw-cliptop', ...clone(CLIPTOP_MOZAIK) },
+      { id: 'hw-cliptop-inset', ...clone(CLIPTOP_INSET) },
       { id: 'hw-inserta', kind: 'hinge', name: 'Blum Clip Top Inserta 110° (press-in dowels)', cupDiaMM: 35, cupDepthMM: 13, cupEdgeMM: 5,
         cupExtra: [{ dx: -22.5, dy: 9.5, dia: 8, depth: 11.5 }, { dx: 22.5, dy: 9.5, dia: 8, depth: 11.5 }], plateHoles: [{ dz: -16, y: 37, dia: 5, depth: 12 }, { dz: 16, y: 37, dia: 5, depth: 12 }], max2: 40, max3: 60 },
       { id: 'hw-pull128', kind: 'pull', cost: 5, name: 'Bar pull 128 mm, matte black', ccMM: 128, lengthMM: 168, holeDiaMM: 5, finish: '#2b2b2b' },
       { id: 'hw-pull96', kind: 'pull', cost: 5, name: 'Bar pull 96 mm, brass', ccMM: 96, lengthMM: 136, holeDiaMM: 5, finish: '#b08d4f' },
       { id: 'hw-knob', kind: 'pull', cost: 5, name: 'Round knob 32 mm', ccMM: 0, lengthMM: 32, holeDiaMM: 5, finish: '#b08d4f' },
+      { id: 'hw-notch', kind: 'pull', cost: 0, name: 'U finger notch 3" (cut in the front)', ccMM: 0, lengthMM: 76, notchMM: 44, holeDiaMM: 0, finish: '#34302b', notch: true },
+      clone(PUSH_OPEN),
       { id: 'hw-pin5', kind: 'shelfpin', name: '5 mm shelf pin, System 32', pinDiaMM: 5, pinDepthMM: 10, pinSetbackMM: 37, pitchMM: 32 },
       { id: 'hw-leg', ...clone(AXILO78_MOZAIK) },
+      ...CLOSET_RODS.map(clone),
+      ...SHELF_HOLDERS.map(clone),
       ...defaultJoints(),
     ],
     countertops: [
@@ -449,7 +560,7 @@ function seed() {
       newRoom('r2', 'Laundry', [
         { id: 'w4', x1: 0, y1: 72, x2: 0, y2: 0, thick: 4.5, height: 96 },
         { id: 'w5', x1: 0, y1: 0, x2: 96, y2: 0, thick: 4.5, height: 96 },
-      ], { doorT: 'door-sage', countertop: 'top-butcher' }),
+      ], { doorT: 'door-shaker', finish: 'fin-mdf-sage', countertop: 'top-butcher' }),
     ],
     roomId: 'r1',
     designer: null,
@@ -482,12 +593,12 @@ function seed() {
 }
 // New rooms start with no countertops; Auto build countertops on the Tops tab lays them. Rooms saved before that keep theirs.
 function newRoom(id, name, walls, settings) {
-  return { id, name, walls: walls || [], cabinets: [], shapes: [], ctRuns: {}, genTops: [], genMolds: [], lights: [], fixtures: [], autoTops: false, settings: settings || {}, params: {}, wallThick: 4.5, wallHeight: 96 };
+  return { id, name, walls: walls || [], cabinets: [], shapes: [], ctRuns: {}, genTops: [], genMolds: [], moldRuns: {}, lights: [], fixtures: [], autoTops: false, settings: settings || {}, params: {}, wallThick: 4.5, wallHeight: 96 };
 }
 function defaultConstruction(cat) { return { toeKick: cat !== 'Wall', top: cat === 'Base' ? 'stretchers' : 'full' }; }
 function newCab(S, lib, wallId, side, off) {
   // Blank template and hardware fields follow the room's settings (see cabSet()).
-  return {
+  const c = {
     id: uid('c'), libId: lib.id, name: lib.name, cat: lib.cat, w: lib.w, h: lib.h, d: lib.d, elev: lib.elev,
     wall: wallId, side, off,
     cabMatT: lib.cabMatT || '', drawerMatT: lib.drawerMatT || '', doorT: lib.doorT || '',
@@ -501,6 +612,9 @@ function newCab(S, lib, wallId, side, off) {
     // Parts and operations changed on the product in the library come with every copy placed.
     ...['partEdits', 'addParts', 'shape', 'mozPrm', 'mp'].reduce((o, k) => (lib[k] !== undefined && (o[k] = clone(lib[k])), o), {}),
   };
+  // 0.64.472: a new hood starts on the hood standard (hoodstd.js), over what its product sets.
+  if (typeof hoodStdFor === 'function' && hoodStdFor(c, lib)) hoodStdApply(c);
+  return c;
 }
 
 /* ---------- State, persistence, undo ---------- */
@@ -521,7 +635,7 @@ let S = null;
 let undoStack = [], redoStack = [];
 let saveTimer = null, saveNote = '';
 // Walls, cabinets and countertop overrides live in each room; S.walls and friends point at the open room.
-const ROOM_KEYS = ['walls', 'cabinets', 'shapes', 'ctRuns', 'genTops', 'genMolds', 'lights', 'fixtures'];
+const ROOM_KEYS = ['walls', 'cabinets', 'shapes', 'ctRuns', 'genTops', 'genMolds', 'lights', 'fixtures', 'floors', 'soffits', 'beams'];
 function attachRoom(st) {
   ROOM_KEYS.forEach(k => {
     if ((Object.getOwnPropertyDescriptor(st, k) || {}).get) return;
@@ -537,14 +651,17 @@ const SETTING_FIELDS = ['cabMatT', 'drawerMatT', 'drawerWood', 'doorT', 'finish'
 const TANDEM_563H = {
   kind: 'slide', name: 'Blum TANDEM plus BLUMOTION 563H',
   notes: 'Full extension concealed runners, soft close, for 16 mm (5/8") drawer sides. Drawer width = opening - 10 mm; inside drawer width must be opening - 42 mm. Max drawer height = opening - 20 mm. Locking devices: T51.1901 R/L (side-to-side adjust), T51.1801 R/L (no side-to-side), T51.1901.PS (depth adjust). Screws 606N/606P or 662.1150.HG system screws. Drill rear hooks and locking device pilots with template T65.1600.01.',
-  lengths: [12, 15, 18, 21],
-  partNos: { 12: '563H3050B', 15: '563H3810B', 18: '563H4570B', 21: '563H5330B' },
-  runnerMM: { 12: 319, 15: 395, 18: 471, 21: 548 },
-  minDepthMM: { 12: 328, 15: 404, 18: 480, 21: 557 },
+  // 0.64.202 (Ayden 2026-12-04 "dont use the wurht optima slides, we can use smaller blums"): the 9" (563H2290B10) for
+  // shallow drawers (a 12" deep box): runner 259 mm, 266 mm inside depth, cabinet screws at 37 and 229 mm (Blum's
+  // 563H sheet, frameless B = 229 like the 12"'s 261). Price not given yet: the 12"'s.
+  lengths: [9, 12, 15, 18, 21],
+  partNos: { 9: '563H2290B10', 12: '563H3050B', 15: '563H3810B', 18: '563H4570B', 21: '563H5330B' },
+  runnerMM: { 9: 259, 12: 319, 15: 395, 18: 471, 21: 548 },
+  minDepthMM: { 9: 266, 12: 328, 15: 404, 18: 480, 21: 557 },
   // Rear screw holes and prices from Ayden's Mozaik guide (Blum TANDEM 563H, 1/2" slides = 3/4 material), 0.42.2.
-  holeSets: { 12: [37, 261], 15: [37, 261], 18: [37, 69, 261], 21: [37, 69, 261] },
-  // 0.59.4: Ayden's real costs per pair (2026-11-19): 15" $25, 18" $23, 21" $22. 12" not given, kept.
-  prices: { 12: 24, 15: 25, 18: 23, 21: 22 },
+  holeSets: { 9: [37, 229], 12: [37, 261], 15: [37, 261], 18: [37, 69, 261], 21: [37, 69, 261] },
+  // 0.59.4: Ayden's real costs per pair (2026-11-19): 15" $25, 18" $23, 21" $22. 0.64.385 (2026-12-14): 12" "like $25 a pair".
+  prices: { 9: 24, 12: 25, 15: 25, 18: 23, 21: 22 },
   sideThickMM: 16, widthDeductMM: 10, bottomRecessMM: 13, bottomClearMM: 14, topClearMM: 6, rearClearMM: 23,
   cabHoles: [{ ref: 'set', i: 1, y: 0, z: 24, dia: 5, depth: 12.7 }, { ref: 'set', i: 2, y: 0, z: 24, dia: 5, depth: 12.7 }, { ref: 'set', i: 3, y: 0, z: 24, dia: 5, depth: 12.7 }],
   boxOps: [{ part: 'side', type: 'hbore', edge: 'rear', x: 0, y: 11, inset: 7, dia: 6, depth: 10 }],
@@ -570,6 +687,22 @@ const WURTH_OPTIMA = {
   cabHoles: [{ ref: 'set', i: 1, y: 0, z: 24, dia: 5, depth: 12.7 }, { ref: 'set', i: 2, y: 0, z: 24, dia: 5, depth: 12.7 }, { ref: 'set', i: 3, y: 0, z: 24, dia: 5, depth: 12.7 }],
   boxOps: [{ part: 'side', type: 'hbore', edge: 'rear', x: 0, y: 11, inset: 7, dia: 6, depth: 10 }],
   bomExtra: 'Würth Optima 3D locking devices WROPTIMA16F-RL (pair)',
+};
+// 0.64.172 (Ayden 2026-12-02: "these are the only sidemounts i use"): HR MAX heavy duty 100 lb full extension side mount
+// ball bearing slides, part 303FU<length> (303FU20 = 20"), 8" to 28" in 2" steps, zinc or black. Ayden's price $7.04 a pair
+// for every length ("20"s are majority so it should be fine"). It takes the place of the old "Full-ext ball bearing
+// side mount" (same id hw-ball, so cabinets already on it follow). 1/2" clearance each side; fits any drawer side
+// thickness (sideThickMM 0). Length from the drawer's inside depth like any runner (nominalFor). Holes kept from hw-ball.
+const HRMAX_LENGTHS = [8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28];
+const HRMAX_303FU = {
+  kind: 'slide', name: 'HR MAX 303FU side mount',
+  notes: 'HR MAX heavy duty 100 lb full extension side mount ball bearing slides, zinc or black (part 303FU + length, black ends in B). 1/2" clearance per side, any drawer side thickness. $7.04 a pair, every length.',
+  lengths: HRMAX_LENGTHS.slice(),
+  partNos: Object.fromEntries(HRMAX_LENGTHS.map(l => [l, '303FU' + l])),
+  prices: Object.fromEntries(HRMAX_LENGTHS.map(l => [l, 7.04])),
+  sideThickMM: 0, widthDeductMM: 25.4, bottomRecessMM: 6.35, bottomClearMM: 6, topClearMM: 20, rearClearMM: 10,
+  cabHoles: [{ ref: 'front', y: 37, z: 22, dia: 5, depth: 12 }, { ref: 'rear32', y: 0, z: 22, dia: 5, depth: 12 }],
+  boxOps: [{ part: 'side', type: 'bore', edge: '', x: 37, y: 22, inset: 0, dia: 5, depth: 8 }], bomExtra: '',
 };
 // Drawer box builds, picked on a drawer material template (Libraries › Materials). 0.55.13, from Ayden's Mozaik box styles.
 // ''      : the original box: front, back and sides the same height, the back sits on the bottom (no notch, no trim).
@@ -635,13 +768,15 @@ function ensureMelCab(s) {
 //   - Ply 3/4 (prefinished) or any other plain ply box: Ply 1/4 (prefinished), the shop's old backs sheet m-back (it was
 //     "1/4 Maple Ply (backs)" before the 0.64.51 veneer names called it Maple Veneer 1/4).
 //   - "<Wood> Veneer 3/4": that wood's 1/4 sheet (a 1/4 sheet whose name starts "<Wood> Veneer 1/4", like Alder Veneer 1/4
-//     (door panels)); none in the job -> "<Wood> Veneer 1/4" is added, priced at 47% of the 3/4 sheet (what the shop's
-//     maple, alder and red oak 1/4 sheets cost next to their 3/4), so the price can be checked in Materials.
+//     (door panels)); none in the job -> "<Wood> Veneer 1/4" is added, priced at 65% of the 3/4 sheet (QTR_SHARE, Ayden
+//     2026-12-14; was 47%), so the price can be checked in Materials.
 //   - Anything else (MDF, HDM, laminate, a sheet already 1/4 or thinner): the back the template has.
 // Returns a material id, adding the sheet to s.materials when it has to (dry: adds nothing, '' when it would).
 const PLY_BACK_NAME = 'Ply 1/4 (prefinished)';
 function backFit(s, cm, cur, dry) {
   if (!s || !cm || (cm.kind || 'sheet') !== 'sheet' || cm.doorBuy || !(+cm.thick > 0.4)) return cur;
+  // 0.64.335: the 1/4 listed as a size of this material (Materials › Sizes available) comes first.
+  { const fam = typeof famThick === 'function' && famThick(cm, 0.25, s.materials); if (fam) return fam.id; }
   const n = String(cm.name || ''), sheets = s.materials.filter(x => (x.kind || 'sheet') === 'sheet' && !x.doorBuy && Math.abs(+x.thick - 0.25) < 0.04);
   const add = m => { if (dry) return ''; s.materials.push(s.matGrouped ? { ...m, group: matGroupGuess(m) } : m); return m.id; };
   if (/melamine|\btfl\b/i.test(n) && !/\bhpl\b|plam|laminate/i.test(n)) {
@@ -659,7 +794,7 @@ function backFit(s, cm, cur, dry) {
     // Oak box), the way drawer bottoms find theirs, so the job never orders the same 1/4 twice.
     const tw = typeof sheetTwin === 'function' && sheetTwin(sheets.filter(x => !/paint/i.test(x.name) === !/paint/i.test(n)), sheetKey(n));
     if (tw) return tw.id;
-    return add({ ...clone(cm), id: uid('m'), name: `${wood} Veneer 1/4`, thick: 0.25, cost: Math.round((+cm.cost || 0) * 0.47), fin: cm.fin, costGuess: 1 });
+    return add({ ...clone(cm), id: uid('m'), name: `${wood} Veneer 1/4`, thick: 0.25, cost: Math.round((+cm.cost || 0) * QTR_SHARE), fin: cm.fin, costGuess: 1 });
   }
   if (/^\s*(ply|plywood)\b|prefinished/i.test(n) || cm.id === 'm-ply') {
     const hit = sheets.find(x => x.id === 'm-back') || sheets.find(x => /^\s*ply\s+1\/4\b/i.test(x.name || ''));
@@ -692,6 +827,9 @@ function hwKeyNow(k) {
   if (k === cOld || k.startsWith(cOld + ' ')) return cNew() + k.slice(cOld.length);
   const m = /^Blum Tandem 563H (\d+)" \(pair\)$/.exec(k);
   if (m) return slideBomName(TANDEM_563H, +m[1]);
+  // 0.64.172: the old ball bearing side mount lines are the HR MAX 303FU now.
+  const b = /^Full-ext ball bearing side mount (\d+)" \(pair\)$/.exec(k);
+  if (b) return slideBomName(HRMAX_303FU, +b[1]);
   return HW_OLD_BOM[k] ? HW_OLD_BOM[k]() : k;
 }
 function ensureHwNames(s) {
@@ -711,12 +849,45 @@ function ensureHwNames(s) {
     (s.materials || []).forEach(m => { if (m.id === 'm-dbx-mel14' && !+m.cost) m.cost = 30; });
     s.hwCost1119 = 1;
   }
+  // 0.64.172 (Ayden 2026-12-02): HR MAX 303FU is the only side mount. The old ball bearing side mount (hw-ball) becomes
+  // it, once per job; any other side mount slide in the job's hardware goes too, its cabinets moving to the HR MAX.
+  if (!s.hrmax) {
+    const isSide = h => h && h.kind === 'slide' && /side\s*-?\s*mount|ball\s*bearing/i.test((h.name || '') + ' ' + (h.notes || '')) && !/undermount|tandem|563|optima|movento/i.test(h.name || '');
+    let hb = s.hardware.find(h => h.id === 'hw-ball');
+    if (hb) Object.assign(hb, clone(HRMAX_303FU)); else { hb = { id: 'hw-ball', ...clone(HRMAX_303FU) }; const i = s.hardware.findIndex(h => h.kind === 'slide'); s.hardware.splice(i < 0 ? s.hardware.length : i + 1, 0, hb); }
+    const gone = new Set(s.hardware.filter(h => h !== hb && isSide(h)).map(h => h.id));
+    if (gone.size) {
+      s.hardware = s.hardware.filter(h => !gone.has(h.id));
+      const fix = o => { if (o && gone.has(o.slide)) o.slide = 'hw-ball'; };
+      fix(s.job && s.job.defaults); fix(s.designer); (s.library || []).forEach(fix);
+      (s.rooms || []).forEach(r => { fix(r.settings); (r.cabinets || []).forEach(fix); });
+    }
+    s.hrmax = 1;
+  }
   // 0.59.6: cabinet legs are $2 each (Ayden pays $1.60), once per job where the old $4.50 starting price is still there.
+  // 0.64.494: the T&G back sheet once per job: markup on, no waste, the labor rates (a typed Extra other than the old $7 stays).
+  if (!s.tg1216) { (s.materials || []).forEach(m => { if (m.id !== 'm-tg34') return; delete m.noMark; if (m.waste === '' || m.waste == null) m.waste = 0; if (m.addSq == null || m.addSq === '' || +m.addSq === 7) m.addSq = TG_LAB_EST[0]; if (m.instSq == null || m.instSq === '') m.instSq = TG_LAB_EST[1]; }); s.tg1216 = 1; }
+  // 0.64.580: the T&G back once per job: priced by the linear foot of 4" board (a typed Cost per linear foot stays).
+  if (!s.tg1218) { (s.materials || []).forEach(m => { if (m.id !== 'm-tg34') return; if (m.lfCost == null || m.lfCost === '') m.lfCost = TG_LF.lfCost; if (m.boardW == null || m.boardW === '') m.boardW = TG_LF.boardW; }); s.tg1218 = 1; }
   if (!s.legCost2) { s.hardware.forEach(h => { if (h.kind === 'leg' && (h.cost == null || +h.cost === 4.5)) h.cost = 2; }); s.legCost2 = 1; }
+  // 0.64.395: the closet rods, once per job (a job's own rod edits and deletes stay).
+  if (!s.rods1214) { CLOSET_RODS.forEach(r => { if (!s.hardware.some(h => h.id === r.id)) s.hardware.push(clone(r)); }); s.rods1214 = 1; }
+  // 0.64.473: the Sheppard bracket and wood ladder, once per job.
+  // 0.64.493: the Sheppard bracket gets its list prices once, only for sizes with no price typed.
+  if (!s.sheppard1216) { const h = s.hardware.find(x => x.id === 'hw-sheppard'); if (h) { h.prices = h.prices || {}; Object.entries(SHEPPARD_PRICES).forEach(([k, v]) => { if (!(+h.prices[k] > 0)) h.prices[k] = v; }); h.rodPrices = h.rodPrices || { 4: { ...SHEPPARD_PRICES4 }, 9: { ...h.prices } }; } s.sheppard1216 = 1; }
+  // 0.64.595: push to open, once per job.
+  if (!s.push1219) { if (!s.hardware.some(h => h.id === PUSH_OPEN.id)) s.hardware.push(clone(PUSH_OPEN)); s.push1219 = 1; }
+  if (!s.holders1216) { SHELF_HOLDERS.forEach(r => { if (!s.hardware.some(h => h.id === r.id)) s.hardware.push(clone(r)); }); s.holders1216 = 1; }
   return s;
 }
 function migrate(s) {
   if (!s || typeof s !== 'object') return null;
+  // 0.64.380 (Ayden 2026-12-13: "auto panels and fillers both turned off and can be turned on per job"): both start off now
+  // (LAYOUT_DEFAULTS, blankJob). A job saved before, which never set them, had them on: it keeps them on, so it doesn't change.
+  if (s.job && (!s.job.layout || s.job.layout.autoPanels === undefined || s.job.layout.autoFillers === undefined) && !s.job.autoOffV) {
+    const L = s.job.layout = { ...(s.job.layout || {}) }; if (L.autoPanels === undefined) L.autoPanels = true; if (L.autoFillers === undefined) L.autoFillers = true;
+  }
+  if (s.job) s.job.autoOffV = 1;
   if (s.v === 2 && Array.isArray(s.cabinets)) {
     const d = s.job.defaults, strip = o => SETTING_FIELDS.forEach(k => { if (o && o[k] === d[k]) o[k] = ''; });
     s.cabinets.forEach(strip); (s.library || []).forEach(strip); strip(s.designer);
@@ -729,6 +900,11 @@ function migrate(s) {
   s.rooms.forEach(r => r.cabinets.forEach(c => {
     // 0.63.16: Mozaik's "TEP-Left" brought in as a standing panel reads "Tall End Panel Left" (Ayden 2026-11-24).
     if (c.libId === 'made-panel' && c.fromMozaik !== false && typeof epName === 'function') c.name = epName(c.name);
+    // 0.64.160 (Ayden 2026-12-01: "that damn bid reader keeps saying support panel"): a Support Panel that came in from a bid
+    // (its notes say what it is, like "island end panel 3/4in (drawn)") and doesn't hold anything up is named the end panel
+    // of its size. Name only: it stays the same product, so the price doesn't move. Ones placed by hand have no notes.
+    if (c.libId === 'made-panel' && c.name === 'Support Panel' && String(c.notes || '').trim() && typeof bidSupportSaid === 'function'
+      && !bidSupportSaid({ notes: c.notes })) c.name = (+c.h || 0) >= 60 ? 'Tall End Panel' : (+c.elev || 0) >= 30 ? 'Wall End Panel' : 'Base End Panel';
     ['L', 'R'].forEach(e => { if (!('panel' + e in c)) c['panel' + e] = c['applied' + e] ? 'on' : ''; delete c['applied' + e]; });
   }));
   // Feet and toe skin came later: older jobs pick up the shop defaults.
@@ -748,6 +924,8 @@ function migrate(s) {
   // 0.55.1: Ayden's shop bores the hinge cup 3 mm from the door edge (cup centre 20.5 mm, like his Mozaik hinge file), not 5 mm.
   // 0.55.3: the Würth Optima slide joins older jobs' hardware (added only; nothing already picked changes).
   if (!s.optima) { if (Array.isArray(s.hardware) && !s.hardware.some(h => h.id === 'hw-optima')) { const i = s.hardware.findIndex(h => h.id === 'hw-563h'); s.hardware.splice(i + 1, 0, { id: 'hw-optima', ...clone(WURTH_OPTIMA) }); } s.optima = 1; }
+  // 0.64.202: the Blum 563H 9" joins older jobs' 563H (added only).
+  if (!s.blum9) { (s.hardware || []).forEach(h => { if (h.id !== 'hw-563h' || !Array.isArray(h.lengths) || h.lengths.includes(9)) return; h.lengths = [9, ...h.lengths]; ['partNos', 'runnerMM', 'minDepthMM', 'holeSets', 'prices'].forEach(k => { if (h[k] && h[k][9] == null) h[k] = { 9: clone(TANDEM_563H[k][9]), ...h[k] }; }); if (h.prices && h.prices[12] != null) h.prices[9] = h.prices[12]; }); s.blum9 = 1; }
   // 0.55.50: ball bearing slide drawer-side holes 3 mm -> 5 mm; the shop CNC has no 3 mm drill (Ayden 2026-11-18).
   if (!s.ball5) { (s.hardware || []).forEach(h => { if (h.id === 'hw-ball') (h.boxOps || []).forEach(o => { if (o.type === 'bore' && +o.dia === 3) o.dia = 5; }); }); s.ball5 = 1; }
   // 0.55.17: the Confirmat template's bottom joint goes to 3 screws, unless the job already set the bottom on its own.
@@ -764,12 +942,19 @@ function migrate(s) {
   // 3/4" front overhang move to 7/8" once; one set to anything else by hand keeps it.
   if (!s.pan78) { (s.panels || []).forEach(p => { if (p.id !== 'mini-panel' && Math.abs((+p.frontOverhang || 0) - 0.75) < 0.001) p.frontOverhang = 0.875; }); s.pan78 = 1; }
   if (!s.dado14) { if (s.job && s.job.params && +s.job.params.dadoDepth === 0.375) s.job.params.dadoDepth = 0.25; s.dado14 = 1; }
+  // 0.64.302 (Ayden 2026-12-08, "yes" to matching Mozaik): shelves stop 1/16" back from the front, not 1/4". Saved jobs on
+  // the old 1/4" default move once; one set to anything else by hand keeps it.
+  // 0.64.370 (Ayden 2026-12-12): lights' baseline is 100% and Neutral white (lights.js LIGHT_K0 / LIGHT_TEMP0). Strength
+  // needs nothing (a room on the old default stored none). Color: lights used to store the old default 'warm' each;
+  // in a room whose Color was never set, those now follow the room (Neutral). A room with a Color set keeps every color.
+  if (!s.light100) { (s.rooms || []).forEach(r => { (r.lights || []).forEach(l => { if (l && l.temp === 'warm' && !r[l.kind === 'strip' ? 'stripTemp' : 'ceilTemp']) delete l.temp; }); }); s.light100 = 1; }
+  if (!s.shelf116) { if (s.job && s.job.params && +s.job.params.shelfFrontSetback === 0.25) s.job.params.shelfFrontSetback = 0.0625; s.shelf116 = 1; }
   if (!s.nailers2) { if (s.job && s.job.params && (s.job.params.nailers || 'none') === 'none') { s.job.params.nailers = 'both'; if (+s.job.params.nailerWidth === 3.5 || !(+s.job.params.nailerWidth > 0)) s.job.params.nailerWidth = 4; } s.nailers2 = 1; }
   if (s.job && s.job.params) Object.entries(SHOP_PARAMS).forEach(([k, v]) => { if (!(k in s.job.params)) s.job.params[k] = v; });
   // Formulas and job variables came later.
   s.formulas = s.formulas || {}; if (s.job) s.job.vars = s.job.vars || [];
   // Hand-placed tops and molding runs came with 0.13.1.
-  s.rooms.forEach(r => { r.shapes = r.shapes || []; r.genTops = r.genTops || []; r.genMolds = r.genMolds || []; r.lights = r.lights || []; r.fixtures = r.fixtures || []; });
+  s.rooms.forEach(r => { r.shapes = r.shapes || []; r.genTops = r.genTops || []; r.genMolds = r.genMolds || []; if (!r.moldRuns || typeof r.moldRuns !== 'object') r.moldRuns = {}; r.lights = r.lights || []; r.fixtures = r.fixtures || []; });
   if (!s.shapeLib) s.shapeLib = defaultShapeLib(s);
   // Molding profiles live on the molding (0.21.2); 3/8 HDF for two-piece door panels came with 0.21.0.
   // 0.63.46: older jobs get the base molding once (deleting it afterwards sticks).
@@ -795,9 +980,17 @@ function migrate(s) {
   // 0.55.7: the 0.55.4 Mini Display Cabinet left My library for the Dollhouse set; jobs that got it lose it unless one is drawn.
   if (!s.miniGone) { const used = s.rooms.some(r => (r.cabinets || []).some(c => c.libId === 'mini-ad')), L = !s.libSet || s.libSet === 'main' ? s.library : (s.libSets || {}).main;
     if (!used && Array.isArray(L)) { const i = L.findIndex(l => l.id === 'mini-ad'); if (i >= 0) L.splice(i, 1); } s.miniGone = 1; }
-  const out = attachRoom(ensureStrayDoorways(ensureFinishSheets(ensureOneSheet(ensureBackFit(ensureShapeNames(ensureFinBox(ensureMatSets(ensureRusticOakFinish(ensureRusticWhiteOak(ensureMatGroups(ensureVeneerNames(ensureShakerBevel(ensureLewisDoors(ensureGoldenOak(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s)))))))))))))))))))))));
+  const out = attachRoom(ensureStrayDoorways(ensureFinishSheets(ensureOneSheet(ensureBackFit(ensureAwaDoors(ensureShapeNames(ensureFinBox(ensureMatSets(ensureRusticOakFinish(ensureWhiteOak(ensureRusticWhiteOak(ensureMatGroups(ensureVeneerNames(ensureShakerBevel(ensureLewisDoors(ensureGoldenOak(ensureStainMaple(ensurePaintedMaple(ensureBoughtDoors(ensureFinishes(ensureFaceFrames(ensureCornerClip(ensureCornerLib(ensureJoinery(ensureEdgeLibs(s))))))))))))))))))))))))));
+  // 0.64.380 (Ayden 2026-12-13, "there must be an easier way to have it understand that we want just the textures and to
+  // not add any doors"): nothing folds door styles, templates or finishes on open any more (0.64.230 / 0.64.255 did, every
+  // time, because imports kept making their own). Imports can't make them now (importShopOnly in mozimport.js); jobs folded
+  // before stay as they were.
+  // 0.64.255: Mozaik ranges drawn stretched to 45" (8" over the tops) and 36" fridges on the 30" model, once.
+  if (!out.rangeFit1 && typeof mozRangeFit === 'function') { (out.rooms || []).forEach(r => (r.fixtures || []).forEach(f => { if (f.fromMozaik) mozRangeFit(f); })); out.rangeFit1 = 1; }
   // 0.64.56: seen panels left on the box sheet follow the finish; material words come off finish panels' names.
   if (!out.finShapes && typeof ensureFinishShapes === 'function') ensureFinishShapes(out);
+  // 0.64.251: window curtains drawn as their own item become the window's Covering (fixtures.js).
+  if (!out.winCover1 && typeof curtainsToWindows === 'function') { try { curtainsToWindows(out); } catch (_) {} out.winCover1 = 1; }
   // 0.57.3: bid shelves and products were placed from the wall's centerline end, half the corner wall's thickness inside it.
   if (!out.bidFace && typeof bidFaceFix === 'function') { const keep = S; S = out; try { bidFaceFix(out); } catch (_) {} finally { S = keep; } out.bidFace = 1; }
   // 0.59.27 (Ayden 2026-11-19: "fix what he did"): jobs imported from a bid before this get the support panels at the open ends
@@ -813,8 +1006,13 @@ function migrate(s) {
 function loadLocal() { try { return migrate(JSON.parse(localStorage.getItem(KEY))); } catch (e) { return null; } }
 // The open job lives in its own file (see jobs.js); browser storage keeps a working copy too.
 // The shop library (shoplib.js) loads first, so the job that opens gets the items saved in other jobs.
-const loadState = async () => { if (typeof shopLibLoad === 'function') await shopLibLoad(); const s = await bootJobs(); return typeof shopLibOpen === 'function' ? shopLibOpen(s) : s; };
+const loadState = async () => { if (typeof shopSetLoad === 'function') await shopSetLoad(); if (typeof hoodStdLoad === 'function') await hoodStdLoad(); if (typeof shopLibLoad === 'function') await shopLibLoad(); const s = await bootJobs(); return typeof shopLibOpen === 'function' ? shopLibOpen(s) : s; };
+// 0.64.384: goes up on every save of the job or the price sheets, so things worked out from them (Products grid prices) know to redo.
+var DATA_STAMP = 0;
 function save() {
+  if (typeof gplCowStep === 'function') gplCowStep(); // 0.64.623: drags that keep their own undo step
+  DATA_STAMP++;
+  if (typeof pop3Soon === 'function') pop3Soon(); // 0.64.469: the 3D in its own window builds the change (pop3d.js)
   if (typeof wdSync === 'function') wdSync(); // 0.63.5: cabinets stand out from a wall's stone or panels
   if (typeof keepAllOffCeiling === 'function') keepAllOffCeiling();
   clearTimeout(saveTimer);
@@ -824,10 +1022,25 @@ function save() {
   saveJobSoon();
   if (typeof shopLibSoon === 'function') shopLibSoon(); // library items added, changed or deleted go to the shop library
 }
-function snapshot() { undoStack.push(JSON.stringify(S)); if (undoStack.length > 80) undoStack.shift(); redoStack = []; }
+// 0.64.558: jobRev counts every change to the job (an edit, undo, redo, a job opened), so anything kept from the job as
+// it was (Print's built 3D scene, print.js printSceneKeep) knows when it is out of date.
+let jobRev = 0;
+function snapshot() { jobRev++; undoStack.push(JSON.stringify(S)); if (undoStack.length > 80) undoStack.shift(); redoStack = []; }
 function mutate(fn, defer) {
+  // 0.64.528: ghost options (ghostplans.js) are kept with the job, so a change made while they are set aside (a price, a
+  // drawing) is made with them back in, and the undo step keeps them.
+  if (typeof gplFull === 'function' && GPL.out) return gplFull(() => mutate(fn, defer));
   ui.intSel = []; // picked interior lines point at places that may move
-  snapshot(); fn(); attachRoom(S); if (typeof apFrontSync === 'function') apFrontSync(); if (typeof pocketDoorsSync === 'function') pocketDoorsSync(); if (typeof cornerDepthSync === 'function') cornerDepthSync(); if (typeof panelItemSync === 'function') panelItemSync(); if (typeof islandBackCover === 'function') islandBackCover(S); if (typeof recalcFormulas === 'function') recalcFormulas(); if (typeof helperSync === 'function') helperSync(); save();
+  const gNew = typeof gplNewIds === 'function' ? gplNewIds() : null;
+  snapshot(); fn(); attachRoom(S); if (gNew) gplTagNew(gNew);
+  if (typeof gplCowStep === 'function') gplCowStep(true); // 0.64.623 ghost mode: a change to the job while drawing into an option is the option's
+  // 0.64.528: what follows the cabinets beside it (end panels, fillers, corner depths, island backs...) follows the job as
+  // drawn: a ghost option never changes a cabinet of the job. Formulas see every item (they drop any they can't find).
+  // Raised floors and soffits are the room's, not the cabinets beside it: every item follows them.
+  if (typeof floorSync === 'function') floorSync(); if (typeof soffitSync === 'function') soffitSync();
+  const sync = () => { if (typeof topSitSync === 'function') topSitSync(); if (typeof apFrontSync === 'function') apFrontSync(); if (typeof pocketDoorsSync === 'function') pocketDoorsSync(); if (typeof fillerFrontSync === 'function') fillerFrontSync(); if (typeof panelDepthSync === 'function') panelDepthSync(); if (typeof panelStackSync === 'function') panelStackSync(); if (typeof cornerDepthSync === 'function') cornerDepthSync(); if (typeof panelRoomSync === 'function') panelRoomSync(); if (typeof panelItemSync === 'function') panelItemSync(); if (typeof islandBackCover === 'function') islandBackCover(S); if (typeof railFitAll === 'function') railFitAll(); if (typeof trimSync === 'function') trimSync(); if (typeof decorAplSync === 'function') decorAplSync(); if (typeof decorFitAll === 'function') decorFitAll(); };
+  const asDrawn = fn2 => (typeof gplOnly === 'function' ? gplOnly(null, fn2) : fn2());
+  asDrawn(sync); if (typeof recalcFormulas === 'function') recalcFormulas(); if (typeof helperSync === 'function') asDrawn(helperSync); save();
   if (defer) setTimeout(() => { const id = document.activeElement && document.activeElement.id; render(); if (id) { const el = document.getElementById(id); if (el) el.focus({ preventScroll: true }); } }, 0);
   else render();
 }
@@ -836,7 +1049,8 @@ function undoRedo(dir) {
   if (!from.length) return;
   ui.intSel = [];
   const keepRoom = S.roomId;
-  to.push(JSON.stringify(S)); S = attachRoom(JSON.parse(from.pop()));
+  jobRev++; to.push(JSON.stringify(S)); S = attachRoom(JSON.parse(from.pop()));
+  if (typeof gplCowSeen === 'function') gplCowSeen();
   if (S.rooms.some(r => r.id === keepRoom)) S.roomId = keepRoom;
   fixSel(); save(); render();
 }
@@ -903,6 +1117,57 @@ function doorPickList(list, keep) {
 const doorStyleOpts = keep => opts(doorPickList(S.doorStyles, keep));
 const doorTplOpts = keep => opts(doorPickList(S.doorTemplates, keep));
 const cabMatT = id => S.matTemplates.cabinet.find(t => t.id === id) || S.matTemplates.cabinet[0];
+// 0.64.325 (Ayden 2026-12-10, Covered Bridge pantry: "its a tounge and groove panel in those cabinets, i guess they would
+// need to be panel backs", "we need to charge over $28.03 per sqft thats what it costs us"): a cabinet can have its own back
+// material (c.backMat), like its own shelf material (c.shelfMat). Every place that builds, draws, drills or prices the
+// cabinet reads its materials through cabMatTOf, so the back is cut, dadoed, drawn and priced at that material's
+// thickness and cost. Nothing set = the template's back.
+function cabMatTOf(c) {
+  const t = cabMatT(cabSet(c, 'cabMatT'));
+  return partTryOn(c && c.backMat && typeof mat === 'function' && mat(c.backMat) ? { ...t, back: c.backMat } : t, 'cab', c, t.id);
+}
+/* ---------- Part material What ifs (0.64.389, Ayden 2026-12-14: "for the what ifs i want a section to swap specific
+   materials in a template, for example, swapping the bottoms of the drawer box only and not the sides") ----------
+   A material template names the material of each kind of part it makes: a cabinet template its box (carcass), backs and
+   shelves; a drawer box template its sides (with front and back) and bottoms. A part material What if swaps one of those
+   for another material, in every template the job uses or in one, while the job is priced. partTry is the TOP layer of
+   that resolution (like frontTry for fronts): cabMatTOf and cabDrawerMatT, which every builder, drawing and price reads
+   materials through, put it on last, over a cabinet's own back (c.backMat) or shelf (c.shelfMat) pick and a drawer
+   template's Bottom matches the box. Mini cabinets keep theirs. Only set by wiTry (whatif.js), so it is never saved. */
+const PART_MATS = [
+  { k: 'carcass', of: 'cab', label: 'Cabinet box (sides, top, bottom)' },
+  { k: 'back', of: 'cab', label: 'Cabinet backs' },
+  { k: 'shelf', of: 'cab', label: 'Shelves' },
+  { k: 'sides', of: 'dbx', label: 'Drawer box sides, fronts and backs' },
+  { k: 'bottom', of: 'dbx', label: 'Drawer box bottoms' },
+];
+let partTry = null;   // [{ part: 'dbx.bottom', mat, tpl }]: tpl '' = every template
+function partTryOff(fn) { const was = partTry; try { partTry = null; return fn(); } finally { partTry = was; } }
+function partTryOn(t, of, c, tplId) {
+  if (!partTry || !partTry.length || !t || (c && /^mini-/.test(c.libId || '')) || /^mini-/.test(tplId || '')) return t;
+  let o = t;
+  partTry.forEach(x => {
+    const [w, k] = String(x.part || '').split('.');
+    if (w !== of || !k || !x.mat || (x.tpl && x.tpl !== tplId) || typeof mat !== 'function' || !mat(x.mat)) return;
+    o = { ...o, [k]: x.mat, ...(k === 'shelf' ? { shelfTry: 1 } : {}) };
+  });
+  return o;
+}
+// The shop's tongue and groove back panel (3/4, $28.03 a sq ft = $896.96 a 4x8), added to a job the first time it is picked.
+// 0.64.494 (Ayden 2026-12-16: "dont do the tongue and groove at my cost, i want to make money from those", "that one doesnt
+// really need waste", "it needs a cost to actually supply and install it, there is a chance i dont supply it and just install",
+// "not sure take a good estimated guess"): materials markup on (no longer noMark), no waste, labor per sq ft $10 to supply
+// and install (addSq) or $6 to install only (instSq, when the owner supplies it: c.backOwner). The two labor rates are
+// ESTIMATES (plain plank walls run $2-4/sq ft labor; these backs are fitted and finished in the shop) until Ayden types his.
+const TG_LAB_EST = [10, 6];
+// 0.64.580 (Ayden 2026-12-18: "since we have to buy tongue and groove our cost is 28.03 per linear foot", "4\" strips",
+// "no tounge and groove is priced at linear foot"): T&G is bought as 4" boards at $28.03 a linear foot (about $84 a sq ft),
+// not a $28.03 a sq ft sheet. A material with a Cost per linear foot (m.lfCost) and a Board width (m.boardW) is priced by the
+// boards a part takes: rows across its width (rounded up) x its length (pricing.js boardFt).
+const TG_LF = { lfCost: 28.03, boardW: 4 };
+const TG_BACK_MAT = { id: 'm-tg34', name: 'Tongue and groove panel 3/4 (W1 white oak)', kind: 'sheet', thick: 0.75, sheetW: 48, sheetL: 96, grain: true, cost: 896.96, color: '#b89a72', texture: 'textures/Wood/Oak/Aged Oak Tongue and Groove.jpg', procedural: null, texScale: 24, waste: 0, addSq: TG_LAB_EST[0], instSq: TG_LAB_EST[1], ...TG_LF };
+function ensureTGBack() { if (!S.materials.some(m => m.id === TG_BACK_MAT.id)) S.materials.push({ ...TG_BACK_MAT }); return TG_BACK_MAT.id; }
+
 const drawerMatT = id => S.matTemplates.drawer.find(t => t.id === id) || S.matTemplates.drawer[0];
 /* ---------- Solid wood drawer boxes (0.63.47, Ayden 2026-11-25: "Solid Wood drawers with a way to easily change materials
    without changing the template, so i can do solid oak drawers or any wood i want, and the texture changeable as well").
@@ -966,7 +1231,8 @@ function cabDrawerMatT(c, r) {
   if (woodTpl(t)) { const m = drawerWoodOf(c, r); if (m && m.id !== t.sides) t = { ...t, sides: m.id, name: `${t.name}, ${m.wood || m.name}` }; }
   // 0.64.98: a template set to Bottom matches the box cuts its bottom from the 1/4 sheet of what its sides are.
   if (t && t.botFit) { const b = dbxBotFit(S, mat(t.sides), t.bottom, true); if (b && b !== t.bottom) t = { ...t, bottom: b }; }
-  return t;
+  // 0.64.389: a part material What if goes on last, over everything above.
+  return partTryOn(t, 'dbx', c, t && t.id);
 }
 // 0.64.98 (Ayden 2026-11-30: "have all drawer boxes match their bottoms same way we did the backs"): a drawer box's 1/4
 // bottom is the sheet of what its sides are cut from.
@@ -981,6 +1247,8 @@ const DBX_BOT_OAK = 65;
 function dbxBotFit(s, sm, cur, dry) {
   if (!s || !sm || !Array.isArray(s.materials)) return cur;
   const sheets = s.materials.filter(x => (x.kind || 'sheet') === 'sheet' && !x.doorBuy && Math.abs(+x.thick - 0.25) < 0.04), n = String(sm.name || '');
+  // 0.64.335: the 1/4 listed as a size of the sides' material comes first.
+  { const fam = typeof famThick === 'function' && famThick(sm, 0.25, s.materials); if (fam) return fam.id; }
   if (/melamine|\btfl\b/i.test(n)) {
     const hit = sheets.find(x => x.id === 'm-mel14') || sheets.find(x => x.id === 'm-dbx-mel14') || sheets.find(x => /white/i.test(x.name || '') && /melamine/i.test(x.name || ''));
     return hit ? hit.id : cur;
@@ -992,10 +1260,10 @@ function dbxBotFit(s, sm, cur, dry) {
   if (!wood || dry) return cur;
   const lw = String(wood).toLowerCase(), sp = (typeof WOOD_SPECIES !== 'undefined' && WOOD_SPECIES.find(x => x.n.toLowerCase() === lw)) || {}, nm = String(wood).trim().replace(/\b\w/g, ch => ch.toUpperCase());
   // No 1/4 of this wood in the materials yet: the new sheet takes its sheet size from the same wood's other sheets (3/4 veneer).
-  // 0.64.115 (Ayden 2026-12-01: "I'll type each price myself"): its starting cost is 47% of that wood's 3/4 sheet, like a back's
+  // 0.64.115 (Ayden 2026-12-01: "I'll type each price myself"): its starting cost is 65% (QTR_SHARE) of that wood's 3/4 sheet, like a back's
   // 1/4 (backFit), else $65 for white oak scaled by the wood's $/bd ft, and it is flagged (costGuess) until a cost is typed.
   const big = s.materials.find(x => (x.kind || 'sheet') === 'sheet' && !x.doorBuy && sheetTwin([x], k) && +x.sheetW && +x.sheetL) || {};
-  const m = { id: uid('m'), name: `${nm} Veneer 1/4`, kind: 'sheet', thick: 0.25, sheetW: +big.sheetW || 49, sheetL: +big.sheetL || 97, grain: true, cost: +big.cost > 0 && +big.thick > 0.5 ? Math.round(+big.cost * 0.47) : Math.round(DBX_BOT_OAK * (sp.bf || 9) / 9), color: sm.color || sp.col || '#c9a77a', texture: sm.texture || null, procedural: sm.texture ? null : (sm.procedural || 'oak'), texScale: 24, costGuess: 1 };
+  const m = { id: uid('m'), name: `${nm} Veneer 1/4`, kind: 'sheet', thick: 0.25, sheetW: +big.sheetW || 49, sheetL: +big.sheetL || 97, grain: true, cost: +big.cost > 0 && +big.thick > 0.5 ? Math.round(+big.cost * QTR_SHARE) : Math.round(DBX_BOT_OAK * (sp.bf || 9) / 9), color: sm.color || sp.col || '#c9a77a', texture: sm.texture || null, procedural: sm.texture ? null : (sm.procedural || 'oak'), texScale: 24, costGuess: 1 };
   s.materials.push(s.matGrouped && typeof matGroupGuess === 'function' ? { ...m, group: matGroupGuess(m) } : m); return m.id;
 }
 // 0.64.112 (Ayden 2026-11-30: "the drawer bottoms out of rustic oak and rustic oak 1/4 are the same, that applies to
@@ -1021,6 +1289,102 @@ function sheetTwin(sheets, k, skip) {
   let best = null, bs = 9;
   sheets.forEach(x => { if (x === skip) return; const v = same(x); if (v >= 0 && (v < bs || (v === bs && !sheetUse(x.name)))) { best = x; bs = v; } });
   return best;
+}
+// 0.64.385 (Ayden 2026-12-14: "for the 1/4 assume like 65% of the 3/4 cost if i dont assign a price"): a 1/4 sheet whose
+// cost the program guessed (costGuess: nobody typed one) costs 65% of its 3/4 sheet, and follows it when the 3/4 price
+// changes. Its 3/4 = the 3/4 listed with it (Materials › Sizes available), else the 3/4 of the same material by name
+// (sheetTwin: "Rustic Oak Veneer 1/4" -> "Rustic White Oak Veneer 3/4"). Every price reads it through matLibCost (the
+// library price) or matCost (the job's price), so the quote, Edit prices, Materials and the order list agree.
+const QTR_SHARE = 0.65;
+function quarterBig(m, mats) {
+  if (!m || !m.costGuess || (m.kind || 'sheet') !== 'sheet' || m.doorBuy || Math.abs((+m.thick || 0) - 0.25) > 0.04) return null;
+  const fam = famThick(m, 0.75, mats); if (fam) return fam;
+  const all = mats || (typeof S !== 'undefined' && S.materials) || [];
+  const big = all.filter(x => x !== m && (x.kind || 'sheet') === 'sheet' && !x.doorBuy && Math.abs((+x.thick || 0) - 0.75) < 0.04);
+  return sheetTwin(big, sheetKey(m.name));
+}
+// The cost of m from its 3/4 (costOf reads the 3/4's cost), or null when m is not a guessed 1/4 or its 3/4 has no cost.
+function quarterGuess(m, costOf, mats) {
+  const big = quarterBig(m, mats), c = big ? +costOf(big) || 0 : 0;
+  return c > 0 ? Math.round(c * QTR_SHARE * 100) / 100 : null;
+}
+// A material's library cost per sheet (Materials, before any job's own price).
+const matLibCost = (m, mats) => { if (!m) return 0; const q = quarterGuess(m, x => matLibCost(x, mats), mats); return q != null ? q : +m.cost || 0; };
+/* ---------- Sheet sizes and thicknesses of one material (0.64.335) ---------- */
+// Ayden 2026-12-11: "an option ... to list the size of materials available so the cabinets can autoselect what they need";
+// "3/4 melamine 1/4 would be part of the same material but i can say it has both".
+// Sheet sizes: the material's own sheet (sheetW x sheetL at cost) is its first size; m.sizes [{ w, l, cost }] are the other
+// sheets sold in the same thickness (49 x 121...). Every part goes on the smallest sheet it fits (1" clear, along the grain
+// when the material has grain). The cut list, CNC file, sheet counts, shop hours and price all ask sheetFor, and the longest
+// sheet sets how long a panel can be before it is cut in two. A material with no other sizes works exactly as before.
+// Thicknesses: another material (its own thickness, sheets and cost, so the cut list and orders still have one material per
+// sheet) is a size of this one when m2.sizeOf = this id. Backs and drawer bottoms take the 1/4 from that list first
+// (backFit, dbxBotFit) and only then go by name.
+const SHEET_CLEAR = 1;
+function matSheets(m) {
+  if (!m) return [];
+  const main = { w: +m.sheetW || 49, l: +m.sheetL || 97, cost: matLibCost(m), i: 0 };
+  const more = (m.kind || 'sheet') === 'sheet' && Array.isArray(m.sizes) ? m.sizes.map((s, j) => ({ w: +(s && s.w) || 0, l: +(s && s.l) || 0, cost: +(s && s.cost) || 0, i: j + 1 })).filter(s => s.w > 0 && s.l > 0) : [];
+  return [main, ...more];
+}
+const matHasSizes = m => matSheets(m).length > 1;
+const sheetFits = (s, L, W, grain) => { const a = s.l - SHEET_CLEAR + 1e-6, b = s.w - SHEET_CLEAR + 1e-6; return (L <= a && W <= b) || (!grain && L <= b && W <= a); };
+// 0.64.390 (Ayden 2026-12-14, Argil (2) laundry 100" tall panels: "it cant be this size without a larger sheet that cost
+// more, a 4x10"): a part longer than every sheet listed for its material is cut from a 4 x 10. When the material
+// lists no 4 x 10 of its own (Libraries > Materials > Sizes available), one is added for it: its own sheet's width, 2 ft longer,
+// costing BIG_SHEET_SHARE times its own sheet (a 4 x 10 costs more than a 4 x 8 by the sq ft as well). Price, cut list sheet
+// counts, shop hours and the CNC file (its own "49 x 121" sheet) all get it through sheetFor. Parts that fit a listed sheet
+// work exactly as before, and how long a piece can be before it is cut in two (sheetMaxLen) still goes by the listed sheets.
+// It is 2 ft longer than the material's own sheet (48 x 96 -> 48 x 120, 49 x 97 -> 49 x 121).
+const BIG_SHEET_ADD = 24, BIG_SHEET_SHARE = 1.5, BIG_SHEET_I = 99;
+function sheetBig(m) {
+  if (!m || (m.kind || 'sheet') !== 'sheet' || m.doorBuy) return null;
+  const l = (+m.sheetL || 97) + BIG_SHEET_ADD, all = matSheets(m); if (all.some(s => s.l >= l - 1)) return null;
+  const w = +m.sheetW || 49;
+  return { w, l, cost: Math.round(matLibCost(m) * BIG_SHEET_SHARE * 100) / 100, i: BIG_SHEET_I, auto: true };
+}
+// Every sheet a part of m can be cut from: the listed ones, then the automatic 4 x 10 when there is one.
+const matSheetsAll = m => { const b = sheetBig(m); return b ? [...matSheets(m), b] : matSheets(m); };
+// The sheet a part L x W is cut from: the smallest that fits, else the biggest. Its i is 0 for the material's own sheet.
+// With no L, or for a material with one size whose sheet the part fits, the material's own sheet as before.
+function sheetFor(m, L, W) {
+  const own = matSheets(m), grain = !!(m && m.grain), big = L == null ? null : sheetBig(m);
+  // The automatic 4 x 10 only for a part it fits; one too big for any sheet stays where it was.
+  const all = big && sheetFits(big, +L || 0, +W || 0, grain) ? [...own, big] : own;
+  if (all.length < 2) return all[0] || null;
+  const fit = all.filter(s => sheetFits(s, +L || 0, +W || 0, grain)).sort((p, q) => p.w * p.l - q.w * q.l || p.i - q.i);
+  return fit[0] || all.slice().sort((p, q) => q.l - p.l || q.w * q.l - p.w * p.l)[0];
+}
+// True when a part of m is cut from a sheet other than the material's own (another listed size or the automatic 4 x 10).
+const sheetOther = (m, L, W) => { const s = m ? sheetFor(m, L, W) : null; return !!(s && s.i); };
+// One sheet's cost. A job's own price for the material (Edit prices) moves its other sizes by the same share.
+function sheetCost(m, s, cost0) {
+  const c0 = cost0 == null ? matLibCost(m) : +cost0 || 0;
+  if (!s || !s.i) return c0;
+  if (!(s.cost > 0)) return c0 / ((+m.sheetW || 49) * (+m.sheetL || 97)) * s.w * s.l;
+  return matLibCost(m) > 0 ? s.cost * c0 / matLibCost(m) : s.cost;
+}
+// How long a part of this material can be: the longest sheet less 1".
+const sheetMaxLen = m => Math.max(12, (matHasSizes(m) ? Math.max(...matSheets(m).map(s => s.l)) : ((m && m.sheetL) || 97)) - SHEET_CLEAR);
+// A key for areas kept by sheet: the material id, plus "@i" for its other sheet sizes (shop hours, sheet counts).
+const sheetAreaKey = (m, L, W) => { const s = m ? sheetFor(m, L, W) : null; return s && s.i ? m.id + '@' + s.i : m.id; };
+// The material and sheet of such a key.
+function sheetOfKey(k) { const [id, i] = String(k).split('@'), m = typeof mat === 'function' ? mat(id) : null; return { m, s: m ? (matSheetsAll(m).find(x => x.i === (+i || 0)) || matSheets(m)[0]) : null }; }
+const sheetName = s => `${fmtLen(s.w)} × ${fmtLen(s.l)}`;
+// Sheets to buy for areas by sheet ({ i: square inches }), 15% waste: { n, cost, list: [{ s, n }] }.
+function sheetsToBuy(m, byI) {
+  const list = matSheetsAll(m).map(s => ({ s, n: Math.ceil(((byI || {})[s.i] || 0) * 1.15 / (s.w * s.l) - 1e-9) })).filter(x => x.n > 0);
+  return { n: list.reduce((a, x) => a + x.n, 0), cost: list.reduce((a, x) => a + x.n * sheetCost(m, x.s), 0), list };
+}
+// The materials that are sizes of one material: its root first.
+function matFamily(m, mats) {
+  const all = mats || (typeof S !== 'undefined' && S.materials) || []; if (!m) return [];
+  const root = (m.sizeOf && all.find(x => x.id === m.sizeOf)) || m;
+  return [root, ...all.filter(x => x !== root && x.sizeOf === root.id)];
+}
+// The size of m's material in thickness t (a sheet, not bought doors), or null.
+function famThick(m, t, mats) {
+  return matFamily(m, mats).find(x => x !== m && (x.kind || 'sheet') === 'sheet' && !x.doorBuy && Math.abs((+x.thick || 0) - t) < 0.04) || null;
 }
 // Every job load: 1/4 sheets named for a use ("(backs)", "(drawer bottoms)") join the sheet of the same material, or, with no
 // twin, lose the use from their name. Every place that pointed at the old one (templates, cabinets, rooms, parts) points at
@@ -1151,10 +1515,10 @@ function ensureMatSets(s) {
   const has = (list, id) => (list || []).some(x => x.id === id), ok = t => has(s.doorTemplates, t.doorT) && has(mt.cabinet, t.cabMatT) && has(mt.drawer, t.drawerMatT);
   const list = [
     { id: 'ms-paint', name: 'Paint grade shaker, maple cabinet', doorT: 'door-shaker', cabMatT: 'mt-maple', drawerMatT: 'dt-bb58' },
-    { id: 'ms-sage', name: 'Sage shaker, maple cabinet', doorT: 'door-sage', cabMatT: 'mt-maple', drawerMatT: 'dt-bb58' },
+    { id: 'ms-sage', name: 'Sage shaker, maple cabinet', doorT: 'door-shaker', fin: 'fin-mdf-sage', cabMatT: 'mt-maple', drawerMatT: 'dt-bb58' },
     { id: 'ms-oak', name: 'Rift oak slab, white oak cabinet', doorT: 'door-oak', cabMatT: 'mt-oak', drawerMatT: 'dt-bb12' },
   ].filter(ok);
-  list.forEach(t => { t.finish = finFromTpl(s, t.doorT); });
+  list.forEach(t => { t.finish = t.fin && (s.finishes || []).some(f => f.id === t.fin) ? t.fin : finFromTpl(s, t.doorT); delete t.fin; });
   // The job's own picks become a template too, so nothing is lost when another one is picked.
   const d = (s.job && s.job.defaults) || {}, cur = { doorT: d.doorT, finish: d.finish, cabMatT: d.cabMatT, drawerMatT: d.drawerMatT };
   if (ok(cur) && !list.some(t => MAT_SET_KEYS.every(k => t[k] === cur[k]))) {
@@ -1343,6 +1707,18 @@ function ensureRusticWhiteOak(s) {
   }
   return s;
 }
+// 0.64.441 (Ayden 2026-12-15: "rift white is a specialty", "regular white oak is like 150 a sheet"): plain white oak veneer
+// sheet beside the rift and rustic ones. Added once (s.wOak), so deleting it keeps it gone.
+const WOAK_MAT = { id: 'm-woak', name: 'White Oak Veneer 3/4', kind: 'sheet', thick: 0.75, sheetW: 48, sheetL: 96, grain: true, cost: 150, color: '#c9ab83', texture: 'textures/Wood/Oak/Oak Natural.jpg', procedural: null, texScale: 36, group: 'Veneers' };
+function ensureWhiteOak(s) {
+  if (!s || s.wOak || !Array.isArray(s.materials)) return s;
+  s.wOak = 1;
+  if (!s.materials.some(x => x.id === WOAK_MAT.id)) {
+    const m = clone(WOAK_MAT); if (!s.matGrouped) delete m.group;
+    const at = s.materials.findIndex(x => x.id === 'm-wo'); at >= 0 ? s.materials.splice(at, 0, m) : s.materials.push(m);
+  }
+  return s;
+}
 // 0.63.22 (Ayden 2026-11-24: "Ill make a painted Maple door style or you can"): a Painted Maple finish. The shop makes only
 // HDM/MDF doors, so framed doors and door-style end panels in it are bought (Buyout); slabs, boxes and fillers are cut here.
 // Added once (s.pMaple), so deleting it keeps it gone.
@@ -1356,6 +1732,21 @@ function ensurePaintedMaple(s) {
   if (s.finishes.some(f => /painted maple/i.test(f.name || ''))) return s;
   PMAPLE_MATS.forEach(m => { if (!s.materials.some(x => x.id === m.id)) s.materials.push(clone(s.matGrouped && typeof matGroupGuess === 'function' ? { ...m, group: matGroupGuess(m) } : m)); });
   s.finishes.push({ id: 'fin-pmaple', name: 'Maple (paint grade)', front: 'm-pmaple', panel: 'm-pmaple14', sheet: 'm-pmaple', solid: 'm-pmaple' });
+  return s;
+}
+// 0.64.273 (Ayden 2026-12-07: "we need a maple thats not paint grade in the finish section"): a stain grade Maple finish, his
+// rotary-cut maple veneer (the stained and clear looks, Toffee and the rest, go on it as Textures picks, never as finishes of
+// their own). Added once (s.sMaple), so deleting it keeps it gone. Costs are a guess until set in Libraries › Prices.
+const SMAPLE_MATS = [
+  { id: 'm-smaple', name: 'Maple Veneer 3/4 (stain grade)', kind: 'sheet', thick: 0.75, sheetW: 49, sheetL: 97, grain: true, cost: 135, color: '#e3cba3', texture: 'textures/Veneer/Maple.jpg', procedural: null, texScale: 48, fin: 'paint', costGuess: 1 },
+  { id: 'm-smaple14', name: 'Maple Veneer 1/4 (stain grade panels)', kind: 'sheet', thick: 0.25, sheetW: 49, sheetL: 97, grain: true, cost: 65, color: '#e3cba3', texture: 'textures/Veneer/Maple.jpg', procedural: null, texScale: 48, fin: 'paint', costGuess: 1 },
+];
+function ensureStainMaple(s) {
+  if (!s || s.sMaple || !Array.isArray(s.materials) || !Array.isArray(s.finishes)) return s;
+  s.sMaple = 1;
+  if (s.finishes.some(f => f.id === 'fin-smaple' || /maple/i.test(f.name || '') && /stain/i.test(f.name || ''))) return s;
+  SMAPLE_MATS.forEach(m => { if (!s.materials.some(x => x.id === m.id)) s.materials.push(clone(s.matGrouped && typeof matGroupGuess === 'function' ? { ...m, group: matGroupGuess(m) } : m)); });
+  s.finishes.push({ id: 'fin-smaple', name: 'Maple (stain grade)', group: 'Maple', front: 'm-smaple', panel: 'm-smaple14', sheet: 'm-smaple', solid: 'm-smaple' });
   return s;
 }
 /* 0.64.45 (Ayden 2026-11-30, the Johnson kitchen photos: "copy the look, thats oak with some kind of yellowish stain, and
@@ -1428,7 +1819,7 @@ const BEVEL_STYLES = [
   { id: 'd-shbevel', name: 'Shaker bevel', type: 'twopiece', mat: 'm-mdf', stile: 2.5, rail: 2.5, pocketDepth: 0.25, tenon: 0, panelMat: 'm-hdf38', panelType: 'flat', design: 'none', cat: 'shaker', insideProfile: 'bevel', bevelW: 0.25, edgeProfile: 'square', source: 'make',
     recessW: 0.8125, recessD: 0.375, panelGap: 0.0625, cncGroup: '60' },
 ];
-const BEVEL_TPL = { id: 'door-shbevel', name: 'Shaker bevel', door: 'd-shbevel', drawer: 'd-shbevel', falseFront: 'd-slab-mdf', minFrameHeight: 7, pull: 'hw-pull128', drawerPull: 'hw-pull128', pullFromEdge: 2, pullFromEnd: 3, drawerPullFromTop: 0 };
+const BEVEL_TPL = { id: 'door-shbevel', name: 'Shaker bevel', door: 'd-shbevel', drawer: 'd-shbevel', falseFront: 'd-slab-wo', minFrameHeight: 7, pull: 'hw-pull128', drawerPull: 'hw-pull128', pullFromEdge: 2, pullFromEnd: 3, drawerPullFromTop: 0 };
 // Once per job and the shop library, so a deleted Shaker bevel stays gone. Priced like the Routed shaker it is copied from.
 function ensureShakerBevel(s) {
   if (!s || !Array.isArray(s.doorStyles) || !Array.isArray(s.doorTemplates)) return s;
@@ -1450,6 +1841,57 @@ function ensureShakerBevel(s) {
   }
   s.shBevel = 2; return s;
 }
+/* 0.64.288 (Ayden 2026-12-07: "in bywater ... you can see all the client door styles with their numbers, we can use that to make
+   the first door library called AWA"; "the comment on every door is the number associated with the style"; "i want the door style
+   library to only swap door styles not materials or anything"). Read from Bywater order 22928 "Client Sample Doors" (Feb 2026, 11 x 16
+   samples, HDM except #22S in maple). Each is a shape only (the finish picks the material, made or bought as usual); the number is in
+   the name and goes on the order as the style name (vName). #23S and #57S were the same door, so they are one style.
+   Bywater sample prices at 11 x 16 (their old Cope & Stick product): #59S $37.43, #44S $35.15, #6S $36.59, #22S $56.35 (maple),
+   #5BS-#5CC $33.44, #23S/#57S $35.63, #9S $35.15, #41S $34.55, #SHAW-S $34.06. */
+const AWA_LIB = 'AWA';
+const AWA_STYLES = [
+  { id: 'awa-59s', name: '#59S Bevel, 3"', from: 'd-shbevel', stile: 3, rail: 3, bevelW: 0.25, vName: '#59S', bwSR: 'SR4- Bevel', bwProfile: 'P3- 3/8" Flat Panel' },
+  { id: 'awa-44s', name: '#44S Drop bevel, 2 3/4"', from: 'd-shbevel', stile: 2.75, rail: 2.75, bevelW: 0.75, panelMat: '', vName: '#44S', bwSR: 'SR25- 3/4" Drop Bevel', bwProfile: 'P4- 1/4" Flat Panel' },
+  { id: 'awa-6s', name: '#6S Shaker, 2 7/8"', from: 'd-rshaker', stile: 2.875, rail: 2.875, vName: '#6S', bwSR: 'SR3- Square', bwProfile: 'P3- 3/8" Flat Panel' },
+  { id: 'awa-22s', name: '#22S Step bevel, raised panel', from: 'd-shbevel', type: 'fivepiece', tenon: 0.375, pocketDepth: 0, stile: 3, rail: 3, panelType: 'raised', raiseW: 1.25, bevelW: 0.375, panelMat: '', vName: '#22S', bwSR: 'SR24- Step Bevel', bwProfile: 'P14- 1-1/4" Step Bevel' },
+  { id: 'awa-5bs', name: '#5BS-#5CC Picture frame', from: 'd-rshaker', stile: 0.75, rail: 0.75, vName: '#5BS-#5CC', bwSR: 'SR22- Inverted Square', bwProfile: 'P4- 1/4" Flat Panel' },
+  { id: 'awa-23s', name: '#23S / #57S Step bevel, 3"', from: 'd-shbevel', stile: 3, rail: 3, bevelW: 0.375, panelMat: '', vName: '#23S', bwSR: 'SR24- Step Bevel', bwProfile: 'P4- 1/4" Flat Panel' },
+  { id: 'awa-9s', name: '#9S Deep bevel, 2 3/4"', from: 'd-shbevel', stile: 2.75, rail: 2.75, bevelW: 0.5, panelMat: '', vName: '#9S', bwSR: 'SR26- Bevel Deep', bwProfile: 'P4- 1/4" Flat Panel' },
+  { id: 'awa-41s', name: '#41S Bead, 2 3/4"', from: 'd-rshaker', stile: 2.75, rail: 2.75, insideProfile: 'roundover', vName: '#41S', bwSR: 'SR1- 1/4" Bead', bwProfile: 'P4- 1/4" Flat Panel' },
+  { id: 'awa-shaw', name: '#SHAW-S Shaker, 2 1/8"', from: 'd-rshaker', stile: 2.125, rail: 2.125, vName: '#SHAW-S', bwSR: 'SR3- Square', bwProfile: 'P4- 1/4" Flat Panel' },
+];
+// Once per job and the shop library (s.awaDoors), so deleted ones stay gone. Each copies the built-in style of the same build
+// (Shaker bevel or Routed shaker: make or buy, price) and changes the shape. Not the 2 1/2" "60 panel" CNC group: other widths.
+function ensureAwaDoors(s) {
+  if (!s || s.awaDoors || !Array.isArray(s.doorStyles)) return s;
+  AWA_STYLES.forEach(a => { if (s.doorStyles.some(x => x.id === a.id)) return;
+    const base = s.doorStyles.find(x => x.id === a.from) || {}, { from, ...o } = clone(a);
+    const n = { ...DOOR_DEFAULTS, ...clone(base), ...o, lib: AWA_LIB, cat: o.panelType === 'raised' ? 'specialty' : 'shaker' };
+    if (n.cncGroup && (n.stile !== 2.5 || n.type !== 'twopiece')) n.cncGroup = '';
+    if (!n.insideProfile || from === 'd-shbevel') n.insideProfile = o.insideProfile || (from === 'd-shbevel' ? 'bevel' : 'square');
+    if (n.panelMat === '') delete n.panelMat;
+    s.doorStyles.push(n); });
+  s.doorLibs = [...new Set([...(s.doorLibs || []), AWA_LIB])];
+  s.awaDoors = 1; return s;
+}
+/* Swapping the job's door library (Settings › Doors and fronts › Door library): every door style the job's templates use that is not
+   in the library is shown as the closest style in it (same slab or framed, inside edge, bevel, stile width). Only the style changes:
+   the templates, pulls, materials, finishes and looks stay, and nothing is copied, so other jobs and the shop library don't change.
+   Kept as S.job.doorSwap { <style id>: <style id> }; the Main library (or All) clears it. */
+function doorSwapMap(lib) {
+  if (!lib || lib === DOOR_MAIN_LIB) return {};
+  const pool = S.doorStyles.filter(x => doorLibOf(x) === lib), out = {};
+  const sc = (a, b) => { a = { ...DOOR_DEFAULTS, ...a }; b = { ...DOOR_DEFAULTS, ...b };
+    if ((a.type === 'slab') !== (b.type === 'slab')) return Infinity;
+    return (a.insideProfile === b.insideProfile ? 0 : 2) + (a.insideProfile === 'bevel' && b.insideProfile === 'bevel' ? Math.abs((+a.bevelW || 0.25) - (+b.bevelW || 0.25)) * 4 : 0)
+      + Math.abs((+a.stile || 0) - (+b.stile || 0)) + ((a.panelType || 'flat') === (b.panelType || 'flat') ? 0 : 1.5) + (a.design === b.design ? 0 : 1); };
+  const ids = new Set(); S.doorTemplates.forEach(t => ['door', 'wallDoor', 'drawerTop', 'drawer', 'drawerBot', 'falseFront'].forEach(k => t[k] && ids.add(t[k])));
+  ids.forEach(id => { const d = S.doorStyles.find(x => x.id === id); if (!d || doorLibOf(d) === lib) return;
+    let best = null, bs = Infinity; pool.forEach(p => { const v = sc(d, p); if (v < bs) { bs = v; best = p; } });
+    if (best) out[id] = best.id; });
+  return out;
+}
+const doorSwapId = id => { const m = (S.job && S.job.doorSwap) || {}, to = m[id]; return to && S.doorStyles.some(d => d.id === to) ? to : id; };
 const PROV_TPL = { id: 'door-prov', name: 'French Provincial, bead line drawers', door: 'd-prov', drawer: 'd-prov-dr', falseFront: 'd-prov-dr', minFrameHeight: 0, pull: 'hw-knob', drawerPull: 'hw-pull96', pullFromEdge: 2, pullFromEnd: 3, drawerPullFromTop: 0 };
 /* 0.64.47 (Ayden 2026-11-30: "red oak is over 120 a sheet, 48.5x96.5", "we need to charge appropriately for the door", "we would
    be making them", "and drawers"). The French Provincial doors and Bead line drawer fronts are MADE in the shop: a red oak
@@ -1525,6 +1967,7 @@ function ensureFinishes(s) {
     list.push(f); return f;
   };
   s.doorStyles.forEach(d => add(d.mat, d.type === 'fivepiece' || d.type === 'twopiece' ? d.panelMat : ''));
+  add('m-mdf-sage', '', 'Sage (painted)');
   if (!list.length && mats[0]) add(mats[0].id);
   // An Alder finish to start from, using the shop's alder materials when the library has them.
   if (!list.some(f => /alder/i.test(f.name))) {
@@ -1603,16 +2046,141 @@ function ensureShapeNames(s) {
   s.shapeNames = 2;
   return s;
 }
+/* 0.64.208 (Ayden 2026-12-04: "the bid reader keeps making new door templates instead of using what we have ... look at
+   how many he made"). Templates made on bid jobs went into the shop library and from there into every job, some twice
+   ("Shaker, routed shaker (one-piece) false fronts" and the same with "2"). Once per job and in the shop copy:
+   - templates exactly alike but for the name are one: every pick moves to the one kept (a built-in first);
+   - a template nothing in the job uses, with the same door, drawer and false front styles as another kept one (it only
+     differs by pulls or the like: "owner hardware", "Shaker (Argil)"), goes;
+   - a name left ending in " 2" loses the number when nothing else has that name.
+   The built-in templates always stay. Templates a job uses stay, so no job changes its look or price. */
+const DT_BUILT = ['door-shaker', 'door-oak', 'door-5pc', 'door-bw-mel', 'door-prov', 'door-l118', 'door-shbevel'];
+// 0.64.380: not run on open any more (imports can't add templates: importShopOnly); kept for reference only.
+function ensureDoorTplTidy(s) {
+  if (!s || s.dtTidy || !Array.isArray(s.doorTemplates)) return s;
+  const list = s.doorTemplates, built = t => DT_BUILT.includes(t.id);
+  const body = t => JSON.stringify(Object.keys(t).filter(k => !['id', 'name', 'group', 'lib'].includes(k)).sort().map(k => [k, t[k]]));
+  const styles = t => ['door', 'drawer', 'falseFront', 'wallDoor'].map(k => t[k] || '').join('|');
+  const remap = {}, kept = [];
+  [...list.filter(built), ...list.filter(t => !built(t))].forEach(t => {
+    const twin = kept.find(k => body(k) === body(t));
+    if (twin) remap[t.id] = twin.id; else kept.push(t);
+  });
+  const walk = o => { if (!o || typeof o !== 'object') return; Object.keys(o).forEach(k => { const v = o[k]; if (typeof v === 'string' && remap[v]) o[k] = remap[v]; else walk(v); }); };
+  if (Object.keys(remap).length) Object.keys(s).forEach(k => { if (k !== 'doorTemplates') walk(s[k]); });
+  // What the job uses: any text in it (rooms, cabinets, job picks, material sets, products) that is a template id.
+  const used = new Set(), look = o => { if (!o || typeof o !== 'object') return; Object.values(o).forEach(v => { if (typeof v === 'string') used.add(v); else look(v); }); };
+  Object.keys(s).forEach(k => { if (k !== 'doorTemplates' && k !== 'doorStyles') look(s[k]); });
+  const out = list.filter(t => kept.includes(t)).filter(t => built(t) || used.has(t.id) || !kept.some(k => k !== t && styles(k) === styles(t) && (built(k) || kept.indexOf(k) < kept.indexOf(t))));
+  out.forEach(t => { const m = /^(.*\S)\s+\d+$/.exec(t.name || ''); if (m && !out.some(k => k !== t && String(k.name || '').toLowerCase() === m[1].toLowerCase())) t.name = m[1]; });
+  s.doorTemplates = out;
+  s.dtTidy = 1;
+  return s;
+}
+/* 0.64.230 RULE (Ayden 2026-12-04: "look at all the extra doors, we dont need extra door styles they need to use the
+   existing styles and swap the textures"). Door styles and templates were made per job for a color, stain, laminate or
+   pulls ("Slab PLAM Black Velvet", "5-piece shaker, ash (W2 stain)", "Painted shaker (routed MDF), owner hardware") and
+   spread through the shop library. A style is a shape only: what it is cut from and how it looks come from the finish
+   and the Textures picks (withFinish), so a style that is an existing one in another material is that one. Once per job
+   and in the shop library:
+   - a door style or template listed twice under the same id is listed once;
+   - a door style with an existing (built-in) style's shape and price, whatever its material, color or stile and rail
+     widths, becomes that style: every template and pick moves to it;
+   - a template with a built-in template's door, drawer and false front styles becomes that template (its own pulls go:
+     pulls are the hardware picks);
+   - templates and styles made for one job that nothing uses any more go (ones made by hand in the app stay).
+   The material, finish and look of every cabinet stay as they were. */
+const DS_BUILT = ['awa-59s', 'awa-44s', 'awa-6s', 'awa-22s', 'awa-5bs', 'awa-23s', 'awa-9s', 'awa-41s', 'awa-shaw', 'd-shbevel', 'd-rshaker', 'd-5pc', 'd-slab-wo', 'd-vslab', 'd-raised', 'd-bw-mel', 'd-prov', 'd-prov-dr', 'd-l118', 'd-lslab-dr'];
+const DT_ORDER = ['door-shbevel', 'door-shaker', 'door-bw-mel', 'door-oak', 'door-5pc', 'door-prov', 'door-l118'];
+const handMade = id => /^(d|ds|door)-[a-z0-9]{6}$/.test(String(id || ''));
+// 0.64.380: not run on open any more (imports can't add styles: importShopOnly); kept for reference only.
+function ensureDoorStyleFold(s) {
+  if (!s || s.dsFold >= 2 || !Array.isArray(s.doorStyles) || !Array.isArray(s.doorTemplates)) return s;
+  const once = list => { const seen = new Set(); return list.filter(x => x && x.id && !seen.has(x.id) && seen.add(x.id)); };
+  s.doorStyles = once(s.doorStyles); s.doorTemplates = once(s.doorTemplates);
+  const remap = {}, walk = (o, skip) => { if (!o || typeof o !== 'object') return; Object.keys(o).forEach(k => { const v = o[k]; if (typeof v === 'string' && remap[v]) o[k] = remap[v]; else if (v !== skip) walk(v, skip); }); };
+  // 0.64.231 (Ayden 2026-12-04 "yes"): the shop's own color twins go too. "Slab, paint grade" is Slab, "Routed shaker, sage" is
+  // Routed shaker and the "Shaker, sage" template is "Shaker, paint grade": paint grade and sage are finishes (the sage paint
+  // stays as the "Sage (painted)" finish). Picks already carry their finish, so only the shape pick moves.
+  [['d-slab-mdf', 'd-slab-wo', 'doorStyles'], ['d-rshaker-sage', 'd-rshaker', 'doorStyles'], ['door-sage', 'door-shaker', 'doorTemplates']].forEach(([from, to, list]) => {
+    if (s[list].some(x => x.id === from) && s[list].some(x => x.id === to)) remap[from] = to; });
+  if (Object.keys(remap).length) {
+    s.doorStyles = s.doorStyles.filter(d => !remap[d.id]); s.doorTemplates = s.doorTemplates.filter(t => !remap[t.id]);
+    Object.keys(s).forEach(k => { if (k !== 'doorStyles') walk(s[k]); });
+    Object.keys(remap).forEach(k => delete remap[k]);
+  }
+  // Styles: the shape and price, without material, names or stile/rail widths ("flat" panel = no panel type).
+  const LOOK = ['id', 'name', 'mat', 'panelMat', 'group', 'lib', 'libNote', 'stile', 'rail', 'panelType'];
+  const shape = d0 => { const d = { ...(typeof DOOR_DEFAULTS === 'object' ? DOOR_DEFAULTS : {}), ...d0 }; return JSON.stringify([d.panelType && d.panelType !== 'flat' ? d.panelType : '', ...Object.keys(d).filter(k => !LOOK.includes(k) && !/^v[A-Z]/.test(k) && d[k] !== undefined && d[k] !== null && d[k] !== '').sort().map(k => [k, d[k]])]); };
+  const builtS = DS_BUILT.map(id => s.doorStyles.find(d => d.id === id)).filter(Boolean);
+  s.doorStyles.forEach(d => { if (DS_BUILT.includes(d.id)) return; const to = builtS.find(b => shape(b) === shape(d)); if (to) remap[d.id] = to.id; });
+  if (Object.keys(remap).length) { s.doorStyles = s.doorStyles.filter(d => !remap[d.id]); Object.keys(s).forEach(k => { if (k !== 'doorStyles') walk(s[k]); }); }
+  // Templates: the same door, drawer and false front styles as a built-in template.
+  Object.keys(remap).forEach(k => delete remap[k]);
+  const key = t => ['door', 'drawer', 'falseFront', 'wallDoor'].map(k => t[k] || '').join('|');
+  const builtT = DT_ORDER.map(id => s.doorTemplates.find(t => t.id === id)).filter(Boolean);
+  s.doorTemplates.forEach(t => { if (DT_ORDER.includes(t.id)) return; const to = builtT.find(b => key(b) === key(t)); if (to) remap[t.id] = to.id; });
+  if (Object.keys(remap).length) { s.doorTemplates = s.doorTemplates.filter(t => !remap[t.id]); Object.keys(s).forEach(k => { if (k !== 'doorTemplates') walk(s[k]); }); }
+  // Made for one job and used by nothing: templates first, then the styles only they used.
+  const usedIn = (skip) => { const u = new Set(), look = o => { if (!o || typeof o !== 'object') return; Object.values(o).forEach(v => { if (typeof v === 'string') u.add(v); else look(v); }); }; Object.keys(s).forEach(k => { if (!skip.includes(k)) look(s[k]); }); return u; };
+  let used = usedIn(['doorTemplates', 'doorStyles']);
+  s.doorTemplates = s.doorTemplates.filter(t => DT_ORDER.includes(t.id) || DT_BUILT.includes(t.id) || handMade(t.id) || used.has(t.id));
+  used = usedIn(['doorStyles']);
+  s.doorStyles = s.doorStyles.filter(d => DS_BUILT.includes(d.id) || handMade(d.id) || used.has(d.id));
+  // Templates that only differed by their styles' material are twins now ("WC-1 PLAM slab" and "Black Velvet PLAM slab"): one.
+  delete s.dtTidy; ensureDoorTplTidy(s);
+  s.dsFold = 2;
+  return s;
+}
 const matSets = () => { if (!Array.isArray(S.matTemplates.job)) ensureMatSets(S); return S.matTemplates.job; };
 const panelStyle = id => S.panels.find(p => p.id === id) || S.panels[0];
 const hw = id => S.hardware.find(h => h.id === id);
 const hwOf = kind => S.hardware.filter(h => h.kind === kind);
 // 'none' means on purpose there is none (the dollhouse set's glued fronts: no hinge, no pull).
 const hwPick = (id, kind) => { if (id === 'none') return null; const h = hw(id); return h && h.kind === kind ? h : hwOf(kind)[0]; };
+const closetRod = c => hwPick(cabSet(c, 'rod'), 'rod');
 const countertop = id => S.countertops.find(t => t.id === id) || S.countertops[0];
 const molding = id => S.moldings.find(m => m.id === id);
 const partTpl = id => S.partTemplates.find(t => t.id === id) || S.partTemplates[0];
 const edgeband = id => S.edgebands.find(b => b.id === id);
+/* 0.64.250 Matching edgebanding (RULE, Ayden 2026-12-05): the band on an edge is the color or stain of the cabinet it is
+   on. A part cut from the box material (white melamine, prefinished ply) is seen beside the doors, so its band is the
+   finish: the finish's look in this room (the paint color or stain picked on the Textures tab), the same look the fronts
+   and finished panels show. A part cut from its own show material (fronts, finished panels, an oak shelf) matches itself.
+   c is the cabinet (null for parts with no cabinet, such as shop-made tops); m is the part's material. */
+function ebMatchLook(c, m, kind) {
+  // 0.64.453 RULE (Ayden 2026-12-16): a shelf's band is the shelf's own material as it shows inside the box (white melamine
+  // white, Pelee Island Pear Pelee Island, a finished interior or an Inside pick that look), not the finish on the fronts.
+  if (kind === 'shelf' && c && m) return inLook(m, 'inside', c);
+  const mt = c && typeof cabMatT === 'function' ? cabMatTOf(c) : null;
+  if (c && (!m || (mt && (m.id === mt.carcass || m.id === mt.back)))) {
+    const fm = mat(finishRole(c, 'solid')) || mat(finishRole(c, 'front')) || m;
+    return fm ? texLook(fm, 'finished', c) : null;
+  }
+  if (!m) return null;
+  if (!c) return m;
+  const key = kind === 'drawerFront' ? 'drawers' : kind === 'door' || kind === 'frame' ? 'doors' : kind === 'toekick' ? 'toe' : 'finished';
+  return texLook(m, key, c);
+}
+// The color a look shows, by name: a paint pick is its color code, a picture or sheet pick its name.
+// 0.64.252: a picture look read before the texture list is in was named "Photo" (skinOf), so the cut list, CNC file and labels
+// said "Matching: Rift White Oak, Photo" right after opening a job and "..., Aged Oak" a moment later. The list now loads
+// as the app starts (texlib.js); until it is in, the picture's file name stands in.
+const ebLookName = lk => !lk ? '' : lk.skin ? (lk.skin[0] === '#' ? lk.skin
+  : lk.name === 'Photo' && typeof isLibTex === 'function' && isLibTex(lk.skin) ? lk.skin.replace(/^.*\//, '').replace(/\.[a-z0-9]+$/i, '') : lk.name) : lk.name;
+// The band on edge k of part p as it is ordered: a Matching band comes back named and colored for this part
+// ("Matching: Painted MDF (Farrow & Ball satin), #abaa96"), so the cut list, labels, CNC file and banding totals say
+// which color to band. Any other band comes back as it is.
+function bandOf(p, k) {
+  const b = p && p.band && edgeband(p.band[k]); if (!b || !b.match) return b;
+  const c = p.cabId && typeof cab === 'function' ? cab(p.cabId) : null, m = mat(p.mat), lk = ebMatchLook(c, m, p.kind);
+  // Box parts and parts cut from the finish's own sheets are named by the finish, so one color orders as one band.
+  const mt = c ? cabMatTOf(c) : null, fin = c ? finishOf(c) : null;
+  const byFin = !!(c && m && fin && p.kind !== 'shelf' && ((mt && (m.id === mt.carcass || m.id === mt.back)) || ['front', 'panel', 'sheet', 'solid'].some(r => fin[r] === m.id)));
+  const base = byFin ? fin.name : (m || {}).name || '', look = ebLookName(lk);
+  const what = [base, look && look !== base ? look : ''].filter(Boolean).join(', ');
+  return { ...b, name: 'Matching' + (what ? ': ' + what : ''), code: b.code ? b.code + (what ? ' ' + (look || base) : '') : '', color: (lk && lk.color) || b.color };
+}
 // Base and tall cabinets sit on feet with a separate toe skin, or have a toe kick notched into the sides.
 // onFeet: the box sits up off the floor (legs or a ladder base under it). onLegs: legs (holes in the bottom). Base 'none'
 // builds a plain box down to the floor, like a cabinet with no raised base.
@@ -1627,6 +2195,24 @@ const hasToe = c => toeOn(c) && effParams(c).baseType !== 'none';
 const toeSkinable = c => !!c && !c.moz && !c.made && (c.cat === 'Base' || c.cat === 'Tall') && hasToe(c) && !!effParams(c).toeKickHeight;
 const toeSkinIsOn = c => effParams(c).toeSkin !== 'off';
 // Turn the toe skin on or off on these cabinets. The cabinet keeps its own pick only when it differs from what it would get anyway.
+// 0.64.156: cabinets and products marked Addition are priced on their own, apart from the bid (pricing.js priceJob).
+function setAddition(ids, on) {
+  const cs = ids.map(cab).filter(Boolean); if (!cs.length) return 0;
+  mutate(() => cs.forEach(c => { if (on) c.add = true; else delete c.add; }));
+  flash(on ? `${cs.length === 1 ? 'Marked' : cs.length + ' marked'} as an addition: priced apart on the quote, not in the bid total` : `${cs.length === 1 ? 'Back' : cs.length + ' back'} in the bid`);
+  return cs.length;
+}
+// The room picker groups the bid's rooms and the additions.
+function roomOptsHTML(withAdd) {
+  // 0.64.487: a Joined house entry for each house of joined rooms, above room 1 (house.js houseOn); picked = ui.house3d.
+  const HS = typeof houseList === 'function' ? houseList() : [], hSel = h => ui.house3d && h.rooms.some(r => r.id === S.roomId);
+  const house = HS.map(h => `<option value="__house:${esc(h.id)}"${hSel(h) ? ' selected' : ''}>Joined house${HS.length > 1 ? ': ' + esc(h.rooms.map(r => roomLabel(r)).join(' + ')) : ` (${h.rooms.length} rooms)`}</option>`).join('');
+  const onH = HS.some(hSel);
+  const one = (r, i) => `<option value="${esc(r.id)}"${r.id === S.roomId && !onH ? ' selected' : ''}>${i + 1}. ${esc(roomLabel(r))}${r.add ? ' (addition)' : ''}</option>`;
+  const all = S.rooms.map((r, i) => [r, i]), adds = all.filter(([r]) => r.add);
+  const body = adds.length ? `<optgroup label="Bid">${all.filter(([r]) => !r.add).map(([r, i]) => one(r, i)).join('')}</optgroup><optgroup label="Additions">${adds.map(([r, i]) => one(r, i)).join('')}</optgroup>` : all.map(([r, i]) => one(r, i)).join('');
+  return house + body + (withAdd ? '<option value="__add">+ Add room</option>' : '');
+}
 function setToeSkin(ids, on) {
   const cs = ids.map(cab).filter(toeSkinable); if (!cs.length) return 0;
   mutate(() => cs.forEach(c => {
@@ -1642,11 +2228,13 @@ function setToeSkin(ids, on) {
 // only (3D, plan, what sticks out); cut parts, drilling and prices don't change. A face frame cabinet's doors sit on its frame.
 const jobFrontOff = () => { const v = +((S && S.job && S.job.params && S.job.params.doorOff) ?? SHOP_PARAMS.doorOff); return isFinite(v) && v >= 0 ? v : 0.125; };
 function frontOff(c) {
-  try { if (typeof faceFrame === 'function' && faceFrame(c)) return 0; const v = +effParams(c).doorOff; return isFinite(v) && v >= 0 ? v : 0.125; } catch (_) { return 0.125; }
+  // 0.64.185: an inset front sits inside the box, its face flush with the box front.
+  try { if (typeof insetOn === 'function' && insetOn(c)) return -insetT(c); if (typeof faceFrame === 'function' && faceFrame(c)) return 0; const v = +effParams(c).doorOff; return isFinite(v) && v >= 0 ? v : 0.125; } catch (_) { return 0.125; }
 }
 const effParams = c => { const o = Object.assign({}, SHOP_PARAMS, S.job.params, curRoom().params || {}, c.libParams || c.params0 || {}, c.params || {}); return o.ada === 'on' && typeof adaParams === 'function' ? adaParams(o) : o; };
 /* ---------- Rooms and settings ---------- */
-const curRoom = () => S.rooms.find(r => r.id === S.roomId) || S.rooms[0];
+let ROOM_STANDIN = null; // see withRoom
+const curRoom = () => (ROOM_STANDIN && ROOM_STANDIN.id === S.roomId && ROOM_STANDIN) || S.rooms.find(r => r.id === S.roomId) || S.rooms[0];
 const roomById = id => S.rooms.find(r => r.id === id);
 // 0.64.138 (Ayden 2026-12-01: "13 of the same room ... in the room navigator i only have one option, it would say like room(6)"):
 // a room drawn once can stand for several identical rooms (r.count). Pricing, the Quote, cut lists, parts files, orders and the
@@ -1657,8 +2245,8 @@ const roomLabel = r => (r ? r.name : '') + (roomN(r) > 1 ? ` (${roomN(r)})` : ''
 // two rooms drawn the same (Copy, or the Bid Reader's units) give the same text.
 function roomSig(r) {
   const ids = new Map(); let k = 0;
-  const body = { walls: r.walls, cabinets: r.cabinets, shapes: r.shapes, fixtures: r.fixtures, ctRuns: r.ctRuns, genTops: r.genTops, genMolds: r.genMolds, settings: r.settings, params: r.params,
-    wallThick: r.wallThick, wallHeight: r.wallHeight, topSq: r.topSq, installer: r.installer, autoTops: r.autoTops, bidItems: r.bidItems, dynMat: r.dynMat, wallFin: r.wallFin };
+  const body = { walls: r.walls, cabinets: r.cabinets, shapes: r.shapes, fixtures: r.fixtures, ctRuns: r.ctRuns, genTops: r.genTops, genMolds: r.genMolds, moldRuns: r.moldRuns, settings: r.settings, params: r.params,
+    wallThick: r.wallThick, wallHeight: r.wallHeight, topSq: r.topSq, installer: r.installer, autoTops: r.autoTops, bidItems: r.bidItems, dynMat: r.dynMat, wallFin: r.wallFin, roomDet: r.roomDet };
   const coll = o => { if (Array.isArray(o)) o.forEach(coll); else if (o && typeof o === 'object') { if (typeof o.id === 'string' && !ids.has(o.id)) ids.set(o.id, '#' + k++); Object.values(o).forEach(coll); } };
   coll(body);
   const skip = new Set(['num', 'leadsTo', 'leadsDoor', 'join']);
@@ -1693,6 +2281,72 @@ const cabSet = (c, k) => (c && c[k]) || roomSet(k);
    finished sheet parts (finished ends, finished interiors, applied end panels, fillers) and solid parts (face frames).
    The job picks one, a room or a cabinet can pick another. Unfinished parts use the cabinet material template. */
 const FINISH_ROLES = [['front', 'Doors and drawer fronts'], ['panel', 'Door panels'], ['sheet', 'Finished panels and ends'], ['solid', 'Face frames']];
+/* ---------- Made-up color finishes fold into the shop's (0.64.255) ---------- */
+// RULE (Ayden 2026-12-07: "the bidreader is still making his own finishes instead of just using our materials and adjusting
+// the texture"): a bid's paint color or stain is the shop finish (MDF paint grade, Rift White Oak...) wearing that color,
+// never a new finish with its own copy of the sheet ("Painted HDM, SW 0032 Needlepoint Navy" on "3/4 MDF paint grade - SW
+// 0032 Needlepoint Navy"). On every open: a finish whose sheets are color copies of another finish's sheets (same kind,
+// thickness, sheet size and cost, its name the shop sheet's name plus color words) folds into that finish; every pick of it
+// moves there and the color goes on the Textures picks (doors, drawers, finished) of whoever picked it (job, room or
+// cabinet). The copies go when nothing uses them. Cut list, CNC and price stay the same apart from the sheet names.
+const FIN_ROLES = ['front', 'panel', 'sheet', 'solid'], FIN_TEX = ['doors', 'drawers', 'finished'];
+const matWords = n => new Set(String(n || '').toLowerCase().replace(/\([^)]*\)/g, m => ' ' + m.slice(1, -1) + ' ').split(/[^a-z0-9\/]+/).filter(w => w && !/^(grade|the|and|of|in)$/.test(w)));
+function colorCopyOf(m, b) {
+  if (!m || !b || m.id === b.id || (m.kind || 'sheet') !== (b.kind || 'sheet')) return false;
+  if (Math.abs((+m.thick || 0) - (+b.thick || 0)) > 0.001 || (+m.cost || 0) !== (+b.cost || 0)) return false;
+  if ((+m.sheetW || 0) !== (+b.sheetW || 0) || (+m.sheetL || 0) !== (+b.sheetL || 0) || !!m.grain !== !!b.grain) return false;
+  const mw = matWords(m.name), bw = matWords(b.name);
+  return bw.size > 0 && [...bw].every(w => mw.has(w)) && mw.size > bw.size;
+}
+// 0.64.380: no longer run on every open; importShopOnly (mozimport.js) runs it on a new import only.
+function ensureFinishFold(s) {
+  if (!s || !Array.isArray(s.finishes) || !Array.isArray(s.materials)) return s;
+  const byId = id => s.materials.find(m => m.id === id), fins = s.finishes, fold = {}, mremap = {};
+  fins.forEach(f => {
+    const fm = byId(f.front); if (!fm) return;
+    const to = fins.find(g => g !== f && !fold[g.id] && FIN_ROLES.every(r => { const a = f[r] || f.front, b = g[r] || g.front; return a === b || colorCopyOf(byId(a), byId(b)); })
+      && colorCopyOf(fm, byId(g.front)));
+    if (!to) return;
+    fold[f.id] = { to: to.id, look: fm.texture && /^textures\//.test(fm.texture) ? fm.texture : (fm.color || '') };
+    FIN_ROLES.forEach(r => { const a = f[r] || f.front, b = to[r] || to.front; if (a !== b) mremap[a] = b; });
+  });
+  const ids = Object.keys(fold); if (!ids.length) return s;
+  const job = s.job || {}, d = job.defaults || {}, rooms = s.rooms || [];
+  const setLook = (o, look, force) => { if (!look) return; o.tex = o.tex || {}; FIN_TEX.forEach(k => { if (force || !o.tex[k]) o.tex[k] = look; }); };
+  const finOf = id => fins.find(f => f.id === id);
+  const keepLook = (o, finId) => { const f = finOf(finId), m = f && byId(f.front); if (m && !fold[finId]) setLook(o, 'm:' + m.id); };
+  const jobF = d.finish, jobFold = fold[jobF];
+  rooms.forEach(r => {
+    r.settings = r.settings || {};
+    const rOwn = r.settings.finish, roomF = rOwn || jobF, rf = fold[roomF];
+    if (rf) {
+      // A folded job pick goes on each room that follows it; a room's own folded pick on that room.
+      setLook(r, rf.look);
+      if (rOwn) r.settings.finish = rf.to;
+    }
+    (r.cabinets || []).forEach(c => {
+      const cf = c.finish && fold[c.finish];
+      if (cf) { setLook(c, cf.look); c.finish = cf.to; }
+      else if (rf && c.finish && c.finish !== roomF) keepLook(c, c.finish);
+    });
+  });
+  if (jobFold) d.finish = jobFold.to;
+  // Material sets (Settings › templates) that named a folded finish.
+  const walkF = o => { if (!o || typeof o !== 'object') return; Object.keys(o).forEach(k => { const v = o[k]; if (k === 'finish' && typeof v === 'string' && fold[v]) o[k] = fold[v].to; else walkF(v); }); };
+  walkF(s.matTemplates);
+  s.finishes = fins.filter(f => !fold[f.id]);
+  // Sheets picked anywhere else (a shape cut from the navy copy, a part edit) move to the shop sheet; unused copies go.
+  const walk = o => { if (!o || typeof o !== 'object') return; Object.keys(o).forEach(k => { const v = o[k]; if (typeof v === 'string' && mremap[v]) o[k] = mremap[v]; else if (v && typeof v === 'object') walk(v); }); };
+  Object.keys(s).forEach(k => { if (k !== 'materials') walk(s[k]); });
+  // A look pick 'm:<copy>' keeps showing the copy's color: it stays a plain color.
+  const lookOf = m => m.texture && /^textures\//.test(m.texture) ? m.texture : m.color;
+  const walkTex = o => { if (!o || typeof o !== 'object') return; Object.keys(o).forEach(k => { const v = o[k]; if (typeof v === 'string' && v.startsWith('m:') && mremap[v.slice(2)]) { const m = byId(v.slice(2)); o[k] = m ? lookOf(m) : 'm:' + mremap[v.slice(2)]; } else if (v && typeof v === 'object') walkTex(v); }); };
+  walkTex(s.job); rooms.forEach(walkTex);
+  const used = new Set(), look = o => { if (!o || typeof o !== 'object') return; Object.values(o).forEach(v => { if (typeof v === 'string') { used.add(v); if (v.startsWith('m:')) used.add(v.slice(2)); } else look(v); }); };
+  Object.keys(s).forEach(k => { if (k !== 'materials') look(s[k]); });
+  s.materials = s.materials.filter(m => !mremap[m.id] || used.has(m.id));
+  return s;
+}
 const finishList = () => { if (!Array.isArray(S.finishes)) ensureFinishes(S); return S.finishes; };
 function finishOf(c) { const l = finishList(), id = cabSet(c, 'finish'); return l.find(f => f.id === id) || l[0] || null; }
 const finishRole = (c, role) => { const f = finishOf(c); return f ? f[role] || f.front || f.sheet : ''; };
@@ -1783,7 +2437,15 @@ function ensureBoughtDoors(s) {
   return s;
 }
 // Runs fn with another room open, so S.walls and S.cabinets point at it.
-function withRoom(r, fn) { const prev = S.roomId; S.roomId = r.id; try { return fn(); } finally { S.roomId = prev; } }
+/* 0.64.377 (Ayden 2026-12-13: "the preview shows the room cabinets even when i go to the whole job section"): a stand-in room
+   for the whole job. It is the open room with none of its own picks (settings, looks, construction values), so anything
+   built inside withRoom(jobScopeRoom(), ...) takes the job's picks, the way a room that follows the job does. withRoom
+   lets curRoom() answer with it while fn runs; real rooms work as before. */
+function jobScopeRoom(r) { const b = r || curRoom(); return { ...b, id: '_jobscope', settings: {}, tex: undefined, params: undefined, cabinets: [] }; }
+function withRoom(r, fn) {
+  const prev = S.roomId, prevT = ROOM_STANDIN; ROOM_STANDIN = S.rooms.includes(r) ? null : r; S.roomId = r.id;
+  try { return fn(); } finally { S.roomId = prev; ROOM_STANDIN = prevT; }
+}
 const allCabs = () => S.rooms.flatMap(r => r.cabinets);
 const wallName = w => w ? 'Wall ' + (S.walls.indexOf(w) + 1) : 'No wall';
 let LBL = {};

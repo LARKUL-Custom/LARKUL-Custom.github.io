@@ -35,7 +35,7 @@ function vBuildExtras(c, parts, warn, p, x) {
   }
   // V3: toe skins longer than the stock come in equal pieces.
   const maxL = +p.toeSkinMaxL > 0 ? +p.toeSkinMaxL : 96;
-  [...mine('Toe skin'), ...mine('Toe kick')].forEach(q => { if (q.L > maxL + 1e-6) { const n = Math.ceil(q.L / maxL); q.L = r3(q.L / n); q.qty *= n; q.note = `In ${n} pieces (stock ${fmtLen(maxL, 1)})`; } });
+  [...mine('Toe skin'), ...mine('Toe kick')].forEach(q => { if (q.L > maxL + 1e-6) { const n = Math.ceil(q.L / maxL); q.L = r3(q.L / n); q.qty *= n; q.note = (q.note ? q.note + '; ' : '') + `In ${n} pieces (stock ${fmtLen(maxL, 1)})`; } });
   // V4 dovetail boxes: the front and back run the full width and the sides fit between them, into the pins.
   // V5 no box front: the drawer face screws to the bottom, which runs to the front.
   const kind = p.drawerBox || 'butt';
@@ -49,7 +49,8 @@ function vBuildExtras(c, parts, warn, p, x) {
     if (kind === 'dovetail') {
       const pin = Math.min(st, +p.dovetailPin > 0 ? +p.dovetailPin : st), cut = 2 * (st - pin);
       sd.L = r3(sd.L - cut); sd.ops.forEach(o => { if (o.type === 'groove') o.x2 = Math.min(o.x2, sd.L); if (o.type === 'hbore' && o.x > sd.L) o.x = sd.L; });
-      [fr, bk].forEach(q => { if (!q) return; q.L = r3(q.L + 2 * st); q.ops.forEach(o => { if (o.type === 'groove') { o.x2 = q.L; } }); q.note = 'Dovetailed'; });
+      // A plumbing drawer's back pieces (plumbNotch) dovetail into one side each; the inner parts butt.
+      [fr, bk].forEach(q => { if (!q) return; q.L = r3(q.L + (q.uEnd ? 1 : 2) * st); q.ops.forEach(o => { if (o.type === 'groove') { o.x2 = q.L; } }); q.note = 'Dovetailed'; });
       sd.note = pin >= st - 1e-6 ? 'Through dovetailed' : `Dovetailed, ${fmtLen(pin, 1)} pins`;
     } else if (kind === 'nofront' && fr) {
       parts.splice(parts.indexOf(fr), 1);
@@ -57,6 +58,7 @@ function vBuildExtras(c, parts, warn, p, x) {
       x.addB('Drawer face screw', 4);
     }
   });
+  if (kind === 'dovetail') mine('Drawer box back, right').forEach(q => { q.L = r3(q.L + q.T); q.ops.forEach(o => { if (o.type === 'groove') o.x2 = q.L; }); q.note = 'Dovetailed'; });
   // Ayden's dovetailer (Cantek JDT-75, 2026-11-18): pieces 7.87" to 59" long, up to 16.93" wide (the box height), 10 to 30 mm thick.
   if (kind === 'dovetail') { const bad = [...sides, ...fronts, ...backs].filter(q => q && (q.L < 7.87 || q.L > 59 || q.W > 16.93 || q.T < 0.39 || q.T > 1.18));
     if (bad.length) warn.push(`Dovetail drawer boxes: ${[...new Set(bad.map(q => `${q.name.toLowerCase()} ${fmtLen(q.L, 1)} x ${fmtLen(q.W, 1)}`))].join(', ')} won't fit the dovetailer (pieces 7 7/8" to 59" long, up to 16 15/16" tall, 3/8" to 1 3/16" thick). Use another drawer box joint on this cabinet.`); }
@@ -93,20 +95,76 @@ function ceilingBox(rm) {
     ${mixed && !slope && !(+cl.h > 0) ? `<label class="f"><span>Mixed wall heights</span>${ctl('rceil', 'steps', cl.steps === 'flat' ? 'flat' : 'steps', 'select', { label: 'Ceiling over walls of different heights', options: [{ v: 'steps', l: 'Ceiling steps' }, { v: 'flat', l: 'Flat at the tallest' }] })}</label>` : ''}
     <label class="f"><span>Sloped</span>${ctl('rceil', 'slope', cl.slope || 'none', 'select', { label: 'Sloped ceiling', options: [{ v: 'none', l: 'Flat' }, { v: 'N', l: 'Low side at the top of the plan' }, { v: 'S', l: 'Low side at the bottom' }, { v: 'W', l: 'Low side at the left' }, { v: 'E', l: 'Low side at the right' }] })}</label>
     ${slope ? fld('Height at the low side', 'rceil', 'low', cl.low ?? 48, 'len') + fld('Slope runs this far in', 'rceil', 'run', cl.run ?? 60, 'len') : ''}
-    ${fld('Cabinets off the ceiling', 'rceil', 'gap', cl.gap ?? 3, 'len')}</div>
+    ${fld('Cabinets off the ceiling', 'rceil', 'gap', cl.gap ?? 3, 'len')}
+    ${fld('Tongue and groove boards', 'rceil', 'tg', cl.tg || '', 'len', { blank: true, ph: 'None (smooth)', title: 'Painted tongue and groove ceiling: the face width of one board (blank: a smooth ceiling)' })}
+    ${+cl.tg > 0 ? `<label class="f"><span>Boards run</span>${ctl('rceil', 'tgDir', cl.tgDir === 'y' ? 'y' : 'x', 'select', { label: 'Which way the ceiling boards run', options: [{ v: 'x', l: 'Left to right of the plan' }, { v: 'y', l: 'Top to bottom of the plan' }] })}</label>` : ''}</div>
     ${ceilAreasHtml(cl)}
     <div class="note show">Uppers and talls always stay at least this far below the ceiling, also under a slope (room for crown molding). Shift up (the up arrow next to Off ceiling under a cabinet) moves a cabinet up to this line.</div>
     <div class="note">Shows in the 3D view (Layers › Ceiling).</div></div>`;
 }
+// The sides that can make up the room's outline (see roomLoop): [{ w, a: [x, y], b: [x, y] }], each wall's ends snapped
+// to the corner they meet.
+// 0.64.509 (Ayden 2026-12-17, Covered Bridge: "joined walls dont dissapear"): the kitchen had no outline, so its floor
+// and ceiling were the box round every wall and the 3D view's "is the camera in a room" test (camInRooms3) went wrong,
+// and walls never hid from the yard. Two causes, both now part of how an outline is found:
+// - ends that miss each other by up to half a wall's thickness are one corner (the kitchen's back wall stopped at the
+//   side wall's face, 2 1/4" short of its centre line); the corner is where the two walls' lines meet.
+// - two walls with the same two ends (a hidden open side left under a real wall, like the dining's when it became part
+//   of the kitchen) are one side: the shown one is kept.
+function roomOutlineWalls(open) {
+  const tol = Math.max(0.25, ...S.walls.map(w => (+w.thick || 4) / 2)) + 0.05, ends = [];
+  const at = (x, y, w) => {
+    let e = ends.find(q => q.w !== w && Math.hypot(q.x - x, q.y - y) <= tol);
+    if (!e) { e = { x, y, w, id: ends.length }; ends.push(e); }
+    return e;
+  };
+  const seen = new Map();
+  S.walls.slice().sort((p, q) => !!p.hidden - !!q.hidden).forEach(w => {
+    const a = at(w.x1, w.y1, w), b = at(w.x2, w.y2, w); if (a === b) return;
+    const e = [a.id, b.id].sort().join('|'); if (!seen.has(e)) seen.set(e, { w, a, b });
+  });
+  let ws = [...seen.values()];
+  // 0.64.475 (Ayden 2026-12-16, Covered Bridge master bath: shower pony walls inside the room): a wall with an end that
+  // meets no other wall's end (a partition, a pony wall or a T into the middle of another wall) isn't part of the
+  // outline; it is left out, again and again, so the room's own closed outline is found with walls inside it too.
+  // Before, any such wall made the whole room "no outline" (floor drawn as the box round every wall, ceiling everywhere).
+  // 0.64.521 (open: Ayden 2026-12-17, Argil kitchen in the joined house: walls and ceiling gone from inside): a room with
+  // an open side (no wall across it) has no closed outline, and pruning took every wall away, so the 3D view read the
+  // camera as outside the room. open keeps every wall and closes the gaps instead: the loose ends are joined in pairs,
+  // nearest first (a wall standing alone, like an island line, is closed on itself and so changes nothing).
+  if (!open) for (let cut = true; cut && ws.length;) {
+    const n = new Map(); ws.forEach(s => [s.a, s.b].forEach(e => n.set(e, (n.get(e) || 0) + 1)));
+    const keep = ws.filter(s => n.get(s.a) > 1 && n.get(s.b) > 1); cut = keep.length < ws.length; ws = keep;
+  }
+  // A corner whose walls miss each other sits where their lines cross.
+  const lines = new Map(); ws.forEach(s => [s.a, s.b].forEach(e => (lines.get(e) || lines.set(e, []).get(e)).push(s.w)));
+  const pt = e => {
+    const L = lines.get(e) || [];
+    if (L.length === 2) {
+      const [p, q] = L, d1x = p.x2 - p.x1, d1y = p.y2 - p.y1, d2x = q.x2 - q.x1, d2y = q.y2 - q.y1, den = d1x * d2y - d1y * d2x;
+      if (Math.abs(den) > 1e-6) { const t = ((q.x1 - p.x1) * d2y - (q.y1 - p.y1) * d2x) / den, x = p.x1 + d1x * t, y = p.y1 + d1y * t; const d = Math.hypot(x - e.x, y - e.y); if (d > 0.01 && d <= tol * 2) return [x, y]; }
+    }
+    return [e.x, e.y];
+  };
+  const P = new Map(), out = ws.map(s => ({ w: s.w, a: P.get(s.a) || P.set(s.a, pt(s.a)).get(s.a), b: P.get(s.b) || P.set(s.b, pt(s.b)).get(s.b) }));
+  if (open) {
+    const n = new Map(); ws.forEach(s => [s.a, s.b].forEach(e => n.set(e, (n.get(e) || 0) + 1)));
+    const loose = [...n.keys()].filter(e => n.get(e) === 1), pairs = [];
+    loose.forEach((e, i) => loose.slice(i + 1).forEach(f => pairs.push([Math.hypot(e.x - f.x, e.y - f.y), e, f])));
+    const done = new Set(); pairs.sort((x, y) => x[0] - y[0]).forEach(([, e, f]) => { if (done.has(e) || done.has(f)) return; done.add(e); done.add(f); out.push({ w: null, a: P.get(e), b: P.get(f) }); });
+  }
+  return out;
+}
 // The room outline when its walls close into a loop, else null.
 function roomLoop() {
-  const ws = S.walls.slice(); if (ws.length < 3) return null;
-  const k = p => `${Math.round(p[0] * 4)}:${Math.round(p[1] * 4)}`, pts = [[ws[0].x1, ws[0].y1], [ws[0].x2, ws[0].y2]], used = new Set([0]);
+  const ws = roomOutlineWalls();
+  if (ws.length < 3) return null;
+  const pts = [ws[0].a, ws[0].b], used = new Set([0]);
   while (used.size < ws.length) {
-    const end = k(pts[pts.length - 1]), i = ws.findIndex((w, j) => !used.has(j) && (k([w.x1, w.y1]) === end || k([w.x2, w.y2]) === end));
-    if (i < 0) return null; used.add(i); const w = ws[i]; pts.push(k([w.x1, w.y1]) === end ? [w.x2, w.y2] : [w.x1, w.y1]);
+    const end = pts[pts.length - 1], i = ws.findIndex((s, j) => !used.has(j) && (s.a === end || s.b === end));
+    if (i < 0) return null; used.add(i); const s = ws[i]; pts.push(s.a === end ? s.b : s.a);
   }
-  return k(pts[0]) === k(pts[pts.length - 1]) ? pts.slice(0, -1) : null;
+  return pts[0] === pts[pts.length - 1] ? pts.slice(0, -1).map(p => [p[0], p[1]]) : null;
 }
 function vInPoly(x, y, P) { let a = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const [xi, yi] = P[i], [xj, yj] = P[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) a = !a; } return a; }
 /* ----- 0.64.105: stepped ceiling (Ayden 2026-12-01: "when i raised the ceiling height on some portions but not others it
@@ -310,19 +368,71 @@ function vCeiling3d(v, material) {
   for (let i = 0; i < gx.length - 1; i++) for (let j = 0; j < gy.length - 1; j++) {
     const ax = gx[i], bx = gx[i + 1], ay = gy[j], by = gy[j + 1];
     if (bx - ax < 0.001 || by - ay < 0.001) continue;
-    if (loop && !vInPoly((ax + bx) / 2, (ay + by) / 2, loop)) continue;
     if (holes.some(h => vInPoly((ax + bx) / 2, (ay + by) / 2, h))) continue;
-    // Two triangles facing down, so the ceiling shows from inside the room.
-    [[ax, ay], [bx, ay], [ax, by], [bx, ay], [bx, by], [ax, by]].forEach(([x, y]) => pos.push(x, hAt(x, y), y));
+    // 0.64.512: a cell the outline crosses is cut to the outline (ceilCut), not kept or dropped whole by its centre.
+    const cell = loop ? ceilCut(loop, ax, ay, bx, by) : [[[ax, ay], [bx, ay], [ax, by]], [[bx, ay], [bx, by], [ax, by]]];
+    // Triangles facing down, so the ceiling shows from inside the room.
+    cell.forEach(t => t.forEach(([x, y]) => pos.push(x, hAt(x, y), y)));
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals();
-  const m = new THREE.Mesh(g, material); m.userData.noBounds = true; m.userData.wall = true; return m;
+  // 0.64.508: tongue and groove boards (ceilTG): one picture per 8 boards, the boards running the way picked.
+  const tg = +cl.tg > 0 ? +cl.tg : 0;
+  if (tg) { const rep = tg * 8, along = cl.tgDir === 'y', uv = []; for (let i = 0; i < pos.length; i += 3) uv.push((along ? pos[i + 2] : pos[i]) / rep, (along ? pos[i] : pos[i + 2]) / rep); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); }
+  const m = new THREE.Mesh(g, tg ? ceilTG3(material) : material); m.userData.noBounds = true; m.userData.wall = true; return m;
+}
+/* 0.64.512 (Ayden 2026-12-17, Covered Bridge dining: "lighting affects these corners and all seams in the dining room"):
+   the ceiling is a grid of cells over the room's box (so a sloped ceiling can bend), and a cell was kept whole when its
+   centre was in the outline and dropped whole when not. Along a wall off the grid lines (any wall not on the box's edge,
+   every angled wall) that left a saw-tooth gap of up to half a cell (about 4") between the ceiling and the wall top, and
+   the low sun came through it: bright streaks along the top of the walls and down the seams, and stacked triangles where
+   the teeth were. Seen only since 0.64.509 gave the joined kitchen + dining a real outline (before, its ceiling was the
+   whole box). Now a cell the outline crosses is cut to it exactly (the cell is clipped to the outline: Sutherland-Hodgman
+   against the cell's four sides, then triangulated), so the ceiling meets every wall's centre line, under its top, in
+   every room, every view (3D, Realistic, Walk, walk file, Photo and Blender take this mesh). Returns triangles. */
+function ceilCut(loop, ax, ay, bx, by) {
+  const full = [[[ax, ay], [bx, ay], [ax, by]], [[bx, ay], [bx, by], [ax, by]]];
+  const inCell = ([x, y]) => x > ax && x < bx && y > ay && y < by;
+  const corners = [[ax, ay], [bx, ay], [bx, by], [ax, by]].map(([x, y]) => vInPoly(x, y, loop));
+  // Whole cell in (all four corners in, no outline corner inside it, no outline edge across it) or whole cell out.
+  const crosses = loop.some((p, i) => { const q = loop[(i + 1) % loop.length];
+    return inCell(p) || [[ax, ay, bx, ay], [bx, ay, bx, by], [bx, by, ax, by], [ax, by, ax, ay]].some(([x1, y1, x2, y2]) => {
+      const d = (q[0] - p[0]) * (y2 - y1) - (q[1] - p[1]) * (x2 - x1); if (Math.abs(d) < 1e-9) return false;
+      const t = ((x1 - p[0]) * (y2 - y1) - (y1 - p[1]) * (x2 - x1)) / d, u = ((x1 - p[0]) * (q[1] - p[1]) - (y1 - p[1]) * (q[0] - p[0])) / d;
+      return t > 1e-6 && t < 1 - 1e-6 && u > 1e-6 && u < 1 - 1e-6; }); });
+  if (!crosses) return corners.every(Boolean) || vInPoly((ax + bx) / 2, (ay + by) / 2, loop) ? full : [];
+  let P = loop.map(p => [p[0], p[1]]);
+  const clip = (inside, cut) => { const out = []; for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length], ia = inside(a), ib = inside(b);
+    if (ia) out.push(a); if (ia !== ib) out.push(cut(a, b)); } P = out; };
+  const lerpX = (a, b, x) => [x, a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0])], lerpY = (a, b, y) => [a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]), y];
+  clip(p => p[0] >= ax, (a, b) => lerpX(a, b, ax)); if (P.length) clip(p => p[0] <= bx, (a, b) => lerpX(a, b, bx));
+  if (P.length) clip(p => p[1] >= ay, (a, b) => lerpY(a, b, ay)); if (P.length) clip(p => p[1] <= by, (a, b) => lerpY(a, b, by));
+  P = P.filter((p, i) => { const q = P[(i + 1) % P.length]; return Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-6; });
+  if (P.length < 3) return [];
+  const tris = THREE.ShapeUtils.triangulateShape(P.map(p => new THREE.Vector2(p[0], p[1])), []);
+  // Same winding as the whole cells (facing down).
+  const sgn = (ax2, ay2, bx2, by2, cx, cy) => (bx2 - ax2) * (cy - ay2) - (by2 - ay2) * (cx - ax2);
+  return tris.map(([i, j, k]) => { const a = P[i], b = P[j], c = P[k]; return sgn(...a, ...b, ...c) > 0 ? [a, b, c] : [a, c, b]; });
+}
+// 0.64.508 (Ayden 2026-12-17, Covered Bridge ID-5.1 "tongue/groove between beams", painted P2): a ceiling of painted
+// tongue and groove boards (Room tab › Ceiling › Tongue and groove, the board's face width; Boards run). The ceiling's
+// own paint with a V groove between boards and a little board to board variation, in 3D, Realistic, Walk and walk files
+// (a picture made here, like the painted floors). Flat ceilings; a stepped or areas ceiling stays plain.
+function ceilTG3(base) {
+  const c = ceilTG3.c || (ceilTG3.c = new Map()); if (c.has(base)) return c.get(base);
+  const N = 512, cv = document.createElement('canvas'); cv.width = cv.height = N; const x = cv.getContext('2d');
+  const bw = N / 8;
+  for (let b = 0; b < 8; b++) { const k = 236 + ((b * 37) % 7) - 3; x.fillStyle = `rgb(${k},${k},${k})`; x.fillRect(0, b * bw, N, bw); }
+  for (let b = 0; b < 8; b++) { const y = b * bw; x.fillStyle = 'rgb(120,120,120)'; x.fillRect(0, y, N, 2); x.fillStyle = 'rgb(180,180,180)'; x.fillRect(0, y + 2, N, 2); x.fillStyle = 'rgb(255,255,255)'; x.fillRect(0, y - 2, N, 2); }
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
+  // Same color objects as the ceiling look, so the Realistic light's changes to its glow (real3d.js) reach it too.
+  const m = base.clone(); m.map = t; if (base.color) m.color = base.color; if (base.emissive) { m.emissive = base.emissive; m.emissiveMap = t; } m.needsUpdate = true;
+  c.set(base, m); return m;
 }
 
 /* ----- V18: glass hidden (Layers › Glass) shows the shelves behind glass doors in elevation ----- */
 function vGlassInside(c, f, ds, x, y, w, h) {
   if (typeof layers3d !== 'function' || layers3d().glass !== false || f.type !== 'door') return '';
-  if (!(ds.panelType === 'glass' || (ds.fields || []).some(q => q.pt === 'glass'))) return '';
+  if (!dsHasInlay(ds)) return '';
   let zs = []; try { const p = effParams(c), lay = interiorLayout(c, p); zs = shelfHeights(lay, Math.max(0, p.shelfCount | 0)); } catch (_) { return ''; }
   return zs.filter(z => z > f.z0 + 0.5 && z < f.z1 - 0.5).map(z => `<rect class="ev-shelf nss" x="${x + 1}" y="${y + (f.z1 - z) - 0.75}" width="${w - 2}" height="0.75"/>`).join('');
 }
@@ -384,7 +494,7 @@ function vCounts(cabs) {
     if (c.noCount) return;
     try { computeFronts(c).forEach(f => { if (f.type === 'open') return; const { ds } = frontStyle(c, f); n[ds.source === 'buyout' ? 'buyout' : 'made']++; }); } catch (_) {}
     if (typeof hasCabShape === 'function' && hasCabShape(c)) n.shaped++;
-    try { n.fillers += fillersOf(c).length; } catch (_) {}
+    try { n.fillers += fillersMade(c).length; } catch (_) {}
     n.panels += ['L', 'R'].filter(sd => hasPanel(c, sd)).length;
     try { n.cnc += buildParts(c).parts.filter(p => p.cabId === c.id && p.ops.length).reduce((a, p) => a + p.qty, 0); } catch (_) {}
   });
@@ -409,9 +519,10 @@ if (typeof priceJob === 'function') {
     const q = pjBase(ps);
     // Count charges go into each room, then the totals are worked out again.
     let added = 0;
-    q.rooms.forEach(R => { const ls = withRoom(R.r, () => vCountLines(ps, R.cabs)); ls.forEach(l => { R.lines.push(l); R.total += l.amount; added += l.amount; }); if (ps.hideZero) R.lines = R.lines.filter(l => Math.abs(l.amount) > 0.004); });
+    q.rooms.forEach(R => { const ls = withRoom(R.r, () => vCountLines(ps, R.cabs)); ls.forEach(l => { l.mk = 'labor'; R.lines.push(l); R.total += l.amount; added += l.amount; }); if (ps.hideZero) R.lines = R.lines.filter(l => Math.abs(l.amount) > 0.004); });
     if (ps.hideZero) q.jobLines = q.jobLines.filter(l => Math.abs(l.amount) > 0.004);
-    if (added) { q.sub += added; q.markup = q.sub * (+ps.markup || 0) / 100; q.tax = 0; q.total = q.sub + q.markup + (q.topsTotal || 0); q.payments.forEach(x => { x.amount = q.total * x.pct / 100; }); }
+    // 0.64.571: charges by count are the shop's labor: the Markup goes on them only where Shop labor charges takes it (markOn).
+    if (added) { q.sub += added; if (typeof markAll !== 'function' || markAll(ps)) q.markup = q.sub * (+ps.markup || 0) / 100; else { if (q.markBy) q.markBy.labor = (q.markBy.labor || 0) + added; if (markOn(ps, 'labor')) { q.markOnAmt += added; q.markup = q.markOnAmt * (+ps.markup || 0) / 100; } } q.tax = 0; q.total = q.sub + q.markup + (q.topsTotal || 0); q.payments.forEach(x => { x.amount = q.total * x.pct / 100; }); }
     return q;
   };
 }

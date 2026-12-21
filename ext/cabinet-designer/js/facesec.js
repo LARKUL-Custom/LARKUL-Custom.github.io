@@ -23,8 +23,9 @@ function fsSecs(c) {
   c = fsView(c);
   const fr = fsFronts(c), L = faceLetters(c), out = [], rows = c.rows || [];
   const sec = (key, leaf, fs, pos) => {
-    const xs = fs.map(f => frontEX(f));
-    const box = fs.length ? { x0: Math.min(...xs.map(x => x[0])), x1: Math.max(...xs.map(x => x[1])), z0: Math.min(...fs.map(f => f.z0)), z1: Math.max(...fs.map(f => f.z1)) } : null;
+    // 0.64.596: a section's size is its layout size, before Extend (f.ext), so the size boxes and Lock keep the opening.
+    const ls = fs.map(f => f.ext ? { ...f, ...f.ext } : f), xs = ls.map(f => frontEX(f));
+    const box = fs.length ? { x0: Math.min(...xs.map(x => x[0])), x1: Math.max(...xs.map(x => x[1])), z0: Math.min(...ls.map(f => f.z0)), z1: Math.max(...ls.map(f => f.z1)) } : null;
     out.push({ key, leaf, letter: L[key] || '?', fronts: fs, box, ...pos });
   };
   rows.forEach((r, ri) => {
@@ -236,7 +237,7 @@ function fsMidRows(ref, own, info) {
 // follows its cabinet's end; a Base or Wall End Panel or Support Panel keeps its own.
 function fsPanelInfo(c) {
   if (c.autoOf) { const o = allCabs().find(k => k.id === c.autoOf); if (o) return { src: o, end: c.autoEnd, ref: `pspl:${o.id}:${c.autoEnd}`, own: (o.pSplit || {})[c.autoEnd], w: c.d, h: c.h }; }
-  return { src: c, end: null, ref: `pspl:${c.id}`, own: c.pSplit, w: c.d, h: c.h };
+  return { src: c, end: null, ref: `pspl:${c.id}`, own: c.pSplit, w: typeof panelFaceW === 'function' ? panelFaceW(c) : c.d, h: c.h };
 }
 // The Face tab of a panel: its face drawn in its door style, mid stiles and rails, and its door style.
 function fsPanelTab(c) {
@@ -255,7 +256,7 @@ function fsPanelTab(c) {
     <div class="fs-work"><div class="fs-draw fs-pdraw">${svg || `<div class="note show">Flat slab panel, ${fmtLen(P.w, 1)} × ${fmtLen(P.h, 1)}.</div>`}</div>
     <aside class="fs-panel" aria-label="Panel">
       <div class="fs-head"><b>${c.autoOf ? 'End panel' : esc(c.name || 'Panel')}</b><span class="muted">${fmtLen(P.w, 1)} wide × ${fmtLen(P.h, 1)}</span></div>
-      ${style}${isl}${mids}${lk && lk.framed ? fsPanelPick(P, ds, pk) : ''}
+      ${style}${isl}${!c.autoOf && typeof decorAplOpts === 'function' && typeof madePanelAlong === 'function' && madePanelAlong(c) ? `<label class="fs-row"><span>Appliqué</span>${fctl(R, 'apl', c.apl || '', 'select', { options: decorAplOpts().map(([v, l]) => ({ v, l })), label: 'Appliqué' })}</label>` : ''}${mids}${lk && lk.framed ? fsPanelPick(P, ds, pk) : ''}
       ${ds && ds.type !== 'slab' ? `<div class="note show">${buy ? 'Bought from the door maker in this style: the order lists its panels wide and high.' : 'Made in the shop: one recess per panel on the CNC.'}${c.autoOf ? ' Cut and priced with its cabinet.' : ''}</div>` : ''}
     </aside></div>
     <div class="fs-status">${isPhone() ? 'Tap' : 'Click'} a stile, rail or opening on the drawing to set its width. Mid stiles split the panel side to side, mid rails top to bottom. The door style's split rules set them until you change them here.</div></div>`;
@@ -318,6 +319,10 @@ function fsFaceSVG(c, sel, inside) {
     // 0.63.74: every shelf, partition, stretcher and insert can be clicked to pick it (intsplit.js).
     if (typeof inPickSVG === 'function') g += inPickSVG(c);
   } else {
+    // 0.64.341: linked sections are joined by a dashed line from each riding front to the front it opens with.
+    { const fr = fsFronts(c), cx = f => { const [a, b] = frontEX(f); return r3((a + b) / 2); }, cz = f => r3(-(f.z0 + f.z1) / 2);
+      fr.forEach(f => { if (f.ride === undefined || !fr[f.ride]) return; const q = fr[f.ride];
+        g += `<g class="fs-link"><line x1="${cx(f)}" y1="${cz(f)}" x2="${cx(q)}" y2="${cz(q)}" stroke-width="${r3(fs * 0.12)}" stroke-dasharray="${r3(fs * 0.4)} ${r3(fs * 0.3)}"/><circle cx="${cx(f)}" cy="${cz(f)}" r="${r3(fs * 0.3)}"/><circle cx="${cx(q)}" cy="${cz(q)}" r="${r3(fs * 0.3)}"/></g>`; }); }
     fsSecs(c).forEach(s => {
       if (!s.box) return;
       const b = s.box, w = b.x1 - b.x0, h = b.z1 - b.z0, on = sel && sel.key === s.key, sz = Math.max(0.6, Math.min(fs, w / 6, h / 3));
@@ -336,13 +341,70 @@ function fsApSVG(c) {
   return `<svg viewBox="${-(s - c.w) / 2} ${-c.h - 3} ${s} ${c.h + 6}"><defs>${typeof texDefs === 'function' ? texDefs(mats) : ''}</defs>${body}</svg>`;
 }
 
+/* ---------- Linked fronts ---------- */
+// 0.64.341 (Ayden 2026-12-11: "let me connect fronts together so they open together even and especially if its a false
+// front", "put that in the face tab"): a section's "Opens with" pick ties it to another section, so their fronts open
+// as one (linkFronts in build.js). Sections opening together share a link tag (leaf.link).
+// A front can also ride on a waste bin or pull-out insert (its frame), which carries the tag too (it.link).
+const fsLeaves = c => [...(c.rows || []).flatMap(r => [r, ...(r.cols || []).flatMap(q => [q, ...(q.rows || [])])]), ...fsLinkIns(c).map(([, it]) => it)];
+const fsLinkIns = c => (c.inserts || []).map((it, ii) => [ii, it]).filter(([, it]) => it && LINK_INS.includes(it.type));
+const fsLinkObj = (c, key) => String(key).startsWith('ins:') ? (c.inserts || [])[+String(key).slice(4)] || null : fsLeaf(c, key);
+function fsLinkPrune(c, tag) { const on = fsLeaves(c).filter(x => x.link === tag); if (on.length < 2) on.forEach(x => delete x.link); }
+function fsLink(c, key, to) {
+  const lf = fsLeaf(c, key); if (!lf) return;
+  const old = lf.link;
+  if (!to) { delete lf.link; if (old) fsLinkPrune(c, old); return; }
+  const o = fsLinkObj(c, to); if (!o || o === lf) return;
+  let tag = o.link || old;
+  if (!tag) { const n = fsLeaves(c).reduce((m, x) => Math.max(m, +String(x.link || '').replace(/\D/g, '') || 0), 0); tag = 'L' + (n + 1); }
+  lf.link = tag; o.link = tag;
+  if (old && old !== tag) fsLinkPrune(c, old);
+}
+// The Opens with pick, and what the link does to this section's fronts.
+function fsLinkRow(c, s, pick) {
+  const lf = s.leaf; if (lf.type === 'open' || fsApFront(c)) return '';
+  const secs = fsSecs(c), others = secs.filter(q => q.key !== s.key && q.leaf.type !== 'open');
+  if (!others.length && !fsLinkIns(c).length) return '';
+  const name = q => `Section ${q.letter} (${{ drawer: 'drawer', false: 'false front', door: Math.max(1, q.leaf.count | 0) > 1 ? 'doors' : 'door' }[q.leaf.type || 'door'] || q.leaf.type})`;
+  const insL = fsLinkIns(c), insName = it => `${it.name || (typeof insertType === 'function' && (insertType(it.type) || {}).def || {}).name || (it.type === 'trash' ? 'Waste bin' : 'Pull-out')} (insert)`;
+  const curI = lf.link ? insL.find(([, it]) => it.link === lf.link) : null, cur = lf.link ? others.find(q => q.leaf.link === lf.link) : null;
+  const row = pick('Opens with', 'link', [['', 'On its own'], ...others.map(q => [q.key, name(q)]), ...insL.map(([ii, it]) => ['ins:' + ii, insName(it)])], curI ? 'ins:' + curI[0] : cur ? cur.key : '');
+  if (!lf.link) return row;
+  const fr = fsFronts(c), f0 = s.fronts[0], secOf = f => secs.find(q => q.fronts.some(x => x.x0 === f.x0 && x.z0 === f.z0)), ty = f => f.type === 'drawer' ? 'drawer' : 'door';
+  let note;
+  if (f0 && f0.ride !== undefined) { const g = fr[f0.ride], q = g && secOf(g); note = `Rides on ${q ? `section ${q.letter}'s` : 'the'} ${ty(g)}: fastened to it, it ${ty(g) === 'drawer' ? 'slides out' : 'swings'} with it and has no hinges, slides or box of its own.`; }
+  else if (f0 && f0.insIdx !== undefined) note = `On the ${insName((c.inserts || [])[f0.insIdx] || {})}'s frame: no drawer box or runners, it pulls out with the bin${f0.riders ? ' and the fronts riding on it' : ''}.`;
+  else if (f0 && f0.riders) { const ls = [...new Set(f0.riders.map(i => (secOf(fr[i]) || {}).letter).filter(Boolean))]; note = `Leads: section${ls.length > 1 ? 's' : ''} ${ls.join(', ')} ride${ls.length > 1 ? '' : 's'} on this ${ty(f0)}${f0.type === 'drawer' ? ', its box runs up behind them and no stretcher goes between' : ' and swing with it, no stop between'}.`; }
+  else note = 'Nothing opens here yet: link it to a door or drawer.';
+  return `${row}<div class="note show fs-linknote">${esc(note)}</div>`;
+}
+
+// 0.64.357 (Ayden 2026-12-11, Argil laundry #213: "the left opens first then the right, you cant open the right without
+// opening the left"): the Opens after pick of a side-by-side section: another section of its row, or a split column's
+// whole stack. It opens only after that one and shuts first (frontOrder in build.js, frontToggle in walk3d.js); beside
+// it, the two close on each other with no partition between (colPaired).
+function fsAfterRow(c, s, pick) {
+  const lf = s.leaf; if (s.col === undefined || lf.type !== 'door' || fsApFront(c)) return '';
+  const r = (c.rows || [])[s.row], cols = r && r.cols || [], secs = fsSecs(c).filter(q => q.row === s.row && q.col !== s.col && q.leaf.type === 'door');
+  if (!secs.length) return '';
+  const opts = [['', 'Any time']];
+  cols.forEach((col, j) => {
+    const mine = secs.filter(q => q.col === j); if (!mine.length) return;
+    if (mine.length > 1) opts.push([`${s.row}.${j}`, `Sections ${mine.map(q => q.letter).join(' and ')} (both)`]);
+    mine.forEach(q => opts.push([q.key, `Section ${q.letter}`]));
+  });
+  return pick('Opens after', 'after', opts, lf.after !== undefined ? String(lf.after) : '');
+}
+
 /* ---------- Face tab ---------- */
 function fsFaceTab(c) {
   fsSel(c);
   const sel = fsSel(c), id = c.id, R = 'cab:' + id;
-  if (c.moz && typeof isMoz === 'function' && isMoz(c)) return `<div class="psec box"><div class="note show">This product came from Mozaik with its own fronts. Its face is set on the Mozaik product (Size tab).</div></div>`;
+  if (typeof isHood === 'function' && isHood(c)) return hoodFaceTab(c);
+  // 0.64.287: a Mozaik product's or a shop-made piece's front picture, each part clickable (hoodshape.js).
+  if (c.moz && typeof isMoz === 'function' && isMoz(c)) return typeof mozFaceTab === 'function' ? mozFaceTab(c) : '';
   if (c.made === 'panel') return fsPanelTab(c);
-  if (c.made && !fsApFront(c)) return `<div class="psec box"><div class="note show">This product has no face to split. Its settings are on the Size tab.</div></div>`;
+  if (c.made && !fsApFront(c)) return typeof madeFaceTab === 'function' && madeDef(c) ? madeFaceTab(c) : `<div class="psec box"><div class="note show">This product has no face to split. Its settings are on the Size tab.</div></div>`;
   const draw = `<div class="fs-draw">${fsFaceSVG(c, sel, false)}</div>`;
   const bottom = `<div class="fs-bottom">
       ${fsApFront(c) ? '' : `<label class="fs-b"><span>Face style</span>${fctl(R, 'faceFrame', c.faceFrame || '', 'select', { options: setOpts('faceFrame', ffOpts(), 'cab'), label: 'Face style' })}</label>`}
@@ -379,6 +441,11 @@ function fsPanel(c, s) {
       <label><span>Height</span>${mw ? fctl('cab:' + id, 'mwH', mwClear(c), 'len', { label: 'Microwave opening height' }) : fctl(REF, 'h', r3(fh), 'rowh', { label: 'Height' })}</label></div>
       <div class="fs-locks">${inCol ? `<label><input type="checkbox" data-act-change="fs-lock" data-id="${key}:w"${wLocked ? ' checked' : ''}> Lock width</label>` : ''}
       ${mw ? '' : `<label><input type="checkbox" data-act-change="fs-lock" data-id="${key}:h"${hLocked ? ' checked' : ''}> Lock height</label>`}</div></fieldset>`;
+  // 0.64.596 (Ayden 2026-12-19: "adjustment options to extend the door size in directions"): move each edge of the
+  // section's fronts out (or in, less than 0) past the layout; frontExtend in build.js applies it everywhere.
+  const ext = lf.type === 'open' || fsApFront(c) ? '' : `<fieldset class="fs-size fs-ext"><legend>Extend ${lf.type === 'drawer' ? 'drawer front' : lf.type === 'false' ? 'false front' : n > 1 ? 'doors' : 'door'}</legend>
+      <div class="fs-extg">${FRONT_EXT.map(([k, l]) => `<label><span>${l}</span>${fctl(REF, k, +lf[k] || 0, 'len', { label: `Extend ${l.toLowerCase()}` })}</label>`).join('')}</div>
+      ${f0 && f0.ext ? `<div class="note show">Front ${fmtLen(f0.x1 - f0.x0, 1)} × ${fmtLen(f0.z1 - f0.z0, 1)}${n > 1 ? ' (first)' : ''}. Less than 0 pulls the edge in.</div>` : '<div class="note show">How far each edge goes past the layout. Less than 0 pulls it in.</div>'}</fieldset>`;
   const split = `<div class="fs-split"><span>Split</span>
       <button class="btn sm icon-only" data-act="fs-split" data-id="${key}:h" title="Split section ${s.letter} top and bottom">${icon('hsplit')}</button>
       <button class="btn sm icon-only" data-act="fs-split" data-id="${key}:v" title="Split section ${s.letter} side by side">${icon('vsplit')}</button>
@@ -388,13 +455,22 @@ function fsPanel(c, s) {
     <div class="fs-head"><b>Section ${s.letter}</b><span class="muted">${fmtLen(fw, 1)} × ${fmtLen(fh, 1)}${n > 1 ? `, ${n} side by side` : ''}</span></div>
     ${split}${dlg}
     ${pick('Type', 'type', types, t)}
-    ${lf.type === 'door' && n === 1 ? pick('Hinge', 'hinge', [['', `Auto · ${(f0 && f0.hinge) === 'R' ? 'Right' : 'Left'}`], ['L', 'Left'], ['R', 'Right']], lf.hinge || '') : ''}
+    ${lf.type === 'door' && n === 1 ? pick('Hinge', 'hinge', [['', `Auto · ${(f0 && f0.hinge) === 'R' ? 'Right' : 'Left'}`], ['L', 'Left'], ['R', 'Right'], ['T', 'Top (lifts up)']], lf.hinge || '') : ''}
+    ${lf.type === 'door' || lf.type === 'drawer' ? pick('Pull or knob', 'hwPull', [['', `Cabinet · ${(f0 && (() => { try { const q = pullPlacement(c, { ...f0, hwPull: '' }); return q ? q.hw.name : 'None'; } catch (_) { return ''; } })()) || 'Template'}`], ...hwOf('pull').map(h => [h.id, h.name])], lf.hwPull || '') : ''}
+    ${lf.type === 'drawer' || (lf.type === 'door' && n === 1 && lf.hinge === 'T') ? pick('On each front', 'pullN', [['', '1'], ['2', '2 (a quarter in from each end)'], ['3', '3']], lf.pullN ? String(lf.pullN) : '') : ''}
+    ${(lf.type === 'drawer' || lf.type === 'false') && f0 ? (() => { let auto = ''; try { const q = frontStyle(c, { ...f0, redRail: '' }).ds; auto = q.type === 'slab' ? '' : (+q.rT || q.rail) < q.rail ? 'Reduced' : 'Style\'s rails'; } catch (_) {} return auto ? pick('Top drawer rails', 'redRail', [['', 'Auto · ' + auto], ['on', `Reduced (${fmtLen(topDrawerRail().w || 1.5)})`], ['off', 'Style\'s rails']], lf.redRail || '') : ''; })() : ''}
     ${lf.type === 'false' ? pick('Pull', 'pull', [['', 'None'], ['1', 'Drawer pull']], (f0 ? f0.pull : lf.pull) ? '1' : '') : ''}
     ${size}
+    ${ext}
+    ${fsLinkRow(c, s, pick)}
+    ${fsAfterRow(c, s, pick)}
     ${lf.type === 'open' ? '' : pick('Style', 'style', styleOpts, lf.style || '')}
+    ${lf.type === 'open' ? '' : pick('Panel', 'pnl', [['', lf.type === 'door' && c.pnl ? `Cabinet · ${(PANEL_SWAPS.find(p => p.v === c.pnl) || {}).l || ''}` : 'As the style'], ...PANEL_SWAPS.slice(1).map(p => [p.v, p.l])], lf.pnl || '')}
+    ${lf.type === 'open' || typeof decorAplOpts !== 'function' ? '' : pick('Appliqué', 'apl', decorAplOpts(), lf.apl || '')}
+    ${lf.type === 'open' ? '' : pick('Opening shape', 'pshape', [['', 'As the style'], ...CUT_SHAPES.filter(p => p.v !== 'custom').map(p => [p.v || 'square', p.l])], lf.pshape || '')}
     ${lf.type === 'open' || !f0 ? '' : fsMidRows(`secm:${id}:${key}`, lf.mids, (() => { try { const st = frontStyle(c, f0); return st.framed ? { ds: st.ds, fw, fh: f0.z1 - f0.z0, kind: frontKind(c, f0, st.ds) } : null; } catch (_) { return null; } })())}
     <div class="fs-acts">
-      <button class="btn sm" data-act="fs-reset" data-id="${key}" title="Take off this section's own style and hinge">Reset</button>
+      <button class="btn sm" data-act="fs-reset" data-id="${key}" title="Take off this section's own style, hinge and extend">Reset</button>
       <button class="btn sm danger" data-act="fs-del" data-id="${key}" title="Take section ${s.letter} out; the section beside it takes its room"${fsSecs(c).length > 1 ? '' : ' disabled'}>${icon('trash')}Delete</button></div>
     ${!inCol && !Number.isFinite(s.col) && c.rows.length > 1 ? `<div class="fs-move"><button class="btn sm icon-only" data-act="qe-rowmove" data-id="${s.row}:-1" title="Move this row up"${s.row ? '' : ' disabled'}>${icon('up')}</button><button class="btn sm icon-only" data-act="qe-rowmove" data-id="${s.row}:1" title="Move this row down"${s.row < c.rows.length - 1 ? '' : ' disabled'}>${icon('down')}</button></div>` : ''}
   </aside>`;
@@ -445,6 +521,7 @@ function fsInteriorTab(c) {
   const bottom = `<div class="fs-bottom">
       <label class="fs-chk"><input type="checkbox" data-act-change="fs-autoint" data-id="${id}"${auto ? ' checked' : ''}> Automate interior</label>
       <label class="fs-chk"><input type="checkbox" data-act-change="fs-finint" data-id="${id}"${c.finInt ? ' checked' : ''}> Finished interior</label>
+      <label class="fs-chk" title="What the back is cut from. Tongue and groove panel: the shop's 3/4 W1 T&G, bought as 4in boards at $28.03 a linear foot, priced by the boards the back takes, cut, dadoed and drawn as the back.">Back ${ctl('cab:' + id, 'backMat', c.backMat || '', 'select', { label: 'Back', options: [{ v: '', l: 'Cabinet back' }, ...(c.backMat || S.materials.some(m => m.id === TG_BACK_MAT.id) ? [] : [{ v: '__tg', l: 'Tongue and groove panel' }]), ...S.materials.filter(m => m.id === c.backMat || /tongue|groove|t&g|beadboard|shiplap/i.test(m.name || '')).map(m => ({ v: m.id, l: m.name }))] })}</label>${c.backMat ? `<label class="fs-chk" title="The owner supplies this back: no material on the price, only the install-only labor per sq ft (Libraries › Materials).">${ctl('cab:' + id, 'backOwner', !!c.backOwner, 'bool', { label: 'Owner supplies the back' })} Owner supplies it</label><label class="fs-chk" title="A Leave out What if name: the quote shows this back by others (no material, labor or finish) as an option.">Leave out What if ${ctl('cab:' + id, 'wiOutBack', c.wiOutBack || '', 'text', { label: 'Leave out What if for the back', ph: 'None' })}</label>` : ''}
       <span class="fs-gap"></span>
       <button class="btn sm${ui.fsIns ? ' on' : ''}" data-act="fs-ins" aria-pressed="${!!ui.fsIns}" title="Show the inserts library: roll-outs, waste bins, lazy susans, organizers">Inserts</button>
       ${(c.inserts || []).some(it => it.type === 'divider') ? `<button class="btn sm" data-act="int-del" data-id="-1:ins:${(c.inserts || []).findIndex(it => it.type === 'divider')}" title="Take out the vertical divider">Remove divider</button>` : `<button class="btn sm" data-act="fs-divider" data-id="${id}" title="A full height vertical divider down the middle of the cabinet">Vertical divider</button>`}
@@ -502,7 +579,7 @@ document.addEventListener('click', e => {
   if (a === 'fs-splitset') { const [k, v] = id.split(':'); if (ui.fsSplit) { ui.fsSplit[k] = v; fsSplitLive(); } return; }
   if (a === 'fs-split-close') { ui.fsSplit = null; renderQuick(); return; }
   if (a === 'fs-del') { let msg = ''; mutate(() => { msg = fsDelete(c, id); }); if (msg) flash(msg); return; }
-  if (a === 'fs-reset') { mutate(() => { fsEnsureRows(c); const lf = fsLeaf(c, id); if (lf) { delete lf.style; delete lf.hinge; } }); return; }
+  if (a === 'fs-reset') { mutate(() => { fsEnsureRows(c); const lf = fsLeaf(c, id); if (lf) { delete lf.style; delete lf.hinge; delete lf.pnl; delete lf.pshape; delete lf.hwPull; delete lf.pullN; delete lf.redRail; FRONT_EXT.forEach(([k]) => delete lf[k]); } }); return; }
   if (a === 'fs-equal') { mutate(() => { fsEnsureRows(c); fsEqual(c); }); return; }
   if (a === 'fs-clear') { mutate(() => fsClear(c)); flash('Face cleared to one front. Undo brings the sections back.'); return; }
   if (a === 'fs-ins') { ui.fsIns = !ui.fsIns; renderQuick(); return; }
@@ -528,6 +605,16 @@ document.addEventListener('change', e => {
       else if (k === 'hinge') { if (v) lf.hinge = v; else delete lf.hinge; }
       else if (k === 'pull') lf.pull = !!v;
       else if (k === 'style') { if (v) lf.style = v; else delete lf.style; }
+      else if (k === 'pnl' || k === 'pshape') { if (v) lf[k] = v; else delete lf[k]; }
+      // 0.64.319: the opening's own pull or knob, and how many on each front.
+      else if (k === 'hwPull') { if (v) lf.hwPull = v; else delete lf.hwPull; }
+      else if (k === 'pullN') { if (+v > 1) lf.pullN = +v; else delete lf.pullN; }
+      // 0.64.483: this front's top drawer rails, reduced or the style's, over the Product rule (build.js frontKind).
+      else if (k === 'redRail') { if (v === 'on' || v === 'off') lf.redRail = v; else delete lf.redRail; }
+      else if (k === 'link') fsLink(c, key, v);
+      else if (k === 'after') { if (v) lf.after = v; else delete lf.after; }
+      // 0.64.552: this section's own applique (decor.js decorAplSync): None, or one piece in the middle of each front.
+      else if (k === 'apl') { if (v) lf.apl = v; else delete lf.apl; }
     });
     return;
   }

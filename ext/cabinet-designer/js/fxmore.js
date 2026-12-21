@@ -9,7 +9,7 @@ const PART_TH = { side: 'carcass', sides: 'carcass', bottom: 'carcass', top: 'ca
 let fxPartBusy = false;
 function fxPartRef(c, base, prop) {
   const k = base.toLowerCase().replace(/_/g, ''), P = prop.toLowerCase();
-  if (P === 'th' && PART_TH[k]) { const mt = cabMatT(cabSet(c, 'cabMatT')), m = mat(mt[PART_TH[k]]) || mat(mt.carcass); return m ? m.thick : undefined; }
+  if (P === 'th' && PART_TH[k]) { const mt = cabMatTOf(c), m = mat(mt[PART_TH[k]]) || mat(mt.carcass); return m ? m.thick : undefined; }
   if (P === 'th' && /^drawer(side|box|bottom)?$/.test(k)) { const dm = cabDrawerMatT(c), m = mat(k === 'drawerbottom' ? dm.bottom : dm.sides); return m ? m.thick : undefined; }
   if (fxPartBusy) return undefined;
   fxPartBusy = true;
@@ -23,7 +23,7 @@ function fxPartRef(c, base, prop) {
 /* ----- F7: opening sizes for an insert's own fields ----- */
 function fxOpening(c, row) {
   const fr = computeFronts(c), rows = c.rows || [], r = row !== undefined && row !== '' ? +row : rows.map((x, i) => i).filter(i => (rows[i] || {}).type === 'door' || (rows[i] || {}).type === 'open').pop();
-  const f = fr.find(x => x.row === r) || fr[fr.length - 1], t = (mat(cabMatT(cabSet(c, 'cabMatT')).carcass) || { thick: 0.75 }).thick;
+  const f = fr.find(x => x.row === r) || fr[fr.length - 1], t = (mat(cabMatTOf(c).carcass) || { thick: 0.75 }).thick;
   return { OpenW: r3(c.w - 2 * t), OpenH: f ? r3(f.z1 - f.z0) : r3(c.h - 2 * t), OpenD: r3(c.d - t) };
 }
 

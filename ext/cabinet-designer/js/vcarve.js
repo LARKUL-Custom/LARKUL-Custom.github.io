@@ -520,7 +520,7 @@ function vcSaveGcode(b) {
   const r = vcBoardOps(b); if (!r.ops.length) { flash('Nothing to carve yet. Add text, a picture or a shape.'); return; }
   const M = vcMach(), files = vcGcode(r.ops, r.sz, b.name || 'Sign'), ext = String(M.gExt || 'nc').replace(/^\./, '') || 'nc', base = `${fileSafe(S.job.name) || 'job'} ${fileSafe(b.name || 'sign')}`.replace(/\s+/g, ' ').trim();
   const groups = []; r.ops.forEach(o => { if (!groups.length || groups[groups.length - 1] !== o.tool.id) groups.push(o.tool.id); });
-  files.forEach((text, i) => saveFile(new Blob([text], { type: 'text/plain' }), files.length > 1 ? `${base} ${i + 1} ${fileSafe(groups[i] || '')}.${ext}` : `${base}.${ext}`, 'Cabinet Designer/G-code'));
+  files.forEach((text, i) => saveFile(new Blob([text], { type: 'text/plain' }), files.length > 1 ? `${base} ${i + 1} ${fileSafe(groups[i] || '')}.${ext}` : `${base}.${ext}`, 'Cabinet Designer/G-code', 'files'));
 }
 
 /* ----- The preview: the carving shaded like real wood, lit from the top left ----- */

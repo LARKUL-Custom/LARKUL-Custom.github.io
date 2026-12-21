@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /* Refresh supplier items for the LARKUL website.
-   Reads the public product lists of Ayden's suppliers and writes site/supplier-items.json:
+   Reads the public product lists of Ayden's suppliers and writes site/netlify/private/supplier-items.mjs
+   (private: the server works out the prices customers see, so list prices never ship in the page):
      - Hardware Resources: legs, posts, feet, corbels, appliques (every size and wood, with item numbers)
      - Mantels Direct: fireplace mantel surrounds
      - Vent Covers Unlimited: wood and toe-kick vent covers
@@ -9,10 +10,11 @@
    (GitHub runs it from .github/workflows/supplier-refresh.yml.) Needs Node 18+ (built-in fetch). */
 import { writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 
-const OUT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "site", "supplier-items.json");
+const SITE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "site");
+const OUT = path.join(SITE, "netlify", "private", "supplier-items.mjs");
 const UA = "Mozilla/5.0 (compatible; LARKUL-price-refresh/1.0)";
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -130,9 +132,13 @@ async function main(){
     }
   }
   // photos saved with the site (images/suppliers/<id>.jpg) win over the supplier's own link
-  for (const it of items) { if (it.img && existsSync(path.join(path.dirname(OUT), "images", "suppliers", it.id + ".jpg"))) { it.imgSrc = it.img; it.img = `images/suppliers/${it.id}.jpg`; } }
+  for (const it of items) { if (it.img && existsSync(path.join(SITE, "images", "suppliers", it.id + ".jpg"))) { it.imgSrc = it.img; it.img = `images/suppliers/${it.id}.jpg`; } }
+  // keep items this script doesn't read (Richelieu, Floor & Decor butcher block: copied by hand from Ayden's logins)
+  try { const old = (await import(pathToFileURL(OUT).href + "?t=" + Date.now())).default, mine = new Set(items.map(it => it.src));
+    items.push(...(old.items || []).filter(it => !mine.has(it.src) && !["hr", "md", "vcu"].includes(it.src))); } catch (e) {}
   if (items.length < 50) throw new Error(`Only ${items.length} items came back. Not saving, so the website keeps its last good list.`);
-  await writeFile(OUT, JSON.stringify({ updated: new Date().toISOString().slice(0, 10), count: items.length, items }) + "\n");
+  const head = "/* PRIVATE: every supplier item with the supplier's list price. Only the server reads this (see netlify/supplier-lib.mjs).\n   Each variant: [option index..., list price, item number]. Made by tools/supplier-refresh.mjs; you don't edit it by hand. */\nexport default ";
+  await writeFile(OUT, head + JSON.stringify({ updated: new Date().toISOString().slice(0, 10), count: items.length, items }) + ";\n");
   console.log(`Saved ${items.length} items to ${OUT}`);
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) main().catch(e => { console.error(e.message); process.exit(1); });
