@@ -68,7 +68,7 @@ async function walkExport(opt = {}) {
       const where = await saveToJob(new File([blob], name, { type: 'text/html' }), 'walk');
       const clip = await fetch(`/api/ext/cabinet-designer/walk/clip?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'Content-Type': 'text/html' }, body: blob }).then(r => r.ok).catch(() => false);
       const what = WX.designer ? 'Designer file' : 'Walk file';
-      flash(WX.designer ? `${what} ${clip ? 'copied' : 'saved'} (${mb} MB)${clip ? ', paste it into an email with Ctrl+V. Also saved to ' + where : ' to ' + where}. They open it in LARKUL Viewer: ${VIEWER_URL}` : clip ? `Walk file copied (${mb} MB). Paste it into an email with Ctrl+V. Also saved to ${where}.` : `Walk file saved to ${where} (${mb} MB). Send it to the client; it opens in any browser.`);
+      flash((WX.designer ? `${what} ${clip ? 'copied' : 'saved'} (${mb} MB)${clip ? ', paste it into an email with Ctrl+V. Also saved to ' + where : ' to ' + where}. They open it in LARKUL Viewer: ${VIEWER_URL}` : clip ? `Walk file copied (${mb} MB). Paste it into an email with Ctrl+V. Also saved to ${where}.` : `Walk file saved to ${where} (${mb} MB). Send it to the client; it opens in any browser.`) + (WX.designer ? '' : ` On an iPhone or iPad they open it in Safari at ${VIEWER_URL}.`));
     }
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); flash(`${WX.designer ? 'Designer' : 'Walk'} file downloaded (${mb} MB)`); }
     return blob;
@@ -396,7 +396,8 @@ async function wxFile(rooms, scenes, ctx) {
   // below, readable even when the preview drops the styles. Running code hides it; see WX_BOOT for framed previews.
   return `<!doctype html>
 <!-- DOWNLOAD THIS FILE FIRST. This is a 3D walkthrough of your job from LARKUL Custom. A preview (email, Google Drive,
-     OneDrive, a phone's file viewer) can't show it. Download or save the file, then open it in Chrome, Safari or Edge. -->
+     OneDrive, a phone's file viewer) can't show it. Download or save the file, then open it in Chrome, Safari or Edge.
+     On an iPhone or iPad: save it to Files, then open ${VIEWER_URL} in Safari and tap "Open a job file". -->
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <title>${esc(data.name)} · Walkthrough</title><meta name="description" content="3D walkthrough by LARKUL Custom">
 <style>${wxWalkCss()}\n${WX_CSS}</style></head><body>
@@ -404,6 +405,7 @@ async function wxFile(rooms, scenes, ctx) {
 <div class="wx-load" id="wxload"><img src="${logo}" alt="LARKUL Custom" width="160" height="80" style="height:80px;width:auto"><b>${esc(data.name)}</b>
 <p class="wx-dl" style="font-size:20px;font-weight:700;margin:6px 0 0">Please download this file to see your 3D walkthrough</p>
 <span id="wxmsg">You’re looking at a preview, and a preview can’t show the 3D. Download or save the file, then open it in Chrome, Safari or Edge. It works best on a computer.</span>
+<p class="wx-dl wx-ios" style="margin:4px 0 0;max-width:520px"><b>On an iPhone or iPad:</b> tap Share, then <b>Save to Files</b>. Then open <a href="${VIEWER_URL}" target="_blank" rel="noopener">${VIEWER_URL.replace(/^https:\/\/|\/$/g, '')}</a> in Safari, tap <b>Open a job file</b> and pick this file.</p>
 <a id="wxhere" class="btn link" href="#" hidden>Try it here anyway</a><i class="wxbar"><em></em></i></div>
 <script>${WX_EARLY}</script>
 <img id="wxlogo" src="${logo}" alt="" hidden>
@@ -423,7 +425,9 @@ const WX_BOOT = `(async function () {
   // 0.64.27: the card's own words are for a viewer that runs no code (a phone's file preview); running code says so.
   // Anything that goes wrong while opening is written on the card, so a phone shows why instead of waiting forever.
   var ld = document.getElementById('wxload');
-  var DL = ' If you opened it from an email or a preview, download the file first, then open it in Chrome, Safari or Edge.';
+  // 0.64.637 (Ayden 2026-12-21: "the html walk files will work on iphone right?"): an iPhone or iPad only previews a
+  // file from Mail or Files and never runs it, but Safari runs it opened through LARKUL Viewer (viewer/, the web link).
+  var DL = ' If you opened it from an email or a preview, download the file first, then open it in Chrome, Safari or Edge. On an iPhone or iPad, save it to Files and open it at ${VIEWER_URL} in Safari.';
   window.WXDL = DL;
   // 0.64.424 (Ayden 2026-12-15): a mistake in the file's own code (a name it doesn't carry, like "aoNormalOf is not
   // defined") is not fixed by downloading, so it no longer says to; it says the file needs making again.

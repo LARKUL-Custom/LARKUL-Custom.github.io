@@ -18,9 +18,63 @@ if (first) {
   const box = document.createElement('div');
   box.id = 'phone-installing';
   box.style.cssText = 'position:fixed;inset:0;z-index:99;display:grid;place-items:center;background:var(--bg, #f5f6f8);font:16px system-ui;text-align:center;padding:24px';
-  box.innerHTML = '<div><div style="font-size:40px">⏳</div><p><strong>Setting up the hub on this phone…</strong></p><p class="muted">This downloads everything once, so it works with no signal later.</p></div>';
+  // A moving bar and a count, so a slow connection never looks frozen (Ayden 2026-12-21: "no animation happens so it
+  // looks like it freezes"). sw.js reports how far it has got.
+  box.innerHTML = `<style>@keyframes hub-slide{from{transform:translateX(-100%)}to{transform:translateX(290%)}}</style>
+    <div style="width:min(360px,90vw)"><p><strong>Setting up the hub on this phone…</strong></p>
+    <div style="height:6px;border-radius:3px;background:#e2e5ea;overflow:hidden;margin:14px 0 10px"><div id="phone-installing-bar" style="height:100%;width:35%;border-radius:3px;background:#3b5bdb;animation:hub-slide 1.2s ease-in-out infinite"></div></div>
+    <p class="muted" id="phone-installing-count" style="min-height:1.5em;margin:0">Starting…</p>
+    <p class="muted" style="font-size:14px">This downloads the app once. Pictures and 3D models keep saving after it opens, so it works with no signal later.</p></div>`;
   document.body.append(box);
 }
+const mb = (b) => `${(b / 1024 / 1024).toFixed(b < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+navigator.serviceWorker.addEventListener('message', (event) => {
+  const m = event.data;
+  if (m?.type !== 'hub-files') return;
+  if (m.phase === 'setup') {
+    const bar = $('#phone-installing-bar');
+    const count = $('#phone-installing-count');
+    if (!bar || !m.total) return;
+    bar.style.animation = 'none';
+    bar.style.width = `${Math.max(3, Math.round((100 * m.bytes) / (m.totalBytes || 1)))}%`;
+    count.textContent = `${mb(m.bytes)} of ${mb(m.totalBytes)} · ${m.done} of ${m.total} files`;
+  } else showLater(m);
+});
+
+// Pictures and 3D models saving after the app opened: a small note at the bottom until they're all in.
+function showLater(m) {
+  let pill = $('#phone-later');
+  if (!m.total || m.done >= m.total) { pill?.remove(); return; }
+  if (!pill) {
+    pill = document.createElement('div');
+    pill.id = 'phone-later';
+    pill.style.cssText = 'position:fixed;left:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:98;padding:6px 12px;border-radius:14px;background:rgba(27,31,36,.82);color:#fff;font:13px system-ui;pointer-events:none';
+    document.body.append(pill);
+  }
+  pill.textContent = `Saving for offline use · ${Math.round((100 * m.bytes) / (m.totalBytes || 1))}%`;
+}
+
+// Asks the service worker to save the pictures and 3D models (sw.js "later" files). Tried again when the
+// app comes back with signal, until everything is in.
+let saving = false;
+async function saveLater() {
+  const sw = navigator.serviceWorker.controller;
+  if (saving || !sw || !navigator.onLine) return;
+  saving = true;
+  try {
+    const r = await new Promise((resolve) => {
+      const ch = new MessageChannel();
+      ch.port1.onmessage = (e) => resolve(e.data);
+      sw.postMessage({ type: 'hub-files-later' }, [ch.port2]);
+    });
+    if (!r?.ok || r.failed) setTimeout(() => { saving = false; saveLater(); }, 60 * 1000);
+    else saving = false;
+  } catch {
+    saving = false;
+  }
+  if (saving === false) $('#phone-later')?.remove();
+}
+addEventListener('online', saveLater);
 try {
   await navigator.serviceWorker.register('/sw.js', { scope: '/' });
   if (!navigator.serviceWorker.controller) {
@@ -100,10 +154,12 @@ if (/[#&](access_token|error)=/.test(location.hash)) {
 }
 
 await import('/app.js');
+setTimeout(saveLater, 1500);
 
 // A new version arrived in the background (the phone checks each time the app opens).
 navigator.serviceWorker.addEventListener('controllerchange', () => {
   if (first) { first = false; return; }
+  saveLater();
   const box = $('#app-update');
   box.hidden = false;
   box.innerHTML = '<div><strong>Update ready</strong><br>A new version of the hub is on this phone.</div><button class="btn primary small" id="phone-reload">Restart the hub</button>';
@@ -116,6 +172,7 @@ first = false;
 const reg = await navigator.serviceWorker.getRegistration();
 let lastCheck = Date.now();
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') saveLater();
   if (document.visibilityState !== 'visible' || Date.now() - lastCheck < 10 * 60 * 1000) return;
   lastCheck = Date.now();
   reg?.update().catch(() => {});

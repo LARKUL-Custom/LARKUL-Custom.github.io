@@ -10,7 +10,8 @@
 <!-- LARKUL Viewer (Cabinet Designer 0.64.500, Ayden 2026-12-16). One page for the web link
      (https://larkul-custom.github.io/viewer/, published with the phone app by phone/build.mjs) and the Windows app
      (viewer-app/). It only opens a designer file (.cdview, made in Cabinet Designer: 3D bar > Walk file > Send to
-     designer). Everything the file shows, its 3D code included, comes inside the file, so this page never needs
+     designer). 0.64.637 (Ayden 2026-12-21): it opens the client's walk file (.html) too, which is how an iPhone or iPad
+     runs it: Mail and Files only preview a file, Safari runs it here. Everything the file shows, its 3D code included, comes inside the file, so this page never needs
      changing when Cabinet Designer does. See viewer/README.md. -->
 <style>
 :root{--accent:#2563eb;--line:#d8dce3;--t-n:#56647a;--ink:#1d2533;color-scheme:light}
@@ -25,7 +26,8 @@ p{margin:0;color:var(--t-n)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-size:17px;padding:13px 26px}
 .msg{min-height:1.5em;font-weight:600}.msg.err{color:#b42318}
 .more{width:100%;text-align:left;background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 18px}
-.more h2{font-size:15px;margin:0 0 6px}.more ul{margin:0;padding-left:20px;color:var(--t-n)}.more li{margin:3px 0}
+.more h2{font-size:15px;margin:0 0 6px}.more ul,.more ol{margin:0;padding-left:20px;color:var(--t-n)}.more li{margin:3px 0}
+.ios-only,.ios-steps{display:none}.ios-only{color:var(--t-n);font-size:13px}.ios .ios-only,.ios .ios-steps{display:block}.ios .no-touch{display:none}
 .app .web-only{display:none!important}
 input[type=file]{display:none}
 </style>
@@ -34,35 +36,48 @@ input[type=file]{display:none}
 <main>
   <img class="logo" src="logo.png" alt="LARKUL Custom">
   <h1>LARKUL Viewer</h1>
-  <p>Open the 3D job file you were sent. It ends in <b>.cdview</b>.</p>
+  <p>Open the 3D walkthrough or job file you were sent (it ends in <b>.html</b> or <b>.cdview</b>).</p>
   <div class="drop" id="drop">
     <button class="btn primary" id="pick">Open a job file</button>
-    <span class="web-only">or drag it onto this page</span>
+    <span class="ios-only">Tap <b>Choose File</b>, then find the file you saved from the email (Browse: On My iPhone or iCloud Drive).</span>
+    <span class="web-only no-touch">or drag it onto this page</span>
     <input type="file" id="file">
     <div class="msg" id="msg" role="status"></div>
+  </div>
+  <div class="more web-only ios-steps">
+    <h2>On an iPhone or iPad</h2>
+    <ol>
+      <li>In the email, tap and hold the attached file (or open it and tap Share), then tap <b>Save to Files</b>.</li>
+      <li>Come back to this page in Safari and tap <b>Open a job file</b>, then pick the file.</li>
+      <li>Walk with the stick at the bottom, or tap the floor to walk there. Drag to look around. Tap a door or drawer to open it.</li>
+    </ol>
   </div>
   <div class="more">
     <h2>What you can do</h2>
     <ul>
       <li>Turn the room around, or <b>Walk</b> through it (W A S D or the arrows; on a tablet, the stick).</li>
       <li>Change the <b>time of day</b>, turn lights on and off, open doors and drawers.</li>
-      <li><b>Photo</b> makes a photo-quality picture of what you see (a minute or two).</li>
-      <li><b>Blender</b> opens the view in Blender (free from <a href="https://www.blender.org/download/" target="_blank" rel="noopener">blender.org</a>) for your own renders.<span class="web-only"> Here it saves two files: open Blender, Scripting tab, Open the .py file, Run Script, then F12.</span></li>
+      <li>Designer files (.cdview): <b>Photo</b> makes a photo-quality picture of what you see (a minute or two).</li>
+      <li>Designer files (.cdview): <b>Blender</b> opens the view in Blender (free from <a href="https://www.blender.org/download/" target="_blank" rel="noopener">blender.org</a>) for your own renders.<span class="web-only"> Here it saves two files: open Blender, Scripting tab, Open the .py file, Run Script, then F12.</span></li>
     </ul>
   </div>
-  <p class="web-only">Works in Chrome, Edge or Safari on a computer or an iPad.
+  <p class="web-only">Works in Chrome, Edge or Safari on a computer, an iPhone or an iPad (iOS 16.4 or newer).
     On Windows, the <a href="https://github.com/LARKUL-Custom/LARKUL-Custom.github.io/releases/latest/download/LARKUL-Viewer-Setup.exe">LARKUL Viewer app</a> opens job files with a double-click and Blender with one click.</p>
 </main>
 <script>
 (function () {
   var app = window.cdViewer || null;   // the Windows app (viewer-app/preload.js)
   if (app) document.body.className += ' app';
+  // An iPhone or iPad (iPadOS says it is a Mac, but a Mac has no touch screen), or any touch screen: the steps for
+  // getting the emailed file here.
+  var ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  if (!app && (ios || matchMedia('(pointer: coarse)').matches)) document.body.className += ' ios';
   var msg = document.getElementById('msg'), input = document.getElementById('file'), drop = document.getElementById('drop');
   var say = function (t, err) { msg.textContent = t; msg.className = 'msg' + (err ? ' err' : ''); };
   // The file is a whole page (the walk file's own player with the viewer's extras); it replaces this one. The page's
   // own scripts run as it is written. "Open another job" in its corner comes back here.
   function show(text, name) {
-    if (!/<script id="wxd" type="application\/octet-stream">/.test(text)) { say('“' + (name || 'That file') + '” isn’t a LARKUL job file. Ask LARKUL Custom to send the .cdview file.', true); return; }
+    if (!/<script id="wxd" type="application\/octet-stream">/.test(text)) { say('“' + (name || 'That file') + '” isn’t a LARKUL walkthrough or job file. Pick the walkthrough (.html) or job file (.cdview) LARKUL Custom sent you.', true); return; }
     var back = '<button id="wxvback" type="button" title="Open a different job file" style="position:fixed;right:max(10px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));z-index:5;font:600 12px system-ui,sans-serif;border:1px solid #d8dce3;background:#fff;border-radius:8px;padding:6px 10px;cursor:pointer;opacity:.85" onclick="location.reload()">Open another job</button>';
     text = text.replace(/<\/body>\s*<\/html>\s*$/i, back + '</body></html>');
     document.open(); document.write(text); document.close();
@@ -83,7 +98,7 @@ input[type=file]{display:none}
   ['dragenter', 'dragover'].forEach(function (k) { document.addEventListener(k, function (e) { e.preventDefault(); drop.classList.add('on'); }); });
   ['dragleave', 'drop'].forEach(function (k) { document.addEventListener(k, function (e) { e.preventDefault(); drop.classList.remove('on'); }); });
   document.addEventListener('drop', function (e) { var f = e.dataTransfer && e.dataTransfer.files[0]; readFile(f); });
-  if (typeof DecompressionStream === 'undefined') say('This browser is too old for 3D job files. Please use an up to date Chrome, Edge or Safari.', true);
+  if (typeof DecompressionStream === 'undefined') say(ios ? 'This iPhone or iPad needs updating to open 3D job files (iOS 16.4 or newer: Settings, General, Software Update).' : 'This browser is too old for 3D job files. Please use an up to date Chrome, Edge or Safari.', true);
   // The Windows app: a file double-clicked in Windows comes straight in.
   if (app) app.take().then(function (o) { if (o) show(o.text, o.name); });
 })();
