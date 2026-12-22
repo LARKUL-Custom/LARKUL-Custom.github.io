@@ -17,25 +17,32 @@ const aoCoarse = () => { try { return matchMedia('(pointer: coarse)').matches; }
    each. And while a finger turns the view, the same moving-picture check as Walk (moveQ3, walk3d.js) steps the shade and
    then the size down only if frames are really slow; the moment the finger stops, the full picture is drawn. */
 const REAL_TOUCH = { px: 1.2e6, low: 5 };
+// 0.64.668: Light 3D mode (lite3d.js) gives any computer the same budget and moving-picture steps.
+const touchy3 = v => aoCoarse() || (typeof liteFor3 === 'function' && liteFor3(v));
 // The 3D view's pixel ratio: the screen's (at most 2) on a computer or in the plain look; within the budget on a touch
 // screen in Realistic (never under one picture pixel per screen point).
 function touchPR3(v, w, h) {
   const W = v.win ? v.win() : window, d = Math.min(2, W.devicePixelRatio || 1);
-  if (!v.real || !aoCoarse() || !w || !h) return d;
+  if (!v.real || !touchy3(v) || !w || !h) return d;
   return Math.max(Math.min(1, d), Math.min(d, Math.sqrt(REAL_TOUCH.px / (w * h))));
 }
 // A camera-only frame on a touch screen: note the time and draw once more when the turning stops (full quality then).
 function touchMove3(v) {
-  if (!v.real || !aoCoarse()) return;
+  if (!v.real || !touchy3(v)) return;
   v.touchAt = performance.now(); clearTimeout(v.touchT); v.touchT = setTimeout(() => { v.touchT = 0; v.requestRender('still'); }, 280);  // 'still': a camera-only frame that isn't a move
 }
 // Before each frame: full quality standing still; while turning, the step moveQ3 picks (shade half/off, then smaller).
 function touchRes3(v) {
-  if (!v.real || !aoCoarse() || typeof moveQ3 !== 'function') { if (v.touchQ) { v.touchQ = null; v.aoMove = ''; } return; }
+  // 0.64.668: a picture (a direct draw, v.pic) keeps the size it was given.
+  if (v.pic) return;
+  if (!v.real || !touchy3(v) || typeof moveQ3 !== 'function') { if (v.touchQ) { v.touchQ = null; v.aoMove = ''; } return; }
   const now = performance.now(), moving = now - (v.touchAt || 0) < 250, q = v.touchQ || (v.touchQ = {});
   // 0.64.660 (Ayden 2026-12-22: "it gets so blurry"): with the shade baked (realbake.js) a turn keeps the full picture.
   if (v.aoBaked) { q.lv = 0; q.chk = null; }
-  const lv = moveQ3(q, moving, now, v.aoBaked ? 0 : REAL_TOUCH.low);
+  let lv = moveQ3(q, moving, now, v.aoBaked ? 0 : REAL_TOUCH.low);
+  // 0.64.668: Light 3D mode works the live shade out at half size from the first moment of a turn (a computer that
+  // slow draws a frame too seldom for the check to step down in time); baked, the full shade stays.
+  if (moving && !v.aoBaked && typeof liteFor3 === 'function' && liteFor3(v)) lv = Math.max(lv, 1);
   v.aoMove = moving ? moveAO3(lv) : '';
   const w = v.host.clientWidth, h = v.host.clientHeight; if (!w || !h) return;
   const pr = touchPR3(v, w, h) * MOVE_Q[lv].s;

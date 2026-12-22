@@ -474,7 +474,7 @@ function interiorSection(ref, obj, pref, c) {
   const r = 'sub:inserts|' + ref, ins = obj.inserts || [];
   const field = (it, i, f) => f === 'n' ? fld(it.type === 'traydiv' ? 'Dividers' : 'How many', r, i + '.n', it.n, 'int')
     : f === 'h' ? fld('Box height', r, i + '.h', it.h, 'len')
-    : f === 'thick' ? fld('Thickness', r, i + '.thick', String(+it.thick || 0.25), 'select', { options: [{ v: '0.25', l: '1/4"' }, { v: '0.5', l: '1/2"' }] })
+    : f === 'thick' ? fld('Thickness', r, i + '.thick', String(+it.thick || 0.25), 'select', { options: [{ v: '0.25', l: '1/4"' }, { v: '0.5', l: '1/2"' }, { v: '0.75', l: '3/4" (box material)' }] })
     : f === 'dado' ? fld('Held in', r, i + '.dado', it.dado === 'on' ? 'on' : 'off', 'select', { options: [{ v: 'on', l: 'Dados in the bottom and top' }, { v: 'off', l: 'Nothing (loose)' }], wide: true })
     : f === 'x' ? fld('From left inside', r, i + '.x', it.x, 'rowh', { ph: '* = centered' })
     : f === 'z' ? fld('Up from bottom', r, i + '.z', it.z, 'len', { title: 'Its own height up from the cabinet bottom (empty: spaced evenly)' })
@@ -484,7 +484,7 @@ function interiorSection(ref, obj, pref, c) {
     <div class="stepper"><span>Adjustable shelves</span><button class="btn sm" data-act="shelf-step" data-ref="${esc(pref)}" data-v="${n}" data-id="-1" aria-label="One less shelf"${n ? '' : ' disabled'}>&minus;</button><b class="mono">${n}</b><button class="btn sm" data-act="shelf-step" data-ref="${esc(pref)}" data-v="${n}" data-id="1" aria-label="One more shelf">+</button></div>
     ${n && shown < n ? `<div class="note">${shown ? `Only ${shown} fit` : 'None fit'}: ${lay.shelfZones.length ? 'the door opening is too short' : 'drawers or inserts fill the door opening'}.</div>` : ''}
     ${ins.map((it, i) => { const T = insertType(it.type); return `<div class="insrow"><div class="pshead"><b>${esc(T.name)}</b><button class="btn sm" data-act="ins-del" data-ref="${esc(ref)}" data-i="${i}" aria-label="Remove ${esc(T.name)}">×</button></div>
-      <div class="grid2">${T.fields.map(f => field(it, i, f)).join('')}</div>${T.hint ? `<div class="note">${esc(T.hint)}</div>` : ''}</div>`; }).join('')}
+      <div class="grid2">${T.fields.concat(it.type === 'drawerins' && typeof drawerInsModel === 'function' && drawerInsModel(it) === 'traydiv' ? ['thick'] : []).map(f => field(it, i, f)).join('')}</div>${T.hint ? `<div class="note">${esc(T.hint)}</div>` : ''}</div>`; }).join('')}
     <div class="insadd"><select class="instype" aria-label="Insert to add">${INSERT_TYPES.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select><button class="btn sm" data-act="ins-add" data-ref="${esc(ref)}">Add insert</button></div>
   </div>`;
 }

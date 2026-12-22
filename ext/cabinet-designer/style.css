@@ -855,6 +855,7 @@ html{zoom:var(--ui-zoom,1)}
 .lookrow{display:grid;grid-template-columns:minmax(160px,260px) minmax(0,1fr);gap:14px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
 .lookrow:last-child{border-bottom:0}
 .lookrow .seg{flex-wrap:wrap}
+.lookrow .lite3now{font-size:12px;color:var(--muted);margin-top:6px}
 .swatches{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .accsw{width:30px;height:30px;border-radius:50%;border:3px solid var(--panel);background:var(--c);box-shadow:0 0 0 1.5px var(--line-strong);cursor:pointer;padding:0;position:relative;overflow:hidden}
 .accsw.on{box-shadow:0 0 0 2.5px var(--ink)}

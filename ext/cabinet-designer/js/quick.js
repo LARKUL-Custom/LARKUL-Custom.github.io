@@ -260,12 +260,15 @@ function qPriceExtras(c) {
 }
 // 0.64.325 (Ayden 2026-12-10: "allow me to adjust every amount per cabinet"): every amount of this cabinet's price, as worked
 // out, with a box to type its own (c.pxSet). Blank = worked out. The Quote shows a typed amount with a mark.
+const hr1 = h => `${Math.round(h * 100) / 100} h`;
 function qPriceSet(c, pr) {
   const R = 'cabpx:' + c.id, o = c.pxSet || {}, calc = pr.calc || pxSetCalc(pr), any = PX_SET.some(([id]) => priceTyped(o[id]));
-  const rows = PX_SET.map(([id, l]) => `<tr><td>${esc(l)}</td><td class="n">${money(calc[id])}</td><td>${ctl(R, id, priceTyped(o[id]) ? o[id] : '', 'num', { blank: true, ph: (Math.round(calc[id] * 100) / 100).toFixed(2), label: l + ', this cabinet' })}</td></tr>`).join('');
+  // 0.64.670: Extra work shows only on a cabinet that has extra pieces (or a typed amount for it).
+  const rows = PX_SET.filter(([id]) => id !== 'work' || Math.abs(calc[id] || 0) >= 0.005 || priceTyped(o[id])).map(([id, l]) => `<tr><td>${esc(l)}</td><td class="n">${money(calc[id])}</td><td>${ctl(R, id, priceTyped(o[id]) ? o[id] : '', 'num', { blank: true, ph: (Math.round(calc[id] * 100) / 100).toFixed(2), label: l + ', this cabinet' })}</td></tr>`).join('');
   const whole = `<div class="grid2">${fld('Price of this cabinet (whole)', 'cab:' + c.id, 'pxTotal', priceTyped(c.pxTotal) ? c.pxTotal : '', 'num', { blank: true, ph: (Math.round(pr.total * 100) / 100).toFixed(2) })}</div><div class="note">${priceTyped(c.pxTotal) ? `Typed. Worked out it is ${money(pr.calcTotal)}. Clear the box to go back.` : 'Type a price to charge for this cabinet, whatever it works out to. Also on Pricing › Quote, in its row.'}</div>`;
   return `${whole}<div class="q-pxset"><div class="note"><b>Change any amount.</b> Type an amount to use for this cabinet instead of the worked-out one. Clear a box to go back.</div>
     <div class="tscroll"><table class="t"><thead><tr><th>Amount</th><th class="r">Worked out</th><th>Use instead</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${pr.xwork ? `<div class="note">Extra work: ${pr.xwork.n} extra piece${pr.xwork.n === 1 ? '' : 's'}, cutting ${hr1(pr.xwork.hCut)} + banding ${hr1(pr.xwork.hBand)} (${NF0.format(Math.round(pr.xwork.ebFt))} ft) + building ${hr1(pr.xwork.hBuild)} (${NF0.format(pr.xwork.min)} min each) = ${hr1(pr.xwork.hours)} × ${money(pr.xwork.rate)} an hour. Set in Pricing › Edit prices › Shelves, drawers and inserts.</div>` : ''}
     ${any ? `<div class="note">This cabinet is now ${money(pr.total)} (worked out ${money(priceCabCalc(c, priceSheet()).total)}). <button class="btn sm" data-act="cab-pxset-clear" data-id="${c.id}">Clear all</button></div>` : ''}</div>`;
 }
 function qInfoExtras(c) {

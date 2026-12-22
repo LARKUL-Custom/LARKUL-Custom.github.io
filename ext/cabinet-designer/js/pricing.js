@@ -208,7 +208,7 @@ function markOn(ps, kind) {
 const markAll = ps => !ps || !ps.markOn || typeof ps.markOn !== 'object';
 // The kind of each amount of a priced cabinet; a mixed amount (end panels and fillers, a shelf priced on its own) carries
 // its own split in k.mkf, worked out with the price and kept in proportion when the amount is typed over.
-const MK_FIELD = [['box', 'cabinet'], ['doors', 'doors'], ['xb.pulls', 'labor'], ['xb.drawers', 'labor'], ['xb.shelves', 'labor'], ['xb.boxes', 'boxes'], ['xb.inserts', 'boxes'],
+const MK_FIELD = [['box', 'cabinet'], ['doors', 'doors'], ['xb.pulls', 'labor'], ['xb.drawers', 'labor'], ['xb.shelves', 'labor'], ['xb.boxes', 'boxes'], ['xb.inserts', 'boxes'], ['xb.work', 'labor'],
   ['ends', 'materials'], ['hardware', 'hardware'], ['materials', 'materials'], ['paint', 'paint'], ['banding', 'paint'], ['custom', 'cabinet'], ['each', 'own']];
 const mkAdd = (o, kind, v) => { if (v && isFinite(v)) o[kind] = (o[kind] || 0) + v; return o; };
 function mkSpread(o, amt, split, def) {
@@ -781,7 +781,7 @@ function fshelfPrice(c, ps) {
 // cabinet's price can be typed over in the cabinet editor › Price › Change any amount (c.pxSet), one box for each column of
 // the Quote's cabinet table. A typed amount replaces what was worked out (kept as calc, shown beside it); the cabinet's
 // price per foot, per sq ft and upcharge go on top as before. Nothing typed = the same price.
-const PX_SET = [['box', 'Cabinet', ['box']], ['doors', 'Doors, fronts', ['doors']], ['drawers', 'Drawers (boxes and charge)', ['xb.boxes', 'xb.drawers']], ['shelves', 'Shelves, inserts', ['xb.shelves', 'xb.inserts']],
+const PX_SET = [['box', 'Cabinet', ['box']], ['doors', 'Doors, fronts', ['doors']], ['drawers', 'Drawers (boxes and charge)', ['xb.boxes', 'xb.drawers']], ['shelves', 'Shelves, inserts', ['xb.shelves', 'xb.inserts']], ['work', 'Extra work (cutting, banding, building extra pieces)', ['xb.work']],
   ['ends', 'Panels, fillers', ['ends']], ['hardware', 'Hardware (with pull drilling)', ['hardware', 'xb.pulls']], ['materials', 'Materials', ['materials']], ['paint', 'Paint (with prefinished banding)', ['paint', 'banding']]];
 const pxGet = (k, path) => path.startsWith('xb.') ? +((k.xb || {})[path.slice(3)] || 0) : +(k[path] || 0);
 function pxSetCalc(k) { const o = {}; PX_SET.forEach(([id, , paths]) => { o[id] = paths.reduce((a, pth) => a + pxGet(k, pth), 0); }); return o; }
@@ -802,7 +802,7 @@ function priceCabAmounts(c, ps) {
   const set = PX_SET.filter(([id]) => priceTyped(o[id]) && isFinite(+o[id])); if (!set.length) return k;
   const r = { ...k, xb: { ...(k.xb || {}) }, calc: pxSetCalc(k), typed: set.map(([id]) => id) };
   set.forEach(([id, , paths]) => paths.forEach((pth, i) => { const v = i ? 0 : +o[id]; if (pth.startsWith('xb.')) r.xb[pth.slice(3)] = v; else r[pth] = v; }));
-  const xbSum = x => ['pulls', 'drawers', 'boxes', 'inserts', 'shelves'].reduce((a, n) => a + (+(x || {})[n] || 0), 0);
+  const xbSum = x => ['pulls', 'drawers', 'boxes', 'inserts', 'shelves', 'work'].reduce((a, n) => a + (+(x || {})[n] || 0), 0);
   r.extras = (+k.extras || 0) - xbSum(k.xb) + xbSum(r.xb);
   const base = r.box + r.doors + r.extras + r.ends + r.hardware + r.materials + r.paint + (r.banding || 0) + (r.custom || 0);
   r.upcharge = base * (+c.pxUp || 0) / 100; r.total = base + r.upcharge;
@@ -901,8 +901,11 @@ function priceCabCalc(c, ps) {
   // its blank, with no bracket, instead of the adjustable shelf charge. Its material stays the cabinet's (what it is cut from).
   const thick = b.parts.filter(pt => (pt.cabId == null || pt.cabId === c.id) && pt.kind === 'shelf' && +pt.T >= THICK_SHELF), nThickAdj = thick.filter(pt => pt.adj).reduce((a, pt) => a + (pt.qty || 1), 0);
   const thickLab = thick.reduce((a, pt) => a + (pt.qty || 1) * thickShelfLabor(pt, ps), 0);
-  const xb = { pulls: nPull * (+ad.perPull || 0), drawers: nDr * (+ad.perDrawer || 0), boxes: boxAll, inserts: ins.reduce((a, it) => a + insertPrice(it), 0), shelves: Math.max(0, shelvesOf(c, b, p) - nThickAdj) * (+ad.perShelf || 0) + thickLab + (typeof shelfExtrasPrice === 'function' ? shelfExtrasPrice(c, ps) : 0) };
-  const extras = xb.pulls + xb.drawers + xb.boxes + xb.inserts + xb.shelves;
+  // 0.64.670: the shop work on the cabinet's extra pieces (xworkCab), when the level prices it; then a tray divider's own
+  // per-piece charge is not added too (it stood in for that work).
+  const xw = xworkCab(c, b, ps);
+  const xb = { pulls: nPull * (+ad.perPull || 0), drawers: nDr * (+ad.perDrawer || 0), boxes: boxAll, inserts: ins.reduce((a, it) => a + insertPrice(it, !!xw), 0), shelves: Math.max(0, shelvesOf(c, b, p) - nThickAdj) * (+ad.perShelf || 0) + thickLab + (typeof shelfExtrasPrice === 'function' ? shelfExtrasPrice(c, ps) : 0), ...(xw ? { work: xw.amt } : {}) };
+  const extras = xb.pulls + xb.drawers + xb.boxes + xb.inserts + xb.shelves + (xb.work || 0);
   // Applied end panels are priced as a front in their door style, plus the sheet's charge for a panel that tall.
   const pds = panelDoor(c), panelParts = panelPartsOf(b, c);
   // 0.59.21 (Ayden 2026-11-19): a flat slab end panel is its material by the sq ft plus the sheet's charge per panel ($25), like a
@@ -960,14 +963,46 @@ function priceCabCalc(c, ps) {
   const sq = paintCab(c, ps, b, fr), paint = sq.total * (+paintOf(ps).rate || 0), banding = sq.eb * (+paintOf(ps).ebRate || 0);
   // Per-cabinet extras from its Price tab: price per foot and per square foot of face, then an upcharge on the lot.
   const custom = (+c.pxFt || 0) * c.w / 12 + (+c.pxSq || 0) * c.w * c.h / 144, base = box + doors + extras + ends + hardware + materials + paint + banding + custom, upcharge = base * (+c.pxUp || 0) / 100;
-  return { box, doors, extras, ends, fill, fillCat: fillerCatOf(c), hardware, materials, sq, paint, banding, custom, upcharge, total: base + upcharge, xb, mkf: { ends: endsMk }, bom: b.bom, cost: { mat: cMat, doors: cDoors, hw: cHw, ins: cIns, lab } };
+  return { box, doors, extras, ends, fill, fillCat: fillerCatOf(c), hardware, materials, sq, paint, banding, custom, upcharge, total: base + upcharge, xb, ...(xw ? { xwork: xw } : {}), mkf: { ends: endsMk }, bom: b.bom, cost: { mat: cMat, doors: cDoors, hw: cHw, ins: cIns, lab } };
+}
+// 0.64.670 (Ayden 2026-12-22, Argyle double oven: "we cant just charge that as a regular one since the drawer has trays and
+// the trays above and the extra work for those parts not only to build but to cut and edgeband"; "I would prefer if it was
+// automatic"): a cabinet's extra pieces, the ones its inserts make that no other price pays for (tray dividers in the
+// cabinet and in a drawer, XWORK_PARTS), are charged for the shop work they take, worked out from the drawing: cutting by
+// their share of the sheets they come from (minutes per sheet, 10: "the cnc cuts out a ton of parts on one sheet in 7-10
+// minutes"), edge banding by the foot of banded edge (the Profit tab's hours per foot; a 1/4 piece has none), plus building
+// and fitting each piece ("maybe 1minute per part"; Edit prices › Shelves, drawers and inserts › Extra pieces), all at the
+// level's Extra work rate per shop hour (blank = the Profit tab's shop rate). Their material
+// and finish are already in Materials and Paint. Off until the level has a build time (xwork.min); a job's price lock keeps
+// its own sheet, so locked jobs don't move.
+const XWORK_PARTS = /^(Tray divider|Drawer tray divider)$/, XWORK_CUT0 = 10;
+function xworkOf(ps) {
+  const x = (ps && ps.xwork) || {}; if (!priceTyped(x.min) || !isFinite(+x.min) || +x.min < 0) return null;
+  const P = (ps && ps.profit) || {}, rate = priceTyped(x.rate) && isFinite(+x.rate) ? +x.rate : numOr(P.rate, LAB_RATE);
+  // Ayden 2026-12-22: "the cnc cuts out a ton of parts on one sheet in 7-10 minutes": cutting is minutes per sheet (10).
+  return { min: +x.min, rate, cnc: numOr(x.cut, XWORK_CUT0) / 60, eb: labH(P, 'eb') };
+}
+function xworkCab(c, b, ps) {
+  const w = xworkOf(ps); if (!w) return null;
+  const waste = 1 + (+((ps.materials || {}).waste) || 0) / 100;
+  let n = 0, ebFt = 0, sheets = 0;
+  b.parts.forEach(pt => { if ((pt.cabId != null && pt.cabId !== c.id) || !XWORK_PARTS.test(pt.name || '')) return; const q = pt.qty || 1, m = mat(pt.mat);
+    n += q; ebFt += EDGE_KEYS.reduce((a, k) => a + (pt.band && pt.band[k] ? (k[0] === 'L' ? pt.L : pt.W) : 0), 0) / 12 * q;
+    if (m && (m.kind || 'sheet') === 'sheet') { const { s } = sheetOfKey(sheetAreaKey(m, pt.L, pt.W)); sheets += pt.L * pt.W * q * waste / (s && s.i ? s.w * s.l : (+m.sheetW || 49) * (+m.sheetL || 97)); } });
+  if (!n) return null;
+  const hCut = sheets * w.cnc, hBand = ebFt * w.eb, hBuild = n * w.min / 60, hours = hCut + hBand + hBuild;
+  return { n, ebFt, sheets, hCut, hBand, hBuild, hours, rate: w.rate, min: w.min, amt: hours * w.rate };
 }
 // 0.64.9: the adjustable shelves a cabinet is charged for. A Mozaik product (hood, mantel, bracket shelf, filler) has no
 // adjustable shelves, only the parts its Mozaik design cuts (an F.Shelf is a fixed part of it), but it carried the
 // category's Shelves setting of 1 and was charged a shelf it doesn't have.
+// 0.64.670 (Ayden 2026-12-22, Argyle double oven #302 charged 4 shelves with 1 built: "fixed shelves should probably be
+// included in the cabinet cost since fixed are usually needed"): every cabinet is charged for the adjustable shelves it
+// actually builds (the pantry's Shelves setting of 4 stayed on a cabinet whose rows hold one). Fixed shelves are part of the
+// cabinet charge; their sheet and banding stay in Materials.
 function shelvesOf(c, b, p) {
   if (c.moz) return b.parts.filter(pt => pt.cabId === c.id && pt.kind === 'shelf' && /adjustable/i.test(pt.name || '')).reduce((a, pt) => a + (pt.qty || 1), 0);
-  return Math.max(0, p.shelfCount | 0);
+  return b.parts.filter(pt => (pt.cabId == null || pt.cabId === c.id) && pt.kind === 'shelf' && pt.adj).reduce((a, pt) => a + (pt.qty || 1), 0);
 }
 // Drawer box prices, each (Ayden 2026-11-19): 3/4 melamine about $25-30, 5/8 Baltic birch ply about $70, solid wood about $110.
 // Picked by the drawer material's name unless the price sheet has its own number for it (Edit prices › Adders).
@@ -1397,13 +1432,14 @@ const matSqIn = (m, ps, L, W) => {
 const insLib = type => (S.insertPrices || {})[type] || {};
 // 0.64.395: an insert as it is priced (insResolve, intlib.js): a Mozaik name saved as an Accessory is its library insert.
 const insRes = it => typeof insResolve === 'function' ? insResolve(it) : it;
-function insertPrice(it) {
+function insertPrice(it, xw) {
   it = insRes(it);
   if (it && it.type === 'other' && isApplianceName(it.name)) return 0;   // 0.64.386: the client's appliance (isApplianceName, core.js)
   const t = insertType(it.type), lib = insLib(t.id), o = jobOver('ins', t.id), n = t.fields.includes('n') ? Math.max(0, +it.n || 0) : 0;
   // A library product with its own price uses it in place of the insert's price.
   const x = (it.item && typeof intItem === 'function' && intItem(it.item)) || (it.type === 'other' && typeof intByName === 'function' && intByName(it.name)), own = x && x.price !== '' && x.price !== undefined && x.price !== null && !isNaN(+x.price);
-  return (own ? +x.price : pick(o, 'each', lib.each)) + n * pick(o, 'per', lib.per);
+  // 0.64.670: with Extra work on, a tray divider's pieces are priced by their shop work (xworkCab), not per piece.
+  return (own ? +x.price : pick(o, 'each', lib.each)) + (xw && t.id === 'traydiv' ? 0 : n * pick(o, 'per', lib.per));
 }
 // 0.64.401 (Ayden 2026-12-14: "fillers that go above 100 as well go into a similar category where they need to be cut from
 // 4x10 shets"): a filler with a part longer than its material's own sheet (cut from a 4 x 10, sheetFor) is charged like a
@@ -2024,7 +2060,7 @@ function jobSummary(ps, q) {
     dd: [kRow('Doors and drawer fronts', 'doors'), row('Paint, doors and drawer fronts', k => pK(k, fFr)), xbRow('Drawer boxes', 'boxes'), xbRow('Charge per drawer', 'drawers')],
     hw: [...hwRows, xbRow('Pull and knob drilling', 'pulls'), ...lineRows('hw')],
     decor: lineRows('decor'),
-    ins: [xbRow('Shelves', 'shelves'), xbRow('Inserts and accessories', 'inserts')],
+    ins: [xbRow('Shelves', 'shelves'), xbRow('Inserts and accessories', 'inserts'), xbRow('Extra work (cutting, banding, building extra pieces)', 'work')],
     panels: [...pnRows(), row('Paint, panels and toe skins', k => pK(k, fPn)), ...lineRows('panels')],
     fill: [...flRows(), row('Paint, fillers', k => pK(k, fFl))],
     own: [...(() => { const m = new Map(); spK.forEach(k => { const n = k.c.name || specName(k.spec), r = m.get(n) || [n, 0, []]; r[1] += k.total; r[2].push([cabWhat(k), cabWhere(k), k.total]); m.set(n, r); }); return [...m.values()]; })(), ...lineRows('own')], wtops: lineRows('wtops'), tops: lineRows('tops'), mold: lineRows('mold'), inst: lineRows('inst'), other: lineRows('other')
@@ -2367,7 +2403,7 @@ function priceQuote(ps, q = priceJob(ps)) {
   // 0.64.116: the cabinet columns add up to the cabinet's total (paint and custom prices have their own), each named like a
   // group of the Job summary, and a column that is $0 on every cabinet in the job is left out.
   const allK = [...q.rooms, ...q.adds].flatMap(R => R.cabs), X = (k, f) => +(k.xb || {})[f] || 0;
-  const COLS = [['Cabinet', k => k.box], ['Doors, fronts', k => k.doors], ['Drawers', k => X(k, 'boxes') + X(k, 'drawers')], ['Shelves, inserts', k => X(k, 'shelves') + X(k, 'inserts')],
+  const COLS = [['Cabinet', k => k.box], ['Doors, fronts', k => k.doors], ['Drawers', k => X(k, 'boxes') + X(k, 'drawers')], ['Shelves, inserts', k => X(k, 'shelves') + X(k, 'inserts')], ['Extra work', k => X(k, 'work')],
     ['Panels, fillers', k => k.ends], ['Hardware', k => k.hardware + X(k, 'pulls')], ['Materials', k => k.materials], ['Paint', k => k.paint + (k.banding || 0)], ['Custom', k => (k.custom || 0) + (k.upcharge || 0)]]
     .filter(([, f]) => allK.some(k => Math.abs(f(k)) >= 0.005));
   // 0.64.399 (Ayden 2026-12-14: "i really dislike how it doesnt all fit"): each room's table leaves out the columns that are
@@ -2379,7 +2415,7 @@ function priceQuote(ps, q = priceJob(ps)) {
   // 0.64.326 (Ayden 2026-12-10: "every section total per cabinet ... it just override that number for that job and that
   // cabinet only"): each amount column is a box on the cabinet's row, the same c.pxSet amounts as Cabinet editor › Price ›
   // Change any amount. Blank = worked out. Own-priced pieces and repeated rooms show plain numbers.
-  const COL_PX = { 'Cabinet': 'box', 'Doors, fronts': 'doors', 'Drawers': 'drawers', 'Shelves, inserts': 'shelves', 'Panels, fillers': 'ends', 'Hardware': 'hardware', 'Materials': 'materials', 'Paint': 'paint' };
+  const COL_PX = { 'Cabinet': 'box', 'Doors, fronts': 'doors', 'Drawers': 'drawers', 'Shelves, inserts': 'shelves', 'Extra work': 'work', 'Panels, fillers': 'ends', 'Hardware': 'hardware', 'Materials': 'materials', 'Paint': 'paint' };
   const colCell = (k, h, v) => { const id = COL_PX[h], set = k.c.pxSet || {};
     if (!id || k.own || k.panelPiece || k.n > 1) return `<td class="n${Math.abs(v) < 0.005 ? ' z' : ''}"${h === 'Paint' && k.sq.total ? ` title="${sqft(k.sq.total)} sq ft"` : ''}>${Math.abs(v) < 0.005 ? '–' : amt(v)}</td>`;
     const typed = priceTyped(set[id]);
@@ -2540,7 +2576,7 @@ const PQ_ADD = { perShelf: ['Adjustable shelf', '$ each'], perDrawer: ['Drawer, 
   perPull: ['Pull or knob, drilling and putting on', '$ each'], perFiller: ['Filler, cutting to fit', '$ each', 'On top of its material.'], perLamBottom: ['Laminated wall cabinet bottom, labor', '$ each'],
   lamSq: ['Laminate for those bottoms', '$ per sq ft', 'Waste is added.'], perFinShelf: ['Finished shelf (top cap, loose board)', '$ per foot', `On top of its material and finish, so it costs more than an adjustable shelf. Blank = $${FIN_SHELF_FT0}.`], perBracket: ['Concealed floating shelf bracket', '$ each'], perBlocking: ['In-wall blocking for a floating shelf', '$ each'], pianoFt: ['Piano hinge on a lift-up lid', '$ per foot', `A placed top made a lift-up lid (right-click the top): the hinge the length of the lid. Blank = $${PIANO_FT0}.`], lidEach: ['Lift-up lid, stays and fitting', '$ each', `Each lift-up lid: a pair of lid stays and fitting the lid. Blank = $${LID_EACH0}.`], ledFt: ['LED groove + aluminum channel', '$ per foot', `Per foot of each LED strip drawn on a cabinet (Lights tab): the groove we cut and the aluminum channel. LED tape, driver and wiring are by others. Blank = $${LED_FT0}.`], scribeWall: ['Scribe to a wall', '$ per wall', 'Each wall marked Scribe: fillers and panels are scribed to it.'] };
 const pqHasAdder = k => PRICE_ADDERS.some(a => a[0] === k);
-const pqFmt = (v, unit) => /^%/.test(unit || '') ? `${NF0.format(+v || 0)}%` : /^×/.test(unit || '') ? `${+(+v || 0).toFixed(2)}×` : /^(in|boards|cabinets)$/.test(unit || '') ? NF0.format(+v || 0) : money(+v || 0);
+const pqFmt = (v, unit) => /^%/.test(unit || '') ? `${NF0.format(+v || 0)}%` : /^×/.test(unit || '') ? `${+(+v || 0).toFixed(2)}×` : /^(in|boards|cabinets|minutes each)$/.test(unit || '') ? NF0.format(+v || 0) : money(+v || 0);
 // 0.64.384 (Ayden 2026-12-14: "the pricing system works fine but is just visually hard to read and adjust prices"): every price
 // is one row of the same columns. On a job: what it is, the level's price, this job's own box (blank = the level's), what it is
 // priced per, how much of it this job uses and what that adds to the job. In Libraries › Prices: what it is and the level's box.
@@ -2572,6 +2608,14 @@ function pqLibRow(cx, o) {
 }
 const pqAdd = (cx, k, x) => { if (!pqHasAdder(k)) return ''; const [l, u, h] = PQ_ADD[k] || [(PRICE_ADDERS.find(a => a[0] === k) || [])[1] || k, '$']; return pqRow(cx, 'adders', k, l, cx.ps.adders[k], u, h || '', x); };
 const pqSub = t => `<div class="pq-sub">${t}</div>`;
+// 0.64.670: Extra work on extra pieces (xworkCab): the build time each turns it on; the rate is blank = the Profit shop rate.
+function xworkRows(cx) {
+  const x = cx.ps.xwork || {}, P = cx.ps.profit || {}, r0 = numOr(P.rate, LAB_RATE);
+  return pqSub('Extra pieces (tray dividers in a cabinet or a drawer)')
+    + pqRow(cx, 'xwork', 'min', 'Build and fit each extra piece', x.min, 'minutes each', `Each tray divider: sanding, fitting in its dados, putting in. Its edge banding (${labH(P, 'eb')} h per foot, the Profit tab's; none on 1/4) is added from the drawing. Blank = off: a tray divider is its insert's price per piece.`, { blank: true, ph: 'off', lvText: 'off' })
+    + pqRow(cx, 'xwork', 'cut', 'Cutting extra pieces, per sheet', x.cut, 'minutes each', `CNC time for a whole sheet; each piece takes its share of the sheet it is cut from. Blank = ${XWORK_CUT0} minutes.`, { blank: true, ph: String(XWORK_CUT0), lvText: String(XWORK_CUT0) })
+    + pqRow(cx, 'xwork', 'rate', 'Extra work, charged per shop hour', x.rate, '$ per hour', `Blank = the Profit tab's shop rate, $${r0}.`, { blank: true, ph: String(r0), lvText: `$${r0}` });
+}
 const pqGo = (tab, label) => `<button class="linkbtn pq-go" data-act="ps-go" data-id="${tab}">${label} ${icon('chevr')}</button>`;
 const pqSec = (id, ic, title, tone, body, head = '', tot = null) => `<section class="pq-sec" id="ps-${id}" data-cat="${id}"><div class="pq-sech">${icon(ic)}<h3>${title}</h3>${head ? `<div class="pq-secr">${head}</div>` : ''}${tot != null ? `<b class="pq-tot" title="What the rows below add to this job">${money(tot)}</b>` : ''}</div><div class="pq-body">${body}</div></section>`;
 // A switch that belongs to the price level (Added to cabinets): shown, not changed, on a job.
@@ -2699,6 +2743,7 @@ function priceEditor(ps, lib = false) {
       + (per ? pqLibRow(cx, { label: `${esc(t.name)}, each piece`, name: t.name + ' per piece', k: 'per', lib: +l.per || 0, over: jobOver('ins', id), jref: 'pov:ins:' + id, lref: 'insp:' + id, unit: '$ per piece' }) : ''); }).join('');
   secs.push(pqSec('drawers', 'shelf', 'Shelves, drawers and inserts', 'blue', `${pqHead(cx)}${pqSub('Shelves and drawers')}${pqAdd(cx, 'perShelf')}${pqAdd(cx, 'perFinShelf')}${pqAdd(cx, 'perDrawer')}${dbxRow()}
     ${insRows ? pqSub(`Inserts ${pqGo('inserts', 'Libraries › Inserts')}`) + insRows : ''}
+    ${xworkRows(cx)}
     <div class="pq-note">Price per drawer box: ${pqGo(drawLib[0], drawLib[1])}</div>`, '', job ? sum(insIds.map(id => (U.ins[id] || {}).amt)) || null : null));
   secs.push(pqSec('panels', 'ends', 'Panels', 'teal', `${pqHead(cx)}${PANEL_CATS.map(([k]) => pqRow(cx, 'panelAdd', k, `${k} end panel`, (ps.panelAdd || {})[k] ?? 0, '$ each', 'A flat slab end panel or loose panel is its material plus this. A panel in a framed door style is priced as that door instead.')).join('')}`));
   secs.push(pqSec('fillers', 'ends', 'Fillers', 'teal', `${pqHead(cx)}${FILLER_CATS.map(([k, l]) => pqRow(cx, 'fillerAdd', k, l, (ps.fillerAdd || {})[k] ?? ((ps.adders || {}).perFiller || 0), '$ each', `Cutting and scribing to fit, on top of the filler's material and paint. ${k === 'Tall' ? 'From 60" tall.' : k === 'Wall' ? 'Starts 30" or more off the floor, or in a wall cabinet.' : 'Under 60" on the floor.'} A filler longer than its sheet (cut from a 4 x 10) takes the Tall end panel charge.`)).join('')}`));

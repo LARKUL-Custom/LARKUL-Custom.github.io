@@ -1208,7 +1208,9 @@ function fixt3d(v, selCol, only) {
     if (vc && !(v.oneRoom && w.hidden)) { const cg = wallGroup(w, vc.side, vc.side === 1 ? vc.off : vc.off + vc.w); curtain3(vc, cg, hot); v.root.add(tag(cg)); }
     if (fixtHole(f)) {
       // In the wall: glass for a window, a closed slab for a door, and a thin casing on both faces.
-      const grp = wallGroup(w, 1, 0, -w.thick), T = w.thick, [a0, a1, z0, z1] = fixtInner(f), iw = a1 - a0, ih = z1 - z0, c = f.bare || (typeof stairCasedHere === 'function' && stairCasedHere(f, w)) ? 0 : CASE;
+      // 0.64.669: a doorway in an open side that a stair's closed wall stands in sits in that wall (stairDoorPlane).
+      const sp = w.hidden && typeof stairDoorPlane === 'function' ? stairDoorPlane(f, w) : null;
+      const grp = sp ? wallGroup(w, 1, 0, sp.dc - sp.T / 2 - w.thick / 2) : wallGroup(w, 1, 0, -w.thick), T = sp ? sp.T : w.thick, [a0, a1, z0, z1] = fixtInner(f), iw = a1 - a0, ih = z1 - z0, c = f.bare ? 0 : CASE;
       fixtBlackout3(v, f, w, grp, T, a0, a1, z0, z1);
       // 0.64.570: a Trim style's casing (ogee or fluted, header cap, rosettes, plinths, stool and apron; roomtrim.js), round
       // a model window or door too; it takes the place of the thin casing below.

@@ -372,6 +372,8 @@ function ensureRoomViewer() {
   if (roomViewer.ok) { roomViewer.shKeep = true; roomViewer.hwKeep = true; }
   // 0.64.639: on a phone or tablet its Realistic look draws within a pixel budget and steps down while turning (real3d.js touchPR3).
   if (roomViewer.ok) { roomViewer.prBudget = true; roomViewer.resize(); }
+  // 0.64.668: Light 3D mode (lite3d.js) is for this view only.
+  if (roomViewer.ok) roomViewer.liteOk = true;
   roomViewer.onDouble = id => shapeById(id) ? editShape(id) : fixtById(id) ? (typeof fixtToggle === 'function' && fixtToggle(fixtById(id)), null) : openQuick(id);
   viewers.push(roomViewer);
 }

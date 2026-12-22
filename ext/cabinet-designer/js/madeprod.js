@@ -356,7 +356,7 @@ function madeBuildParts(c) {
   const d = madeDef(c), mp = madeMp(c), lbl = LBL[c.id] || c.name, parts = [], bom = {}, warn = [], notes = [];
   const mt = cabMatTOf(c), cm = mat(mt.carcass) || S.materials[0], fm = mat(finishMat(c)) || cm, ptT = partTpl(cabSet(c, 'partT'));
   const part = (name, m, L, Wd, o = {}) => {
-    const band = partBands(ptT, o.kind);
+    const band = bandsFor(ptT, o.kind, m);
     const pt = { cab: lbl, cabId: c.id, name, kind: o.kind || '', mat: m.id, L: r3(L), W: r3(Wd), T: m.thick, qty: o.qty || 1, grain: !!m.grain, band, edges: edgeSummary(o.kind, band), ops: o.ops || [] };
     if (!(L > 0) || !(Wd > 0)) warn.push(`${name} has a zero or negative size. Check the sizes.`);
     parts.push(pt); return pt;

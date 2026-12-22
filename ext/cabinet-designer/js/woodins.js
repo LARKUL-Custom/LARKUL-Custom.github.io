@@ -78,6 +78,10 @@ const WOOD_INT_LIB = [
   {"id":"ras-ld-4bw-472-28-1","name":"Rev-A-Shelf wood lazy susan, kidney 2-shelf (LD-4BW-472-28-1)","kind":"lazy","folder":"Wood inserts","part":"LD-4BW-472-28-1","price":168.17,"minW":"","minH":"","minD":"","src":"Wurth Louis (Rev-A-Shelf)","model":"woodlazy","note":"Your Wurth price 2026-12-14, item RVLD-4BW-472-28-1"},
   {"id":"ras-ld-4bw-472-32-1","name":"Rev-A-Shelf wood lazy susan, kidney 2-shelf (LD-4BW-472-32-1)","kind":"lazy","folder":"Wood inserts","part":"LD-4BW-472-32-1","price":190.61,"minW":"","minH":"","minD":"","src":"Wurth Louis (Rev-A-Shelf)","model":"woodlazy","note":"Your Wurth price 2026-12-14, item RVLD-4BW-472-32-1"}
 ];
+// 0.64.670: a drawer insert's model (its library item's, else its own), and how many spaces tray dividers in a drawer make
+// across W inches (about one every 5", at least 3): one rule for the 3D and the cut parts (buildParts).
+const drawerInsModel = it => ((typeof intItemOf === 'function' && intItemOf(it)) || {}).model || it.model || '';
+const drawerTrayN = W => Math.max(3, Math.round(W / 5));
 const WOOD_MAPLE = '#d8b98a', WOOD_DARK = '#b38a58';
 
 // Drawer inserts on drawer f of cabinet c, drawn into the drawer's group (they open with it). bx = the drawer box as cut
@@ -103,7 +107,7 @@ function woodModel(m, x0, x1, y0, h, zb, zf, add) {
   if (m === 'cutlery') { tray(x0, x1, y0, h, zb, zf); runsX(Math.max(3, Math.round(W / 3.2)), y0, h * 0.9, zb + D * 0.3, zf); add(box3(W - 0.75, h * 0.9, 0.25, M, cx, y0 + h * 0.45, zb + D * 0.3, false)); return; }
   // 0.64.655 (Ayden 2026-12-22, Argyle double oven tower: "The drawer on the bottom has tray dividers inside as well"):
   // upright slats front to back across the drawer, standing almost as tall as the box, for trays and baking sheets.
-  if (m === 'traydiv') { const n = Math.max(3, Math.round(W / 5)); for (let i = 1; i < n; i++) add(box3(0.25, h, D, M, x0 + W * i / n, y0 + h / 2, cz, false)); return; }
+  if (m === 'traydiv') { const n = drawerTrayN(W); for (let i = 1; i < n; i++) add(box3(0.25, h, D, M, x0 + W * i / n, y0 + h / 2, cz, false)); return; }
   if (m === 'utility') { tray(x0, x1, y0, h, zb, zf); runsX(Math.max(2, Math.round(W / 6)), y0, h * 0.9, zb, zf); return; }
   if (m === 'spice') { // three tiers stepping up toward the back, jars lying on them
     for (let k = 0; k < 3; k++) { const za = zb + D * (2 - k) / 3, zc = za + D / 3, hy = 0.6 + k * 0.55;

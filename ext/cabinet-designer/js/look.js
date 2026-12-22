@@ -1,6 +1,6 @@
 // Look and feel: theme, accent color, text size, panel widths, borders and corners. Kept on this computer, not in the job.
 'use strict';
-const LOOK_DEFAULTS = { theme: '', accent: '', size: 'm', borders: 'normal', corners: 'round', panel: 'm', rail: 'm', libsize: 'm', help: 'hide' };
+const LOOK_DEFAULTS = { theme: '', accent: '', size: 'm', borders: 'normal', corners: 'round', panel: 'm', rail: 'm', libsize: 'm', help: 'hide', lite3: 'auto' };
 const LOOK_KEY = 'cabinet-designer.look';
 const ACCENTS = [['#2563eb', 'Blue'], ['#7c3aed', 'Violet'], ['#0d9488', 'Teal'], ['#16a34a', 'Green'], ['#ea580c', 'Orange'], ['#e11d48', 'Rose'], ['#475569', 'Slate']];
 const LOOK_OPTS = {
@@ -12,6 +12,7 @@ const LOOK_OPTS = {
   rail: [['s', 'Narrow'], ['m', 'Normal'], ['l', 'Wide']],
   libsize: [['s', 'Small'], ['m', 'Normal'], ['l', 'Large']],
   help: [['show', 'Show'], ['hide', 'Hide']],
+  lite3: [['auto', 'Automatic'], ['on', 'On'], ['off', 'Off']],
 };
 const LOOK_ZOOM = { s: 0.9, m: 1, l: 1.12, xl: 1.25 };
 let look = { ...LOOK_DEFAULTS };
@@ -45,6 +46,8 @@ if (darkQuery && darkQuery.addEventListener) darkQuery.addEventListener('change'
 function setLook(k, v) {
   look[k] = v; try { localStorage.setItem(LOOK_KEY, JSON.stringify(look)); } catch (_) {}
   applyLook();
+  // 0.64.668: Light 3D mode (lite3d.js): the 3D view's sharpness and lights are worked out again.
+  if (k === 'lite3' && typeof roomViewer !== 'undefined' && roomViewer && roomViewer.ok) { roomViewer.rigDirty = true; roomViewer.resize(); roomViewer.requestRender(); }
   if (S && roomViewer && ui.tab === 'room') requestAnimationFrame(() => renderRoom());
 }
 function renderLook() {
@@ -62,6 +65,7 @@ function renderLook() {
       ${row('Library size', seg('libsize'), 'How big the cabinets and tabs in the library are drawn. Also on the library itself.')}
       ${row('Help text', seg('help'), 'The explanations at the top of each page, under fields and in the room. Also the ? button at the top.')}
       ${row('Side panel width', seg('panel'), 'The cabinet and wall details on the right of the room.')}
+      ${typeof lite3Note === 'function' ? row('Light 3D mode', seg('lite3') + `<div class="lite3now">${esc(lite3Note())}</div>`, esc(LITE3_MORE)) : ''}
     </div></div>`;
 }
 document.addEventListener('input', e => { if (e.target.id === 'look-accent') { look.accent = e.target.value; applyLook(); } });

@@ -11,13 +11,16 @@
 // old Railing style picks (f.rs '' and 'iron'), so stairs drawn before keep their look.
 'use strict';
 const STS_BASE = {
-  bal: 'wood', balEvery: 4.5, newelW: 3.5, newelCap: false, newelUp: 4, hrW: 2.5, hrH: 2.25,
+  bal: 'wood', balEvery: 4.5, bRail: false, newelW: 3.5, newelCap: false, newelUp: 4, hrW: 2.5, hrH: 2.25,
   str: 'under', fH: 7.25, fT: 1.5, fOver: 1, lH: 7.25, band: false, bandH: 1.5, bandT: 0.75,
   cTread: '#a8744a', cRiser: '#f1efe9', cTrim: '#f1efe9', cRail: '#5a3a24', cNewel: '#5a3a24', cBal: '#f4f2ee', cBand: '#f1efe9',
 };
 const STS_BUILT = [
   { id: 'sts-white', name: 'Wood rail, white balusters' },
   { id: 'sts-iron', name: 'Wood rail and newels, black iron balusters', bal: 'iron-s', newelW: 4.5, newelCap: true, newelUp: 8, hrW: 3, hrH: 2.75, cTrim: '#b07b4a', cRail: '#b07b4a', cNewel: '#b07b4a', cBal: '#1d1c1b' },
+  // 0.64.669 (Ayden 2026-12-22, Tracy Argyle site photo): stained wood all through (treads, risers, trim, rail, newels),
+  // black iron S balusters curving smoothly into a bottom rail.
+  { id: 'sts-stained', name: 'Stained wood, curved iron balusters on a bottom rail', bal: 'iron-s', bRail: true, newelW: 4.5, newelCap: true, newelUp: 8, hrW: 3, hrH: 2.75, cTread: '#5e3d24', cRiser: '#553720', cTrim: '#553720', cRail: '#553720', cNewel: '#553720', cBal: '#1d1c1b', cBand: '#553720' },
 ];
 const STS_BALS = [['wood', 'Square wood'], ['wood-turned', 'Turned wood'], ['iron-s', 'Iron, S bend'], ['iron-straight', 'Iron, straight'], ['iron-knuckle', 'Iron, single knuckle'], ['iron-basket', 'Iron, single basket']];
 const STS_STRS = [['under', 'Board under the steps (steps show past it)'], ['closed', 'Closed (board covers the step ends)'], ['open', 'Open (no board, step ends show)']];
@@ -106,7 +109,7 @@ function stsBal(st, x, yb, yt, cls, hit, n) {
 function stairStylePartFields(st, p) {
   const R = 'ststy:' + st.id, col = (l, k) => fld(l, R, k, st[k], 'color');
   if (p === 'newel') return fld('Post width', R, 'newelW', st.newelW, 'len') + fld('Above the handrail', R, 'newelUp', st.newelUp, 'len') + fld('Cap on top', R, 'newelCap', !!st.newelCap, 'bool') + col('Color', 'cNewel');
-  if (p === 'bal') return fld('Baluster', R, 'bal', st.bal, 'select', { options: STS_BALS.map(([v, l]) => ({ v, l })), wide: true }) + fld('Spacing (on the landings)', R, 'balEvery', st.balEvery, 'len') + col('Color', 'cBal');
+  if (p === 'bal') return fld('Baluster', R, 'bal', st.bal, 'select', { options: STS_BALS.map(([v, l]) => ({ v, l })), wide: true }) + fld('Spacing (on the landings)', R, 'balEvery', st.balEvery, 'len') + fld('Bottom rail', R, 'bRail', !!st.bRail, 'bool') + col('Color', 'cBal');
   if (p === 'hr') return fld('Handrail width', R, 'hrW', st.hrW, 'len') + fld('Handrail height', R, 'hrH', st.hrH, 'len') + col('Color', 'cRail');
   if (p === 'flight') return fld('Stringer', R, 'str', st.str, 'select', { options: STS_STRS.map(([v, l]) => ({ v, l })), wide: true }) + (st.str === 'open' ? '' : fld('Board height', R, 'fH', st.fH, 'len') + fld('Board thickness', R, 'fT', st.fT, 'len') + (st.str === 'under' ? fld('Steps stand out past it', R, 'fOver', st.fOver, 'len') : '')) + col('Trim color', 'cTrim');
   if (p === 'land') return fld('Landing trim height', R, 'lH', st.lH, 'len') + col('Trim color', 'cTrim') + '<div class="note show">Its top is level with the landing; where a flight comes up to the landing, the trim on that side drops one step so it meets the stringer.</div>';

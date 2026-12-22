@@ -60,7 +60,10 @@ function vBuildExtras(c, parts, warn, p, x) {
   });
   if (kind === 'dovetail') mine('Drawer box back, right').forEach(q => { q.L = r3(q.L + q.T); q.ops.forEach(o => { if (o.type === 'groove') o.x2 = q.L; }); q.note = 'Dovetailed'; });
   // Ayden's dovetailer (Cantek JDT-75, 2026-11-18): pieces 7.87" to 59" long, up to 16.93" wide (the box height), 10 to 30 mm thick.
-  if (kind === 'dovetail') { const bad = [...sides, ...fronts, ...backs].filter(q => q && (q.L < 7.87 || q.L > 59 || q.W > 16.93 || q.T < 0.39 || q.T > 1.18));
+  // 0.64.670 (Ayden 2026-12-22, Argyle double oven 21 1/2" box: "we can dove tail it, just a little more work"): a box only
+  // taller than the dovetailer takes is still dovetailed, with more work; only a length or thickness it can't take is a stop.
+  if (kind === 'dovetail') { const all = [...sides, ...fronts, ...backs].filter(Boolean), bad = all.filter(q => q.L < 7.87 || q.L > 59 || q.T < 0.39 || q.T > 1.18), tall = all.filter(q => !bad.includes(q) && q.W > 16.93);
+    if (tall.length) warn.push(`Dovetail drawer boxes: ${[...new Set(tall.map(q => `${q.name.toLowerCase()} ${fmtLen(q.W, 1)} tall`))].join(', ')}: taller than the dovetailer takes (16 15/16"), so it takes more work to dovetail.`);
     if (bad.length) warn.push(`Dovetail drawer boxes: ${[...new Set(bad.map(q => `${q.name.toLowerCase()} ${fmtLen(q.L, 1)} x ${fmtLen(q.W, 1)}`))].join(', ')} won't fit the dovetailer (pieces 7 7/8" to 59" long, up to 16 15/16" tall, 3/8" to 1 3/16" thick). Use another drawer box joint on this cabinet.`); }
   if (kind === 'nofront' && sides.length) warn.push('Drawer boxes have no front: the drawer face screws to the bottom and the sides.');
 }
@@ -164,7 +167,15 @@ function roomLoop() {
     const end = pts[pts.length - 1], i = ws.findIndex((s, j) => !used.has(j) && (s.a === end || s.b === end));
     if (i < 0) return null; used.add(i); const s = ws[i]; pts.push(s.a === end ? s.b : s.a);
   }
-  return pts[0] === pts[pts.length - 1] ? pts.slice(0, -1).map(p => [p[0], p[1]]) : null;
+  if (pts[0] !== pts[pts.length - 1]) return null;
+  const loop = pts.slice(0, -1).map(p => [p[0], p[1]]);
+  // 0.64.671 (Ayden 2026-12-22, Tracy Argyle: no ceiling over the nook once its wall lined up with the kitchen's): a
+  // closed loop of only some walls (the great room alone, the kitchen and nook joined to it at a T) is not the room's
+  // outline when one of the room's walls stands wholly outside it; then there is no outline, as for any open room.
+  const out = S.walls.some(w => { if (w.hidden || w.island) return false;
+    const mx = (w.x1 + w.x2) / 2, my = (w.y1 + w.y2) / 2, L = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1, o = (+w.thick || 4) / 2 + 1, ox = -(w.y2 - w.y1) / L * o, oy = (w.x2 - w.x1) / L * o;
+    return !vInPoly(mx + ox, my + oy, loop) && !vInPoly(mx - ox, my - oy, loop); });
+  return out ? null : loop;
 }
 function vInPoly(x, y, P) { let a = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const [xi, yi] = P[i], [xj, yj] = P[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) a = !a; } return a; }
 /* ----- 0.64.105: stepped ceiling (Ayden 2026-12-01: "when i raised the ceiling height on some portions but not others it
@@ -220,7 +231,7 @@ function ceilGrid() {
   // this"): the room's walls also cut it into parts closed off from each other (a kitchen behind a tall header wall with
   // a wide walkway in it, an office). Each wall's length along each side of each area, by height, says which sides are
   // closed by a wall.
-  const side = []; for (let i = 0; i < nx; i++) { side.push([]); for (let j = 0; j < ny; j++) side[i].push([{}, {}, {}, {}]); }   // left, right, bottom, top
+  const side = [], sideD = []; for (let i = 0; i < nx; i++) { side.push([]); sideD.push([]); for (let j = 0; j < ny; j++) { side[i].push([{}, {}, {}, {}]); sideD[i].push([{}, {}, {}, {}]); } }   // left, right, bottom, top; sideD: drawn (not hidden) walls only
   ws.forEach(w => {
     const L = Math.hypot(w.x2 - w.x1, w.y2 - w.y1); if (L < 1) return;
     const n = Math.max(1, Math.ceil(L / 2)), e = (+w.thick || 4) / 2 + 1, h = +w.height || 96;
@@ -228,7 +239,7 @@ function ceilGrid() {
       const t = (k + 0.5) / n, px = w.x1 + (w.x2 - w.x1) * t, py = w.y1 + (w.y2 - w.y1) * t;
       for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
         if (H[i][j] === null) continue;
-        const x0 = xs[i], x1 = xs[i + 1], y0 = ys[j], y1 = ys[j + 1], add = s => { side[i][j][s][h] = (side[i][j][s][h] || 0) + L / n; };
+        const x0 = xs[i], x1 = xs[i + 1], y0 = ys[j], y1 = ys[j + 1], add = s => { side[i][j][s][h] = (side[i][j][s][h] || 0) + L / n; if (!w.hidden) sideD[i][j][s][h] = (sideD[i][j][s][h] || 0) + L / n; };
         if (py > y0 && py < y1) { if (Math.abs(px - x0) <= e) add(0); if (Math.abs(px - x1) <= e) add(1); }
         if (px > x0 && px < x1) { if (Math.abs(py - y0) <= e) add(2); if (Math.abs(py - y1) <= e) add(3); }
       }
@@ -324,7 +335,10 @@ function ceilGrid() {
   const cellAt = (x, y) => { let i = xs.findIndex((v, k) => k < nx && x <= xs[k + 1]); if (i < 0) i = nx - 1; let j = ys.findIndex((v, k) => k < ny && y <= ys[k + 1]); if (j < 0) j = ny - 1; return [i, j]; };
   (cl.zones || []).forEach(z => { if (!(+z.h > 0)) return; const [i, j] = cellAt(+z.x, +z.y), k = areaOf[i] && areaOf[i][j]; if (k >= 0) { areas[k].h = +z.h; areas[k].zone = z; } });
   areas.forEach(a => a.cells.forEach(([i, j]) => { H[i][j] = a.h; }));
-  CEIL_GRID.val = { xs, ys, nx, ny, H, areas, areaOf, cellAt, loop, inRoom };
+  // 0.64.669 (Ayden 2026-12-22, Tracy Argyle: a gap at the top corner showed outside): the lowest wall along each side of
+  // each area (6" of it at least), so a ceiling higher than a wall on the room's edge closes down to it (vCeilSteps3d).
+  const sideLo = side.map(r => r.map(c => c.map(o => { const hs = Object.keys(o).filter(k => o[k] >= 6).map(Number); return hs.length ? Math.min(...hs) : null; })));
+  CEIL_GRID.val = { xs, ys, nx, ny, H, areas, areaOf, cellAt, loop, inRoom, sideLo, sideD };
   return CEIL_GRID.val;
 }
 // The ceiling height over a plan spot: the typed Height, else the stepped ceiling's area there, else the tallest wall.
@@ -385,8 +399,20 @@ function vCeilSteps3d(g, material) {
       if (holes.length && inHole((ax + bx) / 2, (ay + by) / 2)) continue;
       quad([ax, h, ay], [bx, h, ay], [bx, h, by], [ax, h, by], [0, -1, 0]);
     }
+    // 0.64.669: on the room's edge (nothing past it), a wall lower than this ceiling: the ceiling's edge comes down to it.
+    if (g.sideLo) [[i - 1, j, 0], [i + 1, j, 1], [i, j - 1, 2], [i, j + 1, 3]].forEach(([u, w, sd]) => {
+      const lo = g.sideLo[i][j][sd]; if (!(lo > 0) || lo > h - 0.5) return;
+      if (u >= 0 && w >= 0 && u < nx && w < ny && H[u][w] > 0) return;
+      const n = sd === 0 ? [1, 0, 0] : sd === 1 ? [-1, 0, 0] : sd === 2 ? [0, 0, 1] : [0, 0, -1];
+      if (sd < 2) { const x = sd === 0 ? x0 : x1; quad([x, lo, y0], [x, lo, y1], [x, h, y1], [x, h, y0], n, dpos); }
+      else { const y = sd === 2 ? y0 : y1; quad([x0, lo, y], [x1, lo, y], [x1, h, y], [x0, h, y], n, dpos); }
+      top.v = Math.max(top.v, h);
+    });
     // Drops on the right and bottom sides (each shared side once).
-    const r = i + 1 < nx ? H[i + 1][j] : null, d = j + 1 < ny ? H[i][j + 1] : null;
+    // 0.64.669 (Tracy Argyle: an opening up on the wall between the stairs and the office showed the drop, not black): a
+    // drawn wall as tall as the higher ceiling along that side already closes it; the drop would stand inside the wall.
+    const walled = (sd, hi, len) => g.sideD && Object.keys(g.sideD[i][j][sd]).filter(k => +k >= hi - 0.5).reduce((a, k) => a + g.sideD[i][j][sd][k], 0) >= len - 2;
+    const r = i + 1 < nx && !walled(1, Math.max(h, H[i + 1][j] || 0), y1 - y0) ? H[i + 1][j] : null, d = j + 1 < ny && !walled(3, Math.max(h, H[i][j + 1] || 0), x1 - x0) ? H[i][j + 1] : null;
     if (r > 0 && Math.abs(r - h) > 0.01) { const lo = Math.min(h, r), hi = Math.max(h, r); quad([x1, lo, y0], [x1, lo, y1], [x1, hi, y1], [x1, hi, y0], [h > r ? -1 : 1, 0, 0], dpos); top.v = Math.max(top.v, hi); }
     if (d > 0 && Math.abs(d - h) > 0.01) { const lo = Math.min(h, d), hi = Math.max(h, d); quad([x0, lo, y1], [x1, lo, y1], [x1, hi, y1], [x0, hi, y1], [0, 0, h > d ? -1 : 1], dpos); top.v = Math.max(top.v, hi); }
   }

@@ -1694,7 +1694,7 @@ function interiorLayout(c, p, fronts) {
     } else if (it.type === 'traydiv' && low) {
       // 0.64.395: Mozaik places each tray divider as its own insert (n 1): those in one opening share it, spaced evenly
       // across it together, not stacked on one spot.
-      const tr = { n: Math.max(1, it.n | 0), z0: low[0], z1: low[1], designed, ins: ii, thick: +it.thick > 0.3 ? 0.5 : 0.25, dado: it.dado === 'on', ...sx };
+      const tr = { n: Math.max(1, it.n | 0), z0: low[0], z1: low[1], designed, ins: ii, thick: +it.thick > 0.6 ? 0.75 : +it.thick > 0.3 ? 0.5 : 0.25, dado: it.dado === 'on', ...sx };
       const same = !designed && out.trays.find(q => !q.designed && q.z0 === tr.z0 && q.z1 === tr.z1 && q.x0 === tr.x0 && q.x1 === tr.x1 && q.thick === tr.thick && q.dado === tr.dado);
       if (same) same.n += tr.n; else out.trays.push(tr);
     }
@@ -1828,6 +1828,10 @@ function shelfHeights(lay, n) {
 
 /* ---------- Edgebanding ---------- */
 // Which band goes on each edge of a part kind under a part template: { L1: bandId or '', ... }.
+// 0.64.670 (Ayden 2026-12-22: "we cant edgeband 1/4"): a part thinner than 3/8" (1/4 backs, bottoms, tray dividers) gets
+// no edge banding, whatever its kind's rule says. One test for every part the box makes (build.js and made products).
+const EB_MIN_T = 0.375;
+const bandsFor = (tpl, kind, m) => (+(m && m.thick) || 0) < EB_MIN_T - 1e-6 ? { L1: '', L2: '', W1: '', W2: '' } : partBands(tpl, kind);
 function partBands(tpl, kind) {
   const r = (tpl && tpl.rules && tpl.rules[kind]) || {}, out = {};
   EDGE_KEYS.forEach(k => { out[k] = r[k] && edgeband(r[k]) ? r[k] : ''; });
@@ -2118,8 +2122,10 @@ function notchedBackEnd(L, W, nw, nh, end) {
 // The sheet tray dividers are cut from: 1/4 = the box's back sheet (its 1/4), 1/2 = the 1/2 of the box material (its Sizes
 // available, else a 1/2 sheet of the same material by name). With no 1/2 of that material in the job, the back sheet,
 // and a warning to add one.
+// 0.64.670 (Ayden 2026-12-22: "argyles job cant use 1/2 so its either 3/4 or 1/4"): 3/4 = the box material itself.
 function trayMat(cm, bm, thick, warn) {
   if (!(thick > 0.3)) return bm;
+  if (thick > 0.6) return cm;
   const all = (typeof S !== 'undefined' && S.materials) || [], half = all.filter(x => (x.kind || 'sheet') === 'sheet' && !x.doorBuy && Math.abs((+x.thick || 0) - 0.5) < 0.04);
   const hit = (typeof famThick === 'function' && famThick(cm, 0.5, all)) || (typeof sheetTwin === 'function' && sheetTwin(half, sheetKey(cm.name)));
   if (hit) return hit;
@@ -2146,7 +2152,7 @@ function buildParts(c) {
   const addB = (k, q) => { if (k) bom[k] = (bom[k] || 0) + q; };
   const part = (name, m, L, Wd, o = {}) => {
     // 0.64.443: adjustable shelves (o.adj) take the template's adjustable shelf rule, not the fixed shelf one.
-    const band = partBands(ptT, o.adj ? 'adjShelf' : o.kind);
+    const band = bandsFor(ptT, o.adj ? 'adjShelf' : o.kind, m);
     const pt = { cab: lbl, cabId: c.id, name, kind: o.kind || '', mat: m.id, L, W: Wd, T: m.thick, qty: o.qty || 1, grain: !!m.grain, band, edges: edgeSummary(o.kind, band), ops: o.ops || [] };
     if (o.adj) pt.adj = true;
     if (!(L > 0) || !(Wd > 0)) warn.push(`${name} has a zero or negative size. Check the cabinet dimensions.`);
@@ -2400,6 +2406,14 @@ function buildParts(c) {
         const bo = part('Drawer bottom', dbm, bx.botL, bx.botW, { kind: 'drawerBottom', ops: bottomOps });
         Object.assign(bo, { outline: P.map(([x, y]) => ({ x: r6(x), y: r6(y) })), outlineEdges: P.map(q => q[2]), note: `Plumbing notch ${fmtLen(u.w, 1)} wide × ${fmtLen(u.d, 1)} deep` });
       }
+      // 0.64.670 (Ayden 2026-12-22, Argyle double oven: "the drawer has trays ... the extra work for those parts not only
+      // to build but to cut and edgeband"): shop-made tray dividers in a drawer (drawer insert, model traydiv) are cut like
+      // the cabinet's tray dividers: 1/4 of the box's back sheet, front to back inside the box, as tall as the 3D draws them,
+      // as many as drawerTrayN gives for their share of the box (two inserts in one drawer share it, as in woodIns3d).
+      const dIns = (c.inserts || []).filter(it => it.type === 'drawerins' && it.row !== undefined && it.row !== '' && +it.row === f.row);
+      dIns.forEach(it => { if (drawerInsModel(it) !== 'traydiv') return;
+        const inW = (ow - 2 * st - 0.25) / dIns.length, n = drawerTrayN(inW) - 1, h = r3(bh - rec - bdT - 0.9), dd = r3(nominal - 2 * st - 0.25);
+        if (n > 0 && h > 0.5) part('Drawer tray divider', trayMat(cm, bm, +it.thick > 0.3 ? +it.thick : 0.25, warn), dd, h, { qty: n, kind: 'divider' }); });
       addB(slideBomName(sl, nominal), 1);
       addB(sl.bomExtra, 1);
       if (ffSp > 0.03) {

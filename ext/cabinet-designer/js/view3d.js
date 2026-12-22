@@ -1155,8 +1155,12 @@ class Viewer3D {
   draw(fromFrame) {
     // 0.64.436: the same lights for every room (lightRig3), so a room change builds no look again.
     const rig = typeof lightRig3 === 'function' && !this.lost;
-    if (rig) lightRig3(this, this.rigDirty); this.rigDirty = false;
-    try { this.draw0(fromFrame, rig); } finally { if (rig) lightRigOff3(this); }
+    // 0.64.668: a direct draw (not a frame on screen) is for a picture: always the full look (Light 3D mode, lite3d.js).
+    this.pic = !fromFrame;
+    try {
+      if (rig) lightRig3(this, this.rigDirty); this.rigDirty = false;
+      this.draw0(fromFrame, rig);
+    } finally { if (rig) lightRigOff3(this); this.pic = false; }
   }
   draw0(fromFrame, rig) {
     // 0.64.407: a frame waits (the last picture stays up) while the card builds the scene's new looks side by side
@@ -1385,10 +1389,18 @@ const viewers = [];
 function lightRig3(v, again) {
   const RIG3 = { S: ['PointLight+', 'SpotLight+', 'DirectionalLight+'], P: ['PointLight', 'SpotLight', 'DirectionalLight', 'HemisphereLight'] };
   const sc = v.scene, cam = v.cam; if (!sc || !cam || typeof THREE !== 'object') return;
-  const R = v.rig || (v.rig = { grp: new THREE.Group(), pads: {}, hi: [{}, {}, {}], used: {} });
+  const R = v.rig || (v.rig = { grp: new THREE.Group(), pads: {}, hi: [{}, {}, {}, {}], used: {} });
   const first = v.root && v.root.children[0], n = v.root ? v.root.children.length : 0;
   if (again || !R.list || R.first !== first || R.n !== n) {
     R.list = []; sc.traverse(o => { if (o.isLight && !o.userData.rigPad) R.list.push(o); }); R.first = first; R.n = n;
+  }
+  // 0.64.668: Light 3D mode (lite3d.js): for this frame the lamps and cans cast no shadow (only the sun does); they are
+  // given back after the frame (lightRigOff3), so anything outside a frame sees every lamp as it was set up.
+  const lite = !!(v.real && !v.steady && !v.even && typeof liteFor3 === 'function' && liteFor3(v));
+  if (lite) {
+    const off = R.liteOff || (R.liteOff = []);
+    for (const o of R.list) if (o.castShadow && (o.isSpotLight || o.isPointLight)) { o.castShadow = false; off.push(o); }
+    if (typeof lite3Told === 'function') lite3Told();
   }
   // What three.js counts: every light shown to the camera (lights are never left out for being off screen).
   const cur = {};
@@ -1404,7 +1416,8 @@ function lightRig3(v, again) {
   // lights in steps of 4, so the first room drawn already has the looks every other room needs.
   // 0.64.635: Walk's Baked light (walkbake.js) has the lamps out of the scene: its own set, so its looks really have
   // no lamps to add up (filling it up to the live set would keep every lamp's cost).
-  const hk = v.baked ? 2 : v.real ? 1 : 0, hi = R.hi[hk] || (R.hi[hk] = {}), want = {}, FIX = v.baked ? { 'DirectionalLight+': 1 } : v.real ? { 'PointLight+': 4, 'SpotLight+': 4, 'DirectionalLight+': 1 } : {};
+  // 0.64.668: Light 3D mode has its own set too: the sun's shadow only.
+  const hk = v.baked ? 2 : lite ? 3 : v.real ? 1 : 0, hi = R.hi[hk] || (R.hi[hk] = {}), want = {}, FIX = v.baked || lite ? { 'DirectionalLight+': 1 } : v.real ? { 'PointLight+': 4, 'SpotLight+': 4, 'DirectionalLight+': 1 } : {};
   const sum = (o, ks) => ks.reduce((a, k) => a + (o[k] || 0), 0), step = n => n > 2 ? Math.ceil(n / 4) * 4 : n;
   // Each shadow picture takes one of the card's picture slots; the parts' own pictures (colour, bumps, roughness, the
   // room's reflection) need about 6 more, so the filled set never asks for more than the card has.
@@ -1458,7 +1471,11 @@ function keepLooks3(v) {
   v.keptN = list.length;
 }
 // Takes the fillers out again once the frame is drawn.
-function lightRigOff3(v) { const R = v.rig; if (R && R.grp.parent) R.grp.parent.remove(R.grp); }
+function lightRigOff3(v) {
+  const R = v.rig; if (R && R.grp.parent) R.grp.parent.remove(R.grp);
+  // 0.64.668: the lamps Light 3D mode kept from casting shadows for the frame cast them again.
+  if (R && R.liteOff && R.liteOff.length) { R.liteOff.forEach(o => { o.castShadow = true; }); R.liteOff.length = 0; }
+}
 
 /* ---------- Less to draw each frame (0.64.365) ----------
    Ayden 2026-12-11 ("any way we can improve performance, with argyle its not amazing", in Realistic): since 0.64.351
