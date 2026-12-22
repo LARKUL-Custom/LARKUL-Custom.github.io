@@ -12,19 +12,61 @@
 // The stair's own frame, used everywhere here: a runs along the wall from the left end to the right as seen from the
 // room facing the wall, b out from the wall's face into the room, heights up from the floor.
 'use strict';
-const STAIR_SHAPES = [['straight', 'Straight'], ['L', 'L-shaped (turns at a landing)'], ['U', 'U-shaped (turns back at a landing)']];
-const STAIR_KEYS = ['shape', 'sw', 'run', 'n', 'turn', 'h', 'up', 'rail'];
+const STAIR_SHAPES = [['straight', 'Straight'], ['L', 'L-shaped (turns at a landing)'], ['U', 'U-shaped (turns back at a landing)'], ['drawn', 'Drawn on the plan (any turns and landings)']];
+// 0.64.645: legs (a drawn stair's flights and landings, stairs.js stairDrawn) and outset (how far out from the wall's
+// face the stair stands; below 0 it reaches through or behind the wall) go to the opening upstairs too.
+const STAIR_KEYS = ['shape', 'sw', 'run', 'n', 'turn', 'h', 'up', 'rail', 'legs', 'outset', 'rs'];
+// 0.64.647 (Ayden 2026-12-21, Tracy Argyle: "match the railing on those stairs of the picture"): the railing's look.
+// 'iron': stained wood handrail, square wood newel posts with a cap, black wrought-iron balusters with an S bend.
+const STAIR_RAILS = [['', 'Wood rail, white balusters'], ['iron', 'Wood rail and newels, black iron balusters']];
 const STAIR_GAP = 4;          // between the two flights of a U stair
 const STAIR_RISE = 7.75;      // the most each step goes up when the number of steps is left to work out
 const isStair = f => !!f && (f.kind === 'stair' || f.kind === 'stairhole');
 const stClamp = (v, a, b) => Math.max(a, Math.min(b, v));
+// How far out from its wall's face a stair (or its opening upstairs) stands: f.outset, any amount (0.64.645).
+const stairOut = f => +(f && f.outset) || 0;
 
 function stairDims(s) {
   const h = Math.max(12, +s.h || 108), run = stClamp(+s.run || 10, 6, 18), sw = stClamp(+s.sw || 36, 18, 120);
-  const n = stClamp(Math.round(+s.n) || Math.ceil(h / STAIR_RISE - 1e-6), 2, 60);
-  const shape = s.shape === 'L' || s.shape === 'U' ? s.shape : 'straight';
-  const n1 = shape === 'straight' ? n : stClamp(Math.round(+s.turn) || Math.ceil(n / 2), 1, n - 1);
-  return { h, run, sw, n, r: h / n, shape, n1, n2: n - n1, up: s.up === 'L' ? 'L' : 'R', gap: STAIR_GAP, rail: s.rail === 'none' ? 'none' : 'open' };
+  const legs0 = s.shape === 'drawn' ? stairLegsOk(s.legs) : null, F = legs0 ? legs0.filter(g => g.k > 0).length : 1;
+  const n = stClamp(Math.round(+s.n) || Math.ceil(h / STAIR_RISE - 1e-6), 2 * F, Math.max(60, 2 * F));
+  const shape = legs0 ? 'drawn' : s.shape === 'L' || s.shape === 'U' ? s.shape : 'straight';
+  const n1 = shape === 'straight' || shape === 'drawn' ? n : stClamp(Math.round(+s.turn) || Math.ceil(n / 2), 1, n - 1);
+  const d = { h, run, sw, n, r: h / n, shape, n1, n2: n - n1, up: s.up === 'L' && shape !== 'drawn' ? 'L' : 'R', gap: STAIR_GAP, rail: s.rail === 'none' ? 'none' : 'open', rs: s.rs === 'iron' ? 'iron' : '' };
+  // A drawn stair's treads, flight by flight: the steps (all but one riser per flight) shared out in the same
+  // proportion as the flights' own counts (stored k), at least one tread each.
+  if (legs0) { const ks = stairShare(n - F, legs0.filter(g => g.k > 0).map(g => g.k)); let i = 0; d.legs = legs0.map(g => g.k > 0 ? { ang: g.ang, k: ks[i++] } : { ang: g.ang, k: 0, ext: g.ext }); d.flights = F; }
+  else d.flights = shape === 'straight' ? 1 : 2;
+  return d;
+}
+// A drawn stair's legs, cleaned: each runs square to its wall (ang 0, 90, 180 or 270 in the stair's frame), turns
+// square or carries straight on (never doubles back), k treads (0: a level piece of landing ext long). The first and the
+// last always have steps. null when there's nothing usable (the stair then draws straight).
+function stairLegsOk(legs) {
+  if (!Array.isArray(legs) || !legs.length) return null;
+  const out = [];
+  legs.forEach(g => {
+    if (!g) return;
+    const ang = ((Math.round((+g.ang || 0) / 90) * 90) % 360 + 360) % 360, k = Math.max(0, Math.round(+g.k || 0));
+    const prev = out[out.length - 1];
+    if (prev && Math.abs(((ang - prev.ang + 360) % 360) - 180) < 1) return;
+    out.push(k > 0 ? { ang, k } : { ang, k: 0, ext: Math.max(0, +g.ext || 0) });
+  });
+  if (!out.length) return null;
+  if (!(out[0].k > 0)) out[0] = { ang: out[0].ang, k: 1 };
+  if (!(out[out.length - 1].k > 0)) out[out.length - 1] = { ang: out[out.length - 1].ang, k: 1 };
+  return out;
+}
+// T shared out in proportion to the weights w (whole numbers, each at least 1, largest remainders first).
+function stairShare(T, w) {
+  if (!w.length) return [];
+  const tot = w.reduce((a, b) => a + b, 0) || 1, n = Math.max(T, w.length), q = w.map(x => x * n / tot);
+  const k = q.map(x => Math.max(1, Math.floor(x)));
+  let left = n - k.reduce((a, b) => a + b, 0);
+  const order = q.map((x, i) => [x - Math.floor(x), i]).sort((a, b) => b[0] - a[0]);
+  for (let j = 0; left > 0; j++, left--) k[order[j % order.length][1]]++;
+  for (let j = 0; left < 0 && j < 4 * k.length; j++) { const i = k.indexOf(Math.max(...k)); if (k[i] > 1) { k[i]--; left++; } }
+  return k;
 }
 
 // Everything about a stair's shape, in its own frame (a, b): W x D (its footprint), the flights (each tread and riser
@@ -32,6 +74,7 @@ function stairDims(s) {
 // (guards) and the walking line for the plan arrow (path).
 function stairGeo(s) {
   const d = stairDims(s), { run, sw, n, r, n1, n2, gap } = d;
+  if (d.shape === 'drawn') return stairGeoDrawn(d);
   const fl = [], lands = [];
   let W, D, hole, guards, path;
   if (d.shape === 'straight') {
@@ -75,6 +118,72 @@ function stairGeo(s) {
   lands.forEach(l => { if (d.up === 'L') [l.a0, l.a1] = [W - l.a1, W - l.a0]; l.rails = l.rails.map(sg => sg.map(mp)); });
   return { d, W, D, flights: fl, lands, hole: hole.map(mp), guards: guards.map(sg => sg.map(mp)), path: path.map(mp) };
 }
+// 0.64.645 (Ayden 2026-12-22: "i want a way of drawing stairs"): a stair drawn on the plan, leg by leg along its
+// walking line. Each leg is a flight (k treads, its last riser up to the landing or the floor above) or a level piece of
+// landing (k 0, ext long); where two legs meet there is a square landing as wide as the stair. Worked out from the bottom
+// (the start at 0, 0 of the walking line) and then moved so the whole stair sits in a box from (0, 0) to (W, D) like the
+// other shapes; org is where the start went. Railings on both open sides of each flight and round each landing (the
+// sides against a wall are left off where it's drawn: stairRailFree).
+function stairGeoDrawn(d) {
+  const { run, sw, r } = d, fl = [], lands = [], rects = [], path = [[0, 0]];
+  const add = (p, q, k) => [p[0] + q[0] * k, p[1] + q[1] * k];
+  const rect = (c0, u, L) => { const v = [-u[1], u[0]], a = add(c0, v, -sw / 2), b = add(add(c0, u, L), v, sw / 2); return { a0: Math.min(a[0], b[0]), a1: Math.max(a[0], b[0]), b0: Math.min(a[1], b[1]), b1: Math.max(a[1], b[1]) }; };
+  const unit = g => { const t = g.ang * Math.PI / 180; return [Math.round(Math.cos(t)), Math.round(Math.sin(t))]; };
+  let c = [0, 0], z = 0, top = null;
+  d.legs.forEach((g, i) => {
+    const u = unit(g), v = [-u[1], u[0]], last = i === d.legs.length - 1;
+    const s0 = i > 0 ? add(c, u, sw / 2) : c;
+    if (g.k > 0) {
+      const L = g.k * run;
+      fl.push({ p: add(s0, v, -sw / 2), dir: u, perp: v, k: g.k, z0: z, open: [0, sw] });
+      rects.push(rect(s0, u, L));
+      z += (g.k + 1) * r; c = add(s0, u, L);
+      if (last) top = [add(c, v, -sw / 2), add(c, v, sw / 2)];
+    } else {
+      c = add(s0, u, g.ext);
+      if (g.ext > 0.01) { const R = rect(s0, u, g.ext); rects.push(R); lands.push({ ...R, top: z, rails: [[add(s0, v, -sw / 2), add(c, v, -sw / 2)], [add(s0, v, sw / 2), add(c, v, sw / 2)]] }); }
+    }
+    if (!last) {
+      // The landing where this leg meets the next: a square round the turn, its railing on the sides nobody walks
+      // in or out of.
+      const V = add(c, u, sw / 2), nx = unit(d.legs[i + 1]), R = rect(add(c, u, 0), u, sw);
+      const sides = [[u, 1], [[-u[0], -u[1]], 0], [v, 2], [[-v[0], -v[1]], 3]], rails = [];
+      sides.forEach(([dir]) => {
+        if (dir[0] === -u[0] && dir[1] === -u[1]) return;
+        if (dir[0] === nx[0] && dir[1] === nx[1]) return;
+        const m = add(V, dir, sw / 2), w = [-dir[1], dir[0]];
+        rails.push([add(m, w, -sw / 2), add(m, w, sw / 2)]);
+      });
+      rects.push(R); lands.push({ ...R, top: z, rails });
+      c = V;
+    }
+    path.push(c);
+  });
+  // Into its box.
+  const A0 = Math.min(...rects.map(q => q.a0)), B0 = Math.min(...rects.map(q => q.b0));
+  const W = Math.max(...rects.map(q => q.a1)) - A0, D = Math.max(...rects.map(q => q.b1)) - B0, mv = p => [p[0] - A0, p[1] - B0];
+  fl.forEach(f => { f.p = mv(f.p); });
+  lands.forEach(l => { l.a0 -= A0; l.a1 -= A0; l.b0 -= B0; l.b1 -= B0; l.rails = l.rails.map(sg => sg.map(mv)); });
+  rects.forEach(q => { q.a0 -= A0; q.a1 -= A0; q.b0 -= B0; q.b1 -= B0; });
+  // The opening upstairs: everything the stair covers, one outline; its guard rail all round but where you step off.
+  const hole = stairUnion(rects), tp = top && top.map(mv);
+  const onTop = p => { if (!tp) return false; const [a, b] = tp, L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return Math.abs((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])) / L < 0.5; };
+  const guards = hole.map((p, i) => [p, hole[(i + 1) % hole.length]]).filter(([p, q]) => !(onTop(p) && onTop(q)));
+  return { d, W, D, flights: fl, lands, hole, guards, path: path.map(mv), org: mv([0, 0]) };
+}
+// The outline of boxes { a0, a1, b0, b1 } that touch or overlap, as one polygon (its box when it can't be worked out).
+function stairUnion(rects) {
+  const box = () => { const a0 = Math.min(...rects.map(q => q.a0)), a1 = Math.max(...rects.map(q => q.a1)), b0 = Math.min(...rects.map(q => q.b0)), b1 = Math.max(...rects.map(q => q.b1)); return [[a0, b0], [a1, b0], [a1, b1], [a0, b1]]; };
+  if (typeof ClipperLib === 'undefined') return box();
+  const SC = 1000, c = new ClipperLib.Clipper(), res = new ClipperLib.Paths();
+  rects.forEach(q => c.AddPath([[q.a0, q.b0], [q.a1, q.b0], [q.a1, q.b1], [q.a0, q.b1]].map(([a, b]) => ({ X: Math.round(a * SC), Y: Math.round(b * SC) })), ClipperLib.PolyType.ptSubject, true));
+  c.Execute(ClipperLib.ClipType.ctUnion, res, ClipperLib.PolyFillType.pftNonZero, ClipperLib.PolyFillType.pftNonZero);
+  if (res.length !== 1) return box();
+  // Drop points in the middle of a straight edge.
+  let pts = res[0].map(p => [p.X / SC, p.Y / SC]);
+  pts = pts.filter((p, i) => { const a = pts[(i + pts.length - 1) % pts.length], b = pts[(i + 1) % pts.length]; return Math.abs((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])) > 1e-6; });
+  return pts.length > 2 ? pts : box();
+}
 // A point of a flight: s along it from its first riser, t across it (0 to its width).
 const stFlPt = (f, s, t) => [f.p[0] + f.dir[0] * s + f.perp[0] * t, f.p[1] + f.dir[1] * s + f.perp[1] * t];
 // The treads of a stair as boxes in its frame: { a0, a1, b0, b1, top, land }.
@@ -95,7 +204,7 @@ function stairTreads(G) {
 function stairFrame(f, w) {
   w = w || wall(f.wall); if (!w) return null;
   const g = wg(w), h = (w.thick || 4) / 2, s = f.side === 1 ? 1 : -1;
-  const pt = (a, b) => wallPt(w, g, s, s === 1 ? f.off + a : f.off + f.w - a, h + b);
+  const o = stairOut(f), pt = (a, b) => wallPt(w, g, s, s === 1 ? f.off + a : f.off + f.w - a, h + o + b);
   return { pt, o: pt(0, 0), u: s === 1 ? g.u : { x: -g.u.x, y: -g.u.y }, n: { x: g.n.x * s, y: g.n.y * s } };
 }
 // The same for a stair in room r (any room, not just the open one).
@@ -125,9 +234,11 @@ function stairLiveAt(rA, f, MA, p, MB) {
 function stairFit(f) {
   if (!isStair(f)) return;
   const G = stairGeo(f); f.w = r3(G.W); f.d = r3(G.D); f.h = r3(G.d.h); f.elev = 0;
-  const w = wall(f.wall); if (w) { const L = wg(w).L; f.off = r3(stClamp(f.off || 0, 0, Math.max(0, L - f.w))); }
+  // 0.64.645: a stair may run past either end of its wall (an open stair, or one drawn round a corner), as long as some
+  // of it is still along the wall.
+  const w = wall(f.wall); if (w) { const L = wg(w).L; f.off = r3(stClamp(f.off || 0, Math.min(0, 1 - f.w), Math.max(0, L - 1))); }
   const p = doorPartner(f); if (!p) return;
-  STAIR_KEYS.forEach(k => { if (f[k] === undefined) delete p.g[k]; else p.g[k] = f[k]; });
+  STAIR_KEYS.forEach(k => { if (f[k] === undefined) delete p.g[k]; else p.g[k] = Array.isArray(f[k]) ? JSON.parse(JSON.stringify(f[k])) : f[k]; });
   p.g.w = f.w; p.g.d = f.d; p.g.elev = 0;
 }
 // A new opening for stair f in room r: on wall wid, else the wall with the same place in r's list as the stair's wall
@@ -139,7 +250,7 @@ function stairNewHole(f, r, wid) {
   if (!w) return null;
   const g = wg(w), L = g.L, m = roomMid(r), side = m && ((m.x - w.x1) * g.n.x + (m.y - w.y1) * g.n.y) < 0 ? -1 : 1;
   const o = { id: uid('fx'), kind: 'stairhole', lib: 'st-hole', wall: w.id, side, off: r3(stClamp(f.off || 0, 0, Math.max(0, L - f.w))), w: f.w, d: f.d, h: f.h, elev: 0 };
-  STAIR_KEYS.forEach(k => { if (f[k] !== undefined) o[k] = f[k]; });
+  STAIR_KEYS.forEach(k => { if (f[k] !== undefined) o[k] = Array.isArray(f[k]) ? JSON.parse(JSON.stringify(f[k])) : f[k]; });
   (r.fixtures = r.fixtures || []).push(o);
   return o;
 }
@@ -195,18 +306,48 @@ function stairSet(o, field, v) {
   if (field === 'leadsDoor') { stairMeet(o, v); return true; }
   if (field === 'n' || field === 'turn') { if (+v > 0) o[field] = Math.round(+v); else delete o[field]; }
   else if (field === 'h' || field === 'sw' || field === 'run') { if (!(+v > 0)) return true; o[field] = +v; if (field === 'h' && o.n && !(v / o.n <= 9)) delete o.n; }
-  else if (field === 'shape' || field === 'up' || field === 'rail') { o[field] = v; if (field === 'shape') delete o.turn; }
+  else if (field === 'rs') { if (v) o.rs = v; else delete o.rs; }
+  else if (field === 'shape' || field === 'up' || field === 'rail') { if (field === 'shape' && v === 'drawn' && !stairLegsOk(o.legs)) o.legs = stairLegsFrom(o); o[field] = v; if (field === 'shape') delete o.turn; }
+  // 0.64.645: how far out from the wall (any amount: below 0 it goes into or past the wall), and a drawn stair's steps
+  // flight by flight ("7, 6": its Steps up follow).
+  else if (field === 'outset') { const n = r3(+v || 0); if (n) o.outset = n; else delete o.outset; }
+  else if (field === 'ks') {
+    const d = stairDims(o); if (d.shape !== 'drawn') return true;
+    const ks = String(v).split(/[^0-9]+/).filter(Boolean).map(x => Math.max(1, Math.round(+x)));
+    const st = d.legs.filter(g => g.k > 0); if (ks.length !== st.length) { flash(`This stair has ${st.length} flights: type ${st.length} numbers`); return true; }
+    let i = 0; o.legs = d.legs.map(g => g.k > 0 ? { ang: g.ang, k: ks[i++] } : { ang: g.ang, k: 0, ext: g.ext });
+    o.n = ks.reduce((a, b) => a + b, 0) + st.length;
+  }
   else return false;
   stairFit(o);
   return true;
+}
+// The legs of a straight, L or U stair, for when it is turned into a drawn one (same steps, same turns).
+function stairLegsFrom(o) {
+  const d = stairDims(o), a = d.up === 'L' ? 180 : 0, b = d.up === 'L' ? 0 : 180;
+  if (d.shape === 'L') return [{ ang: a, k: d.n1 - 1 }, { ang: 90, k: d.n2 - 1 }];
+  if (d.shape === 'U') return [{ ang: a, k: d.n1 - 1 }, { ang: 90, k: 0, ext: d.gap }, { ang: b, k: d.n2 - 1 }];
+  return [{ ang: a, k: d.n - 1 }];
+}
+// A drawn stair's railing from p to q (its frame) is left off where it runs along a wall's face (within 3").
+function stairRailFree(f, p, q) {
+  if (f.shape !== 'drawn') return true;
+  const F = stairFrame(f); if (!F) return true;
+  const P = F.pt(p[0], p[1]), Q = F.pt(q[0], q[1]), M = { x: (P.x + Q.x) / 2, y: (P.y + Q.y) / 2 }, L = Math.hypot(Q.x - P.x, Q.y - P.y) || 1;
+  return !(S.walls || []).some(w => {
+    if (w.hidden) return false;
+    const r = segDist(M, w), g = r.g, par = Math.abs(((Q.x - P.x) * g.u.y - (Q.y - P.y) * g.u.x) / L) < 0.05;
+    return par && r.t > -1 && r.t < g.L + 1 && Math.abs(r.d - (+w.thick || 4) / 2) < 3;
+  });
 }
 // The other half (and the room it's in) of a stair or an opening.
 function stairOther(f) { const p = doorPartner(f); return p && isStair(p.g) ? p : null; }
 // The rooms a stair can lead up to (any other room), or an opening can come up from.
 function stairRoomOpts(f) { return [{ v: '', l: 'Nowhere yet' }, ...S.rooms.filter(r => r.id !== S.roomId).map(r => ({ v: r.id, l: r.name }))]; }
 function stairSays(f) {
-  const d = stairDims(f), G = stairGeo(f), treads = d.n - (d.shape === 'straight' ? 1 : 2);
-  return `${d.n} steps up of ${fmtLen(r3(d.r))}, ${treads} treads ${fmtLen(d.run)} deep${d.shape !== 'straight' ? ' and a landing' : ''}. Takes ${fmtLen(r3(G.W))} along the wall and ${fmtLen(r3(G.D))} out from it.`;
+  const d = stairDims(f), G = stairGeo(f), treads = d.n - d.flights, nl = G.lands.length;
+  const lands = d.shape === 'drawn' ? (d.flights > 1 ? ` in ${d.flights} flights (${d.legs.filter(g => g.k > 0).map(g => g.k).join(', ')} treads)` : '') + (nl ? `, with ${nl > 1 ? 'landings' : 'a landing'} between` : '') : d.shape !== 'straight' ? ' and a landing' : '';
+  return `${d.n} steps up of ${fmtLen(r3(d.r))}, ${treads} treads ${fmtLen(d.run)} deep${lands}. Takes ${fmtLen(r3(G.W))} along the wall and ${fmtLen(r3(G.D))} out from it.`;
 }
 // The side panel's stair part (fixtProps in fixtures.js shows it in place of the usual sizes).
 function stairProps(f) {
@@ -217,11 +358,12 @@ function stairProps(f) {
     <div class="grid2">${fld('Shape', R, 'shape', d.shape, 'select', { options: STAIR_SHAPES.map(([v, l]) => ({ v, l })), wide: true })}
     ${fld('Stair width', R, 'sw', d.sw, 'len')}${fld(flr, R, 'h', d.h, 'len')}
     ${fld('Steps up (risers)', R, 'n', d.n, 'int')}${fld('Tread depth', R, 'run', d.run, 'len')}
-    ${d.shape !== 'straight' ? fld('Landing after step', R, 'turn', d.n1, 'int') : ''}
-    ${fld('Goes up toward', R, 'up', d.up, 'select', { options: [{ v: 'R', l: 'The right' }, { v: 'L', l: 'The left' }] })}
+    ${d.shape === 'L' || d.shape === 'U' ? fld('Landing after step', R, 'turn', d.n1, 'int') : ''}
+    ${d.shape === 'drawn' ? (d.flights > 1 ? fld('Treads in each flight', R, 'ks', d.legs.filter(g => g.k > 0).map(g => g.k).join(', '), 'text') : '') : fld('Goes up toward', R, 'up', d.up, 'select', { options: [{ v: 'R', l: 'The right' }, { v: 'L', l: 'The left' }] })}
     ${fld('Railing', R, 'rail', d.rail, 'select', { options: [{ v: 'open', l: 'On the open sides' }, { v: 'none', l: 'None' }] })}
-    ${fld('From the wall start', R, 'off', f.off, 'len')}</div>
-    <div class="note">${esc(stairSays(f))} Left and right as seen from the room, facing the wall.</div>
+    ${d.rail !== 'none' ? fld('Railing style', R, 'rs', d.rs, 'select', { options: STAIR_RAILS.map(([v, l]) => ({ v, l })), wide: true }) : ''}
+    ${fld('From the wall start', R, 'off', f.off, 'len')}${up ? fld('Out from the wall', R, 'outset', stairOut(f), 'len') : ''}</div>
+    <div class="note">${esc(stairSays(f))} Left and right as seen from the room, facing the wall.${up ? ' To draw stairs with turns and landings, use Room › Stairs › Draw stairs.' : ''}</div>
     ${S.rooms.length > 1 ? fld(up ? 'Leads up to' : 'Comes up from', R, 'leadsTo', to ? f.leadsTo : '', 'select', { options: stairRoomOpts(f), wide: true }) : `<div class="note">Add the room upstairs (Rooms), then pick it here: the stairs lead up into it and Walk climbs them.</div>`}
     ${meet || ''}
     ${other ? `<div class="note">${up ? `${esc(other.r.name)} sits ${fmtLen(d.h)} up, over this room, with its opening over these stairs.` : `${esc(other.r.name)} is ${fmtLen(d.h)} down; its stairs come up through this opening.`} Walk goes ${up ? 'up' : 'down'} them into it.</div>
@@ -231,7 +373,7 @@ function stairProps(f) {
 function stairBar(o, R) {
   const d = stairDims(o), sel = (label, f, val, options) => `<label class="ib-f${f === 'shape' || f === 'leadsTo' ? ' ib-wide' : ''}"><span>${label}</span>${ctl(R, f, val, 'select', { options, label })}</label>`;
   const box = (label, f, val, t = 'len') => `<label class="ib-f"><span>${label}</span>${ctl(R, f, val, t, { label })}</label>`;
-  return `${sel('Shape', 'shape', d.shape, STAIR_SHAPES.map(([v, l]) => ({ v, l: l.replace(/ \(.*/, '') })))}${box('Width', 'sw', d.sw)}${box('Floor to floor', 'h', d.h)}${box('Steps', 'n', d.n, 'int')}${sel('Goes up to', 'up', d.up, [{ v: 'R', l: 'Right' }, { v: 'L', l: 'Left' }])}${S.rooms.length > 1 ? sel(o.kind === 'stair' ? 'Leads up to' : 'Comes up from', 'leadsTo', roomById(o.leadsTo) ? o.leadsTo : '', stairRoomOpts(o)) : ''}`;
+  return `${sel('Shape', 'shape', d.shape, STAIR_SHAPES.map(([v, l]) => ({ v, l: l.replace(/ \(.*/, '') })))}${box('Width', 'sw', d.sw)}${box('Floor to floor', 'h', d.h)}${box('Steps', 'n', d.n, 'int')}${d.shape === 'drawn' ? '' : sel('Goes up to', 'up', d.up, [{ v: 'R', l: 'Right' }, { v: 'L', l: 'Left' }])}${o.kind === 'stair' ? box('Out from wall', 'outset', stairOut(o)) : ''}${S.rooms.length > 1 ? sel(o.kind === 'stair' ? 'Leads up to' : 'Comes up from', 'leadsTo', roomById(o.leadsTo) ? o.leadsTo : '', stairRoomOpts(o)) : ''}`;
 }
 // Deleting one half takes the other's link off; deleting the stairs takes their opening upstairs with them.
 function stairDel(f) {
@@ -296,6 +438,8 @@ const stairMats = () => stairMats.m || (stairMats.m = {
   riser: new THREE.MeshStandardMaterial({ color: 0xf1efe9, roughness: 0.85 }),
   rail: new THREE.MeshStandardMaterial({ color: 0x5a3a24, roughness: 0.5 }),
   post: new THREE.MeshStandardMaterial({ color: 0xf4f2ee, roughness: 0.7 }),
+  wood: new THREE.MeshStandardMaterial({ color: 0xb07b4a, roughness: 0.55 }),
+  iron: new THREE.MeshStandardMaterial({ color: 0x1d1c1b, roughness: 0.45, metalness: 0.6 }),
 });
 // A box from point p to point q (in the group's x, y, z), w across and h up (as level as it can be).
 function stairBeam3(p, q, w, h, m) {
@@ -311,18 +455,36 @@ function stairBeam3(p, q, w, h, m) {
 // balusters in between standing on base(t) (t 0 to 1 along the line), and the handrail on top.
 function stairRail3(grp, p, q, z0, z1, base, m, every = 4.5) {
   const L = Math.hypot(q[0] - p[0], q[1] - p[1]); if (L < 1) return;
-  const hr = stairBeam3([p[0], z0, p[1]], [q[0], z1, q[1]], 2.5, 2.25, m.rail); if (hr) grp.add(hr);
-  const n = Math.max(1, Math.round(L / every));
+  const iron = m.style === 'iron', hrm = iron ? m.wood : m.rail;
+  const hr = stairBeam3([p[0], z0, p[1]], [q[0], z1, q[1]], iron ? 3 : 2.5, iron ? 2.75 : 2.25, hrm); if (hr) grp.add(hr);
+  const n = Math.max(1, Math.round(L / every)), ux = (q[0] - p[0]) / L, uy = (q[1] - p[1]) / L;
   for (let i = 0; i <= n; i++) {
     const t = i / n, a = p[0] + (q[0] - p[0]) * t, b = p[1] + (q[1] - p[1]) * t, top = z0 + (z1 - z0) * t - 1.1, bot = base(t);
-    const post = i === 0 || i === n, wd = post ? 3.5 : 1.25, ht = post ? top - bot + 4 : top - bot;
-    if (ht > 0.5) grp.add(box3(wd, ht, wd, post ? m.rail : m.post, a, bot + ht / 2, b, false));
+    const post = i === 0 || i === n;
+    if (iron && post) {
+      // A square wood newel with a cap, standing past the handrail like the photo's.
+      const ht = top - bot + 8; if (ht <= 0.5) continue;
+      grp.add(box3(4.5, ht, 4.5, m.wood, a, bot + ht / 2, b, false));
+      grp.add(box3(5.75, 1.25, 5.75, m.wood, a, bot + ht + 0.625, b, false));
+    } else if (iron) {
+      // A black iron baluster with an S bend along the rail (four short straight pieces).
+      const ht = top - bot; if (ht <= 0.5) continue;
+      const k = [0, 0.3, 0.5, 0.7, 1], off = [0, 1.1, 0, -1.1, 0], s = 1;
+      for (let j = 0; j < 4; j++) {
+        const P0 = [a + ux * off[j] * s, bot + ht * k[j], b + uy * off[j] * s], P1 = [a + ux * off[j + 1] * s, bot + ht * k[j + 1], b + uy * off[j + 1] * s];
+        const o = stairBeam3(P0, P1, 0.625, 0.625, m.iron); if (o) grp.add(o);
+      }
+    } else {
+      const wd = post ? 3.5 : 1.25, ht = post ? top - bot + 4 : top - bot;
+      if (ht > 0.5) grp.add(box3(wd, ht, wd, post ? m.rail : m.post, a, bot + ht / 2, b, false));
+    }
   }
 }
 // The stairs (in their room) or the opening upstairs (its guard rails and, below the floor, nothing: the room below
 // draws the stairs). In the wall group of the stair (x = a, z = b).
 function stair3(v, f, w, hot) {
-  const G = stairGeo(f), { run, sw, r } = G.d, m = hot ? { tread: hot, riser: hot, rail: hot, post: hot } : stairMats(), grp = wallGroup(w, f.side, f.side === 1 ? f.off : f.off + f.w);
+  const G = stairGeo(f), { run, sw, r } = G.d, m0 = hot ? { tread: hot, riser: hot, rail: hot, post: hot, wood: hot, iron: hot } : stairMats(), grp = wallGroup(w, f.side, f.side === 1 ? f.off : f.off + f.w, stairOut(f));
+  const m = G.d.rs ? { ...m0, style: G.d.rs } : m0;
   const walkOn = o => { o.userData.walkOn = 1; return o; };
   if (f.kind === 'stairhole') {
     if (G.d.rail !== 'none') G.guards.forEach(([p, q]) => stairRail3(grp, p, q, 36, 36, () => 0, m));
@@ -345,13 +507,14 @@ function stair3(v, f, w, hot) {
     // Stringers along both sides and the sloped ceiling under the flight.
     const S0 = 0, S1 = fl.k * run, n0 = fl.z0 + r, n1 = fl.z0 + (fl.k + 1) * r;
     [0.75, sw - 0.75].forEach(t => {
-      const p = stFlPt(fl, S0, t), q = stFlPt(fl, S1, t), o = stairBeam3([p[0], n0 - 4.5, p[1]], [q[0], n1 - 4.5, q[1]], 1.5, 11, m.riser);
+      const p = stFlPt(fl, S0, t), q = stFlPt(fl, S1, t), o = stairBeam3([p[0], n0 - 4.5, p[1]], [q[0], n1 - 4.5, q[1]], 1.5, 11, m.style === 'iron' ? m.wood : m.riser);
       if (o) grp.add(o);
     });
     const pm = stFlPt(fl, S0, sw / 2), qm = stFlPt(fl, S1, sw / 2), so = stairBeam3([pm[0], n0 - 10.5, pm[1]], [qm[0], n1 - 10.5, qm[1]], sw, 1, m.riser);
     if (so) grp.add(so);
     // Handrails on the open sides.
     if (G.d.rail !== 'none') fl.open.forEach(t => {
+      if (!stairRailFree(f, stFlPt(fl, 0, t), stFlPt(fl, S1, t))) return;
       const tt = t < sw / 2 ? 1.5 : sw - 1.5, p = stFlPt(fl, S0 + run * 0.5, tt), q = stFlPt(fl, S1 - 0.5, tt);
       const zs = s => fl.z0 + r + s * r / run, sA = run * 0.5, sB = S1 - 0.5;
       // Each baluster stands on the tread under it.
@@ -359,7 +522,7 @@ function stair3(v, f, w, hot) {
       stairRail3(grp, p, q, zs(sA) + 34, zs(sB) + 34, base, m, run / 2);
     });
   });
-  if (G.d.rail !== 'none') G.lands.forEach(l => l.rails.forEach(([p, q]) => stairRail3(grp, p, q, l.top + 36, l.top + 36, () => l.top, m)));
+  if (G.d.rail !== 'none') G.lands.forEach(l => l.rails.forEach(([p, q]) => { if (stairRailFree(f, p, q)) stairRail3(grp, p, q, l.top + 36, l.top + 36, () => l.top, m); }));
   // Where the floor above is higher than this room's ceiling: the sides of the opening between the two.
   const ch = Math.max(...S.walls.map(x => x.height || 96));
   if (G.d.h > ch + 0.5) G.hole.forEach((p, i) => {

@@ -1051,13 +1051,15 @@ function addLights3d(v, R3, layerOn, ceilOn) {
       const p = Q[Math.floor(i * step + step / 2)], dist = p.h * 3;
       const sl = new THREE.SpotLight(new THREE.Color(p.col || col), k, dist, CAN_BEAM.angle, CAN_BEAM.penumbra, 1.2);
       sl.position.set(p.x, p.h - 0.6, p.y); sl.target.position.set(p.x, 0, p.y); sl.userData.puck = true;
-      // A few cast shadows (under wall cabinets, beside talls); phones and tablets skip it.
+      // A few cast shadows (under wall cabinets, beside talls).
+      // 0.64.639 (Ayden 2026-12-21, iPad: "the lighting is rough"): phones and tablets skipped it, so the cans lit the
+      // counters under the uppers and left bright spots on the tops. They now get two (the PC four), at half the size.
       // 0.64.22 (Ayden 2026-11-26: lines across the island end panel): the can's cone is 160° wide, so its 512 px shadow
       // picture was over an inch a pixel at the cabinets and striped flat faces it grazes. The shadow now covers the
       // middle of the cone (focus) in a 1024 px picture, about six times finer; past it the light fades out anyway.
-      if (!coarse) {
-        sl.shadow.mapSize.set(CAN_SHADOW_PX, CAN_SHADOW_PX); sl.shadow.focus = CAN_FOCUS; sl.shadow.bias = -0.0015; sl.shadow.normalBias = SHADOW_NB; sl.shadow.radius = CAN_SOFT; sl.shadow.camera.near = 1; sl.shadow.camera.far = dist; sl.userData.shKind = 'S';
-        if (sh < 4 - wallSh && LAMPS3.shS > wallSh) { sl.castShadow = true; sh++; LAMPS3.shS--; }
+      {
+        sl.shadow.mapSize.set(coarse ? CAN_SHADOW_PX / 2 : CAN_SHADOW_PX, coarse ? CAN_SHADOW_PX / 2 : CAN_SHADOW_PX); sl.shadow.focus = CAN_FOCUS; sl.shadow.bias = -0.0015; sl.shadow.normalBias = SHADOW_NB; sl.shadow.radius = CAN_SOFT; sl.shadow.camera.near = 1; sl.shadow.camera.far = dist; sl.userData.shKind = 'S';
+        if (sh < (coarse ? 2 : 4) - wallSh && LAMPS3.shS > wallSh) { sl.castShadow = true; sh++; LAMPS3.shS--; }
       }
       sl.userData.k0 = k; g.add(sl); g.add(sl.target); lamps++;
     }

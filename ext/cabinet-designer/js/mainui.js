@@ -387,7 +387,7 @@ function roomLookFields(rm) {
 // Bottom panel Room tab: the ceiling (height, slope, gap above the cabinets) and the walls.
 function roomDockBody() {
   const rm = curRoom(), ws = S.walls;
-  return `<div class="roomdock">${typeof ceilingBox === 'function' ? ceilingBox(rm) : ''}${typeof floorBox === 'function' ? floorBox() : ''}
+  return `<div class="roomdock">${typeof ceilingBox === 'function' ? ceilingBox(rm) : ''}${typeof floorBox === 'function' ? floorBox() : ''}${typeof stairBox === 'function' ? stairBox() : ''}
     <div class="psec box">${secHead('wall', 'Walls', 'teal')}<div class="autogrid">${fld('Wall height', 'rwalls', 'h', wallsHeight(), 'len', { blank: true, ph: 'Mixed' })}${roomLookFields(rm)}</div><div class="note show">Wall height sets every wall in this room. Change the room's corners and wall lengths point by point.</div><div class="row-actions"><button class="btn sm" data-act="walls-shape"${ws.length ? '' : ' disabled'}>${icon('edit')}Edit walls in the shape editor</button></div></div>${typeof furnBox === 'function' ? furnBox() : ''}${typeof gplRoomBox === 'function' ? gplRoomBox() : ''}${typeof planLeanBox === 'function' ? planLeanBox() : ''}</div>`;
 }
 

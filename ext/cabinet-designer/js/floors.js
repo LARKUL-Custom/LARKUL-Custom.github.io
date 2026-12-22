@@ -127,6 +127,7 @@ function flrStart() {
   if (typeof WALK !== 'undefined' && WALK.on) return;
   if (typeof stopDrawing === 'function') stopDrawing();
   if (ui.mdim && typeof mdStop === 'function') mdStop();
+  if (ui.stDraw && typeof stdStop === 'function') stdStop();
   ui.flrDraw = { a: null, at: null };
   if (ui.viewMode !== 'plan') setView('plan');
   render(); flrHint();

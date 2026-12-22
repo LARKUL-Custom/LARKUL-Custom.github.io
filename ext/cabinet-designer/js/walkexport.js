@@ -11,7 +11,13 @@ const VIEWER_URL = 'https://larkul-custom.github.io/viewer/';
 async function walkExport(opt = {}) {
   if (WX.busy) return;
   if (typeof CompressionStream === 'undefined') { flash('This browser cannot make a walk file (it needs a newer Chrome or Edge)'); return; }
-  WX.busy = true; WX.phone = !!opt.phone; WX.designer = !!opt.designer && !opt.phone;
+  // 0.64.641 (Ayden 2026-12-21: "add a walk file that is the best performance"): Best performance = the phone file's
+  // light contents (simple hardware, no outside view, no grain/shine maps) with pictures at half size (512 px, floor
+  // 1024), and the player opens in its quickest mode on any device: baked light on, no lamp shadows, one picture pixel
+  // per screen pixel, no soft shading, no mirror reflections. Phones, iPads and slow computers.
+  WX.fast = !!opt.fast && !opt.designer;
+  WX.busy = true; WX.phone = !!opt.phone || WX.fast; WX.designer = !!opt.designer && !WX.phone;
+  WX.maxTex = WX.fast ? 512 : 1024; WX.floorTex = WX.fast ? 1024 : 2048;
   const keep = { tab: ui.tab, view: ui.viewMode, room: S.roomId, render: ui.render3d, hidden: ui.hidden3d, cut: ui.cutaway, op: ui.wallOp, layers: ui.layers, open: ui.open, house: ui.house3d, cam: null };
   const openWas = { ...openT };
   if (typeof WALK !== 'undefined' && WALK.on) walkStop();
@@ -61,7 +67,7 @@ async function walkExport(opt = {}) {
     const clean = t => String(t || '').replace(/[^\w -]/g, '').trim();
     // 0.64.500: the designer file (Send to designer) is the same file with the viewer's extras, named .cdview so it opens
     // in LARKUL Viewer (the web link or the Windows app), see viewer/README.md.
-    const name = WX.designer ? `${clean(S.job.name) || 'Job'} for designers.cdview` : `${clean(S.job.name) || 'Job'} walkthrough${WX.phone ? ' (phone)' : ''}.html`, blob = new Blob([html], { type: 'text/html' });
+    const name = WX.designer ? `${clean(S.job.name) || 'Job'} for designers.cdview` : `${clean(S.job.name) || 'Job'} walkthrough${WX.fast ? ' (fast)' : WX.phone ? ' (phone)' : ''}.html`, blob = new Blob([html], { type: 'text/html' });
     const mb = (blob.size / 1048576).toFixed(1);
     // In the hub: saved to the job's Walk Files folder (0.64.89) and put on the clipboard as a file, so Ctrl+V in an email attaches it.
     if (inHub()) {
@@ -377,7 +383,7 @@ async function wxFile(rooms, scenes, ctx) {
   const dz = WX.designer ? await Promise.all([wxText('js/photo.js'), wxText('js/export3d.js'), wxText('vendor/pt/pathtracer.min.js'), wxText('blender/cabinet_designer_blender.py')]) : null;
   const meta = ctx.meta, vals = o => Object.values(o);
   const data = {
-    v: 1, phone: !!WX.phone, designer: WX.designer ? 1 : 0, ...(WX.designer && WX.draw ? { draw: WX.draw } : {}), name: S.job.name || 'Your job', made: new Date().toISOString().slice(0, 10), sun: typeof SUN === 'object' ? SUN.hour : 15, sky: typeof sunSkyNow === 'function' ? sunSkyNow() : null, winOnly: typeof winOnlyNow === 'function' && winOnlyNow(), noDay: typeof noDayNow === 'function' && noDayNow(), lightsOff: typeof lightsOffNow === 'function' && lightsOffNow(),
+    v: 1, phone: !!WX.phone, fast: WX.fast ? 1 : 0, designer: WX.designer ? 1 : 0, ...(WX.designer && WX.draw ? { draw: WX.draw } : {}), name: S.job.name || 'Your job', made: new Date().toISOString().slice(0, 10), sun: typeof SUN === 'object' ? SUN.hour : 15, sky: typeof sunSkyNow === 'function' ? sunSkyNow() : null, winOnly: typeof winOnlyNow === 'function' && winOnlyNow(), noDay: typeof noDayNow === 'function' && noDayNow(), lightsOff: typeof lightsOffNow === 'function' && lightsOffNow(),
     // 0.64.464: the light switches that are off (lights.js), as in the app; the file's Walk bar switches them.
     lgOff: typeof lightGroupsSync === 'function' ? lightGroupsSync() : {},
     // 0.64.477: the rooms whose lights are off seen from the other rooms of the house (lights.js lightAwaySync).
@@ -613,12 +619,18 @@ function wxPlayer(W) {
   // something changes; no lamp shadows. Pictures at most 1024 px. Add ?safe=1 to the link to try it on a computer,
   // ?safe=0 to turn it off on a phone.
   const qs = new URLSearchParams(location.search), force = qs.get('safe');
-  const phone = WXP.phone = force === '1' ? true : force === '0' ? false : !!D.phone || matchMedia('(pointer: coarse)').matches || Math.min(screen.width, screen.height) < 600;
+  WXP.phone = force === '1' ? true : force === '0' ? false : !!D.phone || matchMedia('(pointer: coarse)').matches || Math.min(screen.width, screen.height) < 600;
+  // 0.64.641: the Best performance file runs this mode on every device (?safe=0 still turns it off).
+  if (D.fast && force !== '0') WXP.phone = true;
+  const phone = WXP.phone;
   if (phone) {
     v.renderer.setPixelRatio(1); v.sun.shadow.mapSize.set(1024, 1024); v.resize();
     AO.on = false; walkRes = function () {};
     v.renderer.shadowMap.autoUpdate = false;
   }
+  // 0.64.641: the Best performance file opens with baked light (walkbake.js): the lamps' light and shadows are worked
+  // out once, so walking and opening fronts draw no lamp lights at all. The Walk bar's Baked light button turns it off.
+  if (D.fast && typeof BAKE === 'object') BAKE.want = true;
   // 0.64.29 (Ayden 2026-11-27: "literally runs at like 5 frames a second even with the safe=1 added", on the PC): a
   // browser drawing 3D without the graphics card (hardware acceleration off or the card refused, so the computer's main
   // chip draws every pixel) runs this room at about 5 frames a second, the same as Ayden saw. Such a browser, or any
@@ -744,7 +756,7 @@ function wxPlayer(W) {
       else if (x.userData.open && x.userData.openId) { const id = x.userData.openId; WXP.opens.add(id); (WXP.cloth || (WXP.cloth = new Set())).add(id); if (x.userData.open.start) { ui.open[id] = true; openT[id] = 1; } softMove(x, openT[id] || 0); }
       if (x.material) [].concat(x.material).forEach(m => { if (m && m.userData && m.userData.ceil) WXP.ceil = m; });
       // 0.64.470: mirrors reflect the room here too (real3d.js mirOn3).
-      if (Array.isArray(x.userData.mir) && x.isMesh && typeof MIR3 !== 'undefined') MIR3.add(x);
+      if (Array.isArray(x.userData.mir) && x.isMesh && typeof MIR3 !== 'undefined' && !D.fast) MIR3.add(x);
       if (phone && x.isLight && x.castShadow) x.castShadow = false;
       if (phone && x.material) [].concat(x.material).forEach(m => { if (m) for (const k in m) if (m[k] && m[k].isTexture) wxShrinkTex(m[k], 1024); });
     }));
@@ -899,6 +911,6 @@ button,select,input{touch-action:manipulation}
 .walklight select{height:44px;max-width:42vw;font-size:13px;padding:4px}
 .walkroom select{height:44px;max-width:34vw;font-size:13px;padding:4px}
 .wx-wrap:has(.walkui) .wx-top{display:none}
-.walkstick{width:128px;height:128px;left:max(18px,env(safe-area-inset-left));bottom:max(22px,env(safe-area-inset-bottom))}.walkstick i{width:52px;height:52px}
+.walkstick{width:clamp(150px,22vmin,200px);height:clamp(150px,22vmin,200px);left:max(18px,env(safe-area-inset-left));bottom:max(22px,env(safe-area-inset-bottom))}.walkstick i{width:40%;height:40%}
 }
 `;

@@ -249,6 +249,7 @@ function beamStart() {
   if (ui.mdim && typeof mdStop === 'function') mdStop();
   if (ui.flrDraw && typeof flrStop === 'function') flrStop();
   if (ui.sofDraw && typeof sofStop === 'function') sofStop();
+  if (ui.stDraw && typeof stdStop === 'function') stdStop();
   ui.beamDraw = { a: null, at: null };
   if (ui.tab !== 'room') ui.tab = 'room'; // started from the Molding page
   if (ui.viewMode !== 'plan') setView('plan');

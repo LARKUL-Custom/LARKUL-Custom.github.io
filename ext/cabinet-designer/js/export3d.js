@@ -104,7 +104,8 @@ function blenderGlbOf(P, v, W, H) {
 // How the room is lit in the 3D view, for Blender (0.64.285). box: the room's walls and ceiling in metres (three.js axes,
 // y up) for the light panels; bg: the 3D view's backdrop colour, what the camera sees past the room.
 function blenderLights(v) {
-  const steady = typeof steadyNow === 'function' && steadyNow(), off = typeof lightsOffNow === 'function' && lightsOffNow();
+  // 0.64.638: a print picture with Steady light (the bid's room pictures) is lit the same way in Blender.
+  const steady = (typeof steadyNow === 'function' && steadyNow()) || !!(v && v.printSteady), off = typeof lightsOffNow === 'function' && lightsOffNow();
   const walls = (S.walls || []).filter(w => !w.hidden && !w.island);
   const holes = (typeof fixtList === 'function' ? fixtList() : S.fixtures || []).some(f => typeof fixtHole === 'function' && fixtHole(f));
   const open = typeof walkOpenSides === 'function' ? walkOpenSides(S.walls).segs.length > 0 : true;

@@ -95,7 +95,13 @@ function select(sel, keepMulti) {
   if (sel && sel.type === 'cab') { const c = cab(sel.id); if (c) ui.elevWall = c.wall; }
   renderRoom();
 }
-function goTab(id) { $('#libmenu').hidden = true; ui.tab = id; try { localStorage.setItem(KEY + '.tab', id); } catch (_) {} render(); if (id === 'room') requestAnimationFrame(() => renderRoom()); }
+function goTab(id) { $('#libmenu').hidden = true; ui.tab = id; try { localStorage.setItem(KEY + '.tab', id); } catch (_) {} render(); if (id === 'room') requestAnimationFrame(roomAgain); 
+  // Phones: the section tabs slide sideways; keep the one you're on in view.
+  if (isPhone()) requestAnimationFrame(() => { const t = document.querySelector('#tabs [aria-selected="true"]'); if (t && t.scrollIntoView) t.scrollIntoView({ block: 'nearest', inline: 'center' }); });
+}
+// 0.64.642: coming back to the room tab drew the plan twice (once as the tab shows, again a frame later in case it was
+// drawn before the tab had its size). The second time is now only when the plan's or elevation's size did change.
+function roomAgain() { if (ui.tab === 'room' && (ui.viewMode === '3d' || viewSizeNew(ui.viewMode))) renderRoom(); }
 
 /* ---------- Room shell ---------- */
 const SOURCES = [['cabinets', 'Products'], ['faces', 'Faces'], ['doors', 'Doors'], ['materials', 'Materials'], ['hardware', 'Hardware'], ['moldings', 'Moldings']];
@@ -307,6 +313,7 @@ function renderRoom() {
   LBL = labels();
   renderSources();
   if (typeof gplBar === 'function') gplBar(); // 0.64.528: drawing into a ghost option
+  if (typeof smRender === 'function') smRender(); // 0.64.643: Site measure with a digital tape (tape.js)
   // View bar pills, from the main screen design: views, Draw, dimensions, open all.
   setHTML($('#viewmode'), [['plan', 'Plan view (1)', 'Plan'], ['elev', 'Elevation view (2)', 'Elevation'], ['3d', '3D view (3)', '3D']].map(([k, l, ic]) => `<button data-act="viewmode" data-id="${k}" aria-pressed="${ui.viewMode === k}" title="${l}" aria-label="${l}">${vic(ic)}</button>`).join('')
     // 0.64.469: the 3D in a window of its own, to watch on the second screen while working in plan or elevation (pop3d.js).
@@ -343,9 +350,13 @@ function renderRoom() {
   renderFull3d();
   const sel = $('#elevwall');
   setHTML(sel, S.walls.map(w => `<option value="${w.id}"${w.id === ui.elevWall ? ' selected' : ''}>${wallName(w)} · ${fmtLen(wg(w).L, 1)}</option>`).join('') || '<option>No walls yet</option>');
+  // 0.64.642 (Ayden 2026-12-21: "the actual program runs bad on the iPad"): the panels first. The item panel under the
+  // drawing changes height as a cabinet is picked or let go (a thin strip with nothing picked), and it took that height
+  // a frame later, so every pick drew the plan two or three times (at the old height, at the panel's default height, then
+  // at its own) and a touch screen waited for all of them. Now the panel is sized first and the plan drawn once.
+  renderProps(); renderDock(); renderQuick();
   if (ui.viewMode === 'plan') renderPlan();
   if (ui.viewMode === 'elev') renderElev();
-  renderProps(); renderDock(); renderQuick();
   if (ui.viewMode === '3d' && !(keep && roomViewer)) { ensureRoomViewer(); buildRoom3D(); }
   else if (typeof pop3On === 'function' && pop3On()) { if (!keep) pop3Soon(); pop3Bar(); }
   if (ui.viewMode !== 'plan') renderHint();
@@ -357,6 +368,8 @@ function ensureRoomViewer() {
   roomViewer = new Viewer3D($('#room3d'), id => { if (id && String(id).startsWith('top:')) { topSelect(id.slice(4)); return; } if (id) select({ type: shapeById(id) ? 'shape' : fixtById(id) ? 'fixt' : 'cab', id }); else if (ui.sel) select(null); });
   // 0.64.365: the 3D view keeps its shadows while only the camera moves, and skips hardware hidden in shut cabinets (view3d.js).
   if (roomViewer.ok) { roomViewer.shKeep = true; roomViewer.hwKeep = true; }
+  // 0.64.639: on a phone or tablet its Realistic look draws within a pixel budget and steps down while turning (real3d.js touchPR3).
+  if (roomViewer.ok) { roomViewer.prBudget = true; roomViewer.resize(); }
   roomViewer.onDouble = id => shapeById(id) ? editShape(id) : fixtById(id) ? (typeof fixtToggle === 'function' && fixtToggle(fixtById(id)), null) : openQuick(id);
   viewers.push(roomViewer);
 }
@@ -405,17 +418,17 @@ function renderPropsBody(el = $('#props')) {
   <div class="psec">${fld('Room name', 'room:' + rm.id, 'name', rm.name, 'text')}
     <label class="checkrow">${ctl('room:' + rm.id, 'add', !!rm.add, 'bool', { label: 'Addition' })} <span>Addition: priced on its own, apart from the bid total</span></label>
     ${fld('How many of this room', 'room:' + rm.id, 'count', roomN(rm), 'int')}<div class="note">${roomN(rm) > 1 ? `Drawn once, counted ${roomN(rm)} times in pricing, the Quote, cut lists, the CNC file and orders. Changes here are in every one.` : 'For identical rooms (like 13 units the same): draw it once and put how many here. It is priced and cut that many times.'}</div>
-    <div class="note">Click a cabinet or a wall to edit it. Room settings are on the Settings tab, under Job dashboard.</div><button class="btn" data-act="set-dash">${icon('home')}Job dashboard</button>
+    <div class="note">Click a cabinet or a wall to edit it. Room settings are on the Settings tab, under Job dashboard.</div><button class="btn" data-act="set-dash">${icon('home')}Job dashboard</button>${typeof smOpen === 'function' ? `<button class="btn" data-act="sm-open" title="Measure the room on site, box by box: ceiling, each wall, each window and door. Takes a Reekon T1 or T1M digital tape in keyboard mode.">${icon('ruler')}Site measure</button>` : ''}
     ${S.job.labelStyle !== 'type' ? `<div class="note">Cabinets here are numbered #${rm.block || ''}01 and up. They keep their numbers as you edit; renumber to put them back in wall order.</div><button class="btn" data-act="renumber">${icon('list')}Renumber cabinets</button>` : ''}</div>
   <div class="psec how">${secHead('hint', 'How to', 'blue')}
     <p><b>Walls:</b> press <kbd>W</kbd> or Draw walls, click each corner, click the first corner to close the room.</p>
     <p><b>Cabinets:</b> drag one from the left onto a wall, or click it in the list and click a wall.</p>
-    <p><b>Keys:</b> <kbd>O</kbd> open or close, <kbd>Del</kbd> remove, <kbd>Ctrl Z</kbd> undo, <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> plan, elevation, 3D. Lengths take 30 1/2, 30.5 or 775mm.</p></div>`;
+    <p><b>Keys:</b> <kbd>O</kbd> open or close, <kbd>Del</kbd> remove, <kbd>Ctrl Z</kbd> undo, <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> plan, elevation, 3D. Lengths take 30 1/2, 30.5, 2' 6 1/2", 775mm or 77.5 cm, typed or from a digital tape (Site measure).</p></div>`;
 }
 function wallProps(w) {
   const g = wg(w), cs = S.cabinets.filter(c => c.wall === w.id);
   return `<div class="psec"><div class="pshead"><h2 class="ph2">${icon('wall')}${wallName(w)}</h2><button class="btn danger" data-act="wall-del" data-id="${w.id}">${icon('trash')}Delete wall</button></div>
-    <div class="note">${nCab(cs.length)} on this wall${cs.length ? '. Deleting the wall removes them.' : ''}</div></div>
+    <div class="note">${nCab(cs.length)} on this wall${cs.length ? '. Deleting the wall removes them.' : ''}</div>${typeof smOpen === 'function' && !ui.smOn ? `<div class="row-actions"><button class="btn sm" data-act="sm-open" title="Measure the room on site, box by box: ceiling, each wall, each window and door. Takes a Reekon T1 or T1M digital tape in keyboard mode.">${icon('ruler')}Site measure this room</button></div>` : ''}</div>
   ${typeof wallFxBox === 'function' ? wallFxBox(w) : ''}
   ${typeof soffitWallBox === 'function' ? soffitWallBox(w) : ''}
   ${ptabs('wall', [['size', 'Wall settings', 'ruler']])}
@@ -677,6 +690,9 @@ function renderDock() {
   tmp.innerHTML = head + (open ? `<div class="dockbody dock-${ui.dock}">${dockBody(ui.dock)}</div>` : '');
   if (typeof dockExtras === 'function') dockExtras(tmp, el);
   setHTML(el, tmp);
+  // 0.64.642: the panel takes its height now (it used to a frame later), so the plan or elevation drawn after it is drawn
+  // once at its final size (renderRoom).
+  if (typeof fitDock === 'function') fitDock(el);
 }
 function dockBody(k) {
   const rm = curRoom(), c = ui.sel && ui.sel.type === 'cab' && cab(ui.sel.id);
@@ -959,7 +975,9 @@ document.addEventListener('pointerdown', e => {
   const walking = typeof walkOwns === 'function' && walkOwns(e);
   // 0.64.309: no menu while a drawing tool is on (drawing molding or tops, placing lights too): right-click belongs to
   // the tool there (it ends the run), and the cabinet menu it used to open covered the plan and ate the next click.
-  ctxDown = e.button === 2 && !walking && !drawToolOn() && e.target.closest('#plan,#elev,#room3d') ? { x: e.clientX, y: e.clientY } : null;
+  // 0.64.645: the plan's own drawing tools too (stairs, floor areas, soffits, beams, measuring: planToolOn), where
+  // right-click ends or steps back the drawing.
+  ctxDown = e.button === 2 && !walking && !planToolOn() && e.target.closest('#plan,#elev,#room3d') ? { x: e.clientX, y: e.clientY } : null;
   // 0.63.79: the shape under the press (picking it can redraw the view before the button comes up).
   if (ctxDown && !e.target.closest('#room3d')) ctxDown.shape = shapeAtPt(e);
 }, true);
@@ -1068,6 +1086,7 @@ document.addEventListener('click', e => {
   if (/^multi-|^light-paste-multi$/.test(a) && multiAct(a)) return;
   if (/^cg-/.test(a) && typeof cgAct === 'function' && cgAct(a, id)) return;
   if (/^gpl-/.test(a) && typeof gplAct === 'function' && gplAct(a, id)) return;
+  if (/^sm-/.test(a) && typeof smAct === 'function' && smAct(a, id)) return;
   if (/^cut-pk-/.test(a) && cutPickAct(a)) return;
   if (/^pe-/.test(a) && typeof partsTabAct === 'function' && partsTabAct(a, id)) return;
   if (/^ct-/.test(a) && typeof cncToolsAct === 'function' && cncToolsAct(a, id)) return;
@@ -1199,7 +1218,7 @@ document.addEventListener('click', e => {
     // Phone the light one.
     case 'walkexp': {
       const m = $('#ctxmenu'), b = $('[data-act=walkexp]'), r = b ? b.getBoundingClientRect() : { left: 200, bottom: 120 };
-      m.innerHTML = `<div class="ctxhead">Walk file for…</div><button role="menuitem" data-act="walkexp-pc" title="Full detail: Blum hinges, guides and locks, the outside view, shadows and soft shading">${icon('monitor')}Computer (full detail)</button><button role="menuitem" data-act="walkexp-phone" title="Light: simple hardware, no outside view, made for a phone's smaller graphics. On an iPhone or iPad they save it to Files and open it in Safari at ${esc(VIEWER_URL)} (Mail and Files only preview it; the file's preview says how)">${icon('phone')}Phone (light)</button>`
+      m.innerHTML = `<div class="ctxhead">Walk file for…</div><button role="menuitem" data-act="walkexp-pc" title="Full detail: Blum hinges, guides and locks, the outside view, shadows and soft shading">${icon('monitor')}Computer (full detail)</button><button role="menuitem" data-act="walkexp-phone" title="Light: simple hardware, no outside view, made for a phone's smaller graphics. On an iPhone or iPad they save it to Files and open it in Safari at ${esc(VIEWER_URL)} (Mail and Files only preview it; the file's preview says how)">${icon('phone')}Phone (light)</button><button role="menuitem" data-act="walkexp-fast" title="Best performance: the quickest file, for phones, iPads and slow computers. Light like the phone file with smaller pictures, and it opens with baked light (lamps worked out once, no lamp shadows drawn while walking or opening doors), one pixel per screen pixel, no soft shading or mirror reflections. The Walk bar's Baked light button still turns live light back on.">${icon('sparkle')}Best performance (fastest)</button>`
         // 0.64.500 (Ayden 2026-12-16): the file for interior designers. View only: look around, walk, lights, time of day,
         // Photo render and Blender, in LARKUL Viewer (the web link or the Windows app). No prices, parts or settings.
         + `<div class="ctxhead">Interior designer</div><button role="menuitem" data-act="walkexp-designer" title="A .cdview file they open in LARKUL Viewer (${esc(VIEWER_URL)} or the Windows app): look around, walk, lights, time of day, Photo render and Blender. View only: no prices, parts or settings go in.">${icon('user')}Send to designer (view only)</button>`
@@ -1210,6 +1229,8 @@ document.addEventListener('click', e => {
     }
     case 'walkexp-pc': walkExport({ phone: false }); break;
     case 'walkexp-phone': walkExport({ phone: true }); break;
+    // 0.64.641 (Ayden 2026-12-21: "add a walk file that is the best performance"): the quickest file, see walkexport.js.
+    case 'walkexp-fast': walkExport({ fast: true }); break;
     case 'walkexp-designer': walkExport({ designer: true }); break;
     case 'arexp': arExport(id || 'room'); break;
     case 'walk3d': walkToggle(); break;
@@ -1850,7 +1871,7 @@ function placeMode(id) {
   ui.placing = id; ui.drawWalls = false; ui.drawing = null; ui.typed = ''; ui.ghost = null; ui.fixtGhost = null; ui.shapeGhost = null; ui.ghostBlocked = false;
   // 0.64.280: the 3D view places products too (click the wall face, place3d.js); the plan, elevation and 3D all stay put.
   if (!id && roomViewer && roomViewer.p3g) p3GhostOff(roomViewer);
-  if (ui.tab !== 'room') { ui.tab = 'room'; render(); requestAnimationFrame(() => renderRoom()); } else renderRoom();
+  if (ui.tab !== 'room') { ui.tab = 'room'; render(); requestAnimationFrame(roomAgain); } else renderRoom();
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && ui.quick) { e.stopImmediatePropagation(); if (ui.ed3Big) ed3Act('ed-big3d'); else closeQuick(); } }, true);
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#labelsheet').hidden) closeLabels(); });
@@ -1912,7 +1933,7 @@ function drawToolOn() { return !!(ui.drawWalls || ui.placing || ui.drawMold || u
 // tool that takes the plan's clicks for itself (the ones above, plus drawing beams, soffits, floor areas and Measure). Pickers
 // that listen on the whole page (molding run grips, moldgrips.js) stand back while one is on; before, only the tools above
 // were known there, so a beam end clicked on a molding run picked the run instead.
-const planToolOn = () => drawToolOn() || !!(ui.beamDraw || ui.sofDraw || ui.flrDraw || ui.mdim);
+const planToolOn = () => drawToolOn() || !!(ui.beamDraw || ui.sofDraw || ui.flrDraw || ui.stDraw || ui.mdim);
 const drawingNow = () => drawToolOn() || !!ui.topEdit;
 function stopDrawing() {
   if (ui.drawWalls) stopWalls();

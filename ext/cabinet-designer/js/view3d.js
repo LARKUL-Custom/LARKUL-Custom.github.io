@@ -1121,6 +1121,8 @@ class Viewer3D {
   resize() {
     if (!this.ok) return;
     const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return;
+    // 0.64.639: the 3D view's sharpness on a phone or tablet in Realistic (touchPR3, real3d.js). Walk sets its own.
+    if (this.prBudget && !this.walk && typeof touchPR3 === 'function') { const p = touchPR3(this, w, h); if (Math.abs(this.renderer.getPixelRatio() - p) > 0.001) this.renderer.setPixelRatio(p); }
     this.renderer.setSize(w, h, false);
     this.persp.aspect = w / h; this.persp.updateProjectionMatrix();
     const fh = this.orthoH || 200; this.ortho.left = -fh * w / h / 2; this.ortho.right = fh * w / h / 2; this.ortho.top = fh / 2; this.ortho.bottom = -fh / 2; this.ortho.updateProjectionMatrix();
@@ -1134,6 +1136,8 @@ class Viewer3D {
   requestRender(camOnly) {
     if (!this.ok) return;
     // 0.64.470: mirT, when something other than the camera last changed (mirrors take their reflection again, real3d.js).
+    // 0.64.639: a phone or tablet turning the Realistic view: when the turning stops, one more frame at full quality.
+    if (camOnly === true && this.prBudget && typeof touchMove3 === 'function') touchMove3(this);
     if (camOnly === 'tex') { this.shSoft = true; this.progDirty = true; this.mirT = performance.now(); }
     // 0.64.585: 'move': a door or drawer swinging (animateOpen, after its first frame). The shadows and reflections follow
     // it, but nothing new shows and the lights are the same, so the frame doesn't look over every part for looks to build
@@ -1159,6 +1163,7 @@ class Viewer3D {
     }
     if (this.walk && typeof walkHwCull === 'function') { walkHwCull(this); if (typeof walkRes === 'function') walkRes(this); }
     else if (this.hwKeep) hwCull3(this);
+    if (this.prBudget && !this.walk && typeof touchRes3 === 'function') touchRes3(this);
     if (typeof seeRooms3 === 'function') seeRooms3(this); if (this.beforeDraw) this.beforeDraw(); if (this.real && this.steady && typeof steadyCam3 === 'function') steadyCam3(this);
     if (this.shKeep && !this.walk) shadowKeep3(this, !fromFrame);
     // Walk shows and hides whole rooms (and their lights) just above, so they are counted again for this frame.
@@ -1174,6 +1179,7 @@ class Viewer3D {
   setReal(on) {
     if (!this.ok || this.real === on) return;
     this.realLook(on);
+    if (this.prBudget) this.resize();
     // Materials shared with the plain look have to recompile for the shadow and tone settings.
     [plain3, pullPlain3, metal3, matCache3].forEach(c => Object.values(c).forEach(m => { if (m && m.isMaterial) m.needsUpdate = true; }));
   }

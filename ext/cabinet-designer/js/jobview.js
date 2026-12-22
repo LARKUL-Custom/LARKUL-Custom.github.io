@@ -17,7 +17,7 @@ const JOB_VIEW_UI = () => ({
   moldSel: '', moldRun: -1, moldSplit: '', moldSplitT: NaN, moldFrom: null, sofPick: null, beamPick: null, cgEdit: null, topRun: '', ctxTop: null,
   // Tools and modes
   placing: null, drawing: null, drawWalls: false, typed: '', ghost: null, ghostLib: null, fixtGhost: null, shapeGhost: null,
-  ghostBlocked: false, dropCab: null, drag: null, edrag: null, drawMold: false, sofDraw: null, flrDraw: null, beamDraw: null,
+  ghostBlocked: false, dropCab: null, drag: null, edrag: null, drawMold: false, sofDraw: null, flrDraw: null, beamDraw: null, stDraw: null,
   placeLight: false, mdim: null, measure: null, chainDim: null, topEdit: null, quick: null, qeBig: false, lgEdit: false,
   // Open fronts, curtains and the per-job lists
   open: {}, openPart: {}, cutPick: null, cutPickOpen: false, cutRoom: 'all', setRoom: null,

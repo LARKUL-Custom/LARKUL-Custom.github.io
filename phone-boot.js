@@ -259,13 +259,18 @@ async function updatesDialog() {
 
 // ---- extensions made for a computer screen ----------------------------------------------
 // Cabinet Designer looks and works like it does on the PC only in a window at least about 1100 wide
-// and 600 tall. While it is open, the phone shows the page at a computer's width (the browser's own
-// zoom, as "desktop site" does), so it is the same designer as on the PC; turn the phone sideways for
-// a bigger view. The browser's own zoom keeps touches and pinches reliable, which scaling the frame
-// with CSS did not on iPhone. The hub's menu folds away to the ☰ tab on the left edge meanwhile.
+// and 600 tall. While it is open, a tablet shows the page at a computer's width (the browser's own
+// zoom, as "desktop site" does), so it is the same designer as on the PC. The browser's own zoom keeps
+// touches and pinches reliable, which scaling the frame with CSS did not on iPhone. The hub's menu
+// folds away to the ☰ tab on the left edge meanwhile.
+// Phones (short side under PHONE_MAX) never do this: a 390-wide iPhone showed the 1100-wide page at a
+// third of its size, so every button, tab and field was too small to tap (Ayden 2026-12-22). They get
+// the designer's own phone layout at the phone's real size instead (style.css, max-width 760 and the
+// sideways-phone block).
 const DESKTOP_SIZED = new Set(['cabinet-designer']);
 const DESK_W = 1100;
 const DESK_H = 600;
+const PHONE_MAX = 600;
 const viewportMeta = document.querySelector('meta[name="viewport"]');
 const phoneViewport = viewportMeta?.getAttribute('content') || 'width=device-width, initial-scale=1';
 let deskView = false;
@@ -274,7 +279,7 @@ function applyDeskView() {
   const id = location.hash.match(/^#\/ext\/([^/?]+)/)?.[1];
   const long = Math.max(screen.width, screen.height), short = Math.min(screen.width, screen.height);
   const [sw, sh] = matchMedia('(orientation: landscape)').matches ? [long, short] : [short, long];
-  const want = DESKTOP_SIZED.has(id) && (sw < DESK_W || sh - 60 < DESK_H);
+  const want = DESKTOP_SIZED.has(id) && short >= PHONE_MAX && (sw < DESK_W || sh - 60 < DESK_H);
   if (want) {
     // Wide enough that the frame is also tall enough for that layout (the hub's bar takes about 60).
     const w = Math.ceil(Math.max(DESK_W, (DESK_H + 60) * sw / sh));

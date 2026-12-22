@@ -4,8 +4,41 @@
    doors), and that shade is laid over the picture. Look only: nothing here touches what is built or cut. */
 'use strict';
 const AO = { on: true };
-// Phones and tablets take fewer samples so turning the view stays smooth.
+// A phone or tablet (a finger is the pointer).
 const aoCoarse = () => { try { return matchMedia('(pointer: coarse)').matches; } catch (_) { return false; } };
+/* ---------- Phones and tablets: the same look, fewer pixels (0.64.639) ----------
+   Ayden 2026-12-21 (iPad): "it runs slow on the ipad, especially realistic", "it looks not as good as well, the lighting
+   is rough". An iPad's screen has two pixels for every one of a PC screen's each way, so its Realistic 3D drew about
+   2.3x the pixels Ayden's PC draws for the same view, every one with every light, on a smaller graphics chip. To keep up,
+   phones and tablets were given a cheaper look: the corner shade worked out at half size with fewer samples (blocky,
+   dotted along edges and inside corners) and no shadows from the cans (counters under the uppers lit, bright spots on
+   the tops). Now they get the PC's look, shade and shadows, drawn within a pixel budget instead: at most REAL_TOUCH.px
+   picture pixels (about what a PC's 3D view draws), which on an iPad is still sharper than a PC screen's one pixel
+   each. And while a finger turns the view, the same moving-picture check as Walk (moveQ3, walk3d.js) steps the shade and
+   then the size down only if frames are really slow; the moment the finger stops, the full picture is drawn. */
+const REAL_TOUCH = { px: 1.2e6, low: 5 };
+// The 3D view's pixel ratio: the screen's (at most 2) on a computer or in the plain look; within the budget on a touch
+// screen in Realistic (never under one picture pixel per screen point).
+function touchPR3(v, w, h) {
+  const W = v.win ? v.win() : window, d = Math.min(2, W.devicePixelRatio || 1);
+  if (!v.real || !aoCoarse() || !w || !h) return d;
+  return Math.max(Math.min(1, d), Math.min(d, Math.sqrt(REAL_TOUCH.px / (w * h))));
+}
+// A camera-only frame on a touch screen: note the time and draw once more when the turning stops (full quality then).
+function touchMove3(v) {
+  if (!v.real || !aoCoarse()) return;
+  v.touchAt = performance.now(); clearTimeout(v.touchT); v.touchT = setTimeout(() => { v.touchT = 0; v.requestRender('still'); }, 280);  // 'still': a camera-only frame that isn't a move
+}
+// Before each frame: full quality standing still; while turning, the step moveQ3 picks (shade half/off, then smaller).
+function touchRes3(v) {
+  if (!v.real || !aoCoarse() || typeof moveQ3 !== 'function') { if (v.touchQ) { v.touchQ = null; v.aoMove = ''; } return; }
+  const now = performance.now(), moving = now - (v.touchAt || 0) < 250, q = v.touchQ || (v.touchQ = {});
+  const lv = moveQ3(q, moving, now, REAL_TOUCH.low);
+  v.aoMove = moving ? moveAO3(lv) : '';
+  const w = v.host.clientWidth, h = v.host.clientHeight; if (!w || !h) return;
+  const pr = touchPR3(v, w, h) * MOVE_Q[lv].s;
+  if (Math.abs(v.renderer.getPixelRatio() - pr) > 0.001) { v.renderer.setPixelRatio(pr); v.renderer.setSize(w, h, false); }
+}
 const AO_VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 // Shade from depth and normals: spiral samples within `radius` inches around each point (the SAO way).
 const AO_FRAG = `
@@ -107,7 +140,7 @@ function aoSetup(v) {
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const quad = m => { const s = new THREE.Scene(), me = new THREE.Mesh(tri, m); me.frustumCulled = false; s.add(me); return s; };
   const shade = new THREE.ShaderMaterial({
-    vertexShader: AO_VERT, fragmentShader: AO_FRAG.replace('__N__', aoCoarse() ? '10' : '16').replace('__N2__', aoCoarse() ? '6' : '12'), depthTest: false, depthWrite: false,
+    vertexShader: AO_VERT, fragmentShader: AO_FRAG.replace('__N__', '16').replace('__N2__', '12'), depthTest: false, depthWrite: false,
     uniforms: { tDepth: { value: null }, tNormal: { value: null }, invProj: { value: new THREE.Matrix4() }, proj: { value: new THREE.Matrix4() }, size: { value: new THREE.Vector2() }, radius: { value: 2.5 }, strength: { value: 1.3 }, radius2: { value: 18 }, strength2: { value: 0.7 } },
   });
   const blur = () => new THREE.ShaderMaterial({
@@ -151,7 +184,8 @@ function realAO(v) {
   if (v.even) return; // even light, no shade (realStudio)
   if (!AO.on) return;
   const r = v.renderer, S = aoSetup(v), sz = r.getDrawingBufferSize(new THREE.Vector2());
-  // Full size on a computer; half size on phones and tablets (and very big pictures) for speed.
+  // Full size; half size on very big pictures. 0.64.639: phones and tablets too (their picture is within REAL_TOUCH.px).
+  // Half size there drew the shade in blocks a quarter the picture's pixels, dotted along edges ("the lighting is rough").
   // 0.64.6 (Ayden 2026-11-26: "the walk is really really framy now"): while walking or looking round, the shade is
   // worked out at half size too (it is soft, so it looks the same in motion); the moment you stop, Walk draws one frame
   // at full size again (walkCam).
@@ -159,7 +193,7 @@ function realAO(v) {
   // keep up with it on (Walk and the walk file alike).
   if (v.aoMove === 'off') return;
   const walking = v.aoMove === 'half';
-  const k = aoCoarse() || walking || sz.x * sz.y > 5e6 ? 2 : 1, w = Math.max(1, Math.round(sz.x / k)), h = Math.max(1, Math.round(sz.y / k));
+  const k = walking || sz.x * sz.y > 5e6 ? 2 : 1, w = Math.max(1, Math.round(sz.x / k)), h = Math.max(1, Math.round(sz.y / k));
   aoTargets(S, w, h);
   // Only solid things shade: glass, glows, light washes, labels and lines stay out of the shade picture.
   // Each solid draws its normals with its own face side (two-sided models stay solid in the shade picture).
@@ -454,7 +488,11 @@ const STEADY = { on: false, hold: false };
 try { STEADY.on = localStorage.getItem('cabinet-designer.v2.steady') === '1'; } catch (_) {}
 function steadyNow() { return STEADY.on; }
 function steadyOn3(v) {
-  if (v && v.printSteady) return true;   // a print picture asked for it (print3DShot o.steady)
+  // A print picture asked for it (print3DShot o.steady). 0.64.638: held off like the rest while Photo render or Blender
+  // takes the job's real light (photo.js photoScene sets STEADY.hold and copies the scene again): a print picture with
+  // Steady light ignored the hold, so photoScene called itself forever ("Maximum call stack size exceeded") and the
+  // Commercial bid's room pictures never made their Blender files or Photo renders.
+  if (v && v.printSteady) return !STEADY.hold;
   return STEADY.on && !STEADY.hold && !!v && typeof roomViewer !== 'undefined' && v === roomViewer && !v.walk && !v.even
     && !(typeof WALK === 'object' && WALK.on) && !(typeof WX === 'object' && WX.busy);
 }

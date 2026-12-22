@@ -271,6 +271,7 @@ function sofStart() {
   if (typeof stopDrawing === 'function') stopDrawing();
   if (ui.mdim && typeof mdStop === 'function') mdStop();
   if (ui.flrDraw && typeof flrStop === 'function') flrStop();
+  if (ui.stDraw && typeof stdStop === 'function') stdStop();
   ui.sofDraw = { a: null, at: null };
   if (ui.tab !== 'room') ui.tab = 'room'; // started from the Molding page
   if (ui.viewMode !== 'plan') setView('plan');

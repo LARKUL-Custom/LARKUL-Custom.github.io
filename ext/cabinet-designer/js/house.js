@@ -574,6 +574,21 @@ function roomQuiet(id) {
   renderRoom.keep3d = true; render();
 }
 
+// 0.64.642 (Ayden 2026-12-21: "the actual program runs bad on the iPad"): a joined room's drawing is kept until something
+// it is drawn from changes (the job or a library: jobRev, DATA_STAMP; its place in the house; the zoom; the plan's
+// settings), so picking a cabinet in the open room doesn't draw every joined room again (Covered Bridge: 42 of the 67 ms
+// of a pick's plan). What only the open room uses (the picked item, the panel under the drawing) is left out of the key.
+const HOUSE_NB = new Map();
+const HOUSE_NB_SKIP = new Set(['sel', 'view', 'multi', 'multiW', 'elevWall', 'ptab', 'dockCab', 'dockWas', 'quick', 'qeBig', 'mouse', 'typed', 'libSel', 'libFold', 'partSel', 'partEdit']);
+function houseNbSVG(h, fs) {
+  const draw = () => houseUpright(withRoom(h.r, () => planRoomSVG(null, fs, ui.px, true)), h.M);
+  let k; try {
+    k = JSON.stringify([typeof jobRev === 'number' ? jobRev : null, typeof DATA_STAMP === 'number' ? DATA_STAMP : null, h.r.id, h.M, fs, ui.px,
+      Object.keys(ui).filter(x => !HOUSE_NB_SKIP.has(x)).map(x => [x, ui[x]]), typeof GPL === 'object' ? GPL : null, typeof openT === 'object' ? openT : null]);
+  } catch (_) { return draw(); }
+  const was = HOUSE_NB.get(h.r.id); if (was && was.k === k) return was.s;
+  const out = draw(); HOUSE_NB.set(h.r.id, { k, s: out }); return out;
+}
 // The plan: the joined (and See through) rooms round the open one, drawn like it (0.64.530); a click on a room's name opens it.
 function housePlanSVG(fs) {
   if (ui.printing || ui.drawWalls) return '';
@@ -595,7 +610,7 @@ function housePlanSVG(fs) {
   // soffits, beams and molding. It was a grey outline of cabinet boxes and walls only. Words stay upright on screen
   // (houseUpright), and the room still only opens from its name.
   return halls + H.slice(1).filter(h => Math.abs(h.M.z || 0) < 1).map(h => {
-    const M = h.M, s = houseUpright(withRoom(h.r, () => planRoomSVG(null, fs, ui.px, true)), M);
+    const M = h.M, s = houseNbSVG(h, fs);
     const m = roomMid(h.r), c = m && m2pt(M, m.x, m.y);
     return `<g class="house-nb" pointer-events="none" transform="matrix(${r3(M.c)} ${r3(M.s)} ${r3(-M.s)} ${r3(M.c)} ${r3(M.x)} ${r3(M.y)})">${s}</g>`
       + (c ? `<text class="house-lbl" data-hroom="${esc(h.r.id)}" x="${r3(c.x)}" y="${r3(c.y)}" font-size="${fs * 1.15}" text-anchor="middle" dominant-baseline="middle"><title>Open ${esc(h.r.name)}</title>${esc(h.r.name)}</text>` : '');

@@ -24,10 +24,20 @@ function fmtThick(x) {
   if (x === '' || x === undefined || x === null || !isFinite(x)) return '';
   return Math.abs(x * 32 - Math.round(x * 32)) > 1e-6 ? String(Math.round(x * 10000) / 10000).replace(/^0\./, '.') : fmtLen(x);
 }
+// 0.64.643 (Ayden 2026-12-21, Reekon T1M tape in keyboard mode): a size typed by a digital tape or copied from its list reads
+// the way the tape writes it, in every size box: unit words (in, inch, ft, feet, cm, m), '' or ″ for inches, ½ ¼ ⅛ style
+// fractions, a decimal comma (91,5 cm) and the tape's end key (; or ,) left on the end. Anything that read before reads the same.
+const LEN_VULGAR = { '½': '1/2', '⅓': '1/3', '⅔': '2/3', '¼': '1/4', '¾': '3/4', '⅕': '1/5', '⅖': '2/5', '⅗': '3/5', '⅘': '4/5', '⅙': '1/6', '⅚': '5/6', '⅛': '1/8', '⅜': '3/8', '⅝': '5/8', '⅞': '7/8' };
 function parseLen(str) {
   if (typeof str === 'number') return str;
-  str = String(str).trim().toLowerCase().replace(/["”]/g, '').trim();
+  str = String(str).trim().toLowerCase().replace(/[;,]+$/, '').replace(/[″“]|''/g, '"').replace(/[′‘]/g, "'").replace(/⁄/g, '/')
+    .replace(/(\d)?\s*([½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞])/g, (_, d, f) => (d ? d + ' ' : '') + LEN_VULGAR[f])
+    .replace(/(\d)\s*(?:feet|foot|ft)\.?(?=[\s\d-]|$)/g, "$1'").replace(/(\d)\s*(?:inches|inch|in)\.?(?=\s|$)/g, '$1"')
+    .replace(/["”]/g, '').trim();
   if (!str) return NaN;
+  // Metric from a tape set to cm or m (a decimal comma too); mm as before.
+  if (/^\d+(?:[.,]\d+)?\s*(?:cm|m)$/.test(str)) { const n = parseFloat(str.replace(',', '.')); return (/cm$/.test(str) ? n * 10 : n * 1000) * MM; }
+  if (/^\d+,\d+\s*mm$/.test(str)) str = str.replace(',', '.');
   let mm = false;
   if (/mm$/.test(str)) { mm = true; str = str.replace(/mm$/, '').trim(); }
   let m, v;

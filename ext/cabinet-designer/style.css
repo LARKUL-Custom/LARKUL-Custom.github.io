@@ -264,6 +264,7 @@ svg text{font-family:var(--f-label)}
 .guide{stroke:var(--sel);stroke-dasharray:3 3;stroke-width:1}
 .snapdot.at{fill:none;stroke:var(--sel);stroke-width:2.5;vector-effect:non-scaling-stroke}
 .snapring{fill:none;stroke:var(--sel);stroke-width:1.5;stroke-dasharray:3 2}
+.wall-sketch{fill:none;stroke:var(--accent);stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round;opacity:.75}
 .warntxt{fill:var(--warn)}
 .lbl-up{fill:var(--accent)}
 .ev-filler{stroke:var(--ink);stroke-width:.6;vector-effect:non-scaling-stroke}
@@ -3882,8 +3883,10 @@ table.mp-pwi.wi-pone{margin-top:10px;font-size:9pt}table.mp-pwi.wi-pall{border-l
 .walklights[aria-pressed=true]{background:var(--ink,#1d2533);border-color:var(--ink,#1d2533);color:#fff}
 @media (max-width:640px){.walksun input{width:70px}.walksun .wst{display:none}}
 .view3d-wrap:fullscreen{border-radius:0;width:100vw;height:100vh}
-.walkstick{position:absolute;left:14px;bottom:46px;width:100px;height:100px;border-radius:50%;border:1px solid rgba(0,0,0,.25);background:rgba(255,255,255,.35);pointer-events:auto;touch-action:none;display:grid;place-items:center}
-.walkstick i{width:40px;height:40px;border-radius:50%;background:rgba(255,255,255,.9);border:1px solid rgba(0,0,0,.3);display:block}
+/* 0.64.639 (Ayden 2026-12-21: "make the joystick bigger for phones and such"): about a fifth of the screen's short side,
+   150 px on a phone up to 200 px on a tablet (was 100). */
+.walkstick{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:max(46px,env(safe-area-inset-bottom));width:clamp(150px,22vmin,200px);height:clamp(150px,22vmin,200px);border-radius:50%;border:1px solid rgba(0,0,0,.25);background:rgba(255,255,255,.35);pointer-events:auto;touch-action:none;display:grid;place-items:center}
+.walkstick i{width:40%;height:40%;border-radius:50%;background:rgba(255,255,255,.9);border:1px solid rgba(0,0,0,.3);display:block}
 .walkcrouch{position:absolute;right:14px;bottom:46px;min-width:76px;height:52px;border-radius:26px;pointer-events:auto;touch-action:manipulation;background:rgba(255,255,255,.85);border:1px solid rgba(0,0,0,.25);font-size:14px;gap:6px}
 .walkcrouch.on{background:var(--accent);border-color:var(--accent);color:#fff}
 
@@ -5272,3 +5275,59 @@ body.pop3d #room3d canvas{display:block;width:100%;height:100%}
 .mp-bidcv .bc-d b{font-size:10.5pt;font-weight:600;color:#111;line-height:1.25}
 .mp-bidcv .bc-d.big{grid-column:span 2;background:#f4f2ee}.mp-bidcv .bc-d.big b{font-size:20pt;font-weight:800}
 .mp-bidcv .bc-main{align-items:stretch}.mp-bidcv .bc-pic{flex:1 1 58%;align-items:center;justify-content:center}.mp-bidcv .bc-pic img{max-height:5.6in;width:100%}
+/* 0.64.643 Site measure (tape.js): the room's sizes box by box, filled from a digital tape in keyboard mode or typed. */
+#sitemeasure{position:fixed;z-index:55;width:min(320px,calc(100vw - 24px));display:flex;flex-direction:column;background:var(--paper,#fff);border:1px solid var(--accent);border-radius:10px;box-shadow:0 6px 22px rgba(0,0,0,.18);font-size:13px;overflow:hidden}
+#sitemeasure[hidden]{display:none}
+#sitemeasure .sm-head{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line)}
+#sitemeasure .sm-head svg{width:16px;height:16px}
+#sitemeasure .sm-head .btn{margin-left:auto}
+#sitemeasure .sm-note{padding:6px 10px;color:var(--muted,#666);font-size:12px;line-height:1.35}
+#sitemeasure .sm-list{overflow:auto;min-height:0;flex:1;padding:0 6px 6px}
+#sitemeasure .sm-g{font-weight:600;padding:8px 4px 2px;display:flex;justify-content:space-between}
+#sitemeasure .sm-g span{font-weight:400;color:var(--muted,#666)}
+#sitemeasure .sm-sub{padding:4px 4px 0 10px;color:var(--muted,#666);font-size:12px}
+#sitemeasure .sm-row{display:flex;align-items:center;gap:8px;padding:3px 4px 3px 10px;border-radius:6px}
+#sitemeasure .sm-row span{flex:1;display:flex;align-items:center;gap:4px}
+#sitemeasure .sm-row span svg{width:13px;height:13px;color:var(--ok,#16a34a)}
+#sitemeasure .sm-row input{width:96px;padding:4px 6px}
+#sitemeasure .sm-row.on{background:rgba(37,99,235,.10)}
+#sitemeasure .sm-row.on input{border-color:var(--accent);box-shadow:0 0 0 2px rgba(37,99,235,.25)}
+#sitemeasure .sm-foot{display:flex;align-items:center;gap:6px;padding:6px 10px;border-top:1px solid var(--line)}
+#sitemeasure .sm-foot span{margin-left:auto;color:var(--muted,#666);font-size:12px}
+
+/* Phones (2026-12-22, Ayden "on iphone its very small everything is hard to grab"): the phone app now shows the designer
+   at the phone's real size (phone-boot.js), so these finish the phone layout. Portrait: the job name, undo/redo and
+   close share the first row, the room pick and help/print/mark share the second, so the name is never cut to a few
+   letters. */
+@media (max-width: 760px){
+  .topline{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+  .topline .hdr-actions{display:contents}
+  .topline .jobsbtn{order:0}
+  .topline .brand{order:1;flex:1 1 130px;min-width:0;position:relative}
+  .topline .hdr-actions [data-act="undo"],.topline .hdr-actions [data-act="redo"],.topline .hdr-actions [data-act="job-close"]{order:2}
+  .topline .hdr-actions [data-act="undo"]{margin-left:auto}
+  .topline .roompick{order:3;flex:1 1 170px;min-width:0;width:auto}
+  .topline .hdr-actions .helpbtn,.topline .hdr-actions [data-act="mp-open"],.topline .hdr-actions [data-act="ms-open"]{order:4}
+  .topline .hdr-actions .btn{min-width:42px;min-height:42px;padding-inline:8px}
+  .brand #jobname{font:600 16px/1.15 var(--f-label);width:100%;min-width:0;max-height:2.4em}
+  .brand .savestate{position:absolute;right:0;bottom:-6px;font-size:11px;padding:0 6px;pointer-events:none}
+  /* Section tabs: one finger-sized row that slides sideways, the picked one kept in view by app.js. */
+  .tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .tabs::-webkit-scrollbar{display:none}
+  .tabs button{flex:none;min-height:44px}
+}
+/* A phone turned sideways: little height, so the header gets slim and the drawing fills the screen below it
+   (scroll the page down a little and the plan, elevation or 3D is the whole screen). Tablets are taller than this. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 500px){
+  .top{padding-top:4px;padding-bottom:2px}
+  .topline{flex-wrap:nowrap;gap:6px}
+  .topline .roompick{flex:0 1 220px;min-width:0}
+  .topline .roompick > span{display:none}
+  .topline .brand{flex:1 1 0;min-width:0}
+  .brand #jobname{font-size:15px;max-height:1.3em}
+  .tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .tabs::-webkit-scrollbar{display:none}
+  .tabs button{flex:none;padding-block:4px;min-height:40px}
+  .pane{height:calc(100svh - 64px)!important}
+  .hdr-actions .btn{min-height:40px}
+}

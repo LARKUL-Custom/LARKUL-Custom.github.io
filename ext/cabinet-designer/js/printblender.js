@@ -68,21 +68,24 @@ async function printBlenderRun() {
   let P; try { P = await photoLoad(); } catch (e) { flash('Blender files could not be made here: ' + e.message); return; }
   PB.busy = true; PB.total = todo.length; PB.n = 0; printBarNote();
   try {
-    const items = [];
-    for (const k of todo) {
-      flash(`Making the Blender files: ${items.length + 1} of ${todo.length}…`);
-      let glb = null; try { glb = await printShots[k]({ blender: true, P }); } catch (e) { console.warn('Blender file', k, e); }
-      const tag = pbTag(k); if (!glb || !tag) continue;
+    // 0.64.638: why a picture's file was not made is kept and said (was only "could not be made", with no reason).
+    const items = [], why = [];
+    for (const [i, k] of todo.entries()) {
+      flash(`Making the Blender files: ${i + 1} of ${todo.length}…`);
+      let glb = null; try { glb = await printShots[k]({ blender: true, P }); } catch (e) { console.warn('Blender file', k, e); why.push('making it: ' + (e && e.message || e)); }
+      const tag = pbTag(k); if (!glb || !tag) { if (glb && !tag) why.push('the picture was not ready'); continue; }
       const name = tag + '.glb';
-      const ok = await fetch(`/api/ext/cabinet-designer/blender/print-room?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob([glb]) }).then(r => r.ok).catch(() => false);
-      if (ok) items.push({ glb: name, pic: pbName(k, tag) });
+      const sent = await fetch(`/api/ext/cabinet-designer/blender/print-room?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob([glb]) })
+        .then(async r => r.ok ? null : (await r.json().catch(() => ({}))).error || 'the hub answered ' + r.status).catch(e => 'the hub did not answer (' + (e && e.message || e) + ')');
+      if (!sent) items.push({ glb: name, pic: pbName(k, tag) }); else why.push('sending it: ' + sent);
       await new Promise(r => setTimeout(r, 0));
     }
-    if (!items.length) { flash('The Blender files could not be made.'); return; }
+    if (!items.length) { flash('The Blender files could not be made' + (why.length ? ', ' + why[0] : '.')); return; }
+    if (why.length) console.warn(`Blender files: ${why.length} of ${todo.length} not made`, why);
     const r = await Hub.api('/blender/print-batch', { method: 'POST', json: { out, items } }).catch(e => ({ error: e && e.message || String(e) }));
     if (!r || !r.ok) { flash('Blender did not start: ' + (r && r.error || 'no answer from the hub')); return; }
     PB.total = items.length;
-    flash(`Blender is rendering ${items.length} picture${items.length === 1 ? '' : 's'} in the background; each goes into its page when done.`);
+    flash(`Blender is rendering ${items.length} picture${items.length === 1 ? '' : 's'} in the background; each goes into its page when done${why.length ? `. ${why.length} could not be made (${why[0]})` : ''}.`);
     await pbWatch();
   } finally { PB.busy = false; printBarNote(); }
 }

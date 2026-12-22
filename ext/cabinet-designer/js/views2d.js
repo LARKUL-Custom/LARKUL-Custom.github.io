@@ -165,7 +165,10 @@ function wallDrawSVG(fs, px) {
   if (ui.drawWalls) attachPts(ui.drawing && ui.drawing.chain ? ui.drawing.chain.ids : []).forEach(q => { s += `<circle class="attdot nss ${attKind(q.att)}" cx="${q.x}" cy="${q.y}" r="${4 * px}"/>`; });
   // 0.64.82: cabinet, filler and panel corners show as small squares.
   if (ui.drawWalls) cabAttachPts().forEach(q => { const h = 3 * px; s += `<rect class="attdot cab nss" x="${q.x - h}" y="${q.y - h}" width="${2 * h}" height="${2 * h}"/>`; });
-  if (ui.drawing) {
+  if (ui.sketch && ui.sketch.length > 1) {
+    s += `<polyline class="wall-sketch nss" points="${ui.sketch.map(q => `${q.x},${q.y}`).join(' ')}"/>`;
+    if (ui.drawing && ui.drawing.first) s += `<circle class="snapring nss" cx="${ui.drawing.first.x}" cy="${ui.drawing.first.y}" r="${9 * px}"/>`;
+  } else if (ui.drawing) {
     const e = wallPreviewEnd();
     if (e) {
       e.guides.forEach(q => { s += `<line class="guide nss" x1="${q.x}" y1="${q.y}" x2="${e.x}" y2="${e.y}"/>`; });
@@ -373,6 +376,68 @@ function commitWallSegment() {
   // Back at the first corner: the room is closed, so drawing ends.
   if (samePt(ex, ey, first)) { stopWalls(); flash('Room closed'); return; }
   ui.drawing = { x: ex, y: ey, first, chain: ch }; renderRoom();
+}
+/* ---------- Sketching walls (0.64.640) ----------
+   Ayden 2026-12-21: "draw with the stylus or cursor, like draw walls". A freehand stroke (mouse held down, or the
+   Apple Pencil; a finger still pans) becomes walls: the stroke is cut at its corners (Ramer-Douglas-Peucker), each
+   straight piece turns to the angle step (Shift: any angle) and its length to the grid, pieces going the same way
+   join, and every corner goes in through commitWallSegment, the same path as a click, so attach points, centre-line
+   drawing, joins, snaps to other wall ends and closing on the first corner all work as when clicking. A stroke ending
+   back on the first corner closes the room square (the corner before it goes where both walls meet). One undo step. */
+function sketchCorners(pts, tol) {
+  if (pts.length < 3) return pts.slice();
+  const a = pts[0], b = pts[pts.length - 1], dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy);
+  let best = -1, bi = 0;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const q = pts[i], d = L < 1e-9 ? Math.hypot(q.x - a.x, q.y - a.y) : Math.abs((q.x - a.x) * dy - (q.y - a.y) * dx) / L;
+    if (d > best) { best = d; bi = i; }
+  }
+  if (best <= tol) return [a, b];
+  return sketchCorners(pts.slice(0, bi + 1), tol).concat(sketchCorners(pts.slice(bi), tol).slice(1));
+}
+// The stroke as straight pieces {u (unit direction), L}, snapped and joined. Exposed for the guard-free self test.
+function sketchPieces(raw, px, step) {
+  const cs = sketchCorners(raw, 10 * px), out = [], minL = 14 * px;
+  for (let i = 1; i < cs.length; i++) {
+    const vx = cs[i].x - cs[i - 1].x, vy = cs[i].y - cs[i - 1].y, len = Math.hypot(vx, vy); if (len < 1e-6) continue;
+    let ang = Math.atan2(vy, vx); if (step) ang = Math.round(ang / step) * step;
+    const u = { x: Math.cos(ang), y: Math.sin(ang) }, L = vx * u.x + vy * u.y;
+    const last = out[out.length - 1];
+    if (last && Math.abs(last.ang - ang) < 1e-6) last.L += L; else out.push({ ang, u, L });
+  }
+  // A short piece is the hand turning a corner: drop it, then join the pieces either side if they now go the same way.
+  const keep = out.filter((s, i) => s.L >= minL || out.length === 1);
+  const res = [];
+  keep.forEach(s => { const last = res[res.length - 1]; if (last && Math.abs(last.ang - s.ang) < 1e-6) last.L += s.L; else res.push({ ...s }); });
+  return res.filter(s => s.L > 0.5);
+}
+function wallSketch(raw) {
+  const px = ui.px, ly = lay(), g = ly.grid > 0 ? ly.grid : 1, step = ui.shift ? 0 : (ly.angleSnap || 90) * Math.PI / 180;
+  const pieces = sketchPieces(raw, px, step);
+  if (!pieces.length) { renderPlan(); return; }
+  const near = (a, b, r) => a && b && Math.hypot(a.x - b.x, a.y - b.y) < r * px;
+  // Started away from the wall being drawn: a new run starts where the stroke does.
+  if (!ui.drawing || !near(raw[0], ui.drawing, 24)) startWallChain(wallSnap(raw[0]));
+  const first = ui.drawing.first, end = raw[raw.length - 1];
+  const closes = pieces.length >= 2 && near(end, first, 30) && (ui.drawing.chain.ids.length + pieces.length) >= 3;
+  const u0 = undoStack.length, shift = ui.shift;
+  ui.shift = !step;
+  for (let i = 0; i < pieces.length && ui.drawing; i++) {
+    const st = ui.drawing, pc = pieces[i], lastTwo = closes && i === pieces.length - 2, last = closes && i === pieces.length - 1;
+    if (last) { ui.typed = ''; ui.mouse = { x: first.x, y: first.y }; commitWallSegment(); break; }
+    let L = Math.max(g, Math.round(pc.L / g) * g);
+    // The corner before the close goes where this wall's line meets the last wall's line through the first corner.
+    if (lastTwo) { const x = lineCross(st, pc.u, first, pieces[i + 1].u); if (x) { const t = (x.x - st.x) * pc.u.x + (x.y - st.y) * pc.u.y; if (t > 0.5) L = t; } }
+    const m = { x: st.x + pc.u.x * L, y: st.y + pc.u.y * L };
+    // A corner landing on another wall's attach point takes it (like a click); otherwise the length is exact.
+    const sp = wallSnap(m);
+    ui.mouse = sp.at ? { x: sp.x, y: sp.y } : m; ui.typed = sp.at ? '' : String(r3(L));
+    commitWallSegment(); ui.typed = '';
+  }
+  ui.shift = shift;
+  // One undo step for the whole stroke: keep only the state from before its first wall.
+  if (undoStack.length > u0 + 1) undoStack.splice(u0 + 1);
+  renderRoom();
 }
 /* ---------- Drawing walls ----------
    0.64.360: walls now draw on their center line (startWallChain); the inside-face drawing below is kept for a start
@@ -752,7 +817,7 @@ function renderHint() {
     const selName = !sel ? '' : sel.type === 'cab' ? (c ? `${LBL[c.id] || ''} ${c.name}` : '') : sel.type === 'wall' ? (wall(sel.id) ? wallName(wall(sel.id)) : '') : sel.type === 'shape' ? ((shapeById(sel.id) || {}).name || 'Shape') : sel.type === 'fixt' ? (fixtById(sel.id) ? fixtName(fixtById(sel.id)) : '') : '';
     const none = b('sel-none', '✕', ' ghost', '');
     let html = '';
-    if (ui.drawWalls) html = `<span class="tb-msg">${ui.drawing ? 'Tap the next corner, or type a length and tap an arrow.' : 'Tap to start a wall.'}</span>${ui.drawing ? lenBox : ''}${stop}`;
+    if (ui.drawWalls) html = `<span class="tb-msg">${ui.drawing ? 'Tap the next corner, draw with the Pencil, or type a length and tap an arrow.' : 'Tap to start a wall, or draw the walls with the Pencil.'}</span>${ui.drawing ? lenBox : ''}${stop}`;
     else if (what) html = `<span class="tb-msg">Placing <b>${esc(what.name)}</b>. Tap near a wall.</span>${stop}`;
     else if (ui.topEdit && cab(ui.topEdit)) html = `<span class="tb-msg">Editing the top of <b>${esc(LBL[ui.topEdit] || '')}</b>. Drag a point, hold a point for more.</span>${stop}`;
     else if (ui.drawMold) html = `<span class="tb-msg">${ui.moldFrom ? `Tap where the ${ui.drawMold === 'top' ? 'top' : 'run'} ends.` : `Tap a wall where the ${ui.drawMold === 'top' ? 'top' : 'molding'} starts.`}</span>${stop}`;
@@ -773,8 +838,8 @@ function renderHint() {
   if (ui.placeLight) { h.innerHTML = 'Click where each ceiling light goes. <b>Right-click</b> or <b>Esc</b> to stop.'; return; }
   if (ui.drawMold) { h.innerHTML = ui.moldFrom ? `Click where the ${ui.drawMold === 'top' ? 'top' : 'run'} ends. Keep clicking to add more. <b>Right-click</b> or <b>Esc</b> ends this ${ui.drawMold === 'top' ? 'top' : 'run'}.` : `Click on a wall face where the ${ui.drawMold === 'top' ? 'top' : 'molding'} starts. <b>Right-click</b> or <b>Esc</b> to stop drawing.`; return; }
   if (ui.drawWalls) {
-    if (!ui.drawing) h.innerHTML = 'Click to start a wall. The line is the middle of the wall; the thickness splits both sides. To attach, start on a wall end\'s <b style="color:#2563eb">blue center dot</b> (picked first, seamless) or a corner ring, <b style="color:#16a34a">green on the room side</b>, <b style="color:#ea580c">orange on the back</b> (the line is that face), or on the side of a wall. Cabinet, filler and panel corners (small squares) and sides snap too: a wall drawn along a cabinet\'s side sits flat against it.';
-    else h.innerHTML = `Type a length and press <b>Enter</b>, or click. Click the first corner to close the room. <b>Shift</b> for any angle. <b>Right-click</b> or <b>Esc</b> to stop.`;
+    if (!ui.drawing) h.innerHTML = 'Click to start a wall, or hold and sketch the walls with the mouse or Pencil (corners come out square). The line is the middle of the wall; the thickness splits both sides. To attach, start on a wall end\'s <b style="color:#2563eb">blue center dot</b> (picked first, seamless) or a corner ring, <b style="color:#16a34a">green on the room side</b>, <b style="color:#ea580c">orange on the back</b> (the line is that face), or on the side of a wall. Cabinet, filler and panel corners (small squares) and sides snap too: a wall drawn along a cabinet\'s side sits flat against it.';
+    else h.innerHTML = `Type a length and press <b>Enter</b>, click, or hold and sketch the next walls. Click the first corner to close the room. <b>Shift</b> for any angle. <b>Right-click</b> or <b>Esc</b> to stop.`;
   } else if (ui.placing && String(ui.placing).startsWith('fixt:')) {
     const l = fixtPreset(ui.placing.slice(5));
     h.innerHTML = l ? `Placing <b>${esc(l.name)}</b>. Click near a wall${l.kind === 'sink' ? ' or on a base cabinet' : ''}. Hold <b>Shift</b> to place more. <b>Right-click</b> or <b>Esc</b> to stop.` : '';
@@ -958,7 +1023,9 @@ function initPlan() {
     if (e.button === 1 || e.button === 2) { ui.drag = { mode: 'pan', vx: ui.view.x, vy: ui.view.y }; return; }
     // Touch: a corner goes down when the finger lifts after a tap, so dragging pans and pinching zooms without adding walls.
     if (ui.drawWalls && e.pointerType === 'touch') { ui.drag = { mode: 'walltap', vx: ui.view.x, vy: ui.view.y }; return; }
-    if (ui.drawWalls) { if (!ui.drawing) { startWallChain(wallSnap(p)); renderPlan(); } else commitWallSegment(); return; }
+    // 0.64.640 (Ayden 2026-12-21: "draw with the stylus or cursor, like draw walls"): a mouse or Pencil press either
+    // clicks a corner (lifted without moving, as before) or sketches walls freehand (wallSketch), done on the lift.
+    if (ui.drawWalls) { ui.drag = { mode: 'wallpen', pts: [p], live: false }; return; }
     if (ui.placing && String(ui.placing).startsWith('fixt:')) {
       const keep = e.shiftKey ? ui.placing : null;
       if (fixtPlace(ui.placing.slice(5), p)) { ui.placing = keep; renderRoom(); }
@@ -1085,6 +1152,12 @@ function initPlan() {
       renderPlan(); renderElev(); return;
     }
     if (d && d.mode === 'walltap' && moved()) d.mode = 'pan';
+    if (d && d.mode === 'wallpen') {
+      if (!d.live && Math.hypot(e.clientX - ui.downAt.x, e.clientY - ui.downAt.y) < 6) { renderPlan(); return; }
+      d.live = true; const q = d.pts[d.pts.length - 1];
+      if (Math.hypot(p.x - q.x, p.y - q.y) > 1.5 * ui.px) d.pts.push(p);
+      ui.sketch = d.pts; renderPlan(); return;
+    }
     if (d && d.mode === 'pan') {
       const sz = planSize(); ui.view.x = d.vx - (e.clientX - ui.downAt.x) * ui.view.w / sz.w; ui.view.y = d.vy - (e.clientY - ui.downAt.y) * ui.view.h / sz.h;
       planViewMove(); return;
@@ -1177,6 +1250,12 @@ function initPlan() {
     if (d.mode === 'beam') { beamDragEnd(d); return; }
     if (d.mode === 'sofd') { const s = sofAll().find(q => q.id === d.id); if (s && d.live) { const fd = s.d; s.d = d.d0; mutate(() => { s.d = fd; }); } if (s) sofPick(s.id); return; }
     if (d.mode === 'ctmove') { if (d.live) { undoStack.push(d.snap); redoStack = []; save(); render(); } return; }
+    if (d.mode === 'wallpen') {
+      ui.sketch = null; if (!ui.drawWalls) { renderPlan(); return; }
+      if (d.live) { d.pts.push(ui.mouse); wallSketch(d.pts); return; }
+      if (!ui.drawing) { startWallChain(wallSnap(ui.mouse)); renderPlan(); } else commitWallSegment();
+      return;
+    }
     if (d.mode === 'walltap' && ui.drawWalls) {
       if (!ui.drawing) { startWallChain(wallSnap(ui.mouse)); renderPlan(); }
       else commitWallSegment();
