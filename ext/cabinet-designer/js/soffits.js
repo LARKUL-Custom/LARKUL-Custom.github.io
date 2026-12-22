@@ -83,9 +83,12 @@ function sofNextTo(s, a, dir) {
 // out that face is), or shut (at a wall, or into a soffit as deep or deeper beside it: the crown dies into its side).
 function sofOpenEnds(s) {
   const F = typeof wallFaces === 'function' ? wallFaces(s.wall, +s.side || 1) : { lo: -1e9, hi: 1e9 }, { a0, a1 } = sofSpan(s);
-  const end = (a, dir, free) => { const q = sofNextTo(s, a, dir); if (!q) return { ret: free, back: 0 }; return +q.d >= +s.d - 0.01 ? { ret: false, back: 0 } : { ret: true, back: +q.d }; };
+  // 0.64.664 (Ayden 2026-12-22, Covered Bridge: "molding needs to join at a 45 degree angle ... no clipping through each
+  // other"): crown on the shallower soffit too = its return comes back to the face of that crown (bm = its depth), where
+  // the two crowns miter (view3d intoRet). It came back to the soffit's face, behind that crown, and ran through it.
+  const end = (a, dir, free) => { const q = sofNextTo(s, a, dir); if (!q) return { ret: free, back: 0, bm: 0 }; const qm = q.mold && molding(q.mold); return +q.d >= +s.d - 0.01 ? { ret: false, back: 0, bm: 0 } : { ret: true, back: +q.d, bm: qm ? +qm.d || 0 : 0 }; };
   const S0 = end(a0, -1, a0 > F.lo + 0.5 || !sofEndShut(s, a0, -1)), E1 = end(a1, 1, a1 < F.hi - 0.5 || !sofEndShut(s, a1, 1));
-  return { retS: S0.ret, retE: E1.ret, backS: S0.back, backE: E1.back };
+  return { retS: S0.ret, retE: E1.ret, backS: S0.back, backE: E1.back, bmS: S0.bm, bmE: E1.bm };
 }
 /* 0.64.590 (Ayden 2026-12-18, Covered Bridge: "the soffits need to have less than a 1/4" between the end of the first crown
    and the soffit" and "change all the soffits to 16" at least"): a soffit set to Fit the crown (s.fit) follows the crown
@@ -93,6 +96,7 @@ function sofOpenEnds(s) {
    at that crown's front edge (flush), never less deep than its Min depth (s.dMin, 16" unless typed). With no crowned
    cabinet under it, it keeps the size it has. */
 const SOF_FIT_MIN = 16;
+const sofPast = s => (s && +s.past > 0 ? +s.past : 0);
 function sofFitOf(s) {
   if (!s.fit || typeof moldingRuns !== 'function') return null;
   const { a0, a1 } = sofSpan(s), sd = +s.side || 1;
@@ -100,7 +104,9 @@ function sofFitOf(s) {
   if (!R.length) return null;
   const top = Math.max(...R.map(r => (r.z || 0) + (r.h || 0))), front = Math.max(...R.map(r => (r.fz || 0) - (r.inset || 0) + ((r.m && r.m.d) || 0)));
   const min = s.dMin !== undefined && s.dMin !== '' && +s.dMin > 0 ? +s.dMin : SOF_FIT_MIN;
-  return { tall: r3(sofTop(s) - top), d: r3(Math.max(min, front)) };
+  // 0.64.664 (Ayden 2026-12-22, Covered Bridge only: "have it go 1/4 past the molding"): Past the crown (s.past) sets the
+  // face that far out in front of the crown's front edge; 0 (flush) unless typed, so other jobs keep theirs.
+  return { tall: r3(sofTop(s) - top), d: r3(Math.max(min, front + sofPast(s))) };
 }
 // Run in mutate: each soffit with a crown has one placed run (g.sof) on its top front edge; its spot and size follow
 // the soffit, everything else on it (texture, tiers) stays as set. Runs whose soffit is gone or has no crown go.
@@ -115,7 +121,7 @@ function soffitSync() {
     const m = molding(s.mold), { a0, a1 } = sofSpan(s), e = sofOpenEnds(s);
     let g = G.find(x => x.sof === s.id);
     if (!g) { g = { id: uid('gm'), sof: s.id }; G.push(g); }
-    Object.assign(g, { wall: s.wall, side: +s.side || 1, off: r3(a0), len: r3(a1 - a0), mold: s.mold, z: r3(Math.max(0, sofTop(s) - (+m.h || 3))), d: r3(Math.max(0, +s.d - 0.75)), retS: e.retS, retE: e.retE, backS: r3(e.backS), backE: r3(e.backE) });
+    Object.assign(g, { wall: s.wall, side: +s.side || 1, off: r3(a0), len: r3(a1 - a0), mold: s.mold, z: r3(Math.max(0, sofTop(s) - (+m.h || 3))), d: r3(Math.max(0, +s.d - 0.75)), retS: e.retS, retE: e.retE, backS: r3(e.backS + (e.retS ? e.bmS : 0)), backE: r3(e.backE + (e.retE ? e.bmE : 0)) });
     // 0.64.623: its crown is in the soffit's ghost option, or gives way with it.
     ['gplan', 'gplOut'].forEach(k => { if (s[k]) g[k] = s[k]; else delete g[k]; });
     keep.add(g.id);
@@ -144,6 +150,7 @@ function soffitRef(id) {
     get gplan() { return s.gplan || ''; }, set gplan(v) { v = String(v || '').trim(); if (v) { s.gplan = v; delete s.gplOut; if (typeof gplEnsure === 'function') gplEnsure(v); } else delete s.gplan; },
     get gplOut() { return s.gplOut || ''; }, set gplOut(v) { v = String(v || '').trim(); if (v && !s.gplan) { s.gplOut = v; if (typeof gplOutOf === 'function') gplOutOf(s).forEach(gplEnsure); } else delete s.gplOut; },
     get fit() { return !!s.fit; }, set fit(v) { if (v) s.fit = true; else delete s.fit; },
+    get past() { return sofPast(s); }, set past(v) { if (v === '' || v === null || !isFinite(v) || !(+v > 0)) delete s.past; else s.past = +v; },
     get dMin() { return s.dMin !== undefined && s.dMin !== '' ? +s.dMin : SOF_FIT_MIN; }, set dMin(v) { if (v === '' || v === null || !isFinite(v)) delete s.dMin; else s.dMin = Math.max(0, +v); },
   };
 }
@@ -156,7 +163,7 @@ function sofRow(s, i, withWall) {
     ${fld('From left', R, 'left', ref.left, 'len')}${fld('Length', R, 'len', ref.len, 'len')}${fld('Cab gap', R, 'gap', sofGap(s), 'len', { title: 'Cabinets under the soffit stay this far below it, room for their crown (the room\'s Cabinets off the ceiling unless typed; 0: right up to it)' })}
     ${fld('Crown', R, 'mold', s.mold || '', 'select', { options: mo })}
     ${fld('Ghost option', R, 'gplan', s.gplan || '', 'text', { ph: 'None: in the job', title: 'A ghost option this soffit is in: drawn while the option is shown, priced only as its What if' })}${s.gplan ? '' : fld('Gives way to', R, 'gplOut', s.gplOut || '', 'text', { ph: 'None', title: 'A ghost option that stands in for this soffit: while it is shown (or tried) this soffit is left out' })}
-    ${fld('Fit crown', R, 'fit', !!s.fit, 'bool', { title: 'Bottom on the top of the crown on the cabinets under it, face flush with that crown\'s front (Depth and Tall follow it)' })}${s.fit ? fld('Min depth', R, 'dMin', ref.dMin, 'len', { title: 'Never less deep than this' }) : ''}</div></div>`;
+    ${fld('Fit crown', R, 'fit', !!s.fit, 'bool', { title: 'Bottom on the top of the crown on the cabinets under it, face flush with that crown\'s front (Depth and Tall follow it)' })}${s.fit ? fld('Min depth', R, 'dMin', ref.dMin, 'len', { title: 'Never less deep than this' }) + fld('Past the crown', R, 'past', ref.past, 'len', { title: 'Face this far out in front of the crown below (0 = flush)' }) : ''}</div></div>`;
 }
 function soffitBox() {
   const A = sofList(), drawing = !!ui.sofDraw;
@@ -272,6 +279,7 @@ function sofStart() {
   if (ui.mdim && typeof mdStop === 'function') mdStop();
   if (ui.flrDraw && typeof flrStop === 'function') flrStop();
   if (ui.stDraw && typeof stdStop === 'function') stdStop();
+  if (ui.stBox && typeof stbStop === 'function') stbStop();
   ui.sofDraw = { a: null, at: null };
   if (ui.tab !== 'room') ui.tab = 'room'; // started from the Molding page
   if (ui.viewMode !== 'plan') setView('plan');

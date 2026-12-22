@@ -401,6 +401,7 @@ function cabinetMeshes(c, opts = {}) {
   if (c && c.partEdits && typeof partsOff3d === 'function') partsOff3d(c, g);
   if (c && c.partEdits && typeof partMoves3d === 'function') partMoves3d(c, g);
   if (c && c.hoodBands && typeof hoodBands3d === 'function') hoodBands3d(c, g);   // 0.64.590 metal bands (hood.js)
+  if (c && c.hoodBoards && typeof hoodBoards3d === 'function') hoodBoards3d(c, g);   // 0.64.657 board seams (hood.js), before trim
   if (c && c.hoodCorner && typeof hoodCorner3d === 'function') hoodCorner3d(c, g);   // 0.64.623 metal corner bead (hood.js)
   return g;
 }
@@ -1165,6 +1166,8 @@ class Viewer3D {
       if (!this.raf) this.raf = this.win().requestAnimationFrame(() => { this.raf = 0; this.draw(true); });
       return;
     }
+    // 0.64.660: is this frame's shade baked (realbake.js)?
+    if (typeof rbPre === 'function') rbPre(this);
     if (this.walk && typeof walkHwCull === 'function') { walkHwCull(this); if (typeof walkRes === 'function') walkRes(this); }
     else if (this.hwKeep) hwCull3(this);
     if (this.prBudget && !this.walk && typeof touchRes3 === 'function') touchRes3(this);
@@ -1175,8 +1178,10 @@ class Viewer3D {
     // 0.64.454: Walk's shadows a light or two a frame (walk3d.js); WALK.shL: the walk file looking round after an opening.
     if (typeof walkShadowStep === 'function' && (this.walk || WALK.shL || WALK.shQ)) walkShadowStep(this);
     // 0.64.470: mirrors show their reflection (taken only when something changed, real3d.js mirOn3) for this frame.
+    // 0.64.660: the parts take their baked shade for this frame only (realbake.js).
+    const rbs = typeof rbIn === 'function' && this.real && !this.walk ? rbIn(this) : null;
     const mir = this.real && typeof mirOn3 === 'function' ? mirOn3(this) : null;
-    try { this.renderer.render(this.scene, this.cam); if (this.real && typeof realAO === 'function') realAO(this); } finally { if (mir) mirOff3(mir); }
+    try { this.renderer.render(this.scene, this.cam); if (this.real && typeof realAO === 'function') realAO(this); } finally { if (mir) mirOff3(mir); if (rbs && typeof rbOut === 'function') rbOut(rbs); }
     if (typeof keepLooks3 === 'function') keepLooks3(this);
   }
   // Realistic look: tone mapping, soft shadows from one sun and reflections from a soft studio around the room.
@@ -1407,7 +1412,12 @@ function lightRig3(v, again) {
   RIG3.S.forEach(k => { hi[k] = Math.max(hi[k] || 0, cur[k] || 0, FIX[k] || 0); });
   const sOk = sum(hi, RIG3.S) <= Math.max(units - 6, sum(cur, RIG3.S));
   RIG3.S.forEach(k => { want[k] = sOk ? hi[k] : (cur[k] || 0); });
-  RIG3.P.forEach(k => { hi[k] = Math.max(hi[k] || 0, step(cur[k] || 0)); });
+  // 0.64.659 (Ayden 2026-12-22: "starting a joined room still takes forever"): a lamp that casts a shadow can give it up
+  // (Walk hands the house's few shadows to the lamps nearest you, walk3d.js walkShadowPlan; the sun at night), and then
+  // three.js counts it as a plain lamp. Covered Bridge's 4 shadowed cans went plain as the walk started (17 plain spots
+  // -> 21, filled to 24 not 20), so every look was built a second time (Walk start 82 shaders, now 43). The plain set is
+  // filled for every lamp of the kind, shadowed or not, so a shadow changing hands never needs new looks.
+  RIG3.P.forEach(k => { hi[k] = Math.max(hi[k] || 0, step((cur[k] || 0) + (cur[k + '+'] || 0))); });
   const pOk = sum(hi, RIG3.P) <= 64;
   RIG3.P.forEach(k => { want[k] = pOk ? Math.max(hi[k], cur[k] || 0) : (cur[k] || 0); });
   const key = RIG3.S.concat(RIG3.P).map(k => want[k] - (cur[k] || 0)).join(',');

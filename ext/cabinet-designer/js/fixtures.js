@@ -1084,6 +1084,9 @@ function fixtWall3(w, g, wm, edges, only = fixtHole) {
     geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
     geo.computeBoundingBox(); geo.computeBoundingSphere();
     const m = new THREE.Mesh(geo, wm);
+    // 0.64.665 (Ayden 2026-12-22, Tracy Argyle: "cant walk into the kitchen"): Walk bumps into a mesh's box, and one mesh
+    // for the whole wall made its box fill every doorway. Walk takes the wall's own cells instead (walkSolids).
+    m.userData.walkBoxes = rects.map(r => [r.a0 - L / 2, r.z0, -t / 2, r.a1 - L / 2, r.z1, t / 2]);
     if (edges && !R3) m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat3()));
     out.push(m);
   }
@@ -1205,7 +1208,7 @@ function fixt3d(v, selCol, only) {
     if (vc && !(v.oneRoom && w.hidden)) { const cg = wallGroup(w, vc.side, vc.side === 1 ? vc.off : vc.off + vc.w); curtain3(vc, cg, hot); v.root.add(tag(cg)); }
     if (fixtHole(f)) {
       // In the wall: glass for a window, a closed slab for a door, and a thin casing on both faces.
-      const grp = wallGroup(w, 1, 0, -w.thick), T = w.thick, [a0, a1, z0, z1] = fixtInner(f), iw = a1 - a0, ih = z1 - z0, c = f.bare ? 0 : CASE;
+      const grp = wallGroup(w, 1, 0, -w.thick), T = w.thick, [a0, a1, z0, z1] = fixtInner(f), iw = a1 - a0, ih = z1 - z0, c = f.bare || (typeof stairCasedHere === 'function' && stairCasedHere(f, w)) ? 0 : CASE;
       fixtBlackout3(v, f, w, grp, T, a0, a1, z0, z1);
       // 0.64.570: a Trim style's casing (ogee or fluted, header cap, rosettes, plinths, stool and apron; roomtrim.js), round
       // a model window or door too; it takes the place of the thin casing below.

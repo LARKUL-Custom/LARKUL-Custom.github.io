@@ -359,7 +359,19 @@ function wallByLength(deg) {
   commitWallSegment(); ui.shift = shift; ui.typed = '';
   const nb = $('#walllen'); if (nb) nb.value = '';
 }
+/* 0.64.665: the walls being drawn changed under the chain (undo, a wall deleted while drawing). The chain kept the ids
+   of walls that were gone, so the next corner put the walls it had stretched back where they were first and then gave
+   up (applyWallChain), leaving the new wall unjoined. Undo takes walls off the end of the chain: drawing goes on from
+   the last wall still there. A wall gone from the middle (deleted) ends the chain; the next tap starts a new one. */
+function wallChainFit() {
+  const ch = ui.drawing && ui.drawing.chain; if (!ch) return;
+  const k = ch.ids.findIndex(id => !wall(id)); if (k < 0) return;
+  if (ch.ids.slice(k).some(id => wall(id))) { ui.drawing = null; ui.typed = ''; return; }
+  ch.ids.length = k; ch.pts.length = k + 1; ch.pins.length = k + 1;
+  const p = ch.pts[k]; ui.drawing = { ...ui.drawing, x: p.x, y: p.y }; ui.typed = '';
+}
 function commitWallSegment() {
+  wallChainFit();
   const e = wallPreviewEnd(); if (!e) return;
   const st = ui.drawing; if (Math.hypot(e.x - st.x, e.y - st.y) < 1) return;
   const rm = curRoom(), first = st.first || { x: st.x, y: st.y }, ch = st.chain || { pts: [{ x: r3(st.x), y: r3(st.y) }], ids: [], pins: [null] };
@@ -690,8 +702,8 @@ function wallPreviewBand(e) {
   const G = wallChainGeom(ch.pts.concat([{ x: e.x, y: e.y }]), ts, ch.pins.concat([ch.center ? null : cabWallPin({ x: r3(e.x), y: r3(e.y) }, ch.ids)]), ch.ids, ch.center, ch.sgFix);
   return G ? { ...G.segs[G.segs.length - 1], t } : null;
 }
-function startWalls() { ui.placeLight = false; ui.drawMold = false; ui.moldFrom = null; ui.drawWalls = true; ui.placing = null; ui.ghost = null; ui.drawing = null; ui.typed = ''; if (ui.viewMode !== 'plan') setView('plan'); else renderRoom(); }
-function stopWalls() { ui.drawWalls = false; ui.drawing = null; ui.typed = ''; renderRoom(); }
+function startWalls() { ui.placeLight = false; ui.drawMold = false; ui.moldFrom = null; ui.drawWalls = true; ui.placing = null; ui.ghost = null; ui.drawing = null; ui.typed = ''; if (ui.viewMode !== 'plan') setView('plan'); else renderRoom(); renderProps(); }
+function stopWalls() { ui.drawWalls = false; ui.drawing = null; ui.typed = ''; renderRoom(); renderProps(); } // renderProps: the wall panel's Stop drawing (0.64.665)
 // Drawing molding: click along a wall face to start, click again to end the run, and keep clicking to chain more.
 // Each run follows one wall; a click on another wall starts a new run there.
 // 0.64.309 (Ayden 2026-12-08: "i want the right click to stop it but not cancel the run or stop drawing molding, the
@@ -817,13 +829,16 @@ function renderHint() {
     const selName = !sel ? '' : sel.type === 'cab' ? (c ? `${LBL[c.id] || ''} ${c.name}` : '') : sel.type === 'wall' ? (wall(sel.id) ? wallName(wall(sel.id)) : '') : sel.type === 'shape' ? ((shapeById(sel.id) || {}).name || 'Shape') : sel.type === 'fixt' ? (fixtById(sel.id) ? fixtName(fixtById(sel.id)) : '') : '';
     const none = b('sel-none', '✕', ' ghost', '');
     let html = '';
-    if (ui.drawWalls) html = `<span class="tb-msg">${ui.drawing ? 'Tap the next corner, draw with the Pencil, or type a length and tap an arrow.' : 'Tap to start a wall, or draw the walls with the Pencil.'}</span>${ui.drawing ? lenBox : ''}${stop}`;
+    // 0.64.665 (Ayden 2026-12-22, iPad: "i want a button that says stop drawing right next to the delete wall button"):
+    // drawing walls ends with Stop drawing, and a picked wall shows Delete wall beside it.
+    const wSel = sel && sel.type === 'wall' && wall(sel.id);
+    if (ui.drawWalls) html = `<span class="tb-msg">${ui.drawing ? 'Tap the next corner, draw with the Pencil, or type a length and tap an arrow.' : 'Tap to start a wall, or draw the walls with the Pencil.'}</span>${ui.drawing ? lenBox : ''}${wSel ? b('wall-del', `${icon('trash')}Delete wall`, ' danger', sel.id) : ''}${b('walls-stop', 'Stop drawing', ' primary')}`;
     else if (what) html = `<span class="tb-msg">Placing <b>${esc(what.name)}</b>. Tap near a wall.</span>${stop}`;
     else if (ui.topEdit && cab(ui.topEdit)) html = `<span class="tb-msg">Editing the top of <b>${esc(LBL[ui.topEdit] || '')}</b>. Drag a point, hold a point for more.</span>${stop}`;
     else if (ui.drawMold) html = `<span class="tb-msg">${ui.moldFrom ? `Tap where the ${ui.drawMold === 'top' ? 'top' : 'run'} ends.` : `Tap a wall where the ${ui.drawMold === 'top' ? 'top' : 'molding'} starts.`}</span>${stop}`;
     else if (ui.placeLight) html = `<span class="tb-msg">${ui.placeLight === 'strip' ? 'Tap each cabinet that gets an LED strip.' : 'Tap where each ceiling light goes.'}</span>${stop}`;
     else if (multi.length > 1) html = `<span class="tb-msg"><b>${multi.length} cabinets</b></span>${b('sel-del', `${icon('trash')}Delete ${multi.length}`, ' danger')}${none}`;
-    else if (selName) html = `<span class="tb-msg"><b>${esc(selName)}</b></span>${c ? b('ed-open', `${icon('edit')}Edit`, '', c.id) : ''}${b('sel-del', `${icon('trash')}Delete`, ' danger')}${none}`;
+    else if (selName) html = `<span class="tb-msg"><b>${esc(selName)}</b></span>${c ? b('ed-open', `${icon('edit')}Edit`, '', c.id) : ''}${b('sel-del', `${icon('trash')}${wSel ? 'Delete wall' : 'Delete'}`, ' danger')}${none}`;
     // Rebuilt only when it changes, so the Length box keeps its keyboard and what is typed while the plan redraws.
     if (h._html !== html) { h.innerHTML = html; h._html = html; }
     h.hidden = !html; h.classList.toggle('idle', !html);
@@ -853,6 +868,21 @@ function renderHint() {
   else { h.innerHTML = 'Drag cabinets from the left onto a wall. Drag a cabinet to slide it. Click a wall to move or resize it. Drag empty space to pan, scroll to zoom.'; h.classList.add('idle'); }
 }
 // Snapshot of wall ends and cabinet offsets, so a drag can be redone from the start on every move.
+/* 0.64.665 (Ayden 2026-12-22, iPad: "when deleting walls sometimes it randomly cuts other walls short or makes them way
+   longer"): a tap that picks a wall also starts dragging it, and the drag went live after 4 px. A fingertip rolls more
+   than that on a tap, so picking a wall slid it a grid step or more and stretched or shortened the walls joined to it
+   (moveWall carries them). Under the wall it barely showed; deleting the wall then showed the walls beside it too long or
+   too short. A press now has to move as far as the pointer is rough before any drag on the plan starts: a finger 14 px,
+   the Pencil 8 px, a mouse 4 px as before. Covers every plan drag (walls, wall ends, cabinets, windows, shapes...). */
+const DRAG_START_PX = { touch: 14, pen: 8 };
+const dragStartPx = kind => DRAG_START_PX[kind] || 4;
+// A drag stopped part way (a second finger came down to pinch): everything goes back to where it was at the press.
+function dragCancel(d) {
+  if (!d || !d.live) return;
+  if (d.st) restoreWallState(d.st);
+  else if (d.snap) { const keepRoom = S.roomId; jobRev++; S = attachRoom(JSON.parse(d.snap)); if (S.rooms.some(r => r.id === keepRoom)) S.roomId = keepRoom; fixSel(); }
+  render();
+}
 function wallSnapState() { return { walls: S.walls.map(w => ({ x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 })), offs: S.cabinets.map(c => c.off) }; }
 function restoreWallState(st) { S.walls.forEach((w, i) => Object.assign(w, st.walls[i])); S.cabinets.forEach((c, i) => { c.off = st.offs[i]; }); }
 let lastDown = null;
@@ -990,14 +1020,15 @@ function initPlan() {
   };
   plan.addEventListener('pointerdown', e => {
     if (dnd) return;
-    ui.touchDown = e.pointerType === 'touch';
+    ui.touchDown = e.pointerType === 'touch'; ui.downKind = e.pointerType;
     if (e.pointerType === 'touch') {
       // A first finger starts fresh: a finger whose lift never reached the plan must not turn one-finger drags into a pinch.
       if (e.isPrimary) { touches.clear(); pinch = null; }
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touches.size > 1) {
         try { plan.setPointerCapture(e.pointerId); } catch (_) {}
-        if (ui.drag && ui.drag.live) end(); else ui.drag = null;
+        // 0.64.665: the first finger's drag is taken back, not kept: a pinch is a zoom, never a move.
+        if (ui.drag && ui.drag.live) dragCancel(ui.drag); ui.drag = null;
         lastDown = null;
         const m = pinchAt(); pinch = { ...m, view: { ...ui.view }, world: toWorld({ clientX: m.x, clientY: m.y }) };
         return;
@@ -1005,7 +1036,7 @@ function initPlan() {
     }
     const p = toWorld(e); ui.mouse = p; ui.shift = e.shiftKey;
     try { plan.setPointerCapture(e.pointerId); } catch (_) {}
-    ui.downAt = { x: e.clientX, y: e.clientY };
+    ui.downAt = { x: e.clientX, y: e.clientY }; ui.downW = p;
     // Right-click finishes drawing walls (or stops placing a cabinet).
     if (e.button === 2 && ui.drawWalls) { stopWalls(); return; }
     if (e.button === 2 && ui.drawMold) { moldDrawBack(); return; }
@@ -1134,8 +1165,14 @@ function initPlan() {
       v.x = pinch.world.x - (m.x - sz.left) / sz.w * v.w; v.y = pinch.world.y - (m.y - sz.top) / sz.h * v.h;
       planViewMove(); return;
     }
-    const p = toWorld(e); ui.mouse = p; ui.shift = e.shiftKey;
-    const d = ui.drag, moved = () => Math.hypot(e.clientX - ui.downAt.x, e.clientY - ui.downAt.y) >= 4;
+    /* 0.64.665: picking a wall or cabinet opens its panel, which can move or zoom the plan under the finger (on the iPad
+       the side panel opens over it). A drag measured from where the press was in the old plan jumped: one tap on a wall
+       slid it 55" and stretched the walls joined to it. A drag that moves things is measured from the press as the plan
+       is drawn now, so it moves only as far as the pointer does. */
+    let p = toWorld(e);
+    if (ui.drag && ui.drag.snap && ui.downW && ui.downAt) { const q = toWorld({ clientX: ui.downAt.x, clientY: ui.downAt.y }); p = { x: p.x - (q.x - ui.downW.x), y: p.y - (q.y - ui.downW.y) }; }
+    ui.mouse = p; ui.shift = e.shiftKey;
+    const d = ui.drag, moved = () => Math.hypot(e.clientX - ui.downAt.x, e.clientY - ui.downAt.y) >= dragStartPx(ui.downKind);
     if (d && d.mode === 'topnode') { if (!d.live && !moved()) return; d.live = true; topEditMove(d, p, e.shiftKey); renderPlan(); return; }
     if (d && d.mode === 'resize') {
       if (!d.live && !moved()) return;

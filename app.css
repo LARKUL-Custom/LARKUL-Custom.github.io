@@ -46,7 +46,10 @@ code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; font-
 a { color: var(--accent); }
 .muted { color: var(--muted); margin: 2px 0 0; }
 
-.layout { display: flex; height: 100vh; }
+.layout { display: flex; height: 100%; }
+/* The phone/iPad app: the page itself never scrolls (each part scrolls inside), so it can't be slid up and down.
+   100vh was taller than the screen on iPad (Safari's bar, and a part of a pixel at a computer's width). */
+html:has(body.standalone), body.standalone { overflow: hidden; overscroll-behavior: none; }
 
 /* ---- sidebar ---- */
 .sidebar {

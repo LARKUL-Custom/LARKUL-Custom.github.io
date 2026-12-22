@@ -504,6 +504,56 @@ function hoodCornerRef(id) {
     },
   });
 }
+/* ---------- Boards across a hood (0.64.657) ----------
+   Ayden 2026-12-22 (Covered Bridge #110, the designer's picture: a tapered oak hood clad in level boards; then "needs to
+   look like veneer not this" about a picture of boards): the hood keeps its own wood (the real veneer scan, grain run level
+   with the Grain pick) and shows a thin seam between boards every c.hoodBoards.w inches up from c.hoodBoards.from (its bottom when blank), across the
+   front and down both sides, lying on the hood as built (a sloped, bent or bell front, a skirt standing out). Look only,
+   like the bands: the cut list keeps the hood's own parts. */
+const HOOD_SEAM = { h: 0.0625, out: 0.012, color: 0x2b2016 };
+function hoodSeamMat() { return hoodSeamMat.m || (hoodSeamMat.m = new THREE.MeshStandardMaterial({ color: HOOD_SEAM.color, roughness: 0.95, metalness: 0, side: THREE.DoubleSide })); }
+// The outermost face of the hood's 3D along a ray from outside at (x, y, z) in direction dir (cabinet group's own axes).
+function hoodHit3d(g, meshes) {
+  const rc = new THREE.Raycaster();
+  return (o, dir) => { rc.set(g.localToWorld(o.clone()), dir.clone().transformDirection(g.matrixWorld)); const h = rc.intersectObjects(meshes, false)[0]; return h ? g.worldToLocal(h.point.clone()) : null; };
+}
+function hoodBoards3d(c, g) {
+  const bw = +((c.hoodBoards || {}).w) || 0; if (!(bw >= 2) || typeof THREE === 'undefined') return;
+  const meshes = []; g.updateMatrixWorld(true);
+  g.traverse(o => { if (o.isMesh && o.visible !== false && !o.userData.trim) meshes.push(o); });
+  if (!meshes.length) return;
+  const hit = hoodHit3d(g, meshes), W = c.w, D = c.d, half = HOOD_SEAM.h / 2, step = 0.5, pos = [];
+  // One thin ribbon through points P (each a Vector3 on the face) pushed out along n (front +z, sides -x / +x).
+  const ribbon = (P, n) => { for (let i = 1; i < P.length; i++) { const a = P[i - 1].clone().addScaledVector(n, HOOD_SEAM.out), b = P[i].clone().addScaledVector(n, HOOD_SEAM.out);
+    if (a.distanceTo(b) > step * 3) continue;   // a gap in the face (past its edge): no seam across it
+    pos.push(a.x, a.y - half, a.z, b.x, b.y - half, b.z, b.x, b.y + half, b.z, a.x, a.y - half, a.z, b.x, b.y + half, b.z, a.x, a.y + half, a.z); } };
+  // The first board starts at c.hoodBoards.from (the top of a skirt band, say), else at the hood's bottom.
+  const y0 = Math.max(0, +c.hoodBoards.from || 0);
+  for (let y = y0 > 0.25 ? y0 : bw; y < c.h - 0.25; y += bw) {
+    const F = [];
+    for (let x = 0.02; x <= W - 0.02 + 1e-6; x += step) { const p = hit(new THREE.Vector3(x, y, D + 24), new THREE.Vector3(0, 0, -1)); if (p) F.push(p); }
+    ribbon(F, new THREE.Vector3(0, 0, 1));
+    [[-1, -24], [1, W + 24]].forEach(([s, x0]) => {
+      const L = [];
+      for (let z = D - 0.02; z >= 0.25; z -= step) { const p = hit(new THREE.Vector3(x0, y, z), new THREE.Vector3(-s, 0, 0)); if (p) L.push(p); }
+      ribbon(L, new THREE.Vector3(s, 0, 0));
+    });
+  }
+  if (!pos.length) return;
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.computeVertexNormals();
+  const o = new THREE.Mesh(geo, hoodSeamMat()); o.userData.layer = 'fronts'; o.userData.trim = true; o.receiveShadow = true; g.add(o);
+}
+function hoodBoardsRef(id) {
+  const c = cab(id); if (!c) return null;
+  return new Proxy({}, {
+    get: (_, k) => k === 'w' ? (c.hoodBoards ? +c.hoodBoards.w || 0 : 0) : k === 'from' ? (c.hoodBoards ? +c.hoodBoards.from || 0 : 0) : undefined,
+    set: (_, k, v) => {
+      if (k === 'w') { const w = +v || 0; if (w >= 2) c.hoodBoards = { ...(c.hoodBoards || {}), w: Math.min(24, w) }; else delete c.hoodBoards; }
+      if (k === 'from' && c.hoodBoards) { const f = Math.max(0, Math.min(c.h, +v || 0)); if (f) c.hoodBoards.from = f; else delete c.hoodBoards.from; }
+      return true;
+    },
+  });
+}
 // The Hood tab's box: one row per band, and Add a band.
 function hoodBandBox(c) {
   const L = Array.isArray(c.hoodBands) ? c.hoodBands : [], mets = (typeof LIGHT_METALS !== 'undefined' ? LIGHT_METALS.filter(x => x.v) : [{ v: HOOD_BAND.color, l: 'Aged brass' }]);
@@ -511,7 +561,8 @@ function hoodBandBox(c) {
     ${L.map((b, i) => `<div class="tightgrid">${fld('Up from bottom', 'hband:' + c.id + ':' + i, 'z', b.z, 'len')}${fld('Tall', 'hband:' + c.id + ':' + i, 'h', b.h, 'len')}${fld('Metal', 'hband:' + c.id + ':' + i, 'color', b.color || HOOD_BAND.color, 'select', { options: mets })}<button class="btn sm ghost icon-only" data-act="hood-band-del" data-id="${c.id}|${i}" title="Remove this band" aria-label="Remove band ${i + 1}">${icon('trash')}</button></div>`).join('')}
     <div class="row-actions"><button class="btn sm" data-act="hood-band-add" data-id="${c.id}">${icon('plus')}Add a band</button></div>
     <div class="tightgrid">${fld('Corner bead', 'hcorner:' + c.id, 'on', hoodCornerRef(c.id).on, 'select', { options: [{ v: '', l: 'None' }, ...mets] })}${c.hoodCorner ? fld('Corner trim', 'hcorner:' + c.id, 'kind', hoodCornerRef(c.id).kind, 'select', { options: [{ v: 'bead', l: 'Round bead' }, { v: 'flat', l: 'Flat strip on the front' }] }) : ''}${c.hoodCorner ? (c.hoodCorner.flat ? fld('Strip width', 'hcorner:' + c.id, 'fw', hoodCornerRef(c.id).fw, 'len') : fld('Bead size', 'hcorner:' + c.id, 'd', hoodCornerRef(c.id).d, 'len')) : ''}</div>
-    <div class="note">A metal strap around the front and both sides (brass trim), 1/8" proud of the face, in and out with curved sides. Corner trim runs down both front corners, following their curve: a round bead, or a flat strip on the front face (cut from sheet to the curve, no bending). Look only: not priced.</div></div>`;
+    <div class="tightgrid">${fld('Boards across, every', 'hboards:' + c.id, 'w', hoodBoardsRef(c.id).w || '', 'len', { blank: true, ph: 'none' })}${c.hoodBoards ? fld('First board starts up', 'hboards:' + c.id, 'from', hoodBoardsRef(c.id).from || '', 'len', { blank: true, ph: 'at the bottom' }) : ''}</div>
+    <div class="note">A metal strap around the front and both sides (brass trim), 1/8" proud of the face, in and out with curved sides. Boards across draws a seam between level boards (set the hood's Grain to Horizontal too). Corner trim runs down both front corners, following their curve: a round bead, or a flat strip on the front face (cut from sheet to the curve, no bending). Look only: not priced.</div></div>`;
 }
 function hoodBandRef(id) { const [cid, i] = String(id).split(':'), c = cab(cid); return c && Array.isArray(c.hoodBands) ? c.hoodBands[+i] || null : null; }
 function hoodBandAct(a, id) {

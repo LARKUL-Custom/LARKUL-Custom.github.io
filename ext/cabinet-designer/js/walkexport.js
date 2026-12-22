@@ -222,6 +222,7 @@ function wxUserData(o) {
   // 0.64.21: hinge links and guide middle members follow their door or drawer (hwFollow) in the file too.
   if (u.hwLink) out.hwLink = u.hwLink; if (u.hwP) out.hwP = u.hwP; if (u.hwHalf) out.hwHalf = true;
   if (u.cabId) out.cabId = u.cabId;
+  if (Array.isArray(u.walkBoxes)) out.walkBoxes = u.walkBoxes.map(a => a.slice());   // 0.64.665: a wall's doorways stay open
   // 0.64.470: a mirror's glass and the room's box its reflection lines up with (real3d.js).
   if (Array.isArray(u.mir)) out.mir = u.mir.slice();
   if (u.open && u.cabId) {
@@ -730,17 +731,11 @@ function wxPlayer(W) {
     if (sl) { sl.disabled = WXP.noDay; sl.parentElement.title = WXP.noDay ? 'No daylight with Lights only' : 'Time of day'; }
     v.fitShadow(); v.renderer.shadowMap.needsUpdate = true; v.requestRender();
   };
-  const LIGHTS = [['day', 'Daylight + lights'], ['night', 'Lights only'], ['win', 'Window light only']];
   const walkUI0 = walkUI;
   walkUI = function (v2, on) {
     walkUI0(v2, on);
-    const lb = on && WALK.ui && WALK.ui.querySelector('[data-walk=lights]'); if (!lb) return;
-    const lab = document.createElement('label'); lab.className = 'walklight'; lab.title = 'Light in the room';
-    lab.innerHTML = `<select aria-label="Light">${LIGHTS.map(([k, t]) => `<option value="${k}"${k === WXP.mode ? ' selected' : ''}>${t}</option>`).join('')}</select>`;
-    lb.before(lab);
-    const sel = lab.querySelector('select');
-    ['pointerdown', 'click'].forEach(t => lab.addEventListener(t, e => e.stopPropagation()));
-    sel.addEventListener('change', () => { wxLightMode(sel.value); sel.blur(); walkNote(LIGHTS.find(x => x[0] === sel.value)[1]); });
+    if (!on || !WALK.ui) return;
+    // 0.64.665 (Ayden 2026-12-22: too many options): no Light picker on the bar; the file keeps the light picked in the app.
     wxLightMode(WXP.mode);
   };
   // Walk only: no Stop walking (the button is hidden, Esc only leaves full screen); a room picked from the list is
@@ -911,7 +906,7 @@ button,select,input{touch-action:manipulation}
 .wx-wrap:has(.walkui) .wx-bar{left:auto;right:max(12px,env(safe-area-inset-right));transform:none}
 .wx-wrap:has(.walkui) .wx-bar:not(:has(select)){display:none}
 .wx-log{position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));z-index:30;background:rgba(150,20,20,.92);color:#fff;font-size:12px;line-height:1.35;border-radius:8px;padding:6px 10px;max-height:30vh;overflow:auto}
-@media (max-width:560px){.walkhelp .walkhelp-row{grid-template-columns:20px 1fr;gap:0 10px}.walkhelp .walkhelp-row span{grid-column:2}}
+@media (max-width:560px){.walkhelp .walkhelp-row{grid-template-columns:20px 1fr;gap:0 10px;padding:3px 0}.walkhelp .walkhelp-row span{grid-column:2}.walkhelp .walkhelp-sec{margin:8px 0 2px}.walkhelp .walkhelp-card{padding:10px 14px 10px}}
 @media (pointer:coarse){
 .btn{min-height:40px}.wx-bar select{min-height:40px}
 .walkbar{top:max(10px,env(safe-area-inset-top));gap:6px;padding:5px}

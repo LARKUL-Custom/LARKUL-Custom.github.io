@@ -39,7 +39,29 @@ const GPL_KEYS = ['cabinets', 'shapes', 'fixtures', 'genTops', 'genMolds', 'soff
 // replaces instead of being drawn into it, and the What if prices the swap (option in, those pieces out). The job itself
 // (no option in) keeps them, so the job's price, cut list and print never change.
 const gplOutOf = x => (x && x.gplOut ? String(x.gplOut).split(',').map(t => t.trim()).filter(Boolean) : []);
-const gplGives = (x, set) => !!(set && set.size && x && x.gplOut && gplOutOf(x).some(n => set.has(n)));
+/* 0.64.667 (Ayden 2026-12-22, Covered Bridge hood: "instead of having the ghost option change the whole hood why not just a
+   portion", "lets fix it"): an option can change just some settings of a job item. item.gplChg = { option name: { setting:
+   value } } (an object setting such as mozPrm takes only the keys given; null takes a setting away). Wherever that option is
+   in (shown, or tried on the quote) the item stands there as itself with those settings (a stand-in made from it as it is
+   now, same id), so a change to the job item (its size, finish, anything not in the option) shows in the option too, and
+   one hood carries a brass option, a molding option and an oak crown option side by side. Ghost mode makes these by
+   itself: a job item changed in ghost mode keeps only what was changed for the option (gplCow). */
+const gplChgOf = x => (x && x.gplChg && typeof x.gplChg === 'object' ? Object.keys(x.gplChg) : []);
+const gplGives = (x, set) => !!(set && set.size && x && ((x.gplOut && gplOutOf(x).some(n => set.has(n))) || gplChgOf(x).some(n => set.has(n))));
+// The stand-in for job item x with the changes of the options in keep, in their order (null when none is in).
+function gplChgItem(x, keep) {
+  const ns = keep ? gplChgOf(x).filter(n => keep.has(n)) : []; if (!ns.length) return null;
+  const v = JSON.parse(JSON.stringify(x)); delete v.gplChg; delete v.gplOut;
+  const plain = o => o && typeof o === 'object' && !Array.isArray(o);
+  ns.forEach(n => Object.entries(x.gplChg[n] || {}).forEach(([k, val]) => {
+    if (val === null) { delete v[k]; return; }
+    if (plain(val) && plain(v[k])) { const m = { ...v[k], ...val }; Object.keys(val).forEach(kk => { if (val[kk] === null) delete m[kk]; }); v[k] = m; return; }
+    v[k] = JSON.parse(JSON.stringify(val));
+  }));
+  v.gplan = ns[0];
+  Object.defineProperty(v, 'gplOf', { value: x, enumerable: false });
+  return v;
+}
 // out: the items set aside right now ({ keep, rec: [[room, key, [[index, item]...]]] }); none: no option drawn (What if
 // "as drawn" pictures, print.js).
 const GPL = { out: null, none: false };
@@ -55,23 +77,29 @@ function gplAnyItem() {
 // shown options' pieces out but only the tried options in).
 function gplTakeOut(keep, swap = keep) {
   const rec = [];
-  ((S && S.rooms) || []).forEach(r => { const gone = new Set((r.cabinets || []).filter(c => c && gplGives(c, swap)).map(c => c.id)); GPL_KEYS.forEach(k => {
+  ((S && S.rooms) || []).forEach(r => { const gone = new Set((r.cabinets || []).filter(c => c && gplGives(c, swap) && !(keep && gplChgOf(c).some(n => keep.has(n)))).map(c => c.id)); GPL_KEYS.forEach(k => {
     const a = r[k]; if (!Array.isArray(a)) return;
-    const out = [];
+    const out = [], stand = [];
     // A job piece goes with the cabinet it belongs to (an automatic end panel piece follows its cabinet).
-    a.forEach((x, i) => { if (x && ((x.gplan && !(keep && keep.has(x.gplan))) || gplGives(x, swap) || (x.autoOf && gone.has(x.autoOf)))) out.push([i, x]); });
-    if (!out.length) return;
+    // 0.64.667: a job item an option in keep changes stays where it is as its stand-in (gplChgItem).
+    a.forEach((x, i) => {
+      const v = x && x.gplChg && gplChgItem(x, keep);
+      if (v) { a[i] = v; stand.push([v, x]); return; }
+      if (x && ((x.gplan && !(keep && keep.has(x.gplan))) || gplGives(x, swap) || (x.autoOf && gone.has(x.autoOf)))) out.push([i, x]);
+    });
+    if (!out.length && !stand.length) return;
     // In place, so a list someone is holding stays the same list.
     for (let j = out.length - 1; j >= 0; j--) a.splice(out[j][0], 1);
-    rec.push([r, k, out]);
+    rec.push([r, k, out, stand]);
   }); });
   GPL.out = { keep, swap, rec };
 }
 function gplPutBack() {
   const o = GPL.out; GPL.out = null; if (!o) return;
-  o.rec.forEach(([r, k, out]) => {
+  o.rec.forEach(([r, k, out, stand]) => {
     const a = Array.isArray(r[k]) ? r[k] : (r[k] = []);
     out.forEach(([i, x]) => { if (!a.includes(x)) a.splice(Math.min(i, a.length), 0, x); });
+    (stand || []).forEach(([v, x]) => { const i = a.indexOf(v); if (i >= 0) a[i] = x; else if (!a.includes(x)) a.push(x); });
   });
 }
 // Run fn with only the ghost options in `keep` (a Set of names, or null for none) in the job; everything back after.
@@ -101,7 +129,7 @@ const gplReg = () => (S && S.job && Array.isArray(S.job.gpl) ? S.job.gpl : []);
 // Every option's name: the job's list first, then any an item names that the list doesn't have yet.
 function gplNames() {
   const names = gplReg().map(g => g.n).filter(Boolean);
-  gplFull(() => ((S && S.rooms) || []).forEach(r => GPL_KEYS.forEach(k => (r[k] || []).forEach(x => { if (x && x.gplan && !names.includes(x.gplan)) names.push(x.gplan); }))));
+  gplFull(() => ((S && S.rooms) || []).forEach(r => GPL_KEYS.forEach(k => (r[k] || []).forEach(x => { if (x && x.gplan && !names.includes(x.gplan)) names.push(x.gplan); gplChgOf(x).forEach(n => { if (!names.includes(n)) names.push(n); }); }))));
   return names;
 }
 // The job's pieces an option stands in for (gplOut), every room or one room.
@@ -118,7 +146,13 @@ const gplShownSets = () => (typeof ui === 'object' && ui && ui.printing ? [] : g
 // The items of an option (every room, or one room), found with every item in.
 function gplItems(n, room) {
   const out = [];
-  gplFull(() => (room ? [room] : (S.rooms || [])).forEach(r => GPL_KEYS.forEach(k => (r[k] || []).forEach(x => { if (x && x.gplan === n) out.push({ r, k, x }); }))));
+  gplFull(() => (room ? [room] : (S.rooms || [])).forEach(r => GPL_KEYS.forEach(k => (r[k] || []).forEach(x => { if (x && (x.gplan === n || gplChgOf(x).includes(n))) out.push({ r, k, x }); }))));
+  return out;
+}
+// 0.64.667: the job items an option changes a portion of (gplChg).
+function gplChgItems(n, room) {
+  const out = [];
+  gplFull(() => (room ? [room] : (S.rooms || [])).forEach(r => GPL_KEYS.forEach(k => (r[k] || []).forEach(x => { if (x && gplChgOf(x).includes(n)) out.push({ r, k, x }); }))));
   return out;
 }
 const gplCount = n => gplItems(n).filter(o => !o.x.autoOf).length;
@@ -218,6 +252,20 @@ function gplCow(before, n) {
     const swap = new Map(), tail = [];
     roots.forEach((_, rid) => {
       const f = fam(rid), orig = f.b;
+      // 0.64.667 (Ayden 2026-12-22: "why not just a portion"): changed, with its automatic pieces as they were: the option
+      // keeps only the settings that changed (orig.gplChg[n], on top of what it changed before) and the job item is put
+      // back as it was. A change that moves its automatic pieces (end panels follow a resize) still makes a copy.
+      const same = (A, B) => A.length === B.length && A.every(p => { const q = B.find(x => x.id === p.id); return q && gplSig(q) === gplSig(p); });
+      if (f.c && !gplOutOf(orig).includes(n) && same(f.bp, f.cp)) {
+        const chg = { ...((orig.gplChg || {})[n] || {}) }, skip = new Set(['id', 'num', 'gplan', 'gplOut', 'gplChg']);
+        new Set([...Object.keys(orig), ...Object.keys(f.c)]).forEach(k => {
+          if (skip.has(k)) return;
+          const a0 = JSON.stringify(orig[k]), a1 = JSON.stringify(f.c[k]); if (a0 === a1) return;
+          chg[k] = f.c[k] === undefined ? null : JSON.parse(a1);
+        });
+        orig.gplChg = { ...(orig.gplChg || {}), [n]: chg };
+        swap.set(f.c, [orig]); changed++; return;
+      }
       orig.gplOut = [...gplOutOf(orig), n].join(', ');
       if (!f.c) {
         // Deleted: the job keeps it (and its pieces), the option takes it out.
@@ -257,7 +305,10 @@ function gplRename(from, to) {
   to = String(to || '').trim(); if (!to || to === from) return;
   if (gplNames().includes(to)) { flash(`There is already an option called ${to}`); return; }
   gplHold(() => mutate(() => {
-    gplItems(from).forEach(o => { o.x.gplan = to; });
+    gplItems(from).forEach(o => {
+      if (o.x.gplan === from) o.x.gplan = to;
+      if (o.x.gplChg && o.x.gplChg[from]) o.x.gplChg = Object.fromEntries(Object.entries(o.x.gplChg).map(([k, val]) => [k === from ? to : k, val]));
+    });
     gplOutItems(from).forEach(o => { o.x.gplOut = gplOutOf(o.x).map(x => (x === from ? to : x)).join(', '); });
     S.job.gpl = gplReg().map(g => (g.n === from ? { ...g, n: to } : g));
     (S.job.whatIf || []).forEach(o => {
@@ -281,7 +332,12 @@ function gplDrop(n, keepItems) {
     const outs = gplOutItems(n), gone = new Set(keepItems ? outs.filter(o => gplOutOf(o.x).length === 1).map(o => o.x) : []);
     outs.forEach(o => { if (gone.has(o.x)) return; const l = gplOutOf(o.x).filter(x => x !== n); if (l.length) o.x.gplOut = l.join(', '); else delete o.x.gplOut; });
     if (gone.size) { const ids = new Set([...gone].map(x => x.id)); (S.rooms || []).forEach(r => GPL_KEYS.forEach(k => { if (Array.isArray(r[k])) r[k] = r[k].filter(x => !(x && (gone.has(x) || (x.autoOf && ids.has(x.autoOf))))); })); }
-    if (keepItems) gplItems(n).forEach(o => { delete o.x.gplan; });
+    // 0.64.667: a portion change joins the job (the item takes those settings), or simply goes.
+    gplChgItems(n).forEach(o => {
+      if (keepItems) { const v = gplChgItem(o.x, new Set([n])), keepChg = o.x.gplChg, idx = o.r[o.k].indexOf(o.x); delete v.gplan; const rest = { ...keepChg }; delete rest[n]; if (Object.keys(rest).length) v.gplChg = rest; if (o.x.gplOut) v.gplOut = o.x.gplOut; if (idx >= 0) o.r[o.k][idx] = v; }
+      else { delete o.x.gplChg[n]; if (!Object.keys(o.x.gplChg).length) delete o.x.gplChg; }
+    });
+    if (keepItems) gplItems(n).forEach(o => { if (o.x.gplan === n) delete o.x.gplan; });
     else (S.rooms || []).forEach(r => GPL_KEYS.forEach(k => { if (Array.isArray(r[k]) && r[k].some(x => x && x.gplan === n)) r[k] = r[k].filter(x => !(x && x.gplan === n)); }));
     S.job.gpl = gplReg().filter(g => g.n !== n); if (!S.job.gpl.length) delete S.job.gpl;
     if (S.job.whatIf) { S.job.whatIf = S.job.whatIf.filter(o => !(o.k === 'gplan' && o.v === n)); if (!S.job.whatIf.length) delete S.job.whatIf; }
@@ -352,7 +408,9 @@ function gplRoomBox() {
 function gplItemField(c) {
   if (!c || c.autoOf) return '';
   const names = gplNames();
-  return `<label class="f wide gpl-item"><span>Ghost option</span><input data-gpl-item="${esc(c.id)}" list="gpl-names" value="${esc(c.gplan || '')}" placeholder="None: part of the job" aria-label="Ghost option"><datalist id="gpl-names">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>
+  // 0.64.667: the options that change a portion of this job item, and which settings.
+  const chg = gplChgOf(c).map(n => `<div class="note">Ghost option ${esc(n)} changes ${esc(Object.keys(c.gplChg[n] || {}).join(', ') || 'nothing')} here; the rest follows this item.${gplShown(n) ? '' : ' Hidden.'}</div>`).join('');
+  return chg + `<label class="f wide gpl-item"><span>Ghost option</span><input data-gpl-item="${esc(c.id)}" list="gpl-names" value="${esc(c.gplan || '')}" placeholder="None: part of the job" aria-label="Ghost option"><datalist id="gpl-names">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>
     ${c.gplan ? `<div class="note">In ghost option ${esc(c.gplan)}: not in the job's price, cut list or CNC files.${gplShown(c.gplan) ? '' : ' Hidden.'}</div>` : `<label class="f wide gpl-item"><span>Gives way to option</span><input data-gpl-out="${esc(c.id)}" list="gpl-names" value="${esc(c.gplOut || '')}" placeholder="None" aria-label="Ghost option this piece gives way to" title="A ghost option that stands in for this piece: while that option is shown (or tried on the quote) this piece is left out, so the option's pieces take its place. The job keeps it."></label>`}`;
 }
 // Right-click menu items for these items (one or several).
@@ -409,13 +467,16 @@ function gplScene3(v, o) {
   // The room as drawn with the pieces the shown options stand in for left out (gplOut)...
   try { gplOnly(keep, () => roomSceneBase3(v, o), swap); } finally { GPL.skipTop = null; }
   if (!names.length) return;
-  const L = layers3d(), pts = []; S.walls.forEach(w => pts.push([w.x1, w.y1], [w.x2, w.y2]));
+  const L = layers3d(), pts = [], chgDrawn = new Set(); S.walls.forEach(w => pts.push([w.x1, w.y1], [w.x2, w.y2]));
   // 0.64.595 (Ayden 2026-12-19: "when i turn on ghost mode i want to see it without it having a clear look", "full
   // opacity"): a shown option is drawn solid, like the job, in every 3D view (was see-through in plain 3D, 0.64.528).
   // 0.64.606: with every shown option in, so two shown options meet as they do on the plan (one seat mitered into the other).
   names.forEach(n => {
     gplOnly(swap, () => {
-      const ids = new Set(gplItems(n, curRoom()).map(q => q.x.id)), n0 = v.root.children.length;
+      // 0.64.667: a job item two shown options change a portion of is drawn once, with the first of them.
+      const ids = new Set(gplItems(n, curRoom()).filter(q => !(q.x.gplChg && chgDrawn.has(q.x.id))).map(q => q.x.id)), n0 = v.root.children.length;
+      gplChgItems(n, curRoom()).forEach(q => chgDrawn.add(q.x.id));
+      S.cabinets.forEach(c => { if (c.autoOf && ids.has(c.autoOf)) ids.add(c.id); });
       (touched.by[n] || []).forEach(k => ids.add('top:' + k));
       if (ids.size) { roomItems3(v, L, pts, ids); gplSoffits3(v, ids); }
       const add = v.root.children.slice(n0); if (!add.length) return;
@@ -424,7 +485,7 @@ function gplScene3(v, o) {
     // ...and those pieces in a group of their own, hidden, so Walk and walk files put them back when the option is
     // switched off there (walk3d.js walkGplApply: userData.gplSub).
     gplOnly(keep, () => {
-      const ids = new Set(gplOutItems(n, curRoom()).map(q => q.x.id)); if (!ids.size) return;
+      const ids = new Set([...gplOutItems(n, curRoom()), ...gplChgItems(n, curRoom())].map(q => q.x.id)); if (!ids.size) return;
       S.cabinets.forEach(c => { if (c.autoOf && ids.has(c.autoOf)) ids.add(c.id); });
       const n0 = v.root.children.length; roomItems3(v, L, pts, ids); gplSoffits3(v, ids);
       const add = v.root.children.slice(n0); if (!add.length) return;

@@ -115,7 +115,8 @@ function print3DViews(room, aspect) {
 function print3DShot(room, vw, o = {}) {
   const v = printViewer3D(); if (!v) return null;
   // 0.64.517: bigger paper (Tabloid, ARCH: the Visual presentation) gets sharper pictures, up to 2400 wide; Letter stays 1600.
-  const pg = typeof mpPaper === 'function' ? mpPaper() : null, W = pg ? Math.min(2400, Math.max(1600, Math.round(pg.iw * 96 * 1.5))) : 1600, H = Math.round(W / (o.aspect || 1.5));
+  // 0.64.662 o.scale: a picture zoomed into on a page laid out by hand (printlay.js) is drawn that much bigger, so it stays sharp.
+  const pg = typeof mpPaper === 'function' ? mpPaper() : null, W0 = pg ? Math.min(2400, Math.max(1600, Math.round(pg.iw * 96 * 1.5))) : 1600, W = Math.min(4096, Math.round(W0 * (o.scale || 1))), H = Math.round(W / (o.aspect || 1.5));
   v.host.style.width = W + 'px'; v.host.style.height = H + 'px';
   return withRoom(room, () => printQuiet(() => {
     // Printed 3D keeps the walls but cuts away the ones between the camera and the cabinets, and drops the ceiling.

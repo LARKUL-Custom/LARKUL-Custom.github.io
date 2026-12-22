@@ -25,9 +25,10 @@ function stairFromDraw(pts, wid, side, o = {}) {
   const m = legs.length, span = (g0, i) => g0.L - (i > 0 ? sw / 2 : 0) - (i < m - 1 ? sw / 2 : 0);
   // Which legs have steps: the first and the last always, the rest when there's room for two treads or more (less is a wider landing).
   const stepped = legs.map((g0, i) => i === 0 || i === m - 1 || span(g0, i) >= 20);
-  const ht = o.h || 108, n0 = Math.max(2 * stepped.filter(Boolean).length, Math.ceil(ht / STAIR_RISE - 1e-6)), F1 = stepped.filter(Boolean).length;
+  const ht = o.h || 108, n0 = Math.max(2 * stepped.filter(Boolean).length, Math.round(+o.n) || Math.ceil(ht / STAIR_RISE - 1e-6)), F1 = stepped.filter(Boolean).length;
   const spans = legs.map((g0, i) => Math.max(1, span(g0, i))).filter((_, i) => stepped[i]), tot = spans.reduce((a, b) => a + b, 0);
-  const ks = stairShare(n0 - F1, spans);
+  // o.ks: the treads of each flight given (box stairs, stairbox.js), else shared out by how long each was drawn.
+  const ks = o.ks && o.ks.length === F1 && o.ks.reduce((a, b) => a + b, 0) === n0 - F1 ? o.ks : stairShare(n0 - F1, spans);
   const run = o.run || Math.round(stClamp(tot / Math.max(1, n0 - F1), 9, 12) * 8) / 8;
   let j = 0;
   const L2 = legs.map((g0, i) => stepped[i] ? { ang: g0.ang, k: ks[j++] } : { ang: g0.ang, k: 0, ext: r3(Math.max(0, g0.L - sw)) });
@@ -50,6 +51,7 @@ function stdOthersOff() {
   if (ui.flrDraw && typeof flrStop === 'function') flrStop();
   if (ui.sofDraw && typeof sofStop === 'function') sofStop();
   if (ui.beamDraw && typeof beamStop === 'function') beamStop();
+  if (ui.stBox && typeof stbStop === 'function') stbStop();
 }
 function stdStart() {
   if (typeof WALK !== 'undefined' && WALK.on) return;
@@ -158,9 +160,9 @@ function stairBox() {
   const rows = list.map(f => `<button class="btn sm ghost" data-act="v-st-pick" data-id="${esc(f.id)}">${icon('ruler')}${esc(fixtName(f))}${f.leadsTo && roomById(f.leadsTo) ? ' up to ' + esc(roomById(f.leadsTo).name) : ''}</button>`).join('');
   return `<div class="psec box">${secHead('ruler', 'Stairs', 'slate')}
     ${rows ? `<div class="row-actions">${rows}</div>` : '<div class="note show">No stairs in this room.</div>'}
-    <div class="row-actions"><button class="btn sm${on ? ' on' : ''}" data-act="v-st-draw" aria-pressed="${on}">${icon('wall')}${on ? 'Drawing… (Esc to stop)' : 'Draw stairs'}</button></div>
+    <div class="row-actions"><button class="btn sm${on ? ' on' : ''}" data-act="v-st-draw" aria-pressed="${on}">${icon('wall')}${on ? 'Drawing… (Esc to stop)' : 'Draw stairs'}</button><button class="btn sm${ui.stBox ? ' on' : ''}" data-act="v-st-box" aria-pressed="${!!ui.stBox}" title="Drag a box where the stairs go: they fit themselves in (straight, L or U)">${icon('box')}${ui.stBox ? 'Drag a box… (Esc to stop)' : 'Box stairs'}</button></div>
     ${typeof stairPresetRows === 'function' ? stairPresetRows() : ''}
-    <div class="note show">Draw stairs on the plan like walls: click the bottom, click at each turn (a landing goes there), and double-click or right-click at the top. Two turns close together make a U. The steps come from the floor-to-floor height; change it, the width, the steps or each flight's treads in the stairs' panel, and pick the room they lead up to.</div></div>`;
+    <div class="note show"><b>Box stairs</b> (quickest): press where the bottom step goes and drag a box over the space the stairs take. Long and thin makes straight stairs, wider an L (straight, landing, straight on after the turn), and a U when it's too short for an L; the steps fit themselves. <b>Draw stairs</b> on the plan like walls: click the bottom, click at each turn (a landing goes there), and double-click or right-click at the top. Two turns close together make a U. The steps come from the floor-to-floor height; change it, the width, the steps or each flight's treads in the stairs' panel, and pick the room they lead up to.</div></div>`;
 }
 if (typeof vAct === 'function') {
   const vActSt = vAct;

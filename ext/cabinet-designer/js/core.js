@@ -1062,6 +1062,7 @@ function undoRedo(dir) {
   jobRev++; to.push(JSON.stringify(S)); S = attachRoom(JSON.parse(from.pop()));
   if (typeof gplCowSeen === 'function') gplCowSeen();
   if (S.rooms.some(r => r.id === keepRoom)) S.roomId = keepRoom;
+  if (typeof wallChainFit === 'function') wallChainFit();
   fixSel(); save(); render();
 }
 

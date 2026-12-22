@@ -3878,7 +3878,8 @@ table.mp-pwi.wi-pone{margin-top:10px;font-size:9pt}table.mp-pwi.wi-pall{border-l
 .walksun{display:flex;align-items:center;gap:5px;color:var(--t-n,#555);white-space:nowrap}.walksun input{width:96px;accent-color:var(--accent,#2563eb)}.walksun .wst{min-width:58px}
 .walkgrps{display:flex;gap:6px;align-items:center}
 .walkbar{flex-wrap:wrap;justify-content:center;row-gap:6px;width:max-content}
-@media (max-width:560px){.walkhelp .walkhelp-row{grid-template-columns:20px 1fr;gap:0 10px}.walkhelp .walkhelp-row span{grid-column:2}}
+@media (max-width:560px){.walkhelp .walkhelp-row{grid-template-columns:20px 1fr;gap:0 10px;padding:3px 0}.walkhelp .walkhelp-row span{grid-column:2}.walkhelp .walkhelp-sec{margin:8px 0 2px}.walkhelp .walkhelp-card{padding:10px 14px 10px}}
+.walkui:has(.walkhelp) .walkhint{display:none}
 /* 0.64.652 (Ayden 2026-12-22: "its not clear what buttons do what"): How to walk card (walk3d.js walkHelp), small
    labels in front of the light switches and options on the Walk bar. */
 .walkgrps .walkcap{font-size:11px;font-weight:600;color:var(--t-n,#555);text-transform:uppercase;letter-spacing:.04em;padding:0 2px 0 4px}
@@ -5356,3 +5357,365 @@ body.pop3d #room3d canvas{display:block;width:100%;height:100%}
 .sts-floor{stroke:#9aa3ad;stroke-width:.5}
 .sts-parts .btn{flex:0 0 auto}
 .stp-row{align-items:flex-end}
+/* 0.64.658: draggable line between stacked face rows (facesec.js fsDragRow) */
+.fs-div{fill:transparent;cursor:ns-resize}
+.fs-div:hover,.fs-div.on{fill:color-mix(in srgb,#d92d20 40%,transparent)}
+rect.in-part[data-id^="bd|"]{cursor:move}
+/* 0.64.658 (Ayden 2026-12-22: "look at the design, so simplified but very very clean", Mozaik's product editor): the Face and
+   Interior tabs lose their boxes: one plain white work area, the drawing big in the middle, a slim column of controls on the
+   right with no card around it, the bottom buttons in a plain row, and a one-line status like Mozaik's status bar. */
+.fs-tab{gap:6px;background:#fff;border-radius:8px}
+.fs-work{grid-template-columns:minmax(0,1fr) 250px;gap:20px}
+.fs-draw,.fs-panel,.fs-bottom,.fs-lib{background:transparent;border:0;border-radius:0}
+.fs-draw{padding:4px}
+.fs-draw svg{max-height:max(320px,calc(100vh - 400px)) !important}
+.fs-panel{padding:6px 2px;gap:8px}
+.fs-head b{font-size:14px}
+.fs-head .muted{font-size:12px}
+.fs-size{border:0;padding:0}
+.fs-size legend{padding:0;font-size:12px;font-weight:600;color:var(--ink)}
+.fs-bottom{padding:6px 2px;border-top:1px solid var(--line);border-radius:0}
+.fs-status{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-top:1px solid var(--line);padding-top:4px}
+.fs-panel .note.show{font-size:12px}
+.fs-dlg{background:#fff}
+.fs-locks label{display:inline-flex;align-items:center;gap:6px}
+/* 0.64.660 Pricing (Ayden 2026-12-22): left column = job total + charges and adjustments; Quote is one plain list (below). */
+.prx.prx3{grid-template-columns:290px minmax(0,1fr)}
+.prx3 .prx-side{gap:10px;padding:14px 12px}
+.prx3 .prx-grand{padding:12px 14px}
+.prx3 .prx-grand .prx-qcchip{margin-top:8px}
+.prx3 .prx-toth{margin-top:6px}
+.prx3 .prx-top{padding:6px 20px 0;gap:0}
+.prx3 .prx-top1{align-items:center;gap:16px;min-height:50px}
+.prx3 .prx-top1 h2{margin:0}
+.prx3 .prx-top1 .prx-tabs{align-self:flex-end}
+.prx3 .prx-r{padding-bottom:0;display:flex;align-items:center;gap:8px;flex-wrap:nowrap}
+.prx3 .prx-strip{padding:7px 0 8px;gap:8px 14px}
+.prx3 .prx-strip .prx-sheet select{min-width:0;max-width:300px}
+.prx3 .prx-strip .prx-nolevel{font-size:0;gap:0}
+.prx3 .prx-strip .prx-nolevel .ic{width:20px;height:20px}
+.prx3 .prx-instc select{max-width:190px}
+.prx3 .prx-body{padding:18px 20px 40px;gap:18px}
+.prx3 .psec.box,.prx3 .prx-qt tr{scroll-margin-top:170px}
+.prx3 .prx-ftrow{grid-template-columns:repeat(4,minmax(0,1fr))}
+.prx-rt{width:100%}
+.prx-rt tbody tr{cursor:pointer}
+.prx-rt tbody tr:hover td{background:var(--accent-soft)}
+.prx-rt td{padding:7px 10px;font:500 14px var(--f-ui)}
+.prx-rt td.n,.prx-rt th.r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.prx-rt tfoot td{font-weight:700;border-top:2px solid var(--line-strong)}
+.prx-rtb{display:flex;justify-content:flex-end;margin-top:8px}
+.prx3 .prx-roomh .prx-partsb{margin-left:auto}
+.prx3 .prx-roomh .prx-partsb.on{background:var(--accent-soft);color:var(--accent)}
+.prx3 .prx-qt tr.extra td{font-style:normal;color:var(--ink)}
+.prx3 .prx-qt tr.extra td .prx-ld{color:var(--muted);font-size:12.5px;margin-left:6px}
+.prx3 .prx-qt tr.extra td:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:0}
+.prx3 .prx-qt tr.prx-spech td{padding-top:7px;font:600 12.5px var(--f-ui);letter-spacing:.04em;text-transform:uppercase;color:var(--muted);border-top:0}
+.prx3 .prx-qt tr.prx-share td .ic{width:14px;height:14px;vertical-align:-2px;color:var(--muted)}
+.prx3 .prx-split:has(> .prx-pick.empty){grid-template-columns:minmax(0,1fr)}
+.prx3 .prx-pick.empty{display:none!important}
+@media (min-width:1500px){.prx3 .prx-split{grid-template-columns:minmax(0,1fr) 300px}.prx3 .prx-pick{position:sticky;top:150px;right:auto;bottom:auto;width:auto;max-height:calc(100vh - 230px);overflow:auto;box-shadow:none;z-index:auto}}
+@media (max-width:1300px){.prx3 .prx-ftrow{grid-template-columns:1fr 1fr}.prx3 .prx-top1{flex-wrap:wrap;row-gap:4px}}
+.prx.prx3{grid-template-columns:320px minmax(0,1fr)}
+.prx3 .prx-tot td{padding:6px 8px}
+.prx3 .prx-tot .prx-pct{margin-left:4px}
+.prx3 .prx-tot .prx-pct input{width:46px}
+.prx3 .prx-tot tr.prx-vol td:first-child .prx-pct{display:block;margin:0;font-size:12px;color:var(--muted)}
+.prx3 .prx-topown{font-size:12px;margin-top:3px}
+.prx3 .prx-tot{table-layout:fixed}
+.prx3 .prx-tot td.n{width:92px}
+.prx3 .prx-tot .prx-pct input{width:40px}
+.prx3 .prx-qt td.prx-sz{white-space:nowrap}
+.prx3 .prx-tot tr.grand td{font-size:14px}
+/* 0.64.660 (Ayden: clean look, fewer numbers): Quote is one plain list; each line opens in place. */
+.prx3 .prx-body.quote{background:var(--panel)}
+.prx-clean{display:flex;flex-direction:column;gap:30px;max-width:1240px;width:100%}
+.prx-list{display:flex;flex-direction:column}
+.prx-listh{display:flex;align-items:center;justify-content:space-between;padding:0 6px 8px;font:600 13px var(--f-ui);color:var(--muted);text-transform:uppercase;letter-spacing:.05em;border-bottom:2px solid var(--ink)}
+.prx-listh .linkbtn{text-transform:none;letter-spacing:0;font:500 13px var(--f-ui);display:inline-flex;align-items:center;gap:5px}
+.prx-listh .linkbtn .ic{width:14px;height:14px}
+.prx-acc{border-bottom:1px solid var(--line)}
+.prx-acch{display:flex;align-items:center;gap:12px;width:100%;padding:13px 6px;border:0;background:none;cursor:pointer;text-align:left;color:var(--ink)}
+.prx-acch:hover{background:color-mix(in srgb,var(--accent) 5%,var(--panel))}
+.prx-acch > .ic{width:16px;height:16px;color:var(--muted);flex:none}
+.prx-accn{font:600 16px var(--f-ui);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prx-acch small{font:400 13px var(--f-ui);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+.prx-acch b{margin-left:auto;font:600 16px var(--f-ui);font-variant-numeric:tabular-nums;white-space:nowrap}
+.prx-acc.open > .prx-acch .prx-accn{color:var(--accent)}
+.prx-acc-add .prx-accn{color:var(--t-violet)}
+.prx-acc-warn > .prx-acch b{color:var(--t-amber)}
+.prx-accb{padding:4px 0 24px 34px;display:flex;flex-direction:column;gap:16px}
+/* inside an opened line: no card, no legend, no grey bands */
+.prx-accb .psec.box{border:0;padding:0;background:none;box-shadow:none}
+.prx-accb .psec.box > .sechead{display:none}
+.prx-accb .prx-roomh{border:0;padding:0 0 6px;justify-content:flex-start;gap:12px}
+.prx-accb .prx-roomh .money{display:none}
+.prx-accb .prx-qt thead th{background:none;border-bottom:1px solid var(--line-strong);color:var(--muted);font-weight:600}
+.prx-accb .prx-qt tr.prx-grp td{background:none;padding-top:14px;color:var(--muted);border-bottom:1px solid var(--line)}
+.prx-accb .prx-qt tr.sub td,.prx-accb .prx-qt tr.rsub td,.prx-accb .prx-qt tr.rtot td{background:none}
+.prx-accb .prx-qt tr.rtot td{border-top:2px solid var(--ink);font-weight:700}
+.prx-accb .prx-qt td{border-color:var(--line)}
+.prx-accb .prx-qt .chip.cab{background:none;padding:0;color:var(--muted);font-weight:500}
+.prx-accb .prx-qt tr.prx-pickr.on td{background:var(--accent-soft)}
+.prx-accb .prx-sum .prx-sumt{border:0}
+.prx-accb .prx-roomh{position:static;transform:none;display:flex;align-items:center;justify-content:flex-end;background:none;margin:0}
+.prx-accb .prx-qt tr > :last-child,.prx-accb .prx-qt td.prx-tc{background:var(--panel)}
+.prx-accb .prx-qt tr.prx-pickr.on > td{background:var(--accent-soft)}
+.prx-accb .prx-qt td.prx-tc{border-left:0}
+.prx-acc{scroll-margin-top:150px}
+.prx3 .prx-side{background:var(--panel)}
+.prx3 .prx-grand{border:0!important;padding:4px 6px 10px}
+.prx3 .prx-tot{border:0;border-radius:0}
+.prx3 .prx-tot td{border-bottom:0;padding:5px 6px}
+.prx3 .prx-tot tr.subt td,.prx3 .prx-tot tr.grand td{border-top:1px solid var(--line-strong)}
+.prx3 .prx-tot tr.grand td{background:none;font-size:15px;padding-top:9px;padding-bottom:9px;border-bottom:1px solid var(--line-strong)}
+.prx3 .prx-tot tr.grand td{font-size:14.5px}
+.prx-acch{padding:11px 6px}
+.prx-qty{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:var(--sunk);font:600 13px var(--f-ui);color:var(--ink);vertical-align:1px}
+.prx-same{margin:0}
+.prx-accb .prx-ld{color:var(--muted);font-size:12.5px;margin-left:6px}
+.prx-spect td:nth-child(2){white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:0;width:70%}
+.prx-spect td:first-child{white-space:nowrap}
+
+/* ---------- 0.64.661 bottom panel parts (docksecs.js): one part at a time, plain, fits the panel ---------- */
+.room .dock .dockbody.dsecs{display:flex;flex-direction:column;gap:8px;overflow:hidden;padding-top:4px;padding-bottom:6px}
+.room .dock .dockbody.dsecs.scroll{overflow:hidden}
+.dsecbar{display:flex;align-items:center;gap:12px;flex:none;border-bottom:1px solid var(--line);min-width:0}
+.dsec-lead{display:flex;align-items:center;gap:10px;flex:none}
+.dsec-lead .roomcyc, .dsec-lead .topop{margin:0}
+.dsec-tabs{display:flex;flex-wrap:wrap;gap:0 2px;min-width:0;flex:1}
+.dsec-tabs button{display:inline-flex;align-items:center;gap:5px;border:0;border-bottom:2px solid transparent;background:none;padding:5px 9px 4px;margin-bottom:-1px;font:500 13.5px/1.2 var(--f-ui);color:var(--muted);cursor:pointer;white-space:nowrap;border-radius:0}
+.dsec-tabs button:hover{color:var(--ink)}
+.dsec-tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent);font-weight:600}
+.dsec-tabs .fx-ico{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.4}
+.dsec-tail{flex:none;margin-left:auto}
+.dsec{flex:1;min-height:0;display:flex;flex-direction:column;flex-wrap:wrap;align-content:flex-start;align-items:flex-start;gap:10px 32px;overflow-x:auto;overflow-y:hidden}
+/* wrappers step aside so their boxes flow into columns */
+.dsec > .roomdock, .dsec > .lt-dock, .dsec > .hlp, .dsec > .card.cardbody:not(.mg-card):not(.ml-card){display:contents}
+/* plain: no boxes, no coloured heads, no icons in heads */
+.room .dock .dsec .card, .room .dock .dsec .psec.box, .room .dock .dsec .lt-box, .room .dock .dsec .qm-box, .room .dock .dsec .dockfld{border:0;background:none;box-shadow:none;border-radius:0;padding:0;margin:0}
+.dsec .sechead{background:none;padding:0;margin:0 0 6px;font:600 13.5px var(--f-ui);color:var(--ink);border:0}
+.dsec .sechead .ic{display:none}
+.dsec .cardhead{padding:0 0 6px;border:0;background:none}
+.dsec .tscroll{max-height:none;overflow:visible}
+.dsec > *{max-height:100%;max-width:100%}
+.dsec .row-actions{margin-top:6px}
+.dtip{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;border:1px solid var(--line-strong);color:var(--muted);font:600 11px/1 var(--f-ui);cursor:help;vertical-align:middle;margin:2px 0 0 4px;flex:none}
+.dtip:hover{color:var(--accent);border-color:var(--accent)}
+.dsec-empty{color:var(--muted)}
+/* Room tab item parts: picture, Add, then the list in columns */
+.rfx{display:flex;gap:18px;height:100%;min-width:0;width:100%;align-items:stretch}
+.rfx-pic{flex:none;width:170px;display:grid;place-items:center;border:1px solid var(--line);border-radius:8px;background:var(--panel);cursor:grab;overflow:hidden}
+.rfx-pic img{width:100%;height:100%;object-fit:contain}
+.rfx-pic svg{width:60%;height:60%;fill:none;stroke:var(--muted);stroke-width:1}
+.rfx-side{flex:none;width:190px;display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0}
+.rfx-side > b{font:600 14px/1.25 var(--f-ui)}
+.rfx-sz{color:var(--muted);font-size:12.5px}
+.rfx-side .btn.primary{margin-top:2px}
+.rfx-wall{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted)}
+.rfx-wall select{max-width:150px;padding:3px 6px;font-size:13px}
+.rfx-list{flex:1;min-width:0;height:100%;columns:170px;column-gap:18px;column-fill:auto;overflow-x:auto;overflow-y:hidden}
+.rfx-g{font:600 11.5px/1.2 var(--f-ui);letter-spacing:.04em;text-transform:uppercase;color:var(--muted);padding:5px 6px 2px;break-after:avoid}
+.rfx-it{display:block;width:100%;text-align:left;border:0;background:none;padding:2px 6px;border-radius:4px;font:400 13px/1.35 var(--f-ui);color:var(--ink);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;break-inside:avoid}
+.rfx-it:hover{background:var(--accent-soft)}
+.rfx-it.on{background:var(--accent);color:var(--accent-ink)}
+.rfx-more{flex:none;width:300px}
+/* boxes, grids and field rows step aside too: every field is its own piece in the columns */
+.dsec .psec.box, .dsec .psec.box > .autogrid, .dsec .psec.box > .grid2, .dsec .psec.box > .grid3, .dsec .psec.box > .tightgrid, .dsec .lt-dock > .lt-box, .dsec > .dockgrid{display:contents}
+/* lists (tables, rows of runs, beams, job check) keep their head and scroll only their rows */
+.dsec > .card:not(.cardbody), .dsec > .mg-card, .dsec > .ml-card{display:flex;flex-direction:column;max-height:100%;min-height:0;width:100%}
+.dsec > .card .tscroll, .dsec > .ml-card .ml-runs{flex:1;min-height:0;overflow:auto}
+.room .dock .dsec table.t td, .room .dock .dsec table.t th{padding-top:2px;padding-bottom:2px}
+.room .dock .dsec table.t input, .room .dock .dsec table.t select{height:26px;min-height:26px;padding-top:1px;padding-bottom:1px;font-size:13px}
+.dsec-molding-beams, .dsec-helper-job, .dsec-helper-list{display:block!important;overflow-y:auto!important}
+.dsec-helper-list > .hlp, .dsec-helper-job > .hlp{display:flex!important;flex-direction:column;gap:6px}
+.dsec-molding-beams .psec.box{display:block}
+.dsec > .hlp.hlp-rules{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 28px;width:100%}
+.dsec .hlp-rule{padding:2px 0}
+.dsec .dockfld{width:278px}
+.dsec .dockfld .checkrow{display:flex;align-items:center;gap:8px;font-size:13px}
+.room .dock .dsec .hlp-seg button{min-height:26px;padding:2px 10px;font-size:13px}
+.dsec .hlp-rule{gap:10px}
+.dsec .psec.box > label.f, .dsec .psec.box > .autogrid > label.f, .dsec .psec.box > .grid2 > label.f, .dsec .psec.box > .grid3 > label.f, .dsec .psec.box > .tightgrid > label.f, .dsec .dockfld > label.f{display:grid;grid-template-columns:128px 142px;align-items:center;gap:8px;margin:0;width:278px}
+.dsec .psec.box > label.f > span, .dsec .psec.box > .autogrid > label.f > span, .dsec .psec.box > .grid2 > label.f > span, .dsec .psec.box > .grid3 > label.f > span, .dsec .psec.box > .tightgrid > label.f > span, .dsec .dockfld > label.f > span{font-size:13px;color:var(--ink);white-space:normal;line-height:1.2}
+.dsec .sechead{width:278px;margin-top:4px}
+.room .dock .dsec label.f input, .room .dock .dsec label.f select, .room .dock .dsec label.f .calcw{height:28px;min-height:28px;padding-top:2px;padding-bottom:2px;font-size:13px}
+.room .dock .dsec label.f .calcw input{height:26px;min-height:26px}
+.room .dock .dsec{gap:6px 24px}
+.room .dock .dsec .btn{min-height:28px;padding-top:3px;padding-bottom:3px}
+.dsec .row-actions{margin-top:2px}
+.dsec .hlp-rule{padding:1px 0!important;border:0!important;min-height:0}
+.dsec label.f > span .dtip{margin-left:6px}
+/* Textures tab: plain rows, smaller surface tiles, fits the panel */
+.room .dock .dock-tex .tx-dock{gap:6px}
+.room .dock .dock-tex .tx-picks, .room .dock .dock-tex .cg-row{border:0;background:none;padding:0}
+.room .dock .dock-tex .cg-row{border-bottom:1px solid var(--line);padding-bottom:5px}
+.room .dock .dock-tex .tx-surfs{grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:4px}
+.room .dock .dock-tex .tx-surf{padding:3px 3px 2px;gap:1px;border-width:1px;border-radius:6px;font-size:12px;line-height:1.15}
+.room .dock .dock-tex .tx-surf .sw{height:16px !important;border-radius:4px}
+.room .dock .dock-tex .tx-picks .accsw{width:22px;height:22px}
+.room .dock .dock-tex .btn{min-height:28px;padding-top:2px;padding-bottom:2px}
+/* Layout tab: plain fields */
+.room .dock .dockbody .dsec .dockfld{border:0;background:none;padding:0}
+.dsec .qm-box, .dsec .qm-box > .quick{display:contents}
+.dsec .qm-box > .quick > label.f{display:grid;grid-template-columns:128px 142px;align-items:center;gap:8px;margin:0;width:278px}
+.dsec .qm-box > .quick > label.f > span{font-size:13px;line-height:1.2}
+.dsec .mg-tiers > span{display:block;font-size:13px;margin-bottom:3px}
+/* the surface tiles show their name; what each is set to is in its tooltip */
+.room .dock .dock-tex .tx-surf .tx-sl > span{display:none}
+.dsec .qm-box .row-actions, .dsec .bm-box .row-actions{flex-wrap:wrap;max-width:300px}
+.dsec-tabs button{padding:5px 6px 4px;font-size:13px}
+/* boxes of buttons stay together (their heading with them); only boxes of fields spread into the columns */
+.dsec .psec.box:not(:has(> .autogrid, > .grid2, > .grid3, > .tightgrid, > label.f)){display:block;max-width:300px}
+.room .dock .dock-tex .tx-surfs{grid-template-columns:repeat(auto-fill,minmax(58px,1fr))}
+.room .dock .dock-tex .tx-surf{font-size:11.5px}
+.room .dock .dock-tex .tx-surf b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.dsec .psec.box.dflat{display:contents!important;max-width:none}
+.room .dock .dock-tex .tx-surfs{grid-template-columns:repeat(auto-fill,minmax(54px,1fr))}
+.dsec-tabs.tight button{padding-left:4px;padding-right:4px}
+.dsec-tabs.tighter button{font-size:12px;padding-left:3px;padding-right:3px}
+.dsec-layout-layout .dockfld{width:236px}
+.dsec-layout-layout .dockfld > label.f{grid-template-columns:128px 100px;width:236px}
+.dsec > .hlp.hlp-rules{gap:3px 28px}
+/* narrower field rows and button boxes so a part fits beside the side panel too */
+.dsec .psec.box > label.f, .dsec .psec.box > .autogrid > label.f, .dsec .psec.box > .grid2 > label.f, .dsec .psec.box > .grid3 > label.f, .dsec .psec.box > .tightgrid > label.f, .dsec .qm-box > .quick > label.f{grid-template-columns:112px 130px;width:250px}
+.dsec .sechead{width:250px}
+.dsec .psec.box:not(:has(> .autogrid, > .grid2, > .grid3, > .tightgrid, > label.f)){max-width:250px}
+.room .dock .dsec{gap:6px 20px}
+/* the surface tiles stay on one row */
+.room .dock .dock-tex .tx-surfs{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(58px,1fr);overflow-x:auto;scrollbar-width:thin}
+
+/* ----- Print › Lay out pages (printlay.js, 0.64.662): a quiet panel at the left of the pages; your pieces on a layer over each page ----- */
+#multiprint .mp-page>.ml-layer{position:absolute;z-index:2;pointer-events:none}
+#multiprint .ml-it{position:absolute;box-sizing:border-box;pointer-events:auto}
+#multiprint .ml-text{white-space:pre-wrap;line-height:1.2;font-family:var(--f-ui);overflow:visible;min-height:.15in}
+#multiprint .ml-pic img,#multiprint .ml-view>img,#multiprint .ml-view>svg{width:100%;height:100%;object-fit:contain;display:block}
+#multiprint .ml-view{overflow:hidden;background:#fff}
+#multiprint .ml-view.ml-frame{border:1pt solid #111}
+#multiprint .ml-view .mp-cabs{columns:auto!important}
+#multiprint .ml-gone{display:grid;place-items:center;height:100%;border:1px dashed #bbb;color:#888;font-size:9pt;text-align:center}
+#multiprint .ml-ln{left:0;top:0;width:0;height:0;overflow:visible}
+#multiprint .ml-ln>svg{position:absolute;overflow:visible;pointer-events:none}
+#multiprint .ml-ln .ml-hit{stroke:transparent;stroke-width:.12;pointer-events:stroke}
+#multiprint .ml-blk>*{width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;margin:0!important;flex:none!important}
+#multiprint .ml-hid{display:none!important}
+#multiprint.ml-on .ml-it{cursor:move}
+#multiprint.ml-on .ml-it.ml-typing{cursor:text;outline:1.5px solid var(--sel);background:#fff}
+#multiprint.ml-on .mp-page>:not(header):not(footer):not(.ml-layer):not(.mp-rm):not(.mp-esttag):hover,#multiprint.ml-on .ml-it:hover{outline:1px dashed #9fb0c7;outline-offset:1px}
+#multiprint.ml-on .ml-picked{outline:1.5px solid var(--sel)!important;outline-offset:1px}
+#multiprint.ml-on .mp-page{cursor:default}
+#multiprint.ml-on .mp-page.ml-cur{box-shadow:0 0 0 2px var(--accent)}
+#multiprint.ml-on .mp-page.ml-drop{box-shadow:0 0 0 3px var(--drop)}
+#multiprint .ml-selbox{position:absolute;border:1.5px solid var(--sel);pointer-events:none;z-index:3}
+#multiprint .ml-selbox.ml-selln{border:0;left:0;top:0;width:0;height:0}
+#multiprint .ml-h{position:absolute;width:9px;height:9px;margin:-5px 0 0 -5px;background:#fff;border:1.5px solid var(--sel);border-radius:2px;pointer-events:auto}
+#multiprint .ml-nw{left:0;top:0;cursor:nwse-resize}#multiprint .ml-n{left:50%;top:0;cursor:ns-resize}#multiprint .ml-ne{left:100%;top:0;cursor:nesw-resize}#multiprint .ml-e{left:100%;top:50%;cursor:ew-resize}
+#multiprint .ml-se{left:100%;top:100%;cursor:nwse-resize}#multiprint .ml-s{left:50%;top:100%;cursor:ns-resize}#multiprint .ml-sw{left:0;top:100%;cursor:nesw-resize}#multiprint .ml-w{left:0;top:50%;cursor:ew-resize}
+#multiprint .ml-selln .ml-h{border-radius:50%;cursor:crosshair}
+#multiprint.ml-on .mp-pages{margin-left:300px}
+.ml-side{position:fixed;left:16px;top:120px;bottom:16px;width:276px;z-index:6;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;font-size:13px;display:flex;flex-direction:column}
+.ml-hd{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--panel);z-index:1}
+.ml-hd b{font:600 14px var(--f-ui)}
+.ml-hdbtn{display:flex;gap:2px}
+.ml-ic,.ml-tool{display:inline-grid;place-items:center;width:30px;height:30px;border:0;border-radius:6px;background:transparent;color:var(--ink);cursor:pointer;padding:0}
+.ml-ic:hover,.ml-tool:hover{background:var(--sunk)}
+.ml-ic[disabled]{opacity:.35;cursor:default;background:transparent}
+.ml-ic svg,.ml-tool svg{width:16px;height:16px}
+.ml-tools{display:flex;gap:2px;padding:8px 10px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.ml-tool[aria-pressed="true"],.ml-tool.on{background:var(--accent-soft);color:var(--accent)}
+.ml-syms{display:flex;flex-wrap:wrap;gap:4px;padding:8px 10px;border-bottom:1px solid var(--line)}
+.ml-sec{padding:10px 12px;border-bottom:1px solid var(--line)}
+.ml-sec:last-child{border-bottom:0}
+.ml-sec h4{margin:0 0 6px;font:600 11px var(--f-ui);letter-spacing:.04em;text-transform:uppercase;color:var(--muted);display:flex;gap:6px;align-items:center}
+.ml-cnt{font-weight:500;color:var(--muted)}
+.ml-note{color:var(--muted);font-size:12px;margin:0 0 6px}
+.ml-row{display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap}
+.ml-acts{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}
+.ml-acts:empty{display:none}
+.ml-f{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted)}
+.ml-f input.num{width:62px;padding:3px 5px;border:1px solid var(--line);border-radius:5px;background:var(--panel);color:var(--ink)}
+.ml-f.ml-wide{width:100%}.ml-f.ml-wide input{flex:1;padding:4px 6px;border:1px solid var(--line);border-radius:5px;background:var(--panel)}
+.ml-f input[type=color]{width:28px;height:24px;padding:0;border:1px solid var(--line);border-radius:5px;background:none}
+.ml-props textarea{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:5px;padding:5px 6px;background:var(--panel);resize:vertical;font-size:13px}
+.ml-props .seg button{padding:2px 8px;font-size:12px}
+.ml-mini{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:5px;padding:3px 8px;font-size:12px;cursor:pointer;line-height:1.3}
+.ml-mini:hover{border-color:var(--line-strong)}
+.ml-mini.on,.ml-mini[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+.ml-mini.ml-del{color:#a33}
+.ml-pages{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px;max-height:34vh;overflow:auto}
+.ml-pg{display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:5px;cursor:grab;border-top:2px solid transparent;border-bottom:2px solid transparent}
+.ml-pg:hover{background:var(--sunk)}
+.ml-pg.on{background:var(--accent-soft)}
+.ml-pg.ml-before{border-top-color:var(--accent)}.ml-pg.ml-after{border-bottom-color:var(--accent)}
+.ml-pn{width:20px;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums;font-size:11px;flex:none}
+.ml-pt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ml-dot{width:6px;height:6px;border-radius:50%;background:var(--sel);flex:none}
+.ml-room{margin:0 0 2px}
+.ml-room>summary{cursor:pointer;padding:4px 2px;font-weight:500;list-style-position:inside}
+.ml-srcs{display:flex;flex-direction:column;gap:1px;padding:2px 0 6px 14px}
+.ml-jobsrcs{padding-left:0;margin-top:6px;border-top:1px solid var(--line);padding-top:6px}
+.ml-src{display:flex;align-items:center;gap:8px;border:0;background:transparent;padding:4px 6px;border-radius:5px;text-align:left;cursor:grab;color:var(--ink);font-size:12.5px}
+.ml-src:hover{background:var(--sunk)}
+.ml-src svg{width:14px;height:14px;color:var(--muted);flex:none}
+.mp-bar .mp-laybtn[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+@media print{body.printing-multi .ml-ui,body.printing-multi .ml-side,body.printing-multi .ml-selbox{display:none!important}
+  body.printing-multi #multiprint .mp-page>.ml-layer{left:0!important;top:0!important}
+  body.printing-multi #multiprint.ml-on .mp-pages{margin-left:0}
+  body.printing-multi #multiprint .mp-page{box-shadow:none!important;outline:0!important}
+  body.printing-multi #multiprint *{outline:0!important}}
+#multiprint.ml-on .mp-page{scroll-margin-top:150px}
+#multiprint .mp-page.ml-blank>footer.pl-block{margin-top:auto}
+#multiprint.ml-on .mp-pages{user-select:none;-webkit-user-select:none}
+#multiprint.ml-on .ml-typing{user-select:text;-webkit-user-select:text}
+#multiprint .ml-view>img{object-fit:contain}
+#multiprint .ml-view,#multiprint .ml-pic,#multiprint .ml-blk{overflow:hidden}
+#multiprint .ml-view>*,#multiprint .ml-pic>*,#multiprint .ml-blk>*{will-change:auto}
+#multiprint.ml-on .ml-panning{cursor:grab!important;outline:1.5px dashed var(--sel)!important}
+#multiprint.ml-on .ml-panning *{cursor:grab!important}
+.ml-zoom .ml-zv{min-width:42px;text-align:center;font-variant-numeric:tabular-nums;font-size:12px}
+.ml-mini[disabled]{opacity:.4;cursor:default}
+/* 0.64.663 picture picker (picpick.js), like Mozaik's library views; the applique tile's picks */
+.qe.picpick{width:min(1100px,100%);height:min(820px,calc(100vh - 32px));display:flex;flex-direction:column}
+.pp-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 16px 6px}
+.pp-bar input[type=search]{flex:1;min-width:160px;max-width:280px;margin-left:auto}
+.pp-body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr)}
+.pp-body.has-pv{grid-template-columns:minmax(0,1fr) 240px}
+.pp-grid{min-height:0;overflow:auto;padding:8px 16px 16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:10px;align-content:start}
+.pp-tile{display:flex;flex-direction:column;gap:4px;padding:6px;border:1.5px solid var(--line);border-radius:10px;background:var(--panel);cursor:pointer;text-align:left;min-width:0;color:inherit;font:inherit}
+.pp-tile:hover{border-color:var(--line-strong,var(--accent))}
+.pp-tile.on{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 35%,transparent)}
+.pp-img{display:grid;place-items:center;aspect-ratio:1;border-radius:6px;overflow:hidden;background:#fff}
+.pp-img img{width:100%;height:100%;object-fit:contain;display:block}
+.pp-none{display:block;width:44%;aspect-ratio:1;border:2px solid #b9b4aa;border-radius:50%;background:linear-gradient(45deg,transparent calc(50% - 1px),#b9b4aa calc(50% - 1px),#b9b4aa calc(50% + 1px),transparent calc(50% + 1px))}
+.pp-name{font-size:12.5px;font-weight:600;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pp-sub{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pp-empty{padding:30px;text-align:center;grid-column:1/-1}
+.pp-pv{border-left:1px solid var(--line);padding:12px 14px;display:flex;flex-direction:column;gap:8px;overflow:auto}
+.apl-pv{width:100%;height:auto;max-height:360px}
+.apl-pv-cap{font-size:12px;color:var(--muted);line-height:1.35}
+.picpick .qe-foot{display:flex;gap:8px;align-items:center}
+.picpick .qe-foot .note{margin-right:auto}
+.apl-chips{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.apl-chip{display:flex;flex-direction:column;align-items:center;gap:3px;padding:4px;border:1.5px solid var(--line);border-radius:8px;background:var(--panel);cursor:pointer;min-width:0;color:inherit;font:inherit}
+.apl-chip:hover{border-color:var(--accent)}
+.apl-chip img,.apl-chip .pp-none{width:44px;height:44px;object-fit:contain;background:#fff;border-radius:5px}
+.apl-chip .pp-none{width:26px;height:26px;margin:9px}
+.apl-chip span{font-size:10.5px;line-height:1.2;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+@media (max-width:760px){.qe.picpick{height:calc(100vh - 16px)}.pp-body.has-pv{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}.pp-pv{border-left:0;border-bottom:1px solid var(--line);flex-direction:row;align-items:center;order:-1;padding:8px}.apl-pv{width:90px;max-height:150px}.pp-grid{grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;padding:8px}.pp-bar input[type=search]{max-width:none;margin-left:0}}
+.apl-chip .pp-none{border-radius:50%}
+/* 0.64.665 a part too wide for the panel: narrower fields (dfit1), then tighter rows (dfit2), then smaller type (dfit3) */
+.dsec.dfit1{gap:4px 14px}
+.dsec.dfit1 .psec.box > label.f, .dsec.dfit1 .psec.box > .autogrid > label.f, .dsec.dfit1 .psec.box > .grid2 > label.f, .dsec.dfit1 .psec.box > .grid3 > label.f, .dsec.dfit1 .psec.box > .tightgrid > label.f, .dsec.dfit1 .qm-box > .quick > label.f, .dsec.dfit1 .dockfld > label.f{grid-template-columns:96px 112px;width:214px;gap:6px}
+.dsec.dfit1 .sechead, .dsec.dfit1 .dockfld{width:214px}
+.dsec.dfit1 .psec.box:not(:has(> .autogrid, > .grid2, > .grid3, > .tightgrid, > label.f)){max-width:214px}
+.dsec.dfit1 .btn{white-space:normal;text-align:left}
+.room .dock .dsec.dfit2 label.f input, .room .dock .dsec.dfit2 label.f select, .room .dock .dsec.dfit2 label.f .calcw{height:25px;min-height:25px}
+.room .dock .dsec.dfit2 .btn{min-height:25px}
+.dsec.dfit2{gap:3px 12px}
+.dsec.dfit2 .sechead{margin:2px 0 3px}
+.dsec.dfit3{font-size:12px}
+.dsec.dfit3 label.f > span, .dsec.dfit3 .btn{font-size:12px}
+.dsec.dfit3 .psec.box > label.f, .dsec.dfit3 .psec.box > .autogrid > label.f, .dsec.dfit3 .psec.box > .grid2 > label.f, .dsec.dfit3 .dockfld > label.f{grid-template-columns:86px 104px;width:196px}
+.dsec.dfit3 .sechead, .dsec.dfit3 .dockfld{width:196px}
+/* the part names stay on one row: smallest step */
+.dsec-tabs.tightest button{font-size:11.5px;padding-left:2px;padding-right:2px}

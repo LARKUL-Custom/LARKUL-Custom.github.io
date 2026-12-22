@@ -33,7 +33,9 @@ function touchMove3(v) {
 function touchRes3(v) {
   if (!v.real || !aoCoarse() || typeof moveQ3 !== 'function') { if (v.touchQ) { v.touchQ = null; v.aoMove = ''; } return; }
   const now = performance.now(), moving = now - (v.touchAt || 0) < 250, q = v.touchQ || (v.touchQ = {});
-  const lv = moveQ3(q, moving, now, REAL_TOUCH.low);
+  // 0.64.660 (Ayden 2026-12-22: "it gets so blurry"): with the shade baked (realbake.js) a turn keeps the full picture.
+  if (v.aoBaked) { q.lv = 0; q.chk = null; }
+  const lv = moveQ3(q, moving, now, v.aoBaked ? 0 : REAL_TOUCH.low);
   v.aoMove = moving ? moveAO3(lv) : '';
   const w = v.host.clientWidth, h = v.host.clientHeight; if (!w || !h) return;
   const pr = touchPR3(v, w, h) * MOVE_Q[lv].s;
@@ -192,8 +194,16 @@ function realAO(v) {
   // 0.64.426: the moving-picture check (moveQ3, walk3d.js) says how: 'half' while moving, 'off' when the computer can't
   // keep up with it on (Walk and the walk file alike).
   if (v.aoMove === 'off') return;
+  // 0.64.660: the shade is baked on the surfaces (realbake.js): this frame already has it.
+  if (v.aoBaked) return;
   const walking = v.aoMove === 'half';
   const k = walking || sz.x * sz.y > 5e6 ? 2 : 1, w = Math.max(1, Math.round(sz.x / k)), h = Math.max(1, Math.round(sz.y / k));
+  aoRun(v, v.cam, w, h, false);
+}
+// The shade for camera cam at w x h: multiplied over the picture on screen (toTex false), or kept in S.ft (realbake.js
+// bakes it onto the surfaces from there).
+function aoRun(v, cam, w, h, toTex) {
+  const r = v.renderer, S = aoSetup(v);
   aoTargets(S, w, h);
   // Only solid things shade: glass, glows, light washes, labels and lines stay out of the shade picture.
   // Each solid draws its normals with its own face side (two-sided models stay solid in the shade picture).
@@ -201,7 +211,7 @@ function realAO(v) {
   v.scene.traverse(o => {
     if (!o.visible) return;
     // 0.64.454: a piece the camera doesn't draw (a joined piece's originals, walkBatch) stays as it is.
-    if (!o.isLight && !o.layers.test(v.cam.layers)) return;
+    if (!o.isLight && !o.layers.test(cam.layers)) return;
     if (o.isSprite || o.isLine || o.isLineSegments || o.isPoints || o.isLight) { if (!o.isLight) { hide.push(o); o.visible = false; } return; }
     if (o.isMesh) {
       const m = Array.isArray(o.material) ? o.material[0] : o.material;
@@ -216,8 +226,7 @@ function realAO(v) {
   const keep = { bg: v.scene.background, ov: v.scene.overrideMaterial, tm: r.toneMapping, sh: r.shadowMap.autoUpdate, ac: r.autoClear, cc: r.getClearColor(new THREE.Color()), ca: r.getClearAlpha() };
   try {
     v.scene.background = null; v.scene.overrideMaterial = null; r.toneMapping = THREE.NoToneMapping; r.shadowMap.autoUpdate = false;
-    r.setClearColor(0x8080ff, 1); r.setRenderTarget(S.nt); r.clear(); r.render(v.scene, v.cam);
-    const cam = v.cam;
+    r.setClearColor(0x8080ff, 1); r.setRenderTarget(S.nt); r.clear(); r.render(v.scene, cam);
     S.shade.uniforms.tDepth.value = S.nt.depthTexture; S.shade.uniforms.tNormal.value = S.nt.texture;
     S.shade.uniforms.proj.value.copy(cam.projectionMatrix); S.shade.uniforms.invProj.value.copy(cam.projectionMatrixInverse);
     S.shade.uniforms.size.value.set(w, h);
@@ -229,7 +238,10 @@ function realAO(v) {
     B.tAO.value = S.at.texture; B.tDepth.value = S.nt.depthTexture; B.tNormal.value = S.nt.texture; B.dir.value.set(1 / w, 0); B.invProj.value.copy(cam.projectionMatrixInverse);
     r.setRenderTarget(S.bt); r.render(S.blurScene, S.cam);
     M.tAO.value = S.bt.texture; M.tDepth.value = S.nt.depthTexture; M.tNormal.value = S.nt.texture; M.dir.value.set(0, 1 / h); M.invProj.value.copy(cam.projectionMatrixInverse);
-    r.setRenderTarget(null); r.autoClear = false; S.mix.blending = AO.debug ? THREE.NoBlending : THREE.CustomBlending; r.render(S.mixScene, S.cam);
+    if (toTex) {
+      if (!S.ft || S.ft.width !== w || S.ft.height !== h) { if (S.ft) S.ft.dispose(); S.ft = new THREE.WebGLRenderTarget(w, h, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false }); }
+      const b = S.mix.blending; S.mix.blending = THREE.NoBlending; r.setRenderTarget(S.ft); r.render(S.mixScene, S.cam); S.mix.blending = b;
+    } else { r.setRenderTarget(null); r.autoClear = false; S.mix.blending = AO.debug ? THREE.NoBlending : THREE.CustomBlending; r.render(S.mixScene, S.cam); }
   } finally {
     v.scene.background = keep.bg; v.scene.overrideMaterial = keep.ov; r.toneMapping = keep.tm; r.shadowMap.autoUpdate = keep.sh; r.autoClear = keep.ac;
     r.setClearColor(keep.cc, keep.ca); r.setRenderTarget(null);

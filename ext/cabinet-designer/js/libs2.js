@@ -126,7 +126,8 @@ function mpPages(pr) {
   // 0.64.421: every page carries a hidden key (room id + what the sheet is) so a page taken out stays out (mpKeyPages).
   const rid = n => (S.rooms.find(r => r.name === n || (typeof roomLabel === 'function' && roomLabel(r) === n)) || {}).id || n;
   // 0.64.600: and which sheet it is (room, kind) for the bid cover's sheet index (printbid.js cbdIndex).
-  const head = (room, what, key) => `<i class="mp-pk" hidden data-k="${esc(rid(room) + '|' + (key || what))}"></i><i class="mp-sn" hidden data-n="${esc(room)}" data-w="${esc(String(key || what).split('|')[0])}"></i>` + (pr.estimate ? '<div class="mp-esttag">Estimate only · price can change</div>' : '') + ((typeof printBlock === 'function' && printBlock(pr, room, what)) || `<header class="mp-hd"><div><b>${esc(title)}</b> · ${esc(room)} · <b>${esc(what)}</b></div><div>${esc(S.job.customer || '')}${S.job.customer ? ' · ' : ''}${new Date().toLocaleDateString()} · %%PG%%</div></header>`);
+  const head = (room, what, key) => `<i class="mp-pk" hidden data-k="${esc(rid(room) + '|' + (key || what))}"></i><i class="mp-sn" hidden data-n="${esc(room)}" data-w="${esc(String(key || what).split('|')[0])}" data-s="${esc(what)}"></i>` + (pr.estimate ? '<div class="mp-esttag">Estimate only · price can change</div>' : '') + ((typeof printBlock === 'function' && printBlock(pr, room, what)) || `<header class="mp-hd"><div><b>${esc(title)}</b> · ${esc(room)} · <b>${esc(what)}</b></div><div>${esc(S.job.customer || '')}${S.job.customer ? ' · ' : ''}${new Date().toLocaleDateString()} · %%PG%%</div></header>`);
+  mpPages.head = head; // blank pages added by hand get the same title block (printlay.js)
   const tbl = (head, rows) => `<table class="t mp-t"><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('') || `<tr><td colspan="${head.length}">None</td></tr>`}</tbody></table>`;
   // 0.64.517: Pictures first (pr.order 'visual', the Visual presentation preset): the same pages in another order (mpVisualOrder).
   const vis = pr.order === 'visual';
@@ -206,7 +207,7 @@ function mpPrintHTML(texSvg = '') {
   const pgs = $('#multiprint .mp-pages'); if (!pgs) return '';
   // Sheets the page can read go in whole; the web fonts' sheet (another site) goes in as a link.
   const links = [], css = [...document.styleSheets].map(sh => { try { return [...sh.cssRules].map(r => r.cssText).join('\n'); } catch (_) { if (sh.href) links.push(`<link rel="stylesheet" href="${esc(sh.href)}">`); return ''; } }).join('\n');
-  const box = pgs.cloneNode(true); box.style.zoom = ''; box.querySelectorAll('.mp-rm, .mp-ph, .mp-own').forEach(b => b.remove());
+  const box = pgs.cloneNode(true); box.style.zoom = ''; box.querySelectorAll('.mp-rm, .mp-ph, .mp-own, .ml-ui').forEach(b => b.remove());
   const de = document.documentElement, attrs = [...de.attributes].filter(a => a.name !== 'style').map(a => ` ${a.name}="${esc(a.value)}"`).join('');
   return `<!doctype html><html${attrs}><head><meta charset="utf-8"><base href="${esc(location.href)}"><title>${esc(mpFileName())}</title>${links.join('')}
 <style>${css}</style><style>${mpAtPage(mpPaper())}</style></head>
@@ -327,7 +328,7 @@ function showMultiPrint() {
     <label class="f"><span>Preset</span><select class="mp-pick" aria-label="Print preset">${PRINT_PRESETS.map(p => `<option value="${p.id}"${p.id === pr.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
     ${S.rooms.length > 1 ? `<label class="f"><span>Rooms</span><select class="mp-room" aria-label="Rooms to print"><option value="all">Whole job (${S.rooms.length} rooms)</option>${S.rooms.map(r => `<option value="${r.id}"${ui.cutRoom === r.id ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>` : ''}
     <button class="btn sm mp-optbtn" data-act="mp-opts" aria-expanded="${!!ui.mpOpts}" title="${esc(optSum)}">${icon('edit')}Pages and options <span class="mp-optsum">${esc(optSum)}</span></button>
-    <div class="row-actions"><button class="btn sm" data-act="mp-new">${icon('plus')}New preset</button>${PRINT_PRESETS.length > 1 ? `<button class="btn sm" data-act="mp-del">${icon('trash')}Delete preset</button>` : ''}<button class="btn sm mp-putback" data-act="mp-putback" hidden title="Bring back the pages you took out">${icon('undo')}Put back pages</button><button class="btn" data-act="mp-pdf" title="Save these pages as a PDF that opens the right way up (sideways pages stay sideways) and open it, ready to print from Acrobat">${icon('download')}Save PDF</button><button class="btn primary" data-act="mp-print">${icon('print')}Print</button></div></div>
+    <div class="row-actions"><button class="btn sm" data-act="mp-new">${icon('plus')}New preset</button>${PRINT_PRESETS.length > 1 ? `<button class="btn sm" data-act="mp-del">${icon('trash')}Delete preset</button>` : ''}${typeof mlApply === 'function' ? `<button class="btn sm mp-laybtn" data-act="mp-lay" aria-pressed="${!!ui.mlOn}" title="Put the pages in your own order, drag plans, elevations, 3D views and lists onto pages, move and size what is on a page, and draw notes, lines, arrows and boxes">${icon('edit')}Lay out pages</button>` : ''}<button class="btn sm mp-putback" data-act="mp-putback" hidden title="Bring back the pages you took out">${icon('undo')}Put back pages</button><button class="btn" data-act="mp-pdf" title="Save these pages as a PDF that opens the right way up (sideways pages stay sideways) and open it, ready to print from Acrobat">${icon('download')}Save PDF</button><button class="btn primary" data-act="mp-print">${icon('print')}Print</button></div></div>
     ${warnHTML ? `<button type="button" class="mp-warnline" data-act="mp-warns" aria-expanded="${!!ui.mpWarns}"><span class="mp-warntxt">${warnSum}</span><span class="mp-warnshow">${ui.mpWarns ? 'Hide' : 'Show'}</span></button><div class="mp-warns"${ui.mpWarns ? '' : ' hidden'}>${warnHTML}</div>` : ''}
     <div class="mp-opts"${ui.mpOpts ? '' : ' hidden'}><div class="mp-barrow"><label class="f"><span>Preset name</span><input type="text" class="mp-name" value="${esc(pr.name)}" aria-label="Preset name"></label>
     <label class="f"><span>Title</span><input type="text" class="mp-title" value="${esc(pr.title || '')}" aria-label="Title (variables allowed)" placeholder="{JOB}"></label>
@@ -345,10 +346,13 @@ function showMultiPrint() {
   el.hidden = false;
   // Pages are drawn at paper size; a narrow window shows them smaller.
   const pgs = el.querySelector('.mp-pages'); if (pgs) pgs.style.zoom = String(Math.min(1, (el.clientWidth - 40) / (pg.w * 96 + 32)));
-  if (pgs) { mpKeyPages(pgs); mpPaginate(pgs); mpApplyOff(pgs, pr); mpNumber(pgs); mpRemoveButtons(pgs); if (typeof printPhotoButtons === 'function') printPhotoButtons(pgs); if (typeof printOwnPics === 'function') printOwnPics(pgs); }
+  // 0.64.662: pages added, put in order and laid out by hand (printlay.js) go in before the numbers.
+  const ml = typeof mlApply === 'function';
+  if (pgs) { mpKeyPages(pgs); mpPaginate(pgs); if (ml) mlPagesIn(pgs, pr); mpApplyOff(pgs, pr); if (ml) mlApply(pgs, pr); mpNumber(pgs); mpRemoveButtons(pgs); if (typeof printPhotoButtons === 'function') printPhotoButtons(pgs); if (typeof printOwnPics === 'function') printOwnPics(pgs); }
   mpFitText(el);
   if (typeof printBarNote === 'function') printBarNote();
   if (pr.items.includes('gallery') && typeof visScan === 'function') visScan();
+  if (typeof mlAfter === 'function') mlAfter();
 }
 // Long sheets with a title block (Notes, Scope of work, price pages) are cut into paper-size sheets, each with its own
 // title block, so nothing runs off a page on screen or on paper (Ayden 2026-11-19: "Price goes off the page as well").

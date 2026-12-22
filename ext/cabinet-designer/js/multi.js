@@ -219,9 +219,13 @@ function showMultiWallCtx(x, y) {
   m.innerHTML = `<div class="ctxhead">${n} walls</div>` + item('multi-wedit', `Change all ${n}…`) + item('multi-none', 'Select none') + item('multi-wdel', `Delete ${n} walls`, ' class="danger"');
   placeCtx(m, x, y);
 }
+// 0.64.665: the one way walls are deleted (the wall panel's Delete wall, the Delete key and touch bar Delete, several
+// picked walls), each taking what stands on it. Nothing else moves: the walls left keep their ends where they were.
 function deleteWalls(ids) {
+  if (!ids.length) return;
   mutate(() => { S.walls = S.walls.filter(w => !ids.includes(w.id)); S.cabinets = S.cabinets.filter(c => !ids.includes(c.wall)); S.shapes = S.shapes.filter(x => !ids.includes(x.wall)); S.fixtures = (S.fixtures || []).filter(x => !ids.includes(x.wall)); });
-  ui.multiW = []; ui.sel = null; render(); flash(`Deleted ${ids.length} walls`);
+  if (typeof wallChainFit === 'function') wallChainFit();
+  ui.multiW = []; ui.sel = null; render(); flash(ids.length > 1 ? `Deleted ${ids.length} walls` : 'Wall deleted');
 }
 // Where the last right-click or click was, so the Faces and Door style lists open right there.
 ['contextmenu', 'pointerdown'].forEach(t => document.addEventListener(t, e => { if (!e.target.closest || !e.target.closest('#ctxmenu')) ctxAt = { x: e.clientX, y: e.clientY }; }, true));

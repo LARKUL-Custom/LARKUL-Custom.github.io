@@ -3387,7 +3387,11 @@ const moldTierSig = c => moldLayersOf(c).map(x => x.mold + ':' + (x.up !== undef
 // The tier standing on run prev (a run or a tier): n is its tier number (2 for the first one above).
 function moldTierRun(prev, t, n) {
   const m = molding(t.mold); if (!m || m.base) return null;
-  const w = wall(prev.wall), up = moldTierUp(prev.h, t), lap = Math.max(0, prev.h - up), z = prev.z + up;
+  // 0.64.664 (Ayden 2026-12-22, Covered Bridge: crowns "no clipping through each other"): up from where the board under it
+  // would stand on the cabinet top. A flat board that drops down onto its doors (prev.drop, the doors' top reveal) took the
+  // tier down with it, so the crown over uppers with a 1/4" reveal stood 1/8" under the crown of the 1/8"-reveal fridge
+  // column beside it (same cabinet tops) and the two met out of line at their corner, one through the other.
+  const w = wall(prev.wall), up = moldTierUp(prev.h, t), lap = Math.max(0, prev.h - up), z = prev.z + (+prev.drop || 0) + up;
   const h = m.fill ? Math.max(0.5, Math.min(12, ((w && w.height) || z + m.h) - z)) : m.h;
   // Its back on the lower tier's face: a flat board's face is the run face (it is inset), anything else stands out its depth.
   const fz = prev.fz - (prev.inset || 0) + (prev.m.d || 0), md = m.d || 0;

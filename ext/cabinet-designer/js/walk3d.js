@@ -751,15 +751,21 @@ function walkSolids(v) {
     // 0.64.450: a walk file's joined piece (wxBatch) is only for drawing; its own pieces, still there, are what you bump into.
     if (!o.isMesh || o.isSprite || o.userData.noBounds || o.userData.batch || o.userData.hlEdge || !walkSolid(o)) return;
     if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
-    const b = o.geometry.boundingBox; if (!b || b.isEmpty()) return;
-    wb.copy(b).applyMatrix4(o.matrixWorld);
-    if (wb.max.y < lo + 6 || wb.min.y > hi + WALK.eye + 6) return;
-    // A joined room's piece wholly in the cut (inside this room, this side of its doorway's wall) is cut away: it doesn't block either.
-    const pl = WALK.on && WALK.planes && walkRoomOf(o) !== S.roomId && WALK.planes[walkRoomOf(o)] || null;
-    if (walkCutBox(pl, wb)) return;
-    const s = { pl, on: !!o.userData.walkOn, box: b.clone(), m: o.matrixWorld.clone(), inv: o.matrixWorld.clone().invert(), x0: wb.min.x, x1: wb.max.x, y0: wb.min.y, y1: wb.max.y, z0: wb.min.z, z1: wb.max.z };
-    out.push(s);
-    const top = moverOf(o); if (top) mov.push({ s, o, top });
+    // 0.64.665: a piece made of several boxes in one mesh (a wall with its doorways and windows left out) is bumped
+    // into box by box, so its doorways stay open.
+    // Plain numbers [x0, y0, z0, x1, y1, z1] in the mesh's own space, so a walk file keeps them.
+    const bs = Array.isArray(o.userData.walkBoxes) ? o.userData.walkBoxes.map(a => new THREE.Box3(new THREE.Vector3(a[0], a[1], a[2]), new THREE.Vector3(a[3], a[4], a[5]))) : [o.geometry.boundingBox];
+    bs.forEach(b => {
+      if (!b || b.isEmpty()) return;
+      wb.copy(b).applyMatrix4(o.matrixWorld);
+      if (wb.max.y < lo + 6 || wb.min.y > hi + WALK.eye + 6) return;
+      // A joined room's piece wholly in the cut (inside this room, this side of its doorway's wall) is cut away: it doesn't block either.
+      const pl = WALK.on && WALK.planes && walkRoomOf(o) !== S.roomId && WALK.planes[walkRoomOf(o)] || null;
+      if (walkCutBox(pl, wb)) return;
+      const s = { pl, on: !!o.userData.walkOn, box: b.clone(), m: o.matrixWorld.clone(), inv: o.matrixWorld.clone().invert(), x0: wb.min.x, x1: wb.max.x, y0: wb.min.y, y1: wb.max.y, z0: wb.min.z, z1: wb.max.z };
+      out.push(s);
+      const top = moverOf(o); if (top) mov.push({ s, o, top });
+    });
   });
   WALK.solids = out; WALK.floors = floors; WALK.solidsMov = mov; WALK.first = v.root.children[0]; WALK.count = v.root.children.length; WALK.at = performance.now();
 }
@@ -815,7 +821,9 @@ const WALK_STEP = 10, WALK_DROP = 12;
 // up, else the ground floor of the house.
 function walkFloorAt(x, z) {
   const fl = WALK.floors, fy = WALK.fy || 0; if (!fl || !fl.length) return WALK.base || 0;
-  const rc = WALK_TMP.rc || (WALK_TMP.rc = new THREE.Raycaster());
+  // 0.64.665 (Ayden 2026-12-22, Tracy Argyle: "cant walk up the stairs"): the joined drawing (walkBatch) moves each piece
+  // it draws to layer 1, out of the camera's sight; the ray looks there too, or it missed every tread and landing.
+  const rc = WALK_TMP.rc || (WALK_TMP.rc = new THREE.Raycaster()); rc.layers.enable(1);
   rc.set(new THREE.Vector3(x, fy + WALK_STEP + 0.5, z), new THREE.Vector3(0, -1, 0)); rc.near = 0; rc.far = 100000;
   const h = rc.intersectObjects(fl, false)[0];
   return h ? Math.max(h.point.y, WALK.base || 0) : WALK.base || 0;
@@ -1510,45 +1518,44 @@ function walkNote(t) {
    options (ghost options) included. Help (H or ?) on the bar opens it; it shows by itself when a walk file opens and
    the first time Walk is used in the app. Starting to move (a walk key, a click or tap on the 3D, the stick) or Got it
    closes it, so it never stands in the way. Kept in this file because the walk file copies it in as it is. */
+// A walk file (clients): the short Walk bar.
+function walkLean() { return typeof WXP === 'object'; }
 function walkHelpRows(coarse) {
   const bar = WALK.ui && WALK.ui.querySelector('.walkbar'); if (!bar) return [];
   const has = sel => { const e = (WALK.ui || bar).querySelector(sel); return !!(e && e.getClientRects().length); };
   const key = k => coarse ? '' : k;
   const rows = [];
   const add = (sel, ic, name, k, what) => { if (has(sel)) rows.push({ ic, name, k: key(k), what }); };
-  add('[data-walk=full]', 'expand', 'Full screen', 'F', coarse ? 'Fills the whole screen. Tap it again to come back.' : 'Fills the whole screen. The mouse then turns your head without dragging, and a click opens what is under the dot in the middle. Esc comes back.');
-  add('.walksun', 'sun', 'Time of day', '[ ]', 'Slide to see the rooms in morning, afternoon or evening light.' + (coarse ? '' : ' [ is earlier, ] is later.'));
+  add('[data-walk=full]', 'expand', 'Full screen', 'F', coarse ? 'Fills the screen. Tap again to come back.' : 'Fills the screen; the mouse then looks without dragging. Esc comes back.');
+  add('.walksun', 'sun', 'Time of day', '[ ]', 'Morning, afternoon or evening light.');
   add('.walklight', 'bulb', 'Light', '', 'Daylight and lamps together, lamps only, window light only, or everything off.');
-  add('[data-walk=lights]', 'bulb', WALK.dark ? 'Lights on' : 'Lights off', 'L', "Turns the room's ceiling lights and LED strips off or on.");
+  add('[data-walk=lights]', 'bulb', WALK.dark ? 'Lights on' : 'Lights off', 'L', "The room's lights off or on.");
   add('[data-walk=bake]', 'sparkle', 'Baked light', 'K', 'Works out the light from every lamp once (a few seconds), so walking and opening doors stays smooth. Press again for live light.');
   const lg = [...bar.querySelectorAll('[data-lg]')], gh = [...bar.querySelectorAll('[data-gh]')];
   if (lg.length) rows.push({ ic: 'bulb', name: 'Light switches', k: key(lg.length > 1 ? '1-' + Math.min(9, lg.length) : '1'), what: 'Like the switches on the wall: each one turns its own lights on or off (' + lg.map(b => b.textContent.replace(/\d+$/, '').trim()).join(', ') + ').' });
-  if (gh.length) { const n0 = lg.length + 1, n1 = Math.min(9, lg.length + gh.length); rows.push({ ic: 'eye', name: 'Options', k: key(n0 > 9 ? '' : n0 === n1 ? String(n0) : n0 + '-' + n1), what: 'Choices drawn in to compare, like a different island or hood (' + gh.map(b => b.textContent.replace(/\d+$/, '').trim()).join(', ') + '). Each button shows or hides its choice. Blue means it is showing. Nothing in the design changes.' }); }
+  if (gh.length) { const n0 = lg.length + 1, n1 = Math.min(9, lg.length + gh.length); rows.push({ ic: 'eye', name: 'Options', k: key(n0 > 9 ? '' : n0 === n1 ? String(n0) : n0 + '-' + n1), what: 'Choices to compare (' + gh.map(b => b.textContent.replace(/\d+$/, '').trim()).join(', ') + '). Each shows or hides one; blue is showing.' }); }
   add('[data-walk=winonly]', 'sun', 'Only through windows', 'O', 'Daylight comes in through the windows only, as it would in the finished room.');
   add('[data-walk=walls]', 'wall', 'Close open sides', 'B', 'Puts plain walls along open sides of a room so you never look out into empty space. Only for the walk.');
   add('[data-walk=reset]', 'regen', 'Reset lighting', 'R', 'Back to 3 PM daylight with the room lights on.');
-  add('[data-walk=crouch]', 'down', 'Crouch', 'C', 'Drops your eyes to 30" to look into the base cabinets. Press again to stand up.');
-  add('.walkroom', 'home', 'Rooms', 'P N', 'Pick a room from the list, or go to the previous or next room.');
+  add('[data-walk=crouch]', 'down', 'Crouch', 'C', 'Look into the base cabinets. Again to stand up.');
+  add('.walkroom', 'home', 'Rooms', 'P N', 'Go to another room.');
   add('[data-wxd=photo]', 'camera', 'Photo', '', 'A photo-quality picture of this view (takes a minute or two).');
   add('[data-wxd=blender]', 'cube', 'Blender', '', 'Opens this view in Blender for a photo.');
   add('[data-walk=stop]', 'close', 'Stop walking', 'Esc', 'Back to the normal 3D view.');
-  rows.push({ ic: 'hint', name: 'Help', k: key('H'), what: 'Opens this card again.' });
+  if (!walkLean()) rows.push({ ic: 'hint', name: 'Help', k: key('H'), what: 'Opens this card again.' });
   return rows;
 }
 function walkHelpHTML() {
   const coarse = matchMedia('(pointer: coarse)').matches, e = walkEsc;
   const kb = k => k ? `<kbd>${e(k)}</kbd>` : '';
   const move = coarse ? [
-    ['walk', 'Walk', 'Push the round stick at the bottom left, or tap a spot on the floor to walk there.'],
-    ['expand', 'Look around', 'Drag one finger across the picture.'],
-    ['zoomin', 'Step forward or back', 'Pinch two fingers apart or together.'],
-    ['door', 'Open a door or drawer', 'Tap it. Tap again to close it.'],
-    ['bulb', 'Lights', 'Tap a light to turn it on or off.'],
+    ['walk', 'Walk', 'Push the stick, or tap the floor.'],
+    ['expand', 'Look around', 'Drag one finger.'],
+    ['door', 'Doors, drawers, lights', 'Tap to open or switch.'],
   ] : [
-    ['walk', 'Walk', `${kb('W')}${kb('A')}${kb('S')}${kb('D')} or the arrow keys. Hold ${kb('Shift')} to walk faster. ${kb('Q')}${kb('E')} turn.`],
-    ['expand', 'Look around', 'Hold the mouse button and drag. In Full screen, just move the mouse.'],
-    ['door', 'Open a door or drawer', 'Click it. Click again to close it.'],
-    ['bulb', 'Lights', 'Click a light to turn it on or off.'],
+    ['walk', 'Walk', `${kb('W')}${kb('A')}${kb('S')}${kb('D')} or arrows, ${kb('Shift')} faster`],
+    ['expand', 'Look around', 'Drag with the mouse.'],
+    ['door', 'Doors, drawers, lights', 'Click to open or switch.'],
   ];
   const rows = walkHelpRows(coarse);
   return `<div class="walkhelp-card" role="dialog" aria-label="How to walk"><div class="walkhelp-head"><b>How to walk</b><button class="btn sm" data-wh="x" title="Close (H)">${icon('close')}</button></div>`
@@ -1593,6 +1600,11 @@ function walkUI(v, on) {
     clearTimeout(WALK.hintT); return;
   }
   const coarse = matchMedia('(pointer: coarse)').matches;
+  // 0.64.665 (Ayden 2026-12-22: "for the walk file, way to many options for them ... we need to reduce the amount of
+  // options, like closed room or some other stuff"): a walk file (WXP, walkexport.js) is for clients, so its bar keeps
+  // only Help, Full screen, Time of day, Lights off, Options, Crouch and the rooms. Baked light, Close open sides, Reset
+  // lighting and the light switch row stay in the app's Walk only (a click on a light still turns it on or off).
+  const lean = walkLean();
   const box = document.createElement('div'); box.className = 'walkui';
   // 0.64.26: on a phone or tablet that allows it (Android, iPad), Full screen hides the browser's own bars; 0.64.636: one
   // that doesn't (iPhone) fills the whole browser window instead, so every device gets the button.
@@ -1605,14 +1617,14 @@ function walkUI(v, on) {
     + (v.real && typeof SUN === 'object' ? `<label class="walksun" title="Time of day ([ earlier, ] later)">${coarse ? icon('sun') : `<span class="wkl">${icon('sun')}<kbd class="wkk">[ ]</kbd></span>`}<input type="range" min="5" max="22" step="0.25" value="${SUN.hour}" aria-label="Time of day"><span class="wst">${sunLabel(SUN.hour)}</span></label>` : '')
     + `<button class="btn sm walklights" data-walk="lights" aria-pressed="false" title="Turn the room's ceiling lights and LED strips off or on"></button>`
     // 0.64.635: Baked light (walkbake.js): every lamp's light and shadows worked out once and kept on the surfaces.
-    + (v.real && typeof bakeOk === 'function' ? `<button class="btn sm" data-walk="bake" aria-pressed="false" title="Baked light (K): every lamp's light and soft shadows are worked out once and kept on the surfaces, so walking and opening doors and drawers never draw the lamps' shadows again. Takes a few seconds to bake; off goes back to live light. The sun and time of day stay live."></button>` : '')
+    + (!lean && v.real && typeof bakeOk === 'function' ? `<button class="btn sm" data-walk="bake" aria-pressed="false" title="Baked light (K): every lamp's light and soft shadows are worked out once and kept on the surfaces, so walking and opening doors and drawers never draw the lamps' shadows again. Takes a few seconds to bake; off goes back to live light. The sun and time of day stay live."></button>` : '')
     // 0.64.464: the room's light switches (lights.js), one button each, keys 1 to 9.
     + `<span class="walkgrps"></span>`
     // 0.64.1: Only through windows, the same setting as the Lights tab's (0.64.7), off unless turned on.
-    + (v.real && typeof winSeal3 === 'function' ? `<button class="btn sm" data-walk="winonly" aria-pressed="false" title="Daylight only comes in through the windows (no sky light from outside the drawing), following the time of day. Lights you placed stay on; the automatic cans go off. Same setting as the Lights tab's."></button>` : '')
+    + (!lean && v.real && typeof winSeal3 === 'function' ? `<button class="btn sm" data-walk="winonly" aria-pressed="false" title="Daylight only comes in through the windows (no sky light from outside the drawing), following the time of day. Lights you placed stay on; the automatic cans go off. Same setting as the Lights tab's."></button>` : '')
     // 0.64.1: the walls Walk puts along open sides of the room, on or off.
-    + (typeof walkAutoWalls === 'function' && typeof roomScene3 === 'function' ? `<button class="btn sm" data-walk="walls" aria-pressed="false" title="Close in the open sides of the room with plain walls while walking, so you never look out into empty space. Only for the walk: nothing is added to the drawing."></button>` : '')
-    + (v.real && typeof resetLighting === 'function' ? `<button class="btn sm" data-walk="reset" title="Reset lighting (R): 3 PM daylight, room lights on, automatic ceiling cans, Only through windows off">${icon('regen')}${wkLabel('Reset lighting', 'reset')}</button>` : '')
+    + (!lean && typeof walkAutoWalls === 'function' && typeof roomScene3 === 'function' ? `<button class="btn sm" data-walk="walls" aria-pressed="false" title="Close in the open sides of the room with plain walls while walking, so you never look out into empty space. Only for the walk: nothing is added to the drawing."></button>` : '')
+    + (!lean && v.real && typeof resetLighting === 'function' ? `<button class="btn sm" data-walk="reset" title="Reset lighting (R): 3 PM daylight, room lights on, automatic ceiling cans, Only through windows off">${icon('regen')}${wkLabel('Reset lighting', 'reset')}</button>` : '')
     + (coarse ? '' : `<button class="btn sm" data-walk="crouch" aria-pressed="false" title="Crouch down to look into the base cabinets (C). C again stands up."></button>`)
     // 0.64.162 (Ayden 2026-12-01: "people need a way of going to the next room in walks"): the room you are in, with
     // the previous and next rooms either side, right in the Walk bar (N and P), in the app and in the Walk file.
@@ -1917,7 +1929,7 @@ function walkGroupBtns() {
   const box = WALK.ui && WALK.ui.querySelector('.walkgrps'); if (!box) return;
   const G = walkGroupList(), esc2 = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   // One switch only: Lights off already does it.
-  const lg = G.length > 1 ? G : [], O = walkGplList(), at = i => lg.length + i, coarse = matchMedia('(pointer: coarse)').matches;
+  const lg = G.length > 1 && !walkLean() ? G : [], O = walkGplList(), at = i => lg.length + i, coarse = matchMedia('(pointer: coarse)').matches;
   // 0.64.652: a small label in front of each set, so a client knows the eye buttons are choices to compare.
   box.innerHTML = (lg.length ? '<span class="walkcap">Lights</span>' : '') + (lg.length ? G.map((g, i) => `<button class="btn sm walkgrp${g.off ? '' : ' on'}" data-lg="${esc2(g.k)}" aria-pressed="${!g.off}" title="${esc2(g.name)}: ${g.off ? 'off' : 'on'} (${i < 9 ? 'key ' + (i + 1) : 'click'} to switch)">${icon('bulb')}${i < 9 && !matchMedia('(pointer: coarse)').matches ? `<span class="wkl">${esc2(g.name)}<kbd class="wkk">${i + 1}</kbd></span>` : esc2(g.name)}</button>`).join('') : '')
     // 0.64.528: ghost options (ghostplans.js) shown in the drawing, each on or off for this walk; keys go on after the light switches.

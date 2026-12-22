@@ -216,6 +216,24 @@ function ceilGrid() {
       }
     }
   });
+  // 0.64.665 (Ayden 2026-12-22, Tracy Argyle: "this ceiling is way to tall", "it should have been the same height as
+  // this"): the room's walls also cut it into parts closed off from each other (a kitchen behind a tall header wall with
+  // a wide walkway in it, an office). Each wall's length along each side of each area, by height, says which sides are
+  // closed by a wall.
+  const side = []; for (let i = 0; i < nx; i++) { side.push([]); for (let j = 0; j < ny; j++) side[i].push([{}, {}, {}, {}]); }   // left, right, bottom, top
+  ws.forEach(w => {
+    const L = Math.hypot(w.x2 - w.x1, w.y2 - w.y1); if (L < 1) return;
+    const n = Math.max(1, Math.ceil(L / 2)), e = (+w.thick || 4) / 2 + 1, h = +w.height || 96;
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n, px = w.x1 + (w.x2 - w.x1) * t, py = w.y1 + (w.y2 - w.y1) * t;
+      for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+        if (H[i][j] === null) continue;
+        const x0 = xs[i], x1 = xs[i + 1], y0 = ys[j], y1 = ys[j + 1], add = s => { side[i][j][s][h] = (side[i][j][s][h] || 0) + L / n; };
+        if (py > y0 && py < y1) { if (Math.abs(px - x0) <= e) add(0); if (Math.abs(px - x1) <= e) add(1); }
+        if (px > x0 && px < x1) { if (Math.abs(py - y0) <= e) add(2); if (Math.abs(py - y1) <= e) add(3); }
+      }
+    }
+  });
   const best = o => { let b = 0, bw = 0; Object.keys(o).forEach(k => { const v = o[k], h = +k; if (v > bw + 0.01 || (Math.abs(v - bw) <= 0.01 && h > b)) { b = h; bw = v; } }); return b; };
   // An area is as high as its lowest wall (at least 6" of it along a side), so the ceiling always closes on its walls:
   // a taller wall just carries on up past a lower ceiling, a lower wall would leave a gap over it.
@@ -234,6 +252,60 @@ function ceilGrid() {
   }
   const Hmax = ceilTallest();
   for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) if (H[i][j] === 0) H[i][j] = Hmax;
+  // 0.64.665: where the walls close the room into two or more parts, each part is one height: the lowest height that
+  // at least a quarter of the walls round it have (by length), so a tall wall shared with the next part doesn't lift it,
+  // and a short piece of low wall doesn't drop it. Before, an area by a tall wall took that wall's height even
+  // when the rest of its part was lower (the kitchen beside a 14' header with its walkway went up to 14').
+  const sum = o => Object.values(o).reduce((a, b) => a + b, 0), shut = (i, j, s, len) => sum(side[i][j][s]) >= len / 2;
+  const part = H.map(r => r.map(() => -1)), parts = [];
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+    if (H[i][j] === null || part[i][j] >= 0) continue;
+    const tally = {}, st = [[i, j]], cells = []; part[i][j] = parts.length;
+    while (st.length) {
+      const [p, q] = st.pop(); cells.push([p, q]);
+      const dy = ys[q + 1] - ys[q], dx = xs[p + 1] - xs[p];
+      [[p - 1, q, 0, dy], [p + 1, q, 1, dy], [p, q - 1, 2, dx], [p, q + 1, 3, dx]].forEach(([u, v, s, len]) => {
+        const out = u < 0 || v < 0 || u >= nx || v >= ny || H[u][v] === null;
+        if (out || shut(p, q, s, len)) { Object.keys(side[p][q][s]).forEach(h => { tally[h] = (tally[h] || 0) + side[p][q][s][h]; }); return; }
+        if (part[u][v] < 0) { part[u][v] = parts.length; st.push([u, v]); }
+      });
+    }
+    const all = sum(tally), hs = Object.keys(tally).map(Number).filter(k => tally[k] >= all / 4);
+    parts.push({ cells, h: hs.length ? Math.min(...hs) : 0 });
+  }
+  if (parts.length > 1) parts.forEach(pt => { if (pt.h) pt.cells.forEach(([i, j]) => { H[i][j] = pt.h; }); });
+  // 0.64.665 (Ayden 2026-12-22, Tracy Argyle: "bay side pops up through window"): a room whose walls make more than one
+  // loop (a whole floor drawn as one room) has no single outline, so every area of the box round its walls was taken as
+  // inside, and a ceiling was drawn out in the yard (seen through the upper windows). Without an outline, the areas
+  // reached from the box's edge without crossing a wall (shown or open side) are outside.
+  let inRoom = loop ? (x, y) => vInPoly(x, y, loop) : null;
+  if (!loop) {
+    // A 3" raster of the box: wall squares are closed (every wall, open sides too, so doorways and gaps between wall
+    // ends up to half a wall's thickness don't let the outside in), flooded from the box's edge.
+    const R = 3, gw = Math.ceil((X1 - X0) / R) + 1, gh = Math.ceil((Y1 - Y0) / R) + 1, cell = new Uint8Array(gw * gh);   // 1 wall, 2 outside
+    S.walls.filter(w => !w.island).forEach(w => {
+      const r = (+w.thick || 4) / 2 + 1.6, dx = w.x2 - w.x1, dy = w.y2 - w.y1, L2 = dx * dx + dy * dy || 1;
+      const a0 = Math.max(0, Math.floor((Math.min(w.x1, w.x2) - r - X0) / R)), a1 = Math.min(gw - 1, Math.ceil((Math.max(w.x1, w.x2) + r - X0) / R));
+      const b0 = Math.max(0, Math.floor((Math.min(w.y1, w.y2) - r - Y0) / R)), b1 = Math.min(gh - 1, Math.ceil((Math.max(w.y1, w.y2) + r - Y0) / R));
+      for (let a = a0; a <= a1; a++) for (let b = b0; b <= b1; b++) {
+        const x = X0 + (a + 0.5) * R, y = Y0 + (b + 0.5) * R, t = Math.max(0, Math.min(1, ((x - w.x1) * dx + (y - w.y1) * dy) / L2));
+        if (Math.hypot(w.x1 + t * dx - x, w.y1 + t * dy - y) <= r) cell[b * gw + a] = 1;
+      }
+    });
+    const st = [];
+    for (let a = 0; a < gw; a++) for (let b = 0; b < gh; b++) if ((a === 0 || b === 0 || a === gw - 1 || b === gh - 1) && !cell[b * gw + a]) { cell[b * gw + a] = 2; st.push(b * gw + a); }
+    while (st.length) {
+      const k = st.pop(), a = k % gw, b = (k - a) / gw;
+      [[a - 1, b], [a + 1, b], [a, b - 1], [a, b + 1]].forEach(([u, v]) => { if (u >= 0 && v >= 0 && u < gw && v < gh && !cell[v * gw + u]) { cell[v * gw + u] = 2; st.push(v * gw + u); } });
+    }
+    const out = (x, y) => { const a = Math.min(gw - 1, Math.max(0, Math.floor((x - X0) / R))), b = Math.min(gh - 1, Math.max(0, Math.floor((y - Y0) / R))); return cell[b * gw + a]; };
+    // An area is outside when none of a few spots in it is in the room (an angled wall can cut an area).
+    const outA = (i, j) => { const x0 = xs[i], x1 = xs[i + 1], y0 = ys[j], y1 = ys[j + 1];
+      return ![[0.5, 0.5], [0.15, 0.15], [0.85, 0.15], [0.15, 0.85], [0.85, 0.85]].some(([p, q]) => out(x0 + (x1 - x0) * p, y0 + (y1 - y0) * q) === 0); };
+    const gone = []; for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) if (H[i][j] !== null && outA(i, j)) gone.push([i, j]);
+    // A room with an open side (the outside reaches everywhere) is left as it was.
+    if (gone.length && H.some((r, i) => r.some((h, j) => h !== null && !gone.some(g => g[0] === i && g[1] === j)))) { gone.forEach(([i, j]) => { H[i][j] = null; }); inRoom = (x, y) => out(x, y) !== 2; }
+  }
   // Areas: the joined spots of one height. A height typed for an area (cl.zones, a plan spot) changes all of it.
   const areaOf = H.map(r => r.map(() => -1)), areas = [];
   for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
@@ -252,7 +324,7 @@ function ceilGrid() {
   const cellAt = (x, y) => { let i = xs.findIndex((v, k) => k < nx && x <= xs[k + 1]); if (i < 0) i = nx - 1; let j = ys.findIndex((v, k) => k < ny && y <= ys[k + 1]); if (j < 0) j = ny - 1; return [i, j]; };
   (cl.zones || []).forEach(z => { if (!(+z.h > 0)) return; const [i, j] = cellAt(+z.x, +z.y), k = areaOf[i] && areaOf[i][j]; if (k >= 0) { areas[k].h = +z.h; areas[k].zone = z; } });
   areas.forEach(a => a.cells.forEach(([i, j]) => { H[i][j] = a.h; }));
-  CEIL_GRID.val = { xs, ys, nx, ny, H, areas, areaOf, cellAt, loop };
+  CEIL_GRID.val = { xs, ys, nx, ny, H, areas, areaOf, cellAt, loop, inRoom };
   return CEIL_GRID.val;
 }
 // The ceiling height over a plan spot: the typed Height, else the stepped ceiling's area there, else the tallest wall.
@@ -295,7 +367,7 @@ function vCeilSteps3d(g, material) {
     out.push(...a, ...b, ...c);
   };
   const quad = (a, b, c, d, n, out) => { tri(a, b, c, n, out); tri(a, c, d, n, out); };
-  const { xs, ys, nx, ny, H, loop } = g;
+  const { xs, ys, nx, ny, H, inRoom } = g;
   // 0.64.107: stairs' openings are left out of the ceiling here too.
   const holes = typeof stairHoles === 'function' ? stairHoles('stair').map(h => h.map(p => [p.x, p.y])) : [];
   const inHole = (x, y) => holes.some(h => vInPoly(x, y, h));
@@ -304,12 +376,12 @@ function vCeilSteps3d(g, material) {
     const h = H[i][j]; if (!(h > 0)) continue;
     const x0 = xs[i], x1 = xs[i + 1], y0 = ys[j], y1 = ys[j + 1];
     // An area an angled wall cuts is filled in small squares inside the room only.
-    const cut = loop && ![[x0, y0], [x1, y0], [x0, y1], [x1, y1]].every(([x, y]) => vInPoly(x + (x < (x0 + x1) / 2 ? 0.5 : -0.5), y + (y < (y0 + y1) / 2 ? 0.5 : -0.5), loop));
+    const cut = inRoom && ![[x0, y0], [x1, y0], [x0, y1], [x1, y1]].every(([x, y]) => inRoom(x + (x < (x0 + x1) / 2 ? 0.5 : -0.5), y + (y < (y0 + y1) / 2 ? 0.5 : -0.5)));
     const m = cut ? Math.max(1, Math.min(24, Math.ceil(Math.max(x1 - x0, y1 - y0) / 6))) : 1;
     const gx = cut ? Array.from({ length: m + 1 }, (_, k) => x0 + (x1 - x0) * k / m) : cuts(x0, x1, 0), gy = cut ? Array.from({ length: m + 1 }, (_, k) => y0 + (y1 - y0) * k / m) : cuts(y0, y1, 1);
     for (let a = 0; a < gx.length - 1; a++) for (let b = 0; b < gy.length - 1; b++) {
       const ax = gx[a], bx = gx[a + 1], ay = gy[b], by = gy[b + 1];
-      if (cut && !vInPoly((ax + bx) / 2, (ay + by) / 2, loop)) continue;
+      if (cut && !inRoom((ax + bx) / 2, (ay + by) / 2)) continue;
       if (holes.length && inHole((ax + bx) / 2, (ay + by) / 2)) continue;
       quad([ax, h, ay], [bx, h, ay], [bx, h, by], [ax, h, by], [0, -1, 0]);
     }

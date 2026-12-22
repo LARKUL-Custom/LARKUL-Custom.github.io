@@ -368,30 +368,77 @@ function inSelPanel(c) {
     <button class="btn sm danger" data-act="isp-remove" data-id="">${icon('trash')}Remove ${picked.length > 1 ? `all ${picked.length}` : 'it'}</button>
     <div class="note show">${isPhone() ? 'Tap' : 'Shift-click or Ctrl-click'} more parts to pick several. Delete removes, Esc unpicks.</div></aside>`;
 }
-// The split tools for the picked opening (in the opening panel).
-function inSplitBox(c, key) {
+// 0.64.658 (Ayden 2026-12-22: "the interior editor should be like mozaik's where i can just split and separate and change
+// what's there, the size of it"): the opening panel works like Mozaik's: Split buttons (across, side by side, grid) that
+// open a Section split box and split live, and an Opening size box (Width × Height, Lock opening) on every opening.
+// The node whose size (s) sets an opening's width (dim 'w') or height ('h'): the opening itself when its parent splits that
+// way, else the nearest split part above it that does. Null when nothing inside sets it (the cabinet or face does).
+function inDimKey(c, key, dim) {
+  const want = dim === 'w' ? 'v' : 'h'; let k = String(key);
+  while (inIsInner(k)) { const pk = inParentKey(k), par = inNode(c, pk); if (par && par.inner && par.inner.dir === want) return k; k = pk; }
+  return null;
+}
+// Splits opening key into n equal openings: across ('h', with sep 'fixed' or 'adj' shelves between) or side by side ('v',
+// with partitions). '' or a message.
+function inSplitAs(c, key, dir, n, sep) {
+  const msg = inSplit(c, key, dir, n); if (msg) return msg;
+  const sp = inNode(c, key).inner; if (sep === 'adj' && sp.dir === 'h') sp.types = sp.parts.slice(1).map(() => 'adj');
+  return '';
+}
+// Applies the open Section split box to its opening. Picking again first takes back the box's last split (the undo step it
+// made), so the whole box is one undo step, like the Face tab's (fsSplitLive).
+function inSplitLive() {
+  const o = ui.inSplit; if (!o) return;
+  if (o.depth !== undefined && undoStack.length === o.depth && o.after === JSON.stringify(S)) S = attachRoom(JSON.parse(undoStack.pop()));
+  const c = cab(o.cab); if (!c) { ui.inSplit = null; renderQuick(); return; }
+  let msg = '';
+  mutate(() => { msg = inSplitAs(c, o.key, o.dir, o.n, o.sep); });
+  o.depth = undoStack.length; o.after = JSON.stringify(S);
+  if (msg) { flash(msg); ui.inSplit = null; renderQuick(); return; }
+  ui.fsSel = o.key + IN_SEP + '0'; ui.fsSelCab = c.id; ui.inSel = []; renderQuick();
+}
+// Can opening key be split here (a plain door or open row, or an inside opening not split yet)?
+function inCanSplit(c, key) {
   const row = (c.rows || [])[+String(key).split(IN_SEP)[0]];
-  if (String(key).includes('.') || !inRowOK(c, row)) return '';
-  const node = inNode(c, key); if (!node || node.inner) return '';
-  const n = Math.max(2, ui.inSplitN | 0 || 2);
-  return `<div class="in-split"><span class="eyebrow">Split this opening</span>
-    <div class="fs-row"><span>Parts</span><div class="fs-step"><button class="btn sm icon-only" data-act="isp-n" data-id="-1" aria-label="One part less"${n > 2 ? '' : ' disabled'}>−</button><b>${n}</b><button class="btn sm icon-only" data-act="isp-n" data-id="1" aria-label="One part more"${n < 8 ? '' : ' disabled'}>+</button></div></div>
-    <div class="in-split-btns"><button class="btn sm" data-act="isp-split" data-id="${esc(key)}|h" title="Fixed shelves across, ${n} openings one over another">${icon('hsplit')}Across (fixed shelves)</button>
-    <button class="btn sm" data-act="isp-split" data-id="${esc(key)}|v" title="Partitions, ${n} openings side by side">${icon('vsplit')}Side by side (partitions)</button></div></div>`;
+  if (String(key).includes('.') || !inRowOK(c, row)) return false;
+  const node = inNode(c, key); return !!node && (!node.inner || !!(ui.inSplit && ui.inSplit.key === String(key) && ui.inSplit.cab === c.id));
+}
+// The Split buttons, like Mozaik's: the first splits the opening top and bottom once, the second side by side once, the third
+// opens the Section split box (direction, how many equal sections, what goes between them), which splits live.
+function inSplitBox(c, key) {
+  if (!inCanSplit(c, key)) return '';
+  const o = ui.inSplit && ui.inSplit.cab === c.id ? ui.inSplit : null, b = (d, ic, t) => `<button class="btn sm icon-only${d === 'g' && o && o.key === String(key) ? ' on' : ''}" data-act="isp-box" data-id="${esc(key)}|${d}" title="${t}">${icon(ic)}</button>`;
+  const head = `<div class="fs-split"><span>Split</span>${b('h', 'hsplit', 'Split this opening once, top and bottom (a fixed shelf between)')}${b('v', 'vsplit', 'Split this opening once, side by side (a partition between)')}${b('g', 'gridsplit', 'Section split: pick the direction, how many equal sections and what goes between them')}</div>`;
+  if (!o) return head;
+  return `${head}<div class="fs-dlg" role="dialog" aria-label="Section split">
+    <div class="fs-dlgh">Section split<button class="btn sm icon-only fs-dlgx" data-act="isp-box-close" data-id="" title="Close the split box (Undo takes the split back)">${icon('close')}</button></div>
+    <div class="seg" role="group">${[['h', 'hsplit', 'Stacked'], ['v', 'vsplit', 'Side by side']].map(([d, ic, l]) => `<button data-act="isp-boxset" data-id="dir:${d}" aria-pressed="${o.dir === d}">${icon(ic)}${l}</button>`).join('')}</div>
+    <label class="fs-row"><span># Equal sections</span><input type="number" min="2" max="8" step="1" value="${o.n}" data-inspl="n" aria-label="Number of equal sections"></label>
+    ${o.dir === 'h' ? `<label class="fs-row"><span>Between them</span><select data-inspl="sep" aria-label="What goes between the openings"><option value="fixed"${o.sep !== 'adj' ? ' selected' : ''}>Fixed shelf</option><option value="adj"${o.sep === 'adj' ? ' selected' : ''}>Adjustable shelf</option></select></label>` : ''}</div>`;
+}
+// The Opening size box: Width × Height of an opening, each typed where something inside sets it, and Lock opening (the
+// sizes stay as typed when the cabinet or the openings beside it change; unlocked, the opening shares what is left).
+function inSizeBox(c, key, w, h) {
+  const kw = inDimKey(c, key, 'w'), kh = inDimKey(c, key, 'h'), set = k => { const n = k && inNode(c, k); return !!n && +n.s > 0; };
+  const box = (dim, k, v) => k ? `<input type="text" class="num" inputmode="decimal" data-ispdim="${esc(key)}|${dim}" value="${esc(fmtLen(v, 1))}" aria-label="${dim === 'w' ? 'Width' : 'Height'} inside">`
+    : `<input type="text" class="num" value="${esc(fmtLen(v, 1))}" disabled aria-label="${dim === 'w' ? 'Width' : 'Height'} inside" title="${dim === 'w' ? 'As wide as the cabinet inside' : 'Set by the face: change it on the Face tab'}">`;
+  const ks = [kw, kh].filter(Boolean), locked = ks.length && ks.every(set);
+  return `<fieldset class="fs-size"><legend>Opening size</legend>
+    <div class="fs-wh"><label><span>Width</span>${box('w', kw, w)}</label><i>×</i><label><span>Height</span>${box('h', kh, h)}</label></div>
+    ${ks.length ? `<div class="fs-locks"><label><input type="checkbox" data-isplock="${esc(key)}"${locked ? ' checked' : ''}> Lock opening</label></div>` : ''}</fieldset>`;
 }
 // The panel for an inside opening (a part of a split opening).
 function inLeafPanel(c, key, zn, L) {
   const node = inNode(c, key), k = zn.k, own = node && node.k !== undefined && node.k !== '';
   const pk = inParentKey(key), par = inNode(c, pk), dir = par && par.inner ? par.inner.dir : 'h', j = +String(key).split(IN_SEP).pop();
-  const sz = node && +node.s > 0 ? node.s : '';
   return `<aside class="fs-panel"><div class="fs-head"><b>Opening ${esc(inLabel(c, key, L))}</b><span class="muted">${fmtLen(zn.x1 - zn.x0, 1)} × ${fmtLen(zn[1] - zn[0], 1)} inside</span></div>
+    ${inSplitBox(c, key)}
+    ${inSizeBox(c, key, zn.x1 - zn.x0, zn[1] - zn[0])}
     <div class="fs-row"><span>Adjustable shelves</span><div class="fs-step"><button class="btn sm icon-only" data-act="isp-k" data-id="${esc(key)}|-1" aria-label="One shelf less"${k ? '' : ' disabled'}>−</button><b>${k}</b><button class="btn sm icon-only" data-act="isp-k" data-id="${esc(key)}|1" aria-label="One shelf more">+</button></div></div>
     ${own ? `<button class="btn sm" data-act="isp-k" data-id="${esc(key)}|auto" title="Let the shelf count follow the opening's height">Auto count</button>` : ''}
-    <label class="fs-row"><span>${dir === 'v' ? 'Width' : 'Height'}</span><input type="text" inputmode="decimal" data-ispsize="${esc(key)}" value="${sz === '' ? '' : esc(fmtLen(+sz))}" placeholder="* shares" aria-label="${dir === 'v' ? 'Width' : 'Height'} inside"></label>
     ${inLeafIns(c, key)}
-    ${inSplitBox(c, key)}
     <button class="btn sm" data-act="isp-join" data-id="${esc(pk)}|${j}" title="Take out the ${dir === 'v' ? 'partition' : 'fixed shelf'} ${j < par.inner.parts.length - 1 ? 'after' : 'before'} this opening and join it to the next one">Join with the next opening</button>
-    <div class="note show">Click a shelf or partition in the drawing to pick it, then change it or remove it.</div></aside>`;
+</aside>`;
 }
 
 // 0.64.657: what is in an inside opening (inserts with it.at = its key), each with an ×, and what can be put in it:
@@ -426,15 +473,22 @@ document.addEventListener('click', e => {
   }
   if (a === 'isp-none') { ui.inSel = []; renderQuick(); return; }
   if (a === 'isp-remove') { inRemoveSel(); return; }
-  if (a === 'isp-n') { ui.inSplitN = Math.max(2, Math.min(8, (ui.inSplitN | 0 || 2) + +id)); renderQuick(); return; }
-  if (a === 'isp-split') {
-    const j = id.lastIndexOf('|'), key = id.slice(0, j), dir = id.slice(j + 1); let msg = '';
-    mutate(() => { msg = inSplit(c, key, dir, ui.inSplitN | 0 || 2); });
+  // Like Mozaik: a Split button splits the opening in two right away and opens the Section split box, whose picks redo it live.
+  if (a === 'isp-box') {
+    const j = id.lastIndexOf('|'), key = id.slice(0, j), dir = id.slice(j + 1);
+    if (dir === 'g') {
+      if (ui.inSplit && ui.inSplit.cab === c.id && ui.inSplit.key === key) { ui.inSplit = null; renderQuick(); return; }
+      ui.inSplit = { cab: c.id, key, dir: 'h', n: 2, sep: 'fixed' }; inSplitLive(); return;
+    }
+    ui.inSplit = null; let msg = '';
+    mutate(() => { msg = inSplitAs(c, key, dir, 2, 'fixed'); });
     if (msg) flash(msg); else { ui.fsSel = key + IN_SEP + '0'; ui.fsSelCab = c.id; ui.inSel = []; renderQuick(); }
     return;
   }
   if (a === 'isp-put') { const j = id.indexOf('|'); mutate(() => inPut(c, id.slice(0, j), id.slice(j + 1))); return; }
   if (a === 'isp-unput') { mutate(() => { const k = +id, it = (c.inserts || [])[k]; if (!it) return; if (LINK_INS.includes(it.type)) delete it.at; else c.inserts.splice(k, 1); }); return; }
+  if (a === 'isp-boxset') { const [k, v] = id.split(':'); if (ui.inSplit) { ui.inSplit[k] = v; inSplitLive(); } return; }
+  if (a === 'isp-box-close') { const o = ui.inSplit; ui.inSplit = null; if (o) { ui.fsSel = o.key + IN_SEP + '0'; ui.fsSelCab = o.cab; } renderQuick(); return; }
   if (a === 'isp-join') { const j = id.lastIndexOf('|'), key = id.slice(0, j); let k = +id.slice(j + 1); const par = inNode(c, key); if (par && par.inner && k >= par.inner.parts.length - 1) k--; mutate(() => inJoin(c, key, k)); ui.fsSel = key; ui.inSel = []; renderQuick(); return; }
   if (a === 'isp-k') {
     const j = id.lastIndexOf('|'), key = id.slice(0, j), v = id.slice(j + 1);
@@ -454,10 +508,27 @@ document.addEventListener('change', e => {
     mutate(() => { msg = inChange(c, sel, el.value); });
     ui.inSel = []; if (msg) flash(msg); renderQuick(); return;
   }
-  if (el.dataset.ispsize !== undefined) {
-    const c = qeCab(), key = el.dataset.ispsize, v = String(el.value).trim(), len = v === '' || v === '*' ? null : parseLen(v);
-    if (len !== null && !(len > 0)) { flash('That is not a size.'); return; }
-    mutate(() => { const n = inNode(c, key); if (!n) return; if (len === null) delete n.s; else n.s = r3(len); });
+  if (el.dataset.inspl !== undefined) {
+    const o = ui.inSplit, k = el.dataset.inspl; if (!o) return;
+    const v = k === 'sep' ? el.value : Math.max(2, Math.min(8, +el.value | 0)); if (k !== 'sep' && !el.value) return;
+    if (o[k] === v) return; o[k] = v; inSplitLive(); return;
+  }
+  // Opening size: the typed width or height goes on the part that sets it and stays (locked); blank or * shares again.
+  if (el.dataset.ispdim !== undefined) {
+    const c = qeCab(), [key, dim] = el.dataset.ispdim.split('|'), nk = c && inDimKey(c, key, dim); if (!nk) return;
+    const v = String(el.value).trim(), len = v === '' || v === '*' ? null : parseLen(v);
+    if (len !== null && !(len > 0)) { flash('That is not a size.'); renderQuick(); return; }
+    mutate(() => { const n = inNode(c, nk); if (!n) return; if (len === null) delete n.s; else n.s = r3(len); });
+    return;
+  }
+  // Lock opening: its width and height keep their sizes now; unlocked they share what is left with the openings beside.
+  if (el.dataset.isplock !== undefined) {
+    const c = qeCab(), key = el.dataset.isplock; if (!c) return;
+    const zn = (interiorLayout(c).inner || { zones: [] }).zones.find(z => z.key === key); if (!zn) return;
+    mutate(() => [['w', zn.x1 - zn.x0], ['h', zn[1] - zn[0]]].forEach(([dim, v]) => {
+      const nk = inDimKey(c, key, dim), n = nk && inNode(c, nk); if (!n) return;
+      if (el.checked) n.s = r3(v); else delete n.s;
+    }));
   }
 }, true);
 // Delete removes the picked parts; Escape unpicks them (Interior tab only).
@@ -466,6 +537,46 @@ document.addEventListener('keydown', e => {
   const tag = (e.target.tagName || '').toLowerCase(); if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
   if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); e.stopImmediatePropagation(); inRemoveSel(); }
   else if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); ui.inSel = []; renderQuick(); }
+}, true);
+
+/* ---------- Dragging a shelf or partition between split openings ---------- */
+// 0.64.658 (Mozaik: "Drag divider to reposition"): a fixed or adjustable shelf or a partition between two split openings
+// drags; the openings each side take the new sizes (both kept, so the others don't move). Snaps to 1/16".
+// The extent of split part j of node key along its split ([lo, hi]: z bottom/top for 'h', x left/right for 'v').
+function inPartSpan(lay, key, j, dir) {
+  const pre = key + IN_SEP + j, zs = lay.inner.zones.filter(z => z.key === pre || z.key.startsWith(pre + IN_SEP));
+  if (!zs.length) return null;
+  return dir === 'v' ? [Math.min(...zs.map(z => z.x0)), Math.max(...zs.map(z => z.x1))] : [Math.min(...zs.map(z => z[0])), Math.max(...zs.map(z => z[1]))];
+}
+// Moves divider j of node key by d inches (right for 'v', down for 'h'): part j grows by d, part j+1 shrinks by d.
+function inDragDivider(c, key, j, d) {
+  const sp = (inNode(c, key) || {}).inner; if (!sp || !sp.parts[j + 1]) return;
+  const lay = interiorLayout(c), A = inPartSpan(lay, key, j, sp.dir), B = inPartSpan(lay, key, j + 1, sp.dir); if (!A || !B) return;
+  const a = A[1] - A[0], b = B[1] - B[0], dd = Math.max(1 - a, Math.min(b - 1, d));
+  // A part that shares what is left keeps sharing when the other one can take the change.
+  const P = sp.parts[j], Q = sp.parts[j + 1], set = q => +q.s > 0;
+  if (set(P) || !set(Q)) P.s = r3(Math.round((a + dd) * 16) / 16);
+  if (set(Q) || !set(P)) Q.s = r3(Math.round((b - dd) * 16) / 16);
+}
+let inDrag = null;
+document.addEventListener('pointerdown', e => {
+  const el = e.target.closest && e.target.closest('rect.in-part[data-id^="bd|"]'); if (!el || e.button !== 0) return;
+  const c = qeCab(), [, key, j] = el.dataset.id.split('|'), sp = c && (inNode(c, key) || {}).inner; if (!sp) return;
+  const svg = el.ownerSVGElement, m = svg && svg.getScreenCTM(); if (!m) return;
+  inDrag = { c, key, j: +j, dir: sp.dir, el, svg, x: e.clientX, y: e.clientY, k: 1 / m.a, d: 0, moved: false };
+}, true);
+document.addEventListener('pointermove', e => {
+  const g = inDrag; if (!g) return;
+  const px = g.dir === 'v' ? e.clientX - g.x : e.clientY - g.y;
+  if (!g.moved && Math.abs(px) < 4) return;
+  g.moved = true; g.d = Math.round(px * g.k * 16) / 16;
+  g.el.setAttribute('transform', g.dir === 'v' ? `translate(${g.d} 0)` : `translate(0 ${g.d})`); g.el.classList.add('on');
+}, true);
+document.addEventListener('pointerup', () => {
+  const g = inDrag; inDrag = null; if (!g || !g.moved) return;
+  // The click that follows the drag must not pick the part again.
+  const stop = ev => { ev.stopPropagation(); ev.preventDefault(); }; document.addEventListener('click', stop, { capture: true, once: true }); setTimeout(() => document.removeEventListener('click', stop, true), 50);
+  if (g.d) mutate(() => inDragDivider(g.c, g.key, g.j, g.d)); else renderQuick();
 }, true);
 
 /* ---------- 3D and elevation ---------- */

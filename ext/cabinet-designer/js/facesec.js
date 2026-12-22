@@ -314,7 +314,7 @@ function fsFaceSVG(c, sel, inside) {
       if (z.x1 - z.x0 < 0.6 || z.z1 - z.z0 < 0.6) return;
       const on = sel && sel.key === z.key && !(ui.inSel || []).length;
       g += `<g class="fs-sec in${on ? ' on' : ''}"><rect class="fs-hit" data-act="fs-pick" data-id="${z.key}" x="${r3(z.x0 + 0.2)}" y="${r3(-z.z1 + 0.2)}" width="${r3(z.x1 - z.x0 - 0.4)}" height="${r3(z.z1 - z.z0 - 0.4)}"><title>Opening ${esc(z.lab || L[z.key] || '')}</title></rect>
-        <text class="fs-let" x="${r3(z.x1 - fs * 0.6)}" y="${r3(-z.z1 + fs * 1.3)}" font-size="${fs}" text-anchor="end">${esc(z.lab || L[z.key] || '')}</text></g>`;
+        <text class="fs-let" x="${r3(z.x1 - fs * 0.6)}" y="${r3(-z.z1 + fs * 1.3)}" font-size="${fs}" text-anchor="end">${esc(z.lab || L[z.key] || '')}</text>${fsDims(z.x0, z.x1, z.z0, z.z1, fs)}</g>`;
     });
     // 0.63.74: every shelf, partition, stretcher and insert can be clicked to pick it (intsplit.js).
     if (typeof inPickSVG === 'function') g += inPickSVG(c);
@@ -331,8 +331,43 @@ function fsFaceSVG(c, sel, inside) {
         ${w > sz * 5 ? `<text class="fs-dim" x="${r3(b.x0 + w / 2)}" y="${r3(-b.z0 - sz * 0.6)}" font-size="${sz}" text-anchor="middle">${fmtLen(s.fronts.length > 1 ? s.fronts[0].x1 - s.fronts[0].x0 : w, 1)}</text>` : ''}
         ${h > sz * 4 ? `<text class="fs-dim" x="${r3(b.x0 + sz * 0.9)}" y="${r3(-b.z0 - h / 2)}" font-size="${sz}" text-anchor="middle" transform="rotate(-90 ${r3(b.x0 + sz * 0.9)} ${r3(-b.z0 - h / 2)})">${fmtLen(h, 1)}</text>` : ''}</g>`;
     });
+    // 0.64.658 (Mozaik: "Drag to reposition divider"): the line between two stacked rows drags; both rows take the new sizes.
+    fsRowSpans(c).forEach((q, i, all) => { if (i === all.length - 1 || !all[i + 1]) return; const n = all[i + 1], z0 = n.z1, z1 = q.z0;
+      g += `<rect class="fs-div" data-fsdiv="${q.row}" x="${r3(Math.min(q.x0, n.x0))}" y="${r3(-Math.max(z1, z0 + 0.6) - 0.3)}" width="${r3(Math.max(q.x1, n.x1) - Math.min(q.x0, n.x0))}" height="${r3(Math.max(z1 - z0, 0.6) + 0.6)}"><title>Drag to move the line between ${esc(faceLetters(c)[q.row] || '')} and ${esc(faceLetters(c)[n.row] || '')}</title></rect>`; });
   }
   return edDimmed(c, svg.replace(/<\/svg>$/, g + '</svg>'));
+}
+// Each stacked face row's box, top row first ([{row, x0, x1, z0, z1}]); none for appliance panel fronts.
+function fsRowSpans(c) {
+  if (fsApFront(c)) return [];
+  const by = {}; fsSecs(c).forEach(s => { if (!s.box) return; const b = by[s.row] = by[s.row] || { row: s.row, x0: 1e9, x1: -1e9, z0: 1e9, z1: -1e9 };
+    b.x0 = Math.min(b.x0, s.box.x0); b.x1 = Math.max(b.x1, s.box.x1); b.z0 = Math.min(b.z0, s.box.z0); b.z1 = Math.max(b.z1, s.box.z1); });
+  return (c.rows || []).map((r, i) => by[i] || null);
+}
+// Moves the line under face row ri down by d inches: row ri grows by d, row ri+1 shrinks by d (both keep their sizes).
+function fsDragRow(c, ri, d) {
+  const sp = fsRowSpans(c), A = sp[ri], B = sp[ri + 1]; if (!A || !B) return;
+  const a = A.z1 - A.z0, b = B.z1 - B.z0, dd = Math.max(2 - a, Math.min(b - 2, d));
+  // A row that shares what is left (*) keeps sharing; the other takes the new size.
+  const ra = c.rows[ri], rb = c.rows[ri + 1], na = r3(Math.round((a + dd) * 16) / 16), nb = r3(Math.round((b - dd) * 16) / 16);
+  if (fsNum(ra.h) || !fsNum(rb.h)) ra.h = na;
+  if (fsNum(rb.h) || !fsNum(ra.h)) rb.h = nb;
+}
+let fsDrag = null;
+document.addEventListener('pointerdown', e => {
+  const el = e.target.closest && e.target.closest('rect.fs-div'); if (!el || e.button !== 0) return;
+  const svg = el.ownerSVGElement, m = svg && svg.getScreenCTM(), c = qeCab(); if (!m || !c) return;
+  e.preventDefault(); fsDrag = { c, ri: +el.dataset.fsdiv, el, y: e.clientY, k: 1 / m.a, d: 0 };
+}, true);
+document.addEventListener('pointermove', e => {
+  const g = fsDrag; if (!g) return;
+  g.d = Math.round((e.clientY - g.y) * g.k * 16) / 16; g.el.setAttribute('transform', `translate(0 ${g.d})`); g.el.classList.add('on');
+}, true);
+document.addEventListener('pointerup', () => { const g = fsDrag; fsDrag = null; if (g && g.d) mutate(() => { fsEnsureRows(g.c); fsDragRow(g.c, g.ri, g.d); }); }, true);
+// 0.64.658: an opening's inside width along its bottom and height up its left side, like Mozaik's interior editor.
+function fsDims(x0, x1, z0, z1, fs) {
+  const w = x1 - x0, h = z1 - z0, sz = Math.max(0.6, Math.min(fs, w / 6, h / 3)), cy = r3(-z0 - h / 2), lx = r3(x0 + sz * 0.9);
+  return `${w > sz * 5 ? `<text class="fs-dim" x="${r3(x0 + w / 2)}" y="${r3(-z0 - sz * 0.5)}" font-size="${sz}" text-anchor="middle">${fmtLen(w, 1)}</text>` : ''}${h > sz * 4 ? `<text class="fs-dim" x="${lx}" y="${cy}" font-size="${sz}" text-anchor="middle" transform="rotate(-90 ${lx} ${cy})">${fmtLen(h, 1)}</text>` : ''}`;
 }
 // An appliance panel front drawn like a cabinet face: its panels in the room's door style.
 function fsApSVG(c) {
@@ -419,7 +454,7 @@ function fsFaceTab(c) {
   return `<div class="fs-tab">
     <div class="fs-work">${draw}${fsPanel(c, sel)}</div>
     ${bottom}
-    <div class="fs-status">${isPhone() ? 'Tap' : 'Click'} a section to pick it. Split it with the buttons on the right; Lock keeps a width or height when the others change.</div></div>`;
+    <div class="fs-status">${isPhone() ? 'Tap' : 'Click'} a section to pick it. Drag the line between two rows to move it.</div></div>`;
 }
 // The face frame's stile and rail sizes, only on a face frame cabinet (ffBox in faceframe.js).
 function ffSizeBox(c) { return faceFrame(c) && typeof ffBox === 'function' ? ffBox(c) : ''; }
@@ -532,7 +567,7 @@ function fsInteriorTab(c) {
   return `<div class="fs-tab">
     <div class="fs-work">${draw}${panel}</div>${lib}
     ${bottom}
-    <div class="fs-status">${isPhone() ? 'Tap' : 'Click'} an opening to pick it, then add shelves and inserts or split it on the right. Click any shelf, partition, stretcher or insert to pick it (Shift or Ctrl for more), then change it or remove it. Automate interior adds the drawer stretchers and fixed shelves between rows, and a stop wherever the face splits at a door (a stretcher in a base, a fixed shelf in an upper or tall).</div></div>`;
+    <div class="fs-status">${isPhone() ? 'Tap' : 'Click'} an opening to pick it. Drag a shelf or partition to move it. Click Inserts to add roll-outs, bins and more.</div></div>`;
 }
 // The panel right of the inside drawing for the picked opening.
 function fsIntPanel(c, key, z, L) {
@@ -548,9 +583,9 @@ function fsIntPanel(c, key, z, L) {
       <div class="note show">This opening is beside another one, with a partition between them. Roll-outs and other inserts go in full-width openings.</div></aside>`;
   }
   const i = +key, add = (k, label) => `<button class="btn sm fs-add" data-act="int-add" data-id="${k}" title="Add ${label.toLowerCase()} to opening ${esc(L[key] || '')}">${intPic(k)}${label}</button>`;
-  return `<aside class="fs-panel">${head}
+  return `<aside class="fs-panel">${head}${typeof inSplitBox === 'function' ? inSplitBox(c, key) + inSizeBox(c, key, w, h) : ''}
     <div class="fs-adds"><span class="eyebrow">Add</span>${add('shelf', 'Adjustable shelf')}${i < c.rows.length - 1 ? add('fixed', 'Fixed shelf') : ''}${add('rollout', 'Roll-out')}${add('traydiv', 'Tray dividers')}${add('rod', 'Closet rod')}${add('separator', 'Separator')}</div>
-    ${intContents(c, i)}${typeof inSplitBox === 'function' ? inSplitBox(c, key) : ''}${intWhole(c)}</aside>`;
+    ${intContents(c, i)}${intWhole(c)}</aside>`;
 }
 
 /* ---------- Actions ---------- */

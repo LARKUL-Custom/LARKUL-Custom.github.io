@@ -193,6 +193,8 @@ function decorFitAll() { let n = 0; (S.fixtures || []).forEach(f => { if (decorF
 const APL_STYLES = [['frame', 'Picture frame: panel moulding, 4 corners, center piece'], ['corners', 'Four corners'], ['center', 'One center piece']];
 const APL_WHERE = [['dp', 'Doors and panels'], ['d', 'Doors only'], ['all', 'Doors, drawer fronts and panels']];
 const APL_IN = { slab: 1.5, field: 0.5 };
+// A corner piece may take up to this share of the frame each way (0.42: White River's 4" corners fit a 17 3/4" pair door).
+const APL_CORNER = 0.42;
 const decorAplItems = () => DECOR_LIB.filter(decorIsApl).slice().sort((a, b) => (a.name || '').localeCompare(b.name || '') || (a.sku || '').localeCompare(b.sku || ''));
 const decorAplLabel = x => `${x.name}${x.sku ? ' ' + x.sku : ''}`;
 // A left-hand piece's right-hand twin (APL-10-L -> APL-10-R, PAPL-10-LRW -> PAPL-10-RRW), or null.
@@ -210,27 +212,44 @@ function decorMouldPick(k) {
   const t = decorSizeTx(vs[0]).match(/^(.+?)" D x (.+?)" H/), num = q => q.split('-').reduce((a, b) => a + (b.includes('/') ? b.split('/')[0] / b.split('/')[1] : +b), 0);
   return { x, vs, d: t ? num(t[1]) : x.d, fw: t ? num(t[2]) : x.h };
 }
-// The job's setting, filled in: { on, style, item, pair, where }.
+// The job's setting, filled in: { on, style, item, corner, mould, inset, where }. item / corner / mould = '' for none.
+// 0.64.663 (Ayden 2026-12-22: "what if they dont want a picture frame or dont want something else, we cant just turn that
+// one setting off"): the moulding, the corners and the center piece are each picked on their own, None included, in the
+// picture picker (decorAplPicker). 'none' saved = none. Left unpicked, each follows the job's old Style pick (aplStyle):
+// Picture frame = moulding + corners, Four corners = corners + the shell APL-08, One center piece = the shell alone.
 function decorAplJob() {
-  const j = S.job || {}, items = decorAplItems(), pairs = decorAplPairs();
-  const style = APL_STYLES.some(s => s[0] === j.aplStyle) ? j.aplStyle : 'frame', pairSt = style !== 'center';
+  const j = S.job || {}, items = decorAplItems();
+  const style0 = APL_STYLES.some(s => s[0] === j.aplStyle) ? j.aplStyle : 'frame';
   // Unpicked: the shell APL-08 in the middle (center style; the frame has none unless picked); corners and moulding below
   // on the corners, the tight-twist rope 3/16" x 1/2" round the panel.
-  const item = decorItem(j.aplItem) && decorIsApl(decorItem(j.aplItem)) ? j.aplItem : style === 'frame' ? '' : ((decorItem('hr-apl-08') || items[0] || {}).id);
+  const item = j.aplItem === 'none' ? '' : decorItem(j.aplItem) && decorIsApl(decorItem(j.aplItem)) ? j.aplItem : style0 === 'frame' ? '' : ((decorItem('hr-apl-08') || items[0] || {}).id);
   // 0.64.560 (Ayden 2026-12-18 "White River only"): unpicked, White River's Small Plume Corner CRV5075 (4") with its 1/2"
   // rope MLD5874, the pairing by size his researcher found (White River sells no ready-made frame sets).
-  const corner = decorAplCorners().some(x => x.id === j.aplPair) ? j.aplPair : ((decorItem('wr-crv5075') || decorItem('hr-apl-12-l') || decorAplCorners()[0] || {}).id);
-  const ms = decorMoulds(), mk = String(j.aplMould || ''), mid = mk.split('|')[0], mould = ms.some(x => x.id === mid) ? mk : decorItem('wr-mould-mld5874') ? 'wr-mould-mld5874|1/4" D x 1/2" H' : 'hr-mould-rmht|3/16" D x 1/2" H';
+  const corner = j.aplPair === 'none' ? '' : decorAplCorners().some(x => x.id === j.aplPair) ? j.aplPair : style0 === 'center' ? '' : ((decorItem('wr-crv5075') || decorItem('hr-apl-12-l') || decorAplCorners()[0] || {}).id);
+  const ms = decorMoulds(), mk = String(j.aplMould || ''), mid = mk.split('|')[0];
+  const mould = mk === 'none' ? '' : ms.some(x => x.id === mid) ? mk : style0 !== 'frame' ? '' : decorItem('wr-mould-mld5874') ? 'wr-mould-mld5874|1/4" D x 1/2" H' : 'hr-mould-rmht|3/16" D x 1/2" H';
+  // what it adds up to, for the words on the tile and a Face tab's "Job" pick
+  const style = mould ? 'frame' : corner ? 'corners' : 'center';
   // 0.64.570: left Off, the job's Trim style (trimstyle.js) may switch them on ('off' = off whatever the style).
-  return { on: j.aplOn === 'on' || (j.aplOn !== 'off' && typeof trimAplWant === 'function' && trimAplWant()), style, pairSt, item, pair: corner, corner, mould, inset: +j.aplInset > 0 ? +j.aplInset : 1,
+  return { on: j.aplOn === 'on' || (j.aplOn !== 'off' && typeof trimAplWant === 'function' && trimAplWant()), style, item, pair: corner, corner, mould, inset: +j.aplInset > 0 ? +j.aplInset : 1,
     where: APL_WHERE.some(w => w[0] === j.aplWhere) ? j.aplWhere : 'dp' };
 }
-// The panel field of a front fw x fh in front-local inches: the biggest opening of its door style, 1/2" in; a slab 1 1/2" in.
-function decorAplField(ds, framed, fw, fh) {
-  let fl = null;
-  try { if (ds && framed) fl = doorLayout(ds, fw, fh, true).fields.slice().sort((p, q) => (q.x1 - q.x0) * (q.z1 - q.z0) - (p.x1 - p.x0) * (p.z1 - p.z0))[0]; } catch (_) {}
-  const m = fl ? APL_IN.field : APL_IN.slab, f0 = fl || { x0: 0, x1: fw, z0: 0, z1: fh };
-  return { x0: f0.x0 + m, x1: f0.x1 - m, z0: f0.z0 + m, z1: f0.z1 - m };
+// In words: "Rope Half Round moulding, Small Plume Corner corners, no center piece".
+function decorAplWords(J) {
+  const m = J.mould && decorMouldPick(J.mould), k = J.corner && decorItem(J.corner), c = J.item && decorItem(J.item);
+  if (!m && !k && !c) return 'Nothing picked';
+  return [m ? `${m.x.name} moulding` : 'no moulding', k ? `${k.name.replace(/^Left /, '')} corners` : 'no corners', c ? `${c.name} in the middle` : 'no center piece'].join(', ');
+}
+// The panel fields of a front fw x fh in front-local inches: every opening of its door style, 1/2" in (a panel or door
+// split by mid stiles or rails has one per opening); a slab, the whole front 1 1/2" in.
+// 0.64.663 (Ayden 2026-12-22, Argyle island back: "only 2 out the 6 or so got it"): it took only the biggest opening, so
+// a split panel got one set; every opening gets its own now.
+function decorAplFields(ds, framed, fw, fh) {
+  let fls = [];
+  try { if (ds && framed) fls = doorLayout(ds, fw, fh, true).fields.filter(f => f.x1 - f.x0 > 2 && f.z1 - f.z0 > 2).slice().sort((p, q) => q.z1 - p.z1 || p.x0 - q.x0); } catch (_) {}
+  if (!fls.length) return [{ x0: APL_IN.slab, x1: fw - APL_IN.slab, z0: APL_IN.slab, z1: fh - APL_IN.slab }];
+  const m = APL_IN.field;
+  return fls.map(f0 => ({ x0: f0.x0 + m, x1: f0.x1 - m, z0: f0.z0 + m, z1: f0.z1 - m }));
 }
 // The way it is sold that fits in mw x mh: the biggest such size, in the finish's wood (decorVar); keep = its own pick when it fits.
 function decorAplFit(x, mw, mh, cab, keep) {
@@ -245,24 +264,28 @@ function decorAplFit(x, mw, mh, cab, keep) {
 // The pieces a field gets: [{ id, mw, mh, at(z) -> { cx, cz } }] (box w x h -> its centre), by style.
 // What a panel field gets, placed: [{ id, vi, w, h, d, cx, cz (centre in field coords), flipH, flipV, fee } or a moulding strip
 // { mould: true, id, vi, w, h, d, cx, cz, fee }]. fee = its placement fee when it is part of a set (one set fee per front).
-function decorAplPieces(st, fl, c, keepVi) {
+// lim = { W, H }: the smallest field of the fronts that go with this one (decorAplRoom: a pair, a row side by side); the
+// sizes are picked for that, so a pair of doors a hair different in width never gets corners on one and none on the other.
+function decorAplPieces(st, fl, c, keepVi, lim) {
   const W = fl.x1 - fl.x0, H = fl.z1 - fl.z0, cx = (fl.x0 + fl.x1) / 2, cz = (fl.z0 + fl.z1) / 2, out = [];
+  const LW = Math.min(W, (lim && lim.W) || W), LH = Math.min(H, (lim && lim.H) || H);
   const fit = (id, mw, mh, n) => { const x = decorItem(id); if (!decorIsApl(x)) return null; const vi = decorAplFit(x, mw, mh, c, keepVi(n)); return vi < 0 ? null : { x, vi, z: decorSizeFor(x, decorVars(x)[vi]) }; };
-  if (st.style === 'center') { const p = fit(st.item, W, H, 0); if (p) out.push({ id: p.x.id, vi: p.vi, ...p.z, cx, cz }); return out; }
+  if (!st.corner && !st.mould) { const p = st.item && fit(st.item, LW, LH, 0); if (p) out.push({ id: p.x.id, vi: p.vi, ...p.z, cx, cz }); return out; }
   // The frame (or the corners alone) 1" in from the panel field by default (Settings: Inset).
-  const ins = st.style === 'frame' ? Math.min(st.inset, W / 4, H / 4) : 0, R = { x0: fl.x0 + ins, x1: fl.x1 - ins, z0: fl.z0 + ins, z1: fl.z1 - ins };
+  const ins = st.mould ? Math.min(st.inset, W / 4, H / 4) : 0, R = { x0: fl.x0 + ins, x1: fl.x1 - ins, z0: fl.z0 + ins, z1: fl.z1 - ins };
   const RW = R.x1 - R.x0, RH = R.z1 - R.z0; if (RW < 4 || RH < 4) return out;
+  const SW = Math.min(RW, LW - 2 * ins), SH = Math.min(RH, LH - 2 * ins);
   // 0.64.561 (Ayden 2026-12-18 "they look kinda odd"): which top corner a piece fits as made and where its arms end come
   // from its own shape (decor.json corner, tools/decor-applique.py corner_meta): HR's APL-12-L is a top-RIGHT piece, and an
   // acanthus corner's side arm ends in a curl well below its top, so the moulding runs into the arms, not along the edge.
-  const cb = decorItem(st.corner), tw = cb && decorAplTwinAny(cb.id), k = fit(cb && cb.id, RW * 0.38, RH * 0.38, 0);
+  const cb = decorItem(st.corner), tw = cb && decorAplTwinAny(cb.id), k = fit(cb && cb.id, SW * APL_CORNER, SH * APL_CORNER, 0);
   // 0.64.575 (Ayden 2026-12-18, Trim style on: "its not on the doors"): a front too narrow for the corner pieces at their
   // real size (CRV5075 4" needs a field about 11" wide: most wall and pair doors) still gets the picture frame, its
   // moulding alone round the field; Four corners has nothing without its corners.
-  if (!k && st.style !== 'frame') return out;
+  if (!k && !st.mould) return out;
   const kw = k ? k.z.w : 0, kh = k ? k.z.h : 0;
   const cm = ((k && k.x.corner) || { fit: 'tl', vx: 0, vw: 0, hz: 0, hw: 0 }), nat = cm.fit === 'tr' ? 'tr' : 'tl';
-  const set = st.style === 'frame' ? (DECOR_APL.pair + DECOR_APL.pair) / 2 : null;   // a railed set: $40 a front
+  const set = st.mould ? (DECOR_APL.pair + DECOR_APL.pair) / 2 : null;   // a railed set: $40 a front
   // Each top corner: the piece made for it (as made, or its twin when the supplier sells one), else the other mirrored;
   // the bottom two are the top two turned over.
   const twOk = k && tw && decorVars(tw)[k.vi] ? tw : null;
@@ -271,7 +294,7 @@ function decorAplPieces(st, fl, c, keepVi) {
     const q = pick(sd), h = sd === 'tr';
     out.push({ id: q.x.id, vi: k.vi, ...k.z, cx: h ? px - k.z.w / 2 : px + k.z.w / 2, cz: v ? pz + k.z.h / 2 : pz - k.z.h / 2, flipH: q.flipH, flipV: v, fee: set != null ? 0 : null, n: i });
   });
-  if (st.style === 'frame') {
+  if (st.mould) {
     const m = decorMouldPick(st.mould);
     if (m) {
       const vm = m.vs.indexOf(decorVar({ kind: 'decor', decor: m.x.id, h: m.fw, wall: c.wall, side: c.side, off: c.off, w: c.w, elev: c.elev }, { ...m.x, v: m.vs }) || m.vs[0]);
@@ -285,7 +308,7 @@ function decorAplPieces(st, fl, c, keepVi) {
     }
   }
   // the center piece in the middle, between the corners (Picture frame and Four corners alike)
-  if (st.item) { const p = fit(st.item, (RW - 2 * kw) * 0.9, (RH - 2 * kh) * 0.9, 9); if (p) out.push({ id: p.x.id, vi: p.vi, ...p.z, cx, cz, fee: set != null ? 0 : null }); }
+  if (st.item) { const p = fit(st.item, (SW - 2 * kw) * 0.9, (SH - 2 * kh) * 0.9, 9); if (p) out.push({ id: p.x.id, vi: p.vi, ...p.z, cx, cz, fee: set != null ? 0 : null }); }
   return out;
 }
 // Every front that gets one: [{ key, c, fr (x across the cabinet from its left as seen from the front, z up from its bottom),
@@ -293,7 +316,7 @@ function decorAplPieces(st, fl, c, keepVi) {
 function decorAplFronts() {
   const J = decorAplJob(), out = [];
   const jobFor = kind => J.on && (kind === 'door' || kind === 'panel' && J.where !== 'd' || kind === 'drawer' && J.where === 'all');
-  const want = (own, kind) => own === 'none' ? null : own && decorItem(own) ? { st: { style: 'center', item: own } } : !own && jobFor(kind) ? { st: J } : null;
+  const want = (own, kind) => own === 'none' ? null : own && decorItem(own) ? { st: { style: 'center', item: own, corner: '', mould: '' } } : !own && jobFor(kind) ? { st: J } : null;
   (S.cabinets || []).forEach(c => {
     if (!c || c.autoOf || !c.wall) return;
     if (c.made === 'panel') {
@@ -304,7 +327,15 @@ function decorAplFronts() {
     }
     if (typeof fsSecs !== 'function' || (c.made && !(typeof fsApFront === 'function' && fsApFront(c)))) return;
     let secs = []; try { secs = fsSecs(c); } catch (_) { return; }
-    secs.forEach(sc => sc.fronts.forEach((fr, i) => {
+    // An appliance panel front's sections are laid out edge to edge (apRowFronts); its panels are drawn where apFronts
+    // puts them (1/8" in, reaching toward the fronts beside it). The applique goes on the panel as drawn.
+    let drawn = null; if (typeof fsApFront === 'function' && fsApFront(c) && typeof apFronts === 'function') try { drawn = apFronts(c).map(q => ({ x0: q.x, x1: q.x + q.w, z0: q.z, z1: q.z + q.h })); } catch (_) {}
+    const onDrawn = fr => {
+      if (!drawn || !drawn.length) return fr;
+      const mx = (fr.x0 + fr.x1) / 2, mz = (fr.z0 + fr.z1) / 2, q = drawn.find(d => mx > d.x0 && mx < d.x1 && mz > d.z0 && mz < d.z1);
+      return q ? { ...fr, ...q } : fr;
+    };
+    secs.forEach(sc => sc.fronts.map(onDrawn).forEach((fr, i) => {
       if (fr.face || fr.type === 'open' || fr.ride !== undefined) return;
       const kind = fr.type === 'drawer' ? 'drawer' : fr.type === 'door' ? 'door' : ''; if (!kind && !(sc.leaf && sc.leaf.apl)) return;
       const w = want(sc.leaf && sc.leaf.apl, kind); if (!w) return;
@@ -329,11 +360,24 @@ function decorAplRoom() {
   // Nothing asks for one and none are there: nothing to look at (keeps big jobs' edits quick).
   if (!decorAplJob().on && !S.fixtures.some(f => f.aplOf) && !(S.cabinets || []).some(c => c.apl || (c.rows || []).some(r => r.apl || (r.cols || []).some(q => q.apl || (q.rows || []).some(z => z.apl))))) return false;
   const keys = new Set(); let ch = false;
-  decorAplFronts().forEach(({ key: k0, c, fr, ds, framed, st, back }) => {
-    const fw = fr.x1 - fr.x0, fh = fr.z1 - fr.z0, fl = decorAplField(ds, framed, fw, fh);
-    if (!(fl.x1 - fl.x0 > 1 && fl.z1 - fl.z0 > 1)) return;
+  // 0.64.663 (Ayden 2026-12-22, Argyle: "the right side door on both fridges" didn't follow the style, "the picture frames
+  // are different" on the island back): each front sized its own pieces, so of a pair of fridge doors the one 1/16" wider
+  // took corners and the other didn't. Now (1) the fronts side by side at the same height on one cabinet (a pair, a row)
+  // are sized for the smallest of them, so they always match; (2) across the room, every front that gets the same kinds of
+  // pieces gets them in the same size (sized for the smallest of those). A front too small for a piece goes without it.
+  // Each opening of a front is its own entry (the first keeps the front's key, so pieces already placed stay put).
+  const all = decorAplFronts().flatMap(q => decorAplFields(q.ds, q.framed, q.fr.x1 - q.fr.x0, q.fr.z1 - q.fr.z0).map((fl, fi) => ({ ...q, key: fi ? q.key + '#' + fi : q.key, fl })))
+    .filter(q => q.fl.x1 - q.fl.x0 > 1 && q.fl.z1 - q.fl.z0 > 1);
+  const setOf = st => [st.style, st.item, st.corner, st.mould, st.inset].join('|'), fw = q => q.fl.x1 - q.fl.x0, fh = q => q.fl.z1 - q.fl.z0;
+  const minOf = (l, q) => ({ W: Math.min(...l.map(b => b.lim ? b.lim.W : fw(b)), fw(q)), H: Math.min(...l.map(b => b.lim ? b.lim.H : fh(b)), fh(q)) });
+  all.forEach(q => { q.lim = minOf(all.filter(b => b.c === q.c && setOf(b.st) === setOf(q.st) && Math.abs(b.fr.z0 + b.fl.z0 - q.fr.z0 - q.fl.z0) < 0.5 && Math.abs(b.fr.z0 + b.fl.z1 - q.fr.z0 - q.fl.z1) < 0.5), q); });
+  const kinds = q => { try { return decorAplPieces(q.st, q.fl, q.c, () => null, q.lim).map(p => p.mould ? 'm' : p.id === q.st.item && Math.abs(p.cx - (q.fl.x0 + q.fl.x1) / 2) < 0.01 && Math.abs(p.cz - (q.fl.z0 + q.fl.z1) / 2) < 0.01 ? 'i' : 'k').sort().join(''); } catch (_) { return ''; } };
+  all.forEach(q => { q.kd = setOf(q.st) + '|' + kinds(q); });
+  const room = {}; all.forEach(q => { const l = room[q.kd] || (room[q.kd] = { W: 1e9, H: 1e9 }); l.W = Math.min(l.W, q.lim.W); l.H = Math.min(l.H, q.lim.H); });
+  all.forEach(({ key: k0, c, fr, st, back, fl, kd }) => {
+    const lim = room[kd];
     const old = n => { const q = S.fixtures.find(f => f.kind === 'decor' && f.aplOf === k0 + '|' + n); return q && q.vi != null ? +q.vi : null; };
-    decorAplPieces(st, fl, c, old).forEach((pc, n) => {
+    decorAplPieces(st, fl, c, old, lim).forEach((pc, n) => {
       const x = decorItem(pc.id), key = k0 + '|' + n; if (!x) return;
       let f = S.fixtures.find(q => q.kind === 'decor' && q.aplOf === key);
       if (f && f.decor !== x.id) { S.fixtures.splice(S.fixtures.indexOf(f), 1); f = null; ch = true; }
@@ -353,20 +397,63 @@ function decorAplRoom() {
 }
 // A Face tab's own pick: the job's setting, None, or one piece in the middle.
 function decorAplOpts() {
-  const J = decorAplJob(), jl = J.on ? `Job · ${(APL_STYLES.find(s => s[0] === J.style) || [])[1] || ''}` : 'Job · off';
+  const J = decorAplJob(), jl = J.on ? `Job · ${decorAplWords(J)}` : 'Job · off';
   return [['', jl], ['none', 'None'], ...decorAplItems().map(x => [x.id, decorAplLabel(x) + ', in the middle'])];
 }
-// The Settings › Doors and fronts tile: the switch, the style, the pieces and where.
+// 0.64.663: the pieces' pictures (tools/decor-thumbs.cjs draws them from the same 3D models).
+const decorThumb = id => 'models/decor/thumbs/' + encodeURIComponent(id) + '.jpg';
+const decorAplCenters = () => decorAplItems().filter(x => !/corner/i.test(x.name));
+const decorMouldOpts = () => decorMoulds().flatMap(x => [...new Set(decorVars(x).map(decorSizeTx))].map(z => ({ id: x.id + '|' + z, x, z })));
+// A sample door (18" x 30", 2 1/2" frame) with the job's pieces on it, drawn as they are placed on every front.
+function decorAplPreviewSVG(J) {
+  const W = 18, H = 30, F = 2.5, fl = { x0: F + APL_IN.field, x1: W - F - APL_IN.field, z0: F + APL_IN.field, z1: H - F - APL_IN.field };
+  let ps = []; try { ps = decorAplPieces(J, fl, { w: W, h: H }, () => null); } catch (_) {}
+  const y = z => r3(H - z);
+  const body = ps.map(p => {
+    const x0 = r3(p.cx - p.w / 2), y0 = y(p.cz + p.h / 2);
+    if (p.mould) return `<rect x="${x0}" y="${y0}" width="${r3(p.w)}" height="${r3(p.h)}" rx="${r3(Math.min(p.w, p.h) / 2)}" fill="#d6bc8f" stroke="#8a6a3e" stroke-width="0.06"/>`;
+    const sx = p.flipH ? -1 : 1, sy = p.flipV ? -1 : 1, tx = p.flipH ? 2 * p.cx : 0, ty = p.flipV ? 2 * y(p.cz) : 0;
+    return `<image href="${esc(decorThumb(p.id))}" x="${r3(p.cx - p.w / 2 * 1.12)}" y="${r3(y(p.cz) - p.h / 2 * 1.12)}" width="${r3(p.w * 1.12)}" height="${r3(p.h * 1.12)}" preserveAspectRatio="xMidYMid meet" style="mix-blend-mode:multiply" transform="translate(${r3(tx)} ${r3(ty)}) scale(${sx} ${sy})"/>`;
+  }).join('');
+  return `<svg class="apl-pv" viewBox="-0.6 -0.6 ${W + 1.2} ${H + 1.2}" role="img" aria-label="A door with these appliques">
+    <rect x="0" y="0" width="${W}" height="${H}" fill="#f6f1e7" stroke="#6b5a44" stroke-width="0.08"/>
+    <rect x="${F}" y="${F}" width="${W - 2 * F}" height="${H - 2 * F}" fill="#efe7d8" stroke="#6b5a44" stroke-width="0.06"/>${body}</svg>
+    <div class="apl-pv-cap">${esc(decorAplWords(J))}</div>`;
+}
+// The picture picker for the job's appliques (picpick.js): Moulding, Corners and Center piece, each with None.
+function decorAplPicker(tab) {
+  if (typeof openPicPick !== 'function') return;
+  const set = (k, v) => mutate(() => {
+    // every piece written down as it is now, so a pick never changes the others (the old Style pick no longer counts)
+    const J = decorAplJob(), j = S.job;
+    j.aplMould = J.mould || 'none'; j.aplPair = J.corner || 'none'; j.aplItem = J.item || 'none'; delete j.aplStyle;
+    j[k] = v; if (j.aplOn !== 'on' && !J.on) j.aplOn = 'on';
+  });
+  const field = { mould: 'aplMould', corner: 'aplPair', item: 'aplItem' };
+  openPicPick({
+    title: 'Appliqués on doors and panels', tab: tab || 'corner',
+    tabs: [{ key: 'mould', label: 'Panel moulding' }, { key: 'corner', label: 'Corners' }, { key: 'item', label: 'Center piece' }],
+    none: k => ({ mould: 'No moulding', corner: 'No corners', item: 'No center piece' })[k],
+    cur: k => decorAplJob()[k] || 'none',
+    items: k => k === 'mould' ? decorMouldOpts().map(o => ({ id: o.id, name: o.x.name, sub: [o.x.sku, o.z].filter(Boolean).join(' · '), img: decorThumb(o.x.id) }))
+      : (k === 'corner' ? decorAplCorners() : decorAplCenters()).map(x => ({ id: x.id, name: x.name.replace(/^Left /, ''), sub: [x.sku, decorSizeTx(decorVars(x)[0]) || x.size, k === 'corner' && decorAplTwin(x.id) ? 'left and right' : ''].filter(Boolean).join(' · '), img: decorThumb(x.id) })),
+    onPick: (k, id) => set(field[k], id),
+    preview: () => decorAplPreviewSVG(decorAplJob()),
+    foot: () => 'Every front gets the same pieces, at the biggest size the supplier sells that fits the smallest front in the room.',
+  });
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-apl-pick]'); if (b) decorAplPicker(b.dataset.aplPick); });
+// The Settings › Doors and fronts tile: the switch, the pieces (picked on the picture screen) and where.
 function decorAplTile() {
   const J = decorAplJob(), n = (S.fixtures || []).filter(f => f.kind === 'decor' && f.aplOf).length;
   const sel = (f, cur, list, label) => `<select data-obj="job" data-field="${f}" data-type="select" aria-label="${label}">${list.map(([v, l]) => `<option value="${esc(v)}"${String(cur) === String(v) ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  const m = J.mould && decorMouldPick(J.mould);
+  const chip = (k, id, name, none) => `<button class="apl-chip" data-apl-pick="${k}" title="${esc(id ? name : none)}">${id ? `<img alt="" src="${esc(decorThumb(id))}" onerror="this.remove()">` : '<span class="pp-none" aria-hidden="true"></span>'}<span>${esc(id ? name : none)}</span></button>`;
   return `<div class="tpltile"><div class="tt-h">Appliqués</div>
     ${sel('aplOn', (S.job || {}).aplOn || '', [['', typeof trimAplWant === 'function' && trimAplWant() ? 'On (Trim style)' : 'Off'], ['on', 'On'], ...(typeof trimAplWant === 'function' && trimAplWant() ? [['off', 'Off']] : [])], 'Appliqués on doors and panels')}
-    ${sel('aplStyle', J.style, APL_STYLES, 'Appliqué style')}
-    ${J.pairSt ? sel('aplPair', J.corner || '', decorAplCorners().map(x => [x.id, decorAplLabel(x).replace(/^Left /, '') + (decorAplTwin(x.id) ? ' (left and right)' : '')]), 'Corner pieces') : ''}
-    ${J.style === 'frame' ? sel('aplMould', J.mould, decorMoulds().flatMap(x => [...new Set(decorVars(x).map(decorSizeTx))].map(z => [x.id + '|' + z, `${x.name} ${x.sku || ''} ${z}`.replace(/\s+/g, ' ')])), 'Panel moulding') : ''}
-    ${sel('aplItem', J.item || '', [...(J.style === 'center' ? [] : [['', 'No center piece']]), ...decorAplItems().filter(x => !/corner/i.test(x.name)).map(x => [x.id, decorAplLabel(x)])], 'Center piece')}
-    ${J.style === 'frame' ? `<label class="tt-in">In from the panel <input data-obj="job" data-field="aplInset" data-type="len" value="${esc(fmtLen(J.inset, 1))}" size="4" aria-label="Frame inset"></label>` : ''}
+    <div class="apl-chips">${chip('mould', m && m.x.id, m && m.x.name, 'No moulding')}${chip('corner', J.corner, J.corner && decorItem(J.corner).name.replace(/^Left /, ''), 'No corners')}${chip('item', J.item, J.item && decorItem(J.item).name, 'No center piece')}</div>
+    <button class="btn sm" data-apl-pick="corner">Pick appliqués…</button>
+    ${J.mould ? `<label class="tt-in">In from the panel <input data-obj="job" data-field="aplInset" data-type="len" value="${esc(fmtLen(J.inset, 1))}" size="4" aria-label="Frame inset"></label>` : ''}
     ${sel('aplWhere', J.where, APL_WHERE, 'Which fronts')}
     <div class="tt-f"><span class="tt-in">${J.on ? `${n} on this room's fronts, whole job` : 'Whole job; a section can have its own on the Face tab'}</span></div></div>`;
 }

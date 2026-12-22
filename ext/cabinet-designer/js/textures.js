@@ -327,7 +327,8 @@ function texDock() {
     // 0.64.294: toe skins and molding follow the cabinets they are on (a room or job pick only shows where no color is picked).
     const follows = (k === 'toe' || k === 'molding') && (lv.s === 'job' || lv.s === 'room');
     const sub = follows ? 'Follows each cabinet' : many ? (same ? (sh.p ? texName(sh.p) : 'Their materials') : 'Mixed') : sh.p ? texName(sh.p) : (sh.b && sh.b.name) || '';
-    return `<button class="tx-surf${ui.texSurf === k ? ' on' : ''}" data-act="tx-surf" data-id="${k}" aria-pressed="${ui.texSurf === k}">
+    const tip = (follows ? '' : many ? (k !== 'all' && own[keys[0]] && own[keys[0]] !== MIXED ? where(keys[0]) : '') : where(k)) + sub;
+    return `<button class="tx-surf${ui.texSurf === k ? ' on' : ''}" data-act="tx-surf" data-id="${k}" aria-pressed="${ui.texSurf === k}" title="${esc(label(k) + (tip ? ': ' + String(tip).replace(/<[^>]*>/g, '') : ''))}">
       ${k === 'pulls' ? `<span class="sw" style="width:26px;height:26px;background:${esc(sh.p ? pickColor(sh.p) : (sh.b || {}).color || '#333')}"></span>` : swatch(sh.m, 26) || '<span class="sw none"></span>'}
       <span class="tx-sl"><b>${esc(label(k))}</b><span>${follows ? '' : many ? (k !== 'all' && own[keys[0]] && own[keys[0]] !== MIXED ? where(keys[0]) : '') : where(k)}${esc(sub)}</span></span></button>`;
   };

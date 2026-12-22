@@ -199,6 +199,11 @@ function dockMinH() { return 40; }
 // (It used to overwrite your height, so a minimized or briefly small hub window left the panel tiny for good.)
 // Starting height of the panel under the drawing: the item bar at its set size, in screen pixels.
 const DOCK_H = 120;
+// 0.64.666 (Ayden 2026-12-22, employees' slower PCs): the panel's height is a CSS variable on the room page (--dockh), and
+// a CSS variable passes down to everything inside by default, so each time the panel was measured or set (a few times an
+// edit) the browser worked out the style of the whole room page again: ~1,350 elements, ~33 ms each on a 4x slower PC.
+// Only the room page's own grid reads it, so it is registered as not passed down: setting it touches just that grid.
+try { if (typeof CSS === 'object' && CSS.registerProperty) CSS.registerProperty({ name: '--dockh', syntax: '*', inherits: false }); } catch (_) {}
 function applyDockH() {
   // No drag handle on the desktop main screen any more (0.56.9): the panel is always its set height.
   let h = 0; if (!deskUI()) try { h = +localStorage.getItem(DOCK_KEY()) || 0; } catch (_) {}
@@ -254,13 +259,20 @@ function fitDock(el = document.getElementById('dock')) {
     // screen its insane"): at most 30% of the room (never under 200px); anything longer scrolls inside the panel.
     const rh = room.getBoundingClientRect().height;
     const cap = body.classList.contains('dock-item') ? rh * 0.6 : Math.min(rh * 0.6, Math.max(200, rh * 0.3));
+    // 0.64.661: a tab shown in parts lays its part out sideways, so it takes the full height it may have.
+    if (body.classList.contains('dsecs')) need = cap;
     const h = Math.round(Math.min(cap, Math.max(base, need)));
     if (Math.abs(h - el.getBoundingClientRect().height) > 2) { room.style.setProperty('--dockh', h + 'px'); if (typeof relayoutView === 'function') requestAnimationFrame(relayoutView); }
+    if (body.classList.contains('dsecs') && typeof dockSecFit === 'function') dockSecFit();
   }
 }
 // tmp is the panel's new content built off screen; it gets the same wrapping and zoom as the real one.
 function dockExtras(tmp, el = tmp) {
-  applyDockH();
+  // 0.64.666: on the desktop the fit right after (fitDock) sets the panel's height; setting it back to the starting height
+  // here first made every redraw shrink the panel and grow it again (two more page layouts, and the drawing measured itself
+  // again, relayoutView). Only the first time, or off the desktop, does it start from the starting height.
+  const rm = document.getElementById('tab-room');
+  if (!deskUI() || !rm || !rm.style.getPropertyValue('--dockh')) applyDockH();
   if (!tmp.querySelector('.dockgrip')) tmp.insertAdjacentHTML('afterbegin', '<div class="dockgrip" title="Drag to resize this panel. Double-click to reset." aria-hidden="true"></div>');
   if (tmp !== el) fitDock(tmp);
   requestAnimationFrame(() => { watchDock(); fitDock(); });
@@ -386,9 +398,14 @@ function roomLookFields(rm) {
 }
 // Bottom panel Room tab: the ceiling (height, slope, gap above the cabinets) and the walls.
 function roomDockBody() {
+  return `<div class="roomdock">${typeof ceilingBox === 'function' ? ceilingBox(curRoom()) : ''}${typeof floorBox === 'function' ? floorBox() : ''}${typeof stairBox === 'function' ? stairBox() : ''}
+    ${roomWallsBox()}${typeof furnBox === 'function' ? furnBox() : ''}${typeof gplRoomBox === 'function' ? gplRoomBox() : ''}${typeof dkBox === 'function' ? dkBox() : ''}${typeof planLeanBox === 'function' ? planLeanBox() : ''}</div>`;
+}
+// The room's walls: one height for all, the floor, outside, sun and the house's place (0.64.661: its own part of the
+// Room tab, docksecs.js).
+function roomWallsBox() {
   const rm = curRoom(), ws = S.walls;
-  return `<div class="roomdock">${typeof ceilingBox === 'function' ? ceilingBox(rm) : ''}${typeof floorBox === 'function' ? floorBox() : ''}${typeof stairBox === 'function' ? stairBox() : ''}
-    <div class="psec box">${secHead('wall', 'Walls', 'teal')}<div class="autogrid">${fld('Wall height', 'rwalls', 'h', wallsHeight(), 'len', { blank: true, ph: 'Mixed' })}${roomLookFields(rm)}</div><div class="note show">Wall height sets every wall in this room. Change the room's corners and wall lengths point by point.</div><div class="row-actions"><button class="btn sm" data-act="walls-shape"${ws.length ? '' : ' disabled'}>${icon('edit')}Edit walls in the shape editor</button></div></div>${typeof furnBox === 'function' ? furnBox() : ''}${typeof gplRoomBox === 'function' ? gplRoomBox() : ''}${typeof dkBox === 'function' ? dkBox() : ''}${typeof planLeanBox === 'function' ? planLeanBox() : ''}</div>`;
+  return `<div class="psec box">${secHead('wall', 'Walls', 'teal')}<div class="autogrid">${fld('Wall height', 'rwalls', 'h', wallsHeight(), 'len', { blank: true, ph: 'Mixed' })}${roomLookFields(rm)}</div><div class="note show">Wall height sets every wall in this room. Change the room's corners and wall lengths point by point.</div><div class="row-actions"><button class="btn sm" data-act="walls-shape"${ws.length ? '' : ' disabled'}>${icon('edit')}Edit walls in the shape editor</button></div></div>`;
 }
 
 /* ----- Edit the room's walls in the shape editor: each point is a corner, each edge a wall. ----- */

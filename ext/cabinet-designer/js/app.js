@@ -164,9 +164,11 @@ function productTree() {
   const mv = ui.libView;
   const all = mv ? modelTreeItems(mv) : S.library.filter(l => l.cat !== 'Shape').map(l => ({ key: l.id, g: libGroup(l), f: libFolder(l), name: l.name, html: libButton(l, 'lib-pick', ui.placing === l.id) }))
     .concat((S.shapeLib || []).map(l => ({ key: 'shape:' + l.id, g: shapeGroup(l), f: shapeFolder(l), name: l.name, html: shapeButton(l) })))
-    .concat(fixtTreeItems()).concat(typeof decorTreeItems === 'function' ? decorTreeItems() : []);
+    // 0.64.661 (Ayden 2026-12-22 "that would really clean up our library"): windows, doors, sinks and appliances are
+    // added from the Room tab's parts now, so they leave the tree. A search still finds them, and favorites stay.
+    .concat(fixtTreeItems().filter(x => q || favs.includes(x.key))).concat(typeof decorTreeItems === 'function' ? decorTreeItems() : []);
   const wrap = x => `<div class="lw">${x.html}<button class="favbtn${favs.includes(x.key) ? ' on' : ''}" data-act="lib-fav" data-id="${esc(x.key)}" title="${favs.includes(x.key) ? 'Remove from Favorites' : 'Add to Favorites'}" aria-label="Favorite ${esc(x.name)}">★</button></div>`;
-  const groups = mv ? modelGroups(mv) : [...LIB_GROUPS, FIXT_GROUP, ...(typeof DECOR_GROUP !== 'undefined' && DECOR_LIB.length ? [DECOR_GROUP] : [])], gname = g => (groups.find(([k]) => k === g) || [])[1] || '';
+  const groups = mv ? modelGroups(mv) : [...LIB_GROUPS, ...(q ? [FIXT_GROUP] : []), ...(typeof DECOR_GROUP !== 'undefined' && DECOR_LIB.length ? [DECOR_GROUP] : [])], gname = g => (groups.find(([k]) => k === g) || [])[1] || '';
   const hit = x => !q || x.name.toLowerCase().includes(q) || gname(x.g).toLowerCase().includes(q) || x.f.toLowerCase().includes(q);
   const list = all.filter(hit);
   const head = (k, label, n, shut, cls) => `<button class="${cls}" data-act="lib-fold" data-id="${esc(k)}" aria-expanded="${!shut}"><span class="arr" aria-hidden="true">${shut ? '▸' : '▾'}</span><span>${label}</span>${n ? `<span class="ct">${n}</span>` : ''}</button>`;
@@ -427,7 +429,7 @@ function renderPropsBody(el = $('#props')) {
 }
 function wallProps(w) {
   const g = wg(w), cs = S.cabinets.filter(c => c.wall === w.id);
-  return `<div class="psec"><div class="pshead"><h2 class="ph2">${icon('wall')}${wallName(w)}</h2><button class="btn danger" data-act="wall-del" data-id="${w.id}">${icon('trash')}Delete wall</button></div>
+  return `<div class="psec"><div class="pshead"><h2 class="ph2">${icon('wall')}${wallName(w)}</h2><div class="row-actions"><button class="btn danger" data-act="wall-del" data-id="${w.id}">${icon('trash')}Delete wall</button>${ui.drawWalls ? '<button class="btn primary" data-act="walls-stop">Stop drawing</button>' : ''}</div></div>
     <div class="note">${nCab(cs.length)} on this wall${cs.length ? '. Deleting the wall removes them.' : ''}</div>${typeof smOpen === 'function' && !ui.smOn ? `<div class="row-actions"><button class="btn sm" data-act="sm-open" title="Measure the room on site, box by box: ceiling, each wall, each window and door. Takes a Reekon T1 or T1M digital tape in keyboard mode.">${icon('ruler')}Site measure this room</button></div>` : ''}</div>
   ${typeof wallFxBox === 'function' ? wallFxBox(w) : ''}
   ${typeof soffitWallBox === 'function' ? soffitWallBox(w) : ''}
@@ -652,7 +654,7 @@ function renderQuick() {
 // Tabs of the details dock: what each one shows depends on what is selected.
 function dockTabs() {
   // A picked item's ends (Auto, Filler, Panel, None) are in its item bar, so there is no Ends tab (Ayden 2026-11-24).
-  return [['item', 'Item', 'ruler'], ['tops', 'Tops', 'stack'], ['molding', 'Molding', 'stack'], ['tex', 'Textures', 'palette'], ['room', 'Room', 'home'], ['lights', 'Lights', 'sun'], ['layout', 'Layout', 'magnet'], ...(typeof applDock === 'function' ? [['appl', 'Appliances', 'appl']] : []), ...(typeof helperDock === 'function' ? [['helper', helperTabLabel(), 'hint']] : [])];
+  return [['item', 'Item', 'ruler'], ['tops', 'Tops', 'stack'], ['molding', 'Molding', 'stack'], ['tex', 'Textures', 'palette'], ['room', 'Room', 'home'], ['lights', 'Lights', 'sun'], ['layout', 'Layout', 'magnet'], ...(typeof helperDock === 'function' ? [['helper', helperTabLabel(), 'hint']] : [])];
 }
 function renderDock() {
   const el = $('#dock'); if (!el) return;
@@ -665,6 +667,8 @@ function renderDock() {
     ui.dockCab = sc;
     if (was !== ui.dockOpen) requestAnimationFrame(relayoutView);
   }
+  // 0.64.661: the Appliances tab is part of the Room tab now (its own parts: Sinks, Fridges, Ranges ...).
+  if (ui.dock === 'appl' && typeof dockShowItems === 'function') { ui.dockSec = ui.dockSec || {}; ui.dockSec.room = ui.dockSec.room || 'range'; ui.dock = 'room'; }
   if (!tabs.some(([k]) => k === ui.dock)) ui.dock = tabs[0][0];
   // 0.64.242: the plan shows tops only with the Tops panel open, so it redraws when that opens or shuts.
   if (typeof planTopsOn === 'function') { const tm = planTopsOn(); if (ui.planTopsWas !== undefined && tm !== ui.planTopsWas) requestAnimationFrame(() => { const pl = $('#plan'); if (ui.tab === 'room' && pl && pl.getBoundingClientRect().width) renderPlan(); }); ui.planTopsWas = tm; }
@@ -687,12 +691,16 @@ function renderDock() {
   el.classList.toggle('shut', !open);
   // Built off screen and laid out the same way, then only the changes go into the panel (no flash, scroll kept).
   const tmp = el.cloneNode(false); tmp.removeAttribute('id');
-  tmp.innerHTML = head + (open ? `<div class="dockbody dock-${ui.dock}">${dockBody(ui.dock)}</div>` : '');
+  // 0.64.661: tabs with parts show one part at a time (docksecs.js), so they fit the panel.
+  const secs = open && typeof dockSecsHTML === 'function' ? dockSecsHTML(ui.dock) : null;
+  tmp.innerHTML = head + (open ? `<div class="dockbody dock-${ui.dock}${secs ? ' dsecs' : ''}">${secs || dockBody(ui.dock)}</div>` : '');
+  if (secs) dockNotesToTips(tmp);
   if (typeof dockExtras === 'function') dockExtras(tmp, el);
   setHTML(el, tmp);
   // 0.64.642: the panel takes its height now (it used to a frame later), so the plan or elevation drawn after it is drawn
   // once at its final size (renderRoom).
   if (typeof fitDock === 'function') fitDock(el);
+  if (secs && typeof dockSecFit === 'function') requestAnimationFrame(dockSecFit);
 }
 function dockBody(k) {
   const rm = curRoom(), c = ui.sel && ui.sel.type === 'cab' && cab(ui.sel.id);
@@ -1112,6 +1120,7 @@ document.addEventListener('click', e => {
   if (/^te-/.test(a) && typeof topEditAct === 'function' && topEditAct(a, id)) return;
   if (/^fixt-/.test(a) && typeof fixtAct === 'function' && fixtAct(a, id)) return;
   if (/^appl-/.test(a) && typeof applAct === 'function' && applAct(a, id)) return;
+  if ((a === 'dock-sec' || a === 'rfx-pick') && typeof dockSecAct === 'function' && dockSecAct(a, id)) return;
   if (/^hood-/.test(a) && typeof hoodAct === 'function' && hoodAct(a, id)) return;
   if (/^help-/.test(a) && typeof helpAct === 'function' && helpAct(a, id, el)) return;
   if (/^ctj-/.test(a) && typeof ctjAct === 'function' && ctjAct(a, id)) return;
@@ -1122,6 +1131,7 @@ document.addEventListener('click', e => {
   switch (a) {
     case 'tab': goTab(id); break;
     case 'walls-draw': if (ui.drawWalls) stopWalls(); else startWalls(); break;
+    case 'walls-stop': stopWalls(); break;
     case 'ptab': { const [kind, k] = id.split(':'); ui.ptab[kind] = k; try { localStorage.setItem(KEY + '.ptab', JSON.stringify(ui.ptab)); } catch (_) {} render(); break; }
     case 'wall-angle': { const [wid, d] = id.split(':'), w = wall(wid); if (w) mutate(() => setWallAngle(w, +d)); break; }
     case 'dock': ui.dock = id; ui.dockOpen = true; if (ui.dockMin) { ui.dockMin = false; try { localStorage.setItem(KEY + '.dockmin', '0'); } catch (_) {} } renderDock(); break;
@@ -1540,7 +1550,7 @@ document.addEventListener('click', e => {
     case 'wall-rejoin': { const w = wall(id); if (!w) break; let n = 0; mutate(() => { n = reconnectWall(w); }); flash(n ? 'Reconnected.' : 'No wall touches its ends to reconnect.'); break; }
     case 'wall-fx': { const [wid, pid, a] = id.split(':'); fixtAddOnWall(pid, wid, a === '' ? NaN : +a); break; }
     case 'wall-sel': select({ type: 'wall', id }); ui.elevWall = id; renderRoom(); break;
-    case 'wall-del': mutate(() => { S.walls = S.walls.filter(w => w.id !== id); S.cabinets = S.cabinets.filter(c => c.wall !== id); S.fixtures = (S.fixtures || []).filter(f => f.wall !== id); }); ui.sel = null; render(); break;
+    case 'wall-del': deleteWalls([id]); break;
     case 'face': { const o = resolve(ref), fp = FACE_PRESETS.find(f => f.id === id); if (o && fp) mutate(() => { o.rows = clone(fp.rows); }); break; }
     case 'row-add': { const o = resolve(ref); if (o) { ui.rowsOpen = true; mutate(() => o.rows.push({ type: 'door', h: '*', count: 1 })); } break; }
     case 'row-del': { const o = resolve(ref); if (o) { ui.rowsOpen = true; mutate(() => o.rows.splice(+el.dataset.i, 1)); } break; }
@@ -1936,7 +1946,7 @@ function deleteSelected() {
   else if (s.type === 'shape') mutate(() => { S.shapes = S.shapes.filter(x => x.id !== s.id); });
   else if (s.type === 'fixt') mutate(() => { S.fixtures = (S.fixtures || []).filter(x => x.id !== s.id); });
   else if (s.type === 'top') { ui.sel = s; topDelete(s.id); return; }
-  else if (s.type === 'wall') mutate(() => { S.walls = S.walls.filter(w => w.id !== s.id); S.cabinets = S.cabinets.filter(c => c.wall !== s.id); S.shapes = S.shapes.filter(x => x.wall !== s.id); S.fixtures = (S.fixtures || []).filter(x => x.wall !== s.id); });
+  else if (s.type === 'wall') { deleteWalls([s.id]); return; }
   render();
 }
 // Ends whatever drawing or placing is going on (walls, a cabinet being placed, molding or tops, lights, a top's shape).
@@ -1946,7 +1956,7 @@ function drawToolOn() { return !!(ui.drawWalls || ui.placing || ui.drawMold || u
 // tool that takes the plan's clicks for itself (the ones above, plus drawing beams, soffits, floor areas and Measure). Pickers
 // that listen on the whole page (molding run grips, moldgrips.js) stand back while one is on; before, only the tools above
 // were known there, so a beam end clicked on a molding run picked the run instead.
-const planToolOn = () => drawToolOn() || !!(ui.beamDraw || ui.sofDraw || ui.flrDraw || ui.stDraw || ui.mdim);
+const planToolOn = () => drawToolOn() || !!(ui.beamDraw || ui.sofDraw || ui.flrDraw || ui.stDraw || ui.stBox || ui.mdim);
 const drawingNow = () => drawToolOn() || !!ui.topEdit;
 function stopDrawing() {
   if (ui.drawWalls) stopWalls();

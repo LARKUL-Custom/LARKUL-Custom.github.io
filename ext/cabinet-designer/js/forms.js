@@ -166,6 +166,8 @@ function resolve(ref) {
     case 'hband': return typeof hoodBandRef === 'function' ? hoodBandRef(id) : null;
     // 0.64.623: the hood's metal corner bead (hood.js): hcorner:<cabinet id>.
     case 'hcorner': return typeof hoodCornerRef === 'function' ? hoodCornerRef(id) : null;
+    // 0.64.657: board seams across a hood (hood.js): hboards:<cabinet id>.
+    case 'hboards': return typeof hoodBoardsRef === 'function' ? hoodBoardsRef(id) : null;
     // 0.64.287: how far each edge of a hood's front comes in (hfbox:<cabinet id>).
     // 0.64.290: one section of a hood's front (hoodsecs.js): hsec:<cabinet id>:<key>.
     case 'hsec': return typeof hsRef === 'function' ? hsRef(id) : null;

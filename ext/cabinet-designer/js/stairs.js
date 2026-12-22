@@ -30,7 +30,7 @@ function stairDims(s) {
   const n = stClamp(Math.round(+s.n) || Math.ceil(h / STAIR_RISE - 1e-6), 2 * F, Math.max(60, 2 * F));
   const shape = legs0 ? 'drawn' : s.shape === 'L' || s.shape === 'U' ? s.shape : 'straight';
   const n1 = shape === 'straight' || shape === 'drawn' ? n : stClamp(Math.round(+s.turn) || Math.ceil(n / 2), 1, n - 1);
-  const d = { h, run, sw, n, r: h / n, shape, n1, n2: n - n1, up: s.up === 'L' && shape !== 'drawn' ? 'L' : 'R', gap: STAIR_GAP, rail: s.rail === 'none' ? 'none' : 'open', rs: s.rs === 'iron' ? 'iron' : '', under: s.under === 'wall' ? 'wall' : '' };
+  const d = { h, run, sw, n, r: h / n, shape, n1, n2: n - n1, up: s.up === 'L' && shape !== 'drawn' ? 'L' : 'R', gap: STAIR_GAP, rail: s.rail === 'none' ? 'none' : 'open', rs: s.rs === 'iron' ? 'iron' : '', under: s.under === 'wall' || s.under === 'closet' ? s.under : '' };
   // A drawn stair's treads, flight by flight: the steps (all but one riser per flight) shared out in the same
   // proportion as the flights' own counts (stored k), at least one tread each.
   if (legs0) { const ks = stairShare(n - F, legs0.filter(g => g.k > 0).map(g => g.k)); let i = 0; d.legs = legs0.map(g => g.k > 0 ? { ang: g.ang, k: ks[i++] } : { ang: g.ang, k: 0, ext: g.ext }); d.flights = F; }
@@ -365,7 +365,7 @@ function stairProps(f) {
     ${d.shape === 'L' || d.shape === 'U' ? fld('Landing after step', R, 'turn', d.n1, 'int') : ''}
     ${d.shape === 'drawn' ? (d.flights > 1 ? fld('Treads in each flight', R, 'ks', d.legs.filter(g => g.k > 0).map(g => g.k).join(', '), 'text') : '') : fld('Goes up toward', R, 'up', d.up, 'select', { options: [{ v: 'R', l: 'The right' }, { v: 'L', l: 'The left' }] })}
     ${fld('Railing', R, 'rail', d.rail, 'select', { options: [{ v: 'open', l: 'On the open sides' }, { v: 'none', l: 'None' }] })}
-    ${fld('Under the stairs', R, 'under', d.under, 'select', { options: [{ v: '', l: 'Open' }, { v: 'wall', l: 'Closed wall' }], wide: true })}
+    ${fld('Under the stairs', R, 'under', d.under, 'select', { options: [{ v: '', l: 'Open' }, { v: 'wall', l: 'Closed wall' }, { v: 'closet', l: 'Closet with door' }], wide: true })}
     ${fld('From the wall start', R, 'off', f.off, 'len')}${up ? fld('Out from the wall', R, 'outset', stairOut(f), 'len') : ''}</div>
     ${up && typeof stairCodeWarn === 'function' ? stairCodeWarn(f).map(t => `<div class="warnbox">${esc(t)}</div>`).join('') : ''}
     <div class="note">${esc(stairSays(f))} Left and right as seen from the room, facing the wall.${up ? ' To draw stairs with turns and landings, use Room › Stairs › Draw stairs.' : ''}</div>
@@ -442,13 +442,22 @@ function stairElevSVG(f, x, cls) {
 // 0.64.649/0.64.650: Under the stairs › Closed wall, along one open side: from P (the stair's edge, its frame) L long
 // in direction U, from the floor up to zl(s), set in from the edge toward inw. A doorway in the stair's wall behind it
 // (the door under the stairs) is kept: the same width, notched out of the closed wall's bottom.
-function stairUnderWall(grp, f, P, U, L, zl, inw, hot, inset = 0) {
+// 0.64.665 (box stairs, Ayden 2026-12-22): Under the stairs › Closet with door: door ({ done }) asks for a 30" door in
+// this wall where it is tallest (the high end of a flight, the middle of a landing's wall), 80" high or as high as fits
+// (64" at least); true when it went in.
+function stairUnderWall(grp, f, P, U, L, zl, inw, hot, inset = 0, door = null) {
   const T = 3.5, cuts = Math.abs(U[0]) < 0.5 ? [] : fixtList().filter(d => d !== f && d.wall === f.wall && !isStair(d) && fixtHole(d) && !(+d.elev > 1)).map(d => {
     const A = x => f.side === 1 ? x - f.off : f.off + f.w - x, s0 = (A(d.off) - P[0]) / U[0], s1 = (A(d.off + d.w) - P[0]) / U[0];
     const x0 = Math.max(0.5, Math.min(s0, s1)), x1 = Math.min(L - 0.5, Math.max(s0, s1)), top = Math.min(+d.h || 80, zl(x0) - 2, zl(x1) - 2);
-    return x1 - x0 >= 6 && top >= 24 ? [x0, x1, top] : null;
+    return x1 - x0 >= 6 && top >= 24 ? [x0, x1, top, !d.bare && d.kind !== 'window'] : null;
   }).filter(Boolean).sort((p, q) => p[0] - q[0]);
   if (!(zl(0) > 0.5 || zl(L) > 0.5)) return;
+  let dc = null;
+  if (door && !door.done && L >= 36) {
+    const flat = Math.abs(zl(0) - zl(L)) < 0.5, hi = zl(L) >= zl(0), x0 = flat ? (L - 30) / 2 : hi ? L - 33 : 3, x1 = x0 + 30;
+    const top = Math.min(80, zl(x0) - 2.5, zl(x1) - 2.5);
+    if (top >= 64 && !cuts.some(c => c[0] < x1 + 3 && c[1] > x0 - 3)) { dc = [x0, x1, top]; cuts.push(dc); cuts.sort((p, q) => p[0] - q[0]); door.done = true; }
+  }
   const sh = new THREE.Shape(); sh.moveTo(0, 0);
   let at = 0;
   cuts.forEach(([x0, x1, top]) => { if (x0 < at) return; sh.lineTo(x0, 0); sh.lineTo(x0, top); sh.lineTo(x1, top); sh.lineTo(x1, 0); at = x1; });
@@ -456,7 +465,39 @@ function stairUnderWall(grp, f, P, U, L, zl, inw, hot, inset = 0) {
   const ge = new THREE.ExtrudeGeometry(sh, { depth: T, bevelEnabled: false }); ge.translate(0, 0, -T / 2);
   const me = new THREE.Mesh(ge, hot || stairWallMat());
   me.rotation.y = -Math.atan2(U[1], U[0]); me.position.set(P[0] + inw[0] * (inset + T / 2), 0, P[1] + inw[1] * (inset + T / 2)); grp.add(me);
+  // 0.64.665 (Ayden 2026-12-22, Tracy Argyle: "door framing popped out"): the door's casing goes on this wall's faces.
+  // It was drawn on the faces of the open side it sits in (a hidden wall, stairCasedHere), off this wall in the room.
+  const trim = hot || flat3('#ffffff'), c = typeof CASE === 'number' ? CASE : 2.5;
+  cuts.forEach(([x0, x1, top, cased]) => {
+    if (!cased) return;
+    [-(T / 2 + 0.25), T / 2 + 0.25].forEach(z => {
+      me.add(box3(c, top, 0.5, trim, x0 + c / 2, top / 2, z, false));
+      me.add(box3(c, top, 0.5, trim, x1 - c / 2, top / 2, z, false));
+      me.add(box3(x1 - x0 - 2 * c, c, 0.5, trim, (x0 + x1) / 2, top - c / 2, z, false));
+    });
+  });
+  // The closet door: a flat slab in the opening (its face on the room side of the wall) and a knob.
+  if (dc) {
+    const [x0, x1, top] = dc, dg = new THREE.Group();
+    dg.add(new THREE.Mesh(new THREE.BoxGeometry(x1 - x0 - 0.25, top - 0.5, 1.375), hot || flat3('#f3f1ec')));
+    dg.children[0].position.set((x0 + x1) / 2, top / 2, -T / 2 + 0.7);
+    const kn = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 8), hot || flat3('#8a7a5a'));
+    kn.position.set(hi0(x0, x1, zl), 36, -T / 2 - 1.2); dg.add(kn);
+    // Casing round it (2 1/2" flat trim) so it reads as a door on a white wall.
+    const cm = hot || flat3('#ffffff'), cz = -T / 2 - 0.375;
+    [[x0 - 1.25, top / 2 + 1.25, 2.5, top + 2.5], [x1 + 1.25, top / 2 + 1.25, 2.5, top + 2.5], [(x0 + x1) / 2, top + 1.25, x1 - x0 + 5, 2.5]].forEach(([x, y, w, h]) => {
+      const c = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.75), cm); c.position.set(x, y, cz); dg.add(c);
+    });
+    dg.rotation.y = me.rotation.y; dg.position.copy(me.position); grp.add(dg);
+  }
 }
+// True when doorway d is in an open side (hidden wall) that a stair's closed wall stands in, so the stair cases it.
+function stairCasedHere(d, w) {
+  if (!w || !w.hidden) return false;
+  return fixtList().some(f => f.kind === 'stair' && f.wall === d.wall && f.under && d.off < f.off + f.w && d.off + d.w > f.off);
+}
+// The knob's side of a closet door: away from the low end of the wall (the hinges go where it's lower).
+function hi0(x0, x1, zl) { return zl(x1) >= zl(x0) ? x0 + 3 : x1 - 3; }
 // The walls' look (a closed wall under the stairs).
 function stairWallMat() { return typeof R3 !== 'undefined' && R3 && typeof realWall3 === 'function' ? realWall3(1) : flat3(cssVar('--wall3d')); }
 // 0.64.650 (Ayden 2026-12-21: "this trim doesnt stop and go below the column"): a stringer cut plumb at both ends,
@@ -543,6 +584,10 @@ function stair3(v, f, w, hot) {
     if (t.land && t.top > 84) grp.add(walkOn(box3(t.a1 - t.a0 - 5, 9, t.b1 - t.b0 - 5, m.riser, (t.a0 + t.a1) / 2, t.top - 5.5, (t.b0 + t.b1) / 2, false)));
     else if (t.land) grp.add(walkOn(box3(t.a1 - t.a0 - 5, t.top - 1, t.b1 - t.b0 - 5, m.riser, (t.a0 + t.a1) / 2, (t.top - 1) / 2, (t.b0 + t.b1) / 2, false)));
   });
+  // Closet with door: the door goes in a high landing's closed wall when there is one (like under Tracy Argyle's landing),
+  // else at the high end of a flight's.
+  const closet = G.d.under === 'closet' ? { done: false } : null;
+  const flDoor = closet && !G.lands.some(l => l.top > 84 && l.rails.some(([p, q]) => stairRailFree(f, p, q) && Math.hypot(q[0] - p[0], q[1] - p[1]) >= 36)) ? closet : null;
   G.flights.forEach(fl => {
     // Risers: one at the front of each tread, and the last one up to the landing or the floor above.
     for (let i = 1; i <= fl.k + 1; i++) {
@@ -578,12 +623,14 @@ function stair3(v, f, w, hot) {
     });
     // 0.64.649 (Ayden 2026-12-21, Tracy Argyle: "I want that closed wall"): Under the stairs › Closed wall: on each open
     // side (not along a wall) a wall in the walls' look from the floor up to the stringer, its top sloped with the flight.
-    if (G.d.under === 'wall') fl.open.forEach(t => {
+    if (G.d.under) fl.open.forEach(t => {
       if (!stairRailFree(f, stFlPt(fl, 0, t), stFlPt(fl, S1, t))) return;
       const inw = t < sw / 2 ? fl.perp : [-fl.perp[0], -fl.perp[1]];
       // From a landing it starts 3" back under the landing so no gap shows between the two (0.64.650: "whats this weird line?").
-      const e = fl.z0 > 0.5 ? 3 : 0;
-      stairUnderWall(grp, f, stFlPt(fl, -e, t), fl.dir, S1 + e, s => Math.max(0, foot(Math.max(0, s - e)) - 1), inw, hot, 2.5);
+      // 0.64.665 (Ayden 2026-12-22, Tracy Argyle: "gap in stairs"): arriving at a landing it also runs 3" on under it, so
+      // it meets the wall under the landing (a slot showed the floor through between the two).
+      const e = fl.z0 > 0.5 ? 3 : 0, e1 = endLand ? 3 : 0;
+      stairUnderWall(grp, f, stFlPt(fl, -e, t), fl.dir, S1 + e + e1, s => Math.max(0, foot(Math.min(S1, Math.max(0, s - e))) - 1), inw, hot, 2.5, flDoor);
     });
     const pm = stFlPt(fl, S0, sw / 2), qm = stFlPt(fl, S1, sw / 2), so = stairBeam3([pm[0], n0 - 10.5, pm[1]], [qm[0], n1 - 10.5, qm[1]], sw - 5, 1, m.riser); // inside the stringers (0.64.650: its edge showed as a white line)
     if (so) grp.add(so);
@@ -613,14 +660,14 @@ function stair3(v, f, w, hot) {
     const o = stairBeam3([p[0] + N[0] * sg, (zt + zb) / 2, p[1] + N[1] * sg], [q[0] + N[0] * sg, (zt + zb) / 2, q[1] + N[1] * sg], st.fT, zt - zb, m.trim); if (o) grp.add(o);
     if (st.band && zb > st.bandH) { const b = stairBeam3([p[0] + N[0] * sg, zb - st.bandH / 2, p[1] + N[1] * sg], [q[0] + N[0] * sg, zb - st.bandH / 2, q[1] + N[1] * sg], st.bandT, st.bandH, m.band); if (b) grp.add(b); }
   }));
-  if (G.d.under === 'wall') G.lands.forEach(l => {
+  if (G.d.under) G.lands.forEach(l => {
     if (!(l.top > 84)) return;
     const cx = (l.a0 + l.a1) / 2, cy = (l.b0 + l.b1) / 2;
     l.rails.forEach(([p, q]) => {
       if (!stairRailFree(f, p, q)) return;
       const L = Math.hypot(q[0] - p[0], q[1] - p[1]); if (L < 1) return;
       const U = [(q[0] - p[0]) / L, (q[1] - p[1]) / L], N = [-U[1], U[0]], sg = (cx - p[0]) * N[0] + (cy - p[1]) * N[1] > 0 ? 1 : -1;
-      stairUnderWall(grp, f, p, U, L, () => l.top - 10, [N[0] * sg, N[1] * sg], hot, 2.5);
+      stairUnderWall(grp, f, p, U, L, () => l.top - 1, [N[0] * sg, N[1] * sg], hot, 2.5, closet);   // 0.64.665: up to the tread, behind the trim (it stopped under the framed floor and left a slot under the trim)
     });
   });
   if (G.d.rail !== 'none') G.lands.forEach(l => l.rails.forEach(([p, q]) => {
@@ -639,8 +686,10 @@ function stair3(v, f, w, hot) {
   v.root.add(grp); return grp;
 }
 // The openings of this room's stairs in its own plan (for the ceiling here and the floor upstairs).
+// 0.64.665 (Ayden 2026-12-22, Tracy Argyle: open sky through the ceiling over the stairs): a stair cuts its room's
+// ceiling only when it goes up to a room over it; one that stays in its room (a landing under a tall ceiling) doesn't.
 function stairHoles(kind) {
-  return (S.fixtures || []).filter(f => f.kind === kind).map(f => { const F = stairFrame(f); return F ? stairGeo(f).hole.map(q => F.pt(q[0], q[1])) : null; }).filter(Boolean);
+  return (S.fixtures || []).filter(f => f.kind === kind && (kind !== 'stair' || roomById(f.leadsTo))).map(f => { const F = stairFrame(f); return F ? stairGeo(f).hole.map(q => F.pt(q[0], q[1])) : null; }).filter(Boolean);
 }
 // A floor with the stairs' openings cut out (outline pts in plan, holes in plan), top at y: a room upstairs. thick > 0:
 // a slab that deep (its edges in the walls' look), so the floor between two storeys shows from outside.
