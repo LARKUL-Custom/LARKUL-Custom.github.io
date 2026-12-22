@@ -39,6 +39,14 @@ async function walkExport(opt = {}) {
     // seamless in the file too. Each room keeps its own plan and its place in the scene (M).
     ui.house3d = true;
     const done = new Set();
+    // 0.64.654 (Ayden 2026-12-22, designer view): the designer file carries each look ticked In designer file (dkit.js)
+    // as its own 3D: the rooms are built once as drawn, then once with each look on (put back after each). A room keeps
+    // the scene of each look (r.looks), so the file swaps the whole job to a look.
+    const looks = WX.designer && typeof dkFileLooks === 'function' ? dkFileLooks() : [];
+    for (let li = 0; li <= looks.length; li++) {
+    const lookBack = li ? dkLookPut(looks[li - 1], []) : null;
+    try {
+    done.clear();
     for (const r of list) {
       if (done.has(r.id)) continue;
       const H = (typeof houseOf === 'function' ? houseOf(r.id) : [{ r, M: { c: 1, s: 0, x: 0, y: 0 } }]).filter(h => !h.see && !done.has(h.r.id));
@@ -58,11 +66,16 @@ async function walkExport(opt = {}) {
         const wo = await wxWinOnly(v, ctx); if (wo) sc.children.push(wo);
       } finally { S.job.layout = L0; }
       const k = scenes.length; scenes.push(sc);
-      H.forEach(h => { if (list.includes(h.r)) rooms.push(withRoom(h.r, () => wxRoom(h.r, k, h.M, h.r.id === keep.room && h.r.id === r.id ? keep.cam : null))); });
+      if (li) H.forEach(h => { const R = rooms.find(x => x.id === h.r.id); if (R) { R.looks = R.looks || [R.scene]; R.looks[li] = k; } });
+      else H.forEach(h => { if (list.includes(h.r)) rooms.push(withRoom(h.r, () => wxRoom(h.r, k, h.M, h.r.id === keep.room && h.r.id === r.id ? keep.cam : null))); });
+    }
+    } finally { if (lookBack) dkLookBack(lookBack); }
     }
     if (!rooms.length) throw new Error('this job has no rooms to walk');
     // 0.64.503: the designer file has each room's floor plan and wall elevations (the Print drawings, no prices).
     if (WX.designer) WX.draw = wxDrawings(list);
+    // 0.64.654: and the Designer panel's data (dkit.js): looks, cabinet numbers, material boards, colors to match.
+    if (WX.designer && typeof dkFileData === 'function') { try { WX.dk = await dkFileData(list, looks); } catch (e) { console.warn('designer kit', e); WX.dk = null; } }
     const html = await wxFile(rooms, scenes, ctx);
     const clean = t => String(t || '').replace(/[^\w -]/g, '').trim();
     // 0.64.500: the designer file (Send to designer) is the same file with the viewer's extras, named .cdview so it opens
@@ -81,7 +94,7 @@ async function walkExport(opt = {}) {
   } catch (e) {
     flash('Could not make the ' + (WX.designer ? 'designer' : 'walk') + ' file: ' + (e && e.message || e)); console.error(e);
   } finally {
-    WX.designer = false; WX.draw = null;
+    WX.designer = false; WX.draw = null; WX.dk = null;
     S.roomId = keep.room; ui.house3d = keep.house; ui.render3d = keep.render; ui.hidden3d = keep.hidden; ui.cutaway = keep.cut; ui.wallOp = keep.op; ui.layers = keep.layers; ui.open = keep.open;
     Object.assign(openT, openWas);
     WX.busy = false;
@@ -373,7 +386,7 @@ function wxWalkCss() {
 // 0.64.500 (Ayden 2026-12-16): the designer file also carries the app's Photo render (js/photo.js) and Blender export
 // (js/export3d.js) whole, the path tracer, and the Blender add-on, with WXD_SHIM answering the names they use.
 function wxPlayerCode(lib) {
-  const dz = lib.photo ? [lib.photo, lib.ex3, wallPt.toString(), `const WXD_PT = ${JSON.stringify(lib.pt)};\nconst BLEND_ADDON = ${JSON.stringify(lib.addon || '')};\n${WXD_SHIM}`] : [];
+  const dz = lib.photo ? [lib.photo, lib.ex3, wallPt.toString(), `const WXD_PT = ${JSON.stringify(lib.pt)};\nconst BLEND_ADDON = ${JSON.stringify(lib.addon || '')};\n${WXD_SHIM}`, ...(typeof wxdKit === 'function' ? [dkLab, dkPalette, dkNear, dkRoles, wxdKit].map(f => f.toString()) : [])] : [];
   const fns = [Viewer3D, progExt3, progPrep3, progReady3, progGate3, texWarm3, shadowKeep3, hwCull3, lightRig3, lightRigOff3, keepLooks3, sunTurn, landSun, pocketMove, wg, roomViewDir, hwLinkSet, hwFollow, softMove].map(f => f.toString()).join('\n');
   const consts = `const BEVEL3 = ${JSON.stringify(BEVEL3)};\nconst surfLate3 = new WeakMap(), surfOf3 = ${surfOf3.toString()};\nconst ease = ${ease.toString()};\nconst CASE = ${JSON.stringify(CASE)};\nconst fixtInner = ${fixtInner.toString()};\n${doorType.toString()}\n${doorHasLeaf.toString()}\nconst fixtList = () => S.fixtures || [];\nconst fixtById = id => fixtList().find(f => f.id === id);\n`;
   return [lib.three, lib.orbit, lib.icons, WX_SHIM, lib.real, consts, fns, lib.walk, ...dz, wxPlayer.toString(), 'wxPlayer(WXDATA);'].join('\n;\n');
@@ -383,7 +396,7 @@ async function wxFile(rooms, scenes, ctx) {
   const dz = WX.designer ? await Promise.all([wxText('js/photo.js'), wxText('js/export3d.js'), wxText('vendor/pt/pathtracer.min.js'), wxText('blender/cabinet_designer_blender.py')]) : null;
   const meta = ctx.meta, vals = o => Object.values(o);
   const data = {
-    v: 1, phone: !!WX.phone, fast: WX.fast ? 1 : 0, designer: WX.designer ? 1 : 0, ...(WX.designer && WX.draw ? { draw: WX.draw } : {}), name: S.job.name || 'Your job', made: new Date().toISOString().slice(0, 10), sun: typeof SUN === 'object' ? SUN.hour : 15, sky: typeof sunSkyNow === 'function' ? sunSkyNow() : null, winOnly: typeof winOnlyNow === 'function' && winOnlyNow(), noDay: typeof noDayNow === 'function' && noDayNow(), lightsOff: typeof lightsOffNow === 'function' && lightsOffNow(),
+    v: 1, phone: !!WX.phone, fast: WX.fast ? 1 : 0, designer: WX.designer ? 1 : 0, ...(WX.designer && WX.draw ? { draw: WX.draw } : {}), ...(WX.designer && WX.dk ? { dk: WX.dk } : {}), name: S.job.name || 'Your job', made: new Date().toISOString().slice(0, 10), sun: typeof SUN === 'object' ? SUN.hour : 15, sky: typeof sunSkyNow === 'function' ? sunSkyNow() : null, winOnly: typeof winOnlyNow === 'function' && winOnlyNow(), noDay: typeof noDayNow === 'function' && noDayNow(), lightsOff: typeof lightsOffNow === 'function' && lightsOffNow(),
     // 0.64.464: the light switches that are off (lights.js), as in the app; the file's Walk bar switches them.
     lgOff: typeof lightGroupsSync === 'function' ? lightGroupsSync() : {},
     // 0.64.477: the rooms whose lights are off seen from the other rooms of the house (lights.js lightAwaySync).
@@ -406,7 +419,7 @@ async function wxFile(rooms, scenes, ctx) {
      On an iPhone or iPad: save it to Files, then open ${VIEWER_URL} in Safari and tap "Open a job file". -->
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <title>${esc(data.name)} · Walkthrough</title><meta name="description" content="3D walkthrough by LARKUL Custom">
-<style>${wxWalkCss()}\n${WX_CSS}</style></head><body>
+<style>${wxWalkCss()}\n${WX_CSS}${WX.designer && typeof WXK_CSS === 'string' ? '\n' + WXK_CSS : ''}</style></head><body>
 <div class="wx-wrap view3d-wrap" id="wxwrap"><div class="wx-host" id="wxhost"></div></div>
 <div class="wx-load" id="wxload"><img src="${logo}" alt="LARKUL Custom" width="160" height="80" style="height:80px;width:auto"><b>${esc(data.name)}</b>
 <p class="wx-dl" style="font-size:20px;font-weight:700;margin:6px 0 0">Please download this file to see your 3D walkthrough</p>
@@ -840,6 +853,8 @@ function wxPlayer(W) {
     wrap.append(top, bar, fl);
     const rs = bar.querySelector('#wxroom'); if (rs) rs.addEventListener('change', () => { rs.blur(); wxGoRoom(rs.value); });
     if (D.designer && typeof wxdUI === 'function') wxdUI(v, bar);
+    // 0.64.654: the Designer panel (dkit.js wxdKit): notes and color picks, looks, materials, inspiration.
+    if (D.designer && typeof wxdKit === 'function') wxdKit(v, bar);
   }
   window.wxBtn = () => { if (typeof renderRoomWalkBtn === 'function') renderRoomWalkBtn(); };
 }
@@ -896,6 +911,7 @@ button,select,input{touch-action:manipulation}
 .wx-wrap:has(.walkui) .wx-bar{left:auto;right:max(12px,env(safe-area-inset-right));transform:none}
 .wx-wrap:has(.walkui) .wx-bar:not(:has(select)){display:none}
 .wx-log{position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));z-index:30;background:rgba(150,20,20,.92);color:#fff;font-size:12px;line-height:1.35;border-radius:8px;padding:6px 10px;max-height:30vh;overflow:auto}
+@media (max-width:560px){.walkhelp .walkhelp-row{grid-template-columns:20px 1fr;gap:0 10px}.walkhelp .walkhelp-row span{grid-column:2}}
 @media (pointer:coarse){
 .btn{min-height:40px}.wx-bar select{min-height:40px}
 .walkbar{top:max(10px,env(safe-area-inset-top));gap:6px;padding:5px}

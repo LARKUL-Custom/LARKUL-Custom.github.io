@@ -526,7 +526,7 @@ function bakeSync(v, dark) {
 function walkBakeBtn() {
   const b = WALK.ui && WALK.ui.querySelector('[data-walk=bake]'); if (!b) return;
   const on = bakeWanted();
-  b.innerHTML = `${icon(on ? 'check' : 'bulb')}${wkLabel('Baked light', 'bake')}`; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
+  b.innerHTML = `${icon(on ? 'check' : 'sparkle')}${wkLabel('Baked light', 'bake')}`; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
 }
 function walkBakeToggle(v) {
   if (!bakeOk(v)) { walkNote('Baked light needs WebGL 2 on this computer'); return; }

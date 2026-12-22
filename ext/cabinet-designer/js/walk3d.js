@@ -25,7 +25,7 @@ function walkCrouch(on) {
 }
 // 0.64.125 (Ayden 2026-12-01: "add keybinds for all of the walk tools with a tiny key below the word so they know what
 // to press"): each Walk bar button's word with its key in small letters under it (not on touch screens).
-const WALK_KEYS = { prev: 'P', next: 'N', full: 'F', lights: 'L', winonly: 'O', walls: 'B', reset: 'R', crouch: 'C', stop: 'Esc', sun: '[ ]', bake: 'K' };
+const WALK_KEYS = { help: 'H', prev: 'P', next: 'N', full: 'F', lights: 'L', winonly: 'O', walls: 'B', reset: 'R', crouch: 'C', stop: 'Esc', sun: '[ ]', bake: 'K' };
 function wkLabel(text, k) {
   const key = WALK_KEYS[k]; if (!key || matchMedia('(pointer: coarse)').matches) return text;
   return `<span class="wkl">${text}<kbd class="wkk">${key}</kbd></span>`;
@@ -646,7 +646,7 @@ function walkStart() {
   // 0.64.237 (Ayden 2026-12-04: "even if i wait it doesnt load everything so it keeps stuttering"): a short loading
   // screen while every picture and model comes in and every room is made ready, then a smooth walk.
   const scr = walkLoadScreen('Getting the walk ready…'); WALK.going = true;
-  walkReady(v, () => { WALK.going = false; scr.off(); if (WALK.on) { walkCam(v); v.requestRender(); } }, scr);
+  walkReady(v, () => { WALK.going = false; scr.off(); if (WALK.on) { walkCam(v); v.requestRender(); walkHelpFirst(); } }, scr);
 }
 
 function walkStop() {
@@ -1382,6 +1382,10 @@ window.addEventListener('keydown', e => {
   const t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   e.stopImmediatePropagation(); e.preventDefault();
+  // 0.64.652: H or ? opens and closes How to walk; Esc closes it; walking keys close it and walk.
+  if ((e.code === 'KeyH' || e.key === '?') && !e.repeat) { walkHelp(); return; }
+  if (e.key === 'Escape' && walkHelpOpen()) { walkHelp(false); return; }
+  if (walkHelpOpen() && /^(Key[WASDQE]|Arrow)/.test(e.code)) walkHelp(false);
   if (e.key === 'Escape') {
     // Esc leaves full screen first (the browser may already have done it with this same press).
     if (walkIsFull()) { walkFull(false); return; }
@@ -1498,6 +1502,88 @@ function walkNote(t) {
   WALK.hintT = setTimeout(() => h.classList.add('gone'), 4000);
 }
 
+/* ---------- How to walk (0.64.652) ----------
+   Ayden 2026-12-22 ("for the walk file i want it to be easier to operate ... its not clear what buttons do what or whats
+   going on, how to move, what ghost options are, what keybinds do what"): one How to walk card, made from the Walk bar
+   as it is right now, so it always lists exactly the buttons on screen (app, walk file, designer file, phone): how to
+   move and look, then every button with its key and what it does in plain words, light switches and the job's
+   options (ghost options) included. Help (H or ?) on the bar opens it; it shows by itself when a walk file opens and
+   the first time Walk is used in the app. Starting to move (a walk key, a click or tap on the 3D, the stick) or Got it
+   closes it, so it never stands in the way. Kept in this file because the walk file copies it in as it is. */
+function walkHelpRows(coarse) {
+  const bar = WALK.ui && WALK.ui.querySelector('.walkbar'); if (!bar) return [];
+  const has = sel => { const e = (WALK.ui || bar).querySelector(sel); return !!(e && e.getClientRects().length); };
+  const key = k => coarse ? '' : k;
+  const rows = [];
+  const add = (sel, ic, name, k, what) => { if (has(sel)) rows.push({ ic, name, k: key(k), what }); };
+  add('[data-walk=full]', 'expand', 'Full screen', 'F', coarse ? 'Fills the whole screen. Tap it again to come back.' : 'Fills the whole screen. The mouse then turns your head without dragging, and a click opens what is under the dot in the middle. Esc comes back.');
+  add('.walksun', 'sun', 'Time of day', '[ ]', 'Slide to see the rooms in morning, afternoon or evening light.' + (coarse ? '' : ' [ is earlier, ] is later.'));
+  add('.walklight', 'bulb', 'Light', '', 'Daylight and lamps together, lamps only, window light only, or everything off.');
+  add('[data-walk=lights]', 'bulb', WALK.dark ? 'Lights on' : 'Lights off', 'L', "Turns the room's ceiling lights and LED strips off or on.");
+  add('[data-walk=bake]', 'sparkle', 'Baked light', 'K', 'Works out the light from every lamp once (a few seconds), so walking and opening doors stays smooth. Press again for live light.');
+  const lg = [...bar.querySelectorAll('[data-lg]')], gh = [...bar.querySelectorAll('[data-gh]')];
+  if (lg.length) rows.push({ ic: 'bulb', name: 'Light switches', k: key(lg.length > 1 ? '1-' + Math.min(9, lg.length) : '1'), what: 'Like the switches on the wall: each one turns its own lights on or off (' + lg.map(b => b.textContent.replace(/\d+$/, '').trim()).join(', ') + ').' });
+  if (gh.length) { const n0 = lg.length + 1, n1 = Math.min(9, lg.length + gh.length); rows.push({ ic: 'eye', name: 'Options', k: key(n0 > 9 ? '' : n0 === n1 ? String(n0) : n0 + '-' + n1), what: 'Choices drawn in to compare, like a different island or hood (' + gh.map(b => b.textContent.replace(/\d+$/, '').trim()).join(', ') + '). Each button shows or hides its choice. Blue means it is showing. Nothing in the design changes.' }); }
+  add('[data-walk=winonly]', 'sun', 'Only through windows', 'O', 'Daylight comes in through the windows only, as it would in the finished room.');
+  add('[data-walk=walls]', 'wall', 'Close open sides', 'B', 'Puts plain walls along open sides of a room so you never look out into empty space. Only for the walk.');
+  add('[data-walk=reset]', 'regen', 'Reset lighting', 'R', 'Back to 3 PM daylight with the room lights on.');
+  add('[data-walk=crouch]', 'down', 'Crouch', 'C', 'Drops your eyes to 30" to look into the base cabinets. Press again to stand up.');
+  add('.walkroom', 'home', 'Rooms', 'P N', 'Pick a room from the list, or go to the previous or next room.');
+  add('[data-wxd=photo]', 'camera', 'Photo', '', 'A photo-quality picture of this view (takes a minute or two).');
+  add('[data-wxd=blender]', 'cube', 'Blender', '', 'Opens this view in Blender for a photo.');
+  add('[data-walk=stop]', 'close', 'Stop walking', 'Esc', 'Back to the normal 3D view.');
+  rows.push({ ic: 'hint', name: 'Help', k: key('H'), what: 'Opens this card again.' });
+  return rows;
+}
+function walkHelpHTML() {
+  const coarse = matchMedia('(pointer: coarse)').matches, e = walkEsc;
+  const kb = k => k ? `<kbd>${e(k)}</kbd>` : '';
+  const move = coarse ? [
+    ['walk', 'Walk', 'Push the round stick at the bottom left, or tap a spot on the floor to walk there.'],
+    ['expand', 'Look around', 'Drag one finger across the picture.'],
+    ['zoomin', 'Step forward or back', 'Pinch two fingers apart or together.'],
+    ['door', 'Open a door or drawer', 'Tap it. Tap again to close it.'],
+    ['bulb', 'Lights', 'Tap a light to turn it on or off.'],
+  ] : [
+    ['walk', 'Walk', `${kb('W')}${kb('A')}${kb('S')}${kb('D')} or the arrow keys. Hold ${kb('Shift')} to walk faster. ${kb('Q')}${kb('E')} turn.`],
+    ['expand', 'Look around', 'Hold the mouse button and drag. In Full screen, just move the mouse.'],
+    ['door', 'Open a door or drawer', 'Click it. Click again to close it.'],
+    ['bulb', 'Lights', 'Click a light to turn it on or off.'],
+  ];
+  const rows = walkHelpRows(coarse);
+  return `<div class="walkhelp-card" role="dialog" aria-label="How to walk"><div class="walkhelp-head"><b>How to walk</b><button class="btn sm" data-wh="x" title="Close (H)">${icon('close')}</button></div>`
+    + `<div class="walkhelp-sec">Moving</div>`
+    + move.map(([ic, t, d]) => `<div class="walkhelp-row">${icon(ic)}<b>${e(t)}</b><span>${d.replace(/<(?!\/?kbd>)/g, '&lt;')}</span></div>`).join('')
+    + `<div class="walkhelp-sec">The buttons at the top</div>`
+    + rows.map(r => `<div class="walkhelp-row">${icon(r.ic)}<b>${e(r.name)}${kb(r.k)}</b><span>${e(r.what)}</span></div>`).join('')
+    + `<div class="walkhelp-foot"><button class="btn primary" data-wh="go">${icon('walk')}Got it, start walking</button></div></div>`;
+}
+function walkHelpOpen() { return !!(WALK.ui && WALK.ui.querySelector('.walkhelp')); }
+function walkHelp(on) {
+  const box = WALK.ui; if (!box) return;
+  if (on === undefined) on = !walkHelpOpen();
+  const was = box.querySelector('.walkhelp'); if (was) was.remove();
+  const hb = box.querySelector('[data-walk=help]'); if (hb) hb.setAttribute('aria-pressed', String(!!on));
+  if (!on) return;
+  // The mouse lock hides the pointer: let it go so the card can be read and clicked.
+  if (WALK.v && document.pointerLockElement === WALK.v.renderer.domElement) try { document.exitPointerLock(); } catch (_) {}
+  const el = document.createElement('div'); el.className = 'walkhelp'; el.innerHTML = walkHelpHTML();
+  ['pointerdown', 'wheel', 'touchstart'].forEach(k => el.addEventListener(k, ev => ev.stopPropagation(), { passive: true }));
+  el.addEventListener('click', ev => { ev.stopPropagation(); if (ev.target.closest('[data-wh]')) walkHelp(false); });
+  box.appendChild(el);
+  // Under the Walk bar, however many rows it has.
+  const bar = box.querySelector('.walkbar');
+  if (bar) el.style.paddingTop = Math.max(12, Math.round(bar.getBoundingClientRect().bottom - box.getBoundingClientRect().top + 10)) + 'px';
+}
+// Shown by itself once: every time a walk file opens (a client), the first time ever in the app.
+function walkHelpFirst() {
+  if (!WALK.on || !WALK.ui) return;
+  const file = typeof WXP === 'object';
+  if (file) { if (WXP.helpSeen) return; WXP.helpSeen = true; }
+  else { try { if (localStorage.getItem('cdWalkHelp')) return; localStorage.setItem('cdWalkHelp', '1'); } catch (_) { return; } }
+  walkHelp(true);
+}
+
 /* ---------- Looking, clicking and the touch stick ---------- */
 function walkUI(v, on) {
   const el = v.renderer.domElement;
@@ -1511,7 +1597,9 @@ function walkUI(v, on) {
   // 0.64.26: on a phone or tablet that allows it (Android, iPad), Full screen hides the browser's own bars; 0.64.636: one
   // that doesn't (iPhone) fills the whole browser window instead, so every device gets the button.
   const fullOk = true;
-  box.innerHTML = `<div class="walkbar"><span class="walkhint">${coarse ? 'Stick or tap the floor to walk · drag to look · pinch to step · tap a cabinet to open it · tap a light to turn it on or off' : 'W A S D or arrows to walk · drag to look · click a cabinet to open it · click a light to turn it on or off · each button\'s key is under its name'}</span>`
+  box.innerHTML = `<div class="walkbar"><span class="walkhint">${coarse ? 'Stick or tap the floor to walk · drag to look · tap a cabinet to open it · tap the i button for help' : 'W A S D or arrows to walk · drag to look · click a cabinet to open it · H for help'}</span>`
+    // 0.64.652: How to walk (H): how to move and what every button here does.
+    + `<button class="btn sm" data-walk="help" aria-pressed="false" title="How to walk: moving, and what each button does (H)">${icon('hint')}${wkLabel('Help', 'help')}</button>`
     + (fullOk ? `<button class="btn sm" data-walk="full" title="${coarse ? 'Fill the screen' : 'Fill the screen and look by moving the mouse (F). Esc comes back.'}">${icon('expand')}${wkLabel('Full screen', 'full')}</button>` : '')
     // 0.63.31 (Ayden 2026-11-24): the time of day and the room's lights, right in the Walk bar, to set before full screen.
     + (v.real && typeof SUN === 'object' ? `<label class="walksun" title="Time of day ([ earlier, ] later)">${coarse ? icon('sun') : `<span class="wkl">${icon('sun')}<kbd class="wkk">[ ]</kbd></span>`}<input type="range" min="5" max="22" step="0.25" value="${SUN.hour}" aria-label="Time of day"><span class="wst">${sunLabel(SUN.hour)}</span></label>` : '')
@@ -1534,6 +1622,7 @@ function walkUI(v, on) {
   v.host.parentElement.appendChild(box); WALK.ui = box;
   WALK.hintT = setTimeout(() => { const h = box.querySelector('.walkhint'); if (h) h.classList.add('gone'); }, 6000);
   box.querySelector('[data-walk=stop]').addEventListener('click', e => { e.stopPropagation(); walkStop(); });
+  box.querySelector('[data-walk=help]').addEventListener('click', e => { e.stopPropagation(); e.currentTarget.blur(); walkHelp(); });
   const fb = box.querySelector('[data-walk=full]'); if (fb) fb.addEventListener('click', e => { e.stopPropagation(); fb.blur(); walkFull(!walkIsFull()); });
   const sr = box.querySelector('.walksun input');
   if (sr) sr.addEventListener('input', e => { e.stopPropagation(); walkSunSet(v, +sr.value); });
@@ -1571,6 +1660,7 @@ function walkUI(v, on) {
   const locked = () => document.pointerLockElement === el;
   const down = e => {
     if (e.target !== el) return;
+    if (walkHelpOpen()) walkHelp(false);   // 0.64.652: starting to look or walk puts How to walk away
     // Mouse locked: a click opens what is under the dot in the middle.
     if (locked()) { if (e.button === 0) { const r = el.getBoundingClientRect(); walkTap(v, r.left + r.width / 2, r.top + r.height / 2); } return; }
     // In full screen without the lock (it was refused or lost), a click locks it again.
@@ -1624,7 +1714,7 @@ function walkUI(v, on) {
       WALK.stick = { x, y }; knob.style.transform = `translate(${x * R * 0.6}px,${y * R * 0.6}px)`; walkLoop();
     };
     const end = e => { if (e.pointerId !== id) return; id = null; WALK.stick = null; knob.style.transform = ''; };
-    st.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); id = e.pointerId; try { st.setPointerCapture(id); } catch (_) {} set(e); });
+    st.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); if (walkHelpOpen()) walkHelp(false); id = e.pointerId; try { st.setPointerCapture(id); } catch (_) {} set(e); });
     st.addEventListener('pointermove', e => { if (e.pointerId === id) set(e); });
     st.addEventListener('pointerup', end); st.addEventListener('pointercancel', end);
   }
@@ -1828,8 +1918,10 @@ function walkGroupBtns() {
   const G = walkGroupList(), esc2 = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   // One switch only: Lights off already does it.
   const lg = G.length > 1 ? G : [], O = walkGplList(), at = i => lg.length + i, coarse = matchMedia('(pointer: coarse)').matches;
-  box.innerHTML = (lg.length ? G.map((g, i) => `<button class="btn sm walkgrp${g.off ? '' : ' on'}" data-lg="${esc2(g.k)}" aria-pressed="${!g.off}" title="${esc2(g.name)}: ${g.off ? 'off' : 'on'} (${i < 9 ? 'key ' + (i + 1) : 'click'} to switch)">${icon('bulb')}${i < 9 && !matchMedia('(pointer: coarse)').matches ? `<span class="wkl">${esc2(g.name)}<kbd class="wkk">${i + 1}</kbd></span>` : esc2(g.name)}</button>`).join('') : '')
+  // 0.64.652: a small label in front of each set, so a client knows the eye buttons are choices to compare.
+  box.innerHTML = (lg.length ? '<span class="walkcap">Lights</span>' : '') + (lg.length ? G.map((g, i) => `<button class="btn sm walkgrp${g.off ? '' : ' on'}" data-lg="${esc2(g.k)}" aria-pressed="${!g.off}" title="${esc2(g.name)}: ${g.off ? 'off' : 'on'} (${i < 9 ? 'key ' + (i + 1) : 'click'} to switch)">${icon('bulb')}${i < 9 && !matchMedia('(pointer: coarse)').matches ? `<span class="wkl">${esc2(g.name)}<kbd class="wkk">${i + 1}</kbd></span>` : esc2(g.name)}</button>`).join('') : '')
     // 0.64.528: ghost options (ghostplans.js) shown in the drawing, each on or off for this walk; keys go on after the light switches.
+    + (O.length ? '<span class="walkcap" title="Choices drawn in to compare: show or hide each one">Options</span>' : '')
     + O.map((g, i) => `<button class="btn sm walkgrp walkgh${g.off ? '' : ' on'}" data-gh="${esc2(g.k)}" aria-pressed="${!g.off}" title="Option ${esc2(g.k)}: ${g.off ? 'hidden' : 'shown'} (${at(i) < 9 ? 'key ' + (at(i) + 1) : 'click'} to switch)">${icon(g.off ? 'eyeoff' : 'eye')}${at(i) < 9 && !coarse ? `<span class="wkl">${esc2(g.k)}<kbd class="wkk">${at(i) + 1}</kbd></span>` : esc2(g.k)}</button>`).join('');
   walkGplApply(WALK.v);
 }

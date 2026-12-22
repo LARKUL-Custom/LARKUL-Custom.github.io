@@ -573,6 +573,8 @@ function cabinetMeshes0(c, opts = {}) {
     [[xL, xa + bx.st / 2], [xb - bx.st / 2, xR]].forEach(([p, q]) => q - p > 0.01 && g.add(box3(q - p, bx.bt, u.d - bx.st, bM, (p + q) / 2, bz, zb + bx.st + (u.d - bx.st) / 2, false)));
   };
   const ix0 = pxL + lay.spacer, ix1 = pxR - lay.spacer, idx = (ix1 - ix0);
+  // 0.64.657: a bin or pull-out on one side of the divider gets that side's width.
+  const binX = q => q.side ? [q.x0 + (q.x0 <= lay.x0 + 1e-6 ? lay.spacer : 0), q.x1 - (q.x1 >= lay.x0 + lay.inW - 1e-6 ? lay.spacer : 0)] : [ix0, ix1];
   if (lay.spacer && lay.rollouts.length) [pxL + lay.spacer / 2, pxR - lay.spacer / 2].forEach(x => grp.add(box3(lay.spacer, 2.5, inD, cmM, x, lay.rollouts[0].z + 1.25, p.backInset + bt + inD / 2)));
   // Roll-outs on the cabinet's runner, sized like their cut parts (buildParts): the runner length deep, opening less the runner's allowance wide.
   const sl3 = hwPick(cabSet(c, 'slide'), 'slide'), nom3 = sl3 && nominalFor(sl3, inD), rbm = mat(dmt.bottom) || bm, rsm = mat(dmt.sides) || cm;
@@ -585,9 +587,11 @@ function cabinetMeshes0(c, opts = {}) {
   // is a front of its own (key ro<i>:0:rollout): opening the front beside it leaves it in, and a tap on it pulls it out.
   lay.rollouts.forEach((ro, ri) => {
     const rg = new THREE.Group(), into = { add: o => rg.add(o) }, dF = roDoor(ro);
-    if (ro.designed || !nom3) trayBox(ix0 + 0.5, ix1 - 0.5, ro.z, ro.h, inD - 1.5, p.backInset + bt + 0.5, into);
+    // 0.64.657: a roll-out on one side of the divider fills that side (the hinge spacer only on the cabinet's side).
+    const rx0 = ro.x0 !== undefined ? ro.x0 + (ro.x0 <= lay.x0 + 1e-6 ? lay.spacer : 0) : ix0, rx1 = ro.x1 !== undefined ? ro.x1 - (ro.x1 >= lay.x0 + lay.inW - 1e-6 ? lay.spacer : 0) : ix1, rdx = rx1 - rx0;
+    if (ro.designed || !nom3) trayBox(rx0 + 0.5, rx1 - 0.5, ro.z, ro.h, inD - 1.5, p.backInset + bt + 0.5, into);
     else {
-      const ow = idx - sl3.widthDeductMM * MM, x0 = ix0 + (idx - ow) / 2;
+      const ow = rdx - sl3.widthDeductMM * MM, x0 = rx0 + (rdx - ow) / 2;
       cutBox({ x0, x1: x0 + ow, z: ro.z, h: ro.h, d: nom3, st: rsm.thick, bt: rbm.thick, rec: sl3.bottomRecessMM * MM, front: D, side: rsm, bottom: rbm, full: !!drawerBoxBuild(dmt, rsm.thick, rbm.thick, 0, 0, nom3, ow, ro.h).type }, into);
     }
     // Drawn as box parts, as before (the Drawer boxes layer is the drawers').
@@ -595,13 +599,13 @@ function cabinetMeshes0(c, opts = {}) {
     rg.userData.open = { kind: 'rollout', out: Math.min(drawerTravel(c), (nom3 || inD - 1.5) * 0.9), ...(dF ? { f: dF, fk: frontAddr(dF) } : { fk: 'ro' + ri + ':0:rollout', own: 1 }) };
     grp.add(rg);
   });
-  lay.trays.forEach(tr => { for (let i = 1; i <= tr.n; i++) grp.add(box3(tr.thick || 0.25, tr.z1 - tr.z0 - 1, inD - 1, M(bm), t + (W - 2 * t) * i / (tr.n + 1), (tr.z0 + tr.z1) / 2, p.backInset + bt + (inD - 1) / 2)); });
+  lay.trays.forEach(tr => { const ta = tr.x0 !== undefined ? tr.x0 : t, tb = tr.x1 !== undefined ? tr.x1 : W - t; for (let i = 1; i <= tr.n; i++) grp.add(box3(tr.thick || 0.25, tr.z1 - tr.z0 - 1, inD - 1, M(bm), ta + (tb - ta) * i / (tr.n + 1), (tr.z0 + tr.z1) / 2, p.backInset + bt + (inD - 1) / 2)); });
   // 0.64.341: a bin or pull-out linked to fronts (linkFronts, rideF = the leading front) goes in that front's group after
   // the fronts are built, so it slides out with them as one, on its own frame.
   const rideIns = [], insInto = q => q.rideF !== undefined ? { add: o => rideIns.push([q.rideF, o]) } : grp;
   // One can for a single bin, two side by side for a double (the default waste bin is a double).
   // 0.64.590: Can height (it.canH, Covered Bridge #115 "the taller cans") sets the cans and the frame that holds them.
-  lay.bins.forEach(bn => { const canH = +((c.inserts || [])[bn.ins] || {}).canH || 0, bh = Math.min(canH > 0 ? canH : 20, bn.z1 - bn.z0 - 2), one = /single|\(1\)|1 can/i.test(((c.inserts || [])[bn.ins] || {}).name || ''), g = insInto(bn);
+  lay.bins.forEach(bn => { const [ix0, ix1] = binX(bn), idx = ix1 - ix0, canH = +((c.inserts || [])[bn.ins] || {}).canH || 0, bh = Math.min(canH > 0 ? canH : 20, bn.z1 - bn.z0 - 2), one = /single|\(1\)|1 can/i.test(((c.inserts || [])[bn.ins] || {}).name || ''), g = insInto(bn);
     if (bn.rideF !== undefined) { const fl = 0.5; g.add(box3(idx - 1, fl, inD - 1.5, flat3('#8d949a'), ix0 + idx / 2, bn.z0 + 0.5 + fl / 2, p.backInset + bt + (inD - 1.5) / 2 + 0.75)); }
     // 0.64.500 (Ayden 2026-12-16: "grab the double from the mozaik files and use that model"): a waste bin made from Mozaik's
     // parts (Trash Blum 563 (Double)/(Single), the CNC Trash Pullout) is drawn as that model: its wood box on the guides and
@@ -613,7 +617,7 @@ function cabinetMeshes0(c, opts = {}) {
     (one ? [0.5] : [0.27, 0.73]).forEach(k => g.add(box3(idx * (one ? 0.6 : 0.42), bh - (wx ? 0.6 : 0), inD * 0.7, flat3(wx ? '#b9bec2' : '#8d949a'), ix0 + idx * k, bn.z0 + bh / 2 + 0.5 + (bn.rideF !== undefined ? 0.5 : 0) + (wx ? 0.6 : 0), p.backInset + bt + inD * 0.45))); });
   // On a corner the susan sits in the corner of the L, pie cut on a 90° corner.
   const lzAt = angledCorner(c) ? cornerSusan(c, p, t, bt) : null;
-  (lay.pulls || []).forEach(pl => { const wi = (typeof intItemOf === "function" && intItemOf((c.inserts || [])[pl.ins])) || {}, wm = wi.model, g = insInto(pl);
+  (lay.pulls || []).forEach(pl => { const [ix0, ix1] = binX(pl), idx = ix1 - ix0, wi = (typeof intItemOf === "function" && intItemOf((c.inserts || [])[pl.ins])) || {}, wm = wi.model, g = insInto(pl);
     // 0.64.422: a wood pull-out or pantry (woodins.js) is drawn as its maple frame and shelves, its own width (minW), centered.
     const ww = +wi.minW > 0 ? Math.min(idx - 1, +wi.minW - 0.5) : idx - 1;
     // 0.64.599 (Ayden 2026-12-19, Covered Bridge #103 peg board: "still a gap between the cork cabinet and door"): a pull-out

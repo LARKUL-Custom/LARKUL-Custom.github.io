@@ -13,7 +13,7 @@
    - Built-in items new in an update still come in through migrate(), in jobs and in the shop copy alike. */
 'use strict';
 const SHOP_LIB_KEY = 'shopLibrary';
-const SHOP_ARRS = ['materials', 'doorStyles', 'doorTemplates', 'panels', 'hardware', 'countertops', 'moldings', 'edgebands', 'partTemplates', 'faceFrames', 'interiorLib', 'shapeLib', 'finishes'];
+const SHOP_ARRS = ['materials', 'doorStyles', 'doorTemplates', 'panels', 'hardware', 'countertops', 'moldings', 'edgebands', 'partTemplates', 'faceFrames', 'interiorLib', 'shapeLib', 'finishes', 'stairStyles', 'stairPresets'];
 const SHOP_VALS = ['matGroupOrder', 'doorExport', 'doorLibs'];
 const SHOP_MAPS = ['insertPrices'];
 let shopLib = null;        // { lib: job-shaped object, gone: [unit keys deleted from the shop] }

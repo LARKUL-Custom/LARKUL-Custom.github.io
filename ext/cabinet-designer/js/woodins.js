@@ -9,6 +9,8 @@
    kind drawerins (new): sits in a drawer box. Drop it on a drawer in the cabinet editor; it rides in that drawer in 3D.
    model: how it is drawn in 3D (woodIns3d below). minW: drawer inserts = smallest cabinet width; others = opening width. */
 const WOOD_INT_LIB = [
+  // 0.64.655: upright tray dividers made in the shop, in a deep drawer (Argyle double oven tower). No price yet: Ayden types it.
+  {"id":"shop-drw-traydiv","name":"Tray dividers in a drawer","kind":"drawerins","folder":"Wood inserts","part":"","price":"","minW":"","minH":"","minD":"","src":"Shop made","model":"traydiv"},
   {"id":"hrw-spo15","name":"HR spice tray insert, 15\" drawer","kind":"drawerins","folder":"Wood inserts","part":"SPO15-B18","price":66.27,"minW":18,"minH":"","minD":"","src":"Hardware Resources","model":"spice","confirm":1,"list":129.95},
   {"id":"hrw-spo24","name":"HR spice tray insert, 24\" drawer","kind":"drawerins","folder":"Wood inserts","part":"SPO24-B27","price":69.53,"minW":27,"minH":"","minD":"","src":"Hardware Resources","model":"spice","confirm":1,"list":136.34},
   {"id":"hrw-do15","name":"HR cutlery insert, 15\" drawer","kind":"drawerins","folder":"Wood inserts","part":"DO15A-B18","price":43.66,"minW":18,"minH":"","minD":"","src":"Hardware Resources","model":"cutlery","confirm":1,"list":85.61},
@@ -88,7 +90,7 @@ function woodIns3d(c, f, bx, into) {
   const add = o => { o.userData.layer = 'drawerBox'; into.add(o); };
   // Two or more inserts in one drawer share it side by side.
   list.forEach((it, i) => { const w = (X1 - X0) / list.length, x = (typeof intItemOf === 'function' && intItemOf(it)) || {};
-    woodModel(x.model || 'cutlery', X0 + i * w, X0 + (i + 1) * w, Y0, Math.min(Hh, x.model === 'peg' ? 6 : x.model === 'tier' ? 4.5 : 2.5), Zb, Zf, add); });
+    woodModel(x.model || it.model || 'cutlery', X0 + i * w, X0 + (i + 1) * w, Y0, Math.min(Hh, (x.model || it.model) === 'traydiv' ? Hh - 0.5 : x.model === 'peg' ? 6 : x.model === 'tier' ? 4.5 : 2.5), Zb, Zf, add); });
 }
 function woodModel(m, x0, x1, y0, h, zb, zf, add) {
   const M = flat3(WOOD_MAPLE), Dk = flat3(WOOD_DARK), W = x1 - x0, D = zf - zb, cx = (x0 + x1) / 2, cz = (zb + zf) / 2, wt = 0.375;
@@ -99,6 +101,9 @@ function woodModel(m, x0, x1, y0, h, zb, zf, add) {
   const runsX = (n, ay, ah, azb, azf, ax0 = x0, ax1 = x1) => { for (let i = 1; i < n; i++) add(box3(0.25, ah, azf - azb, M, ax0 + (ax1 - ax0) * i / n, ay + ah / 2, (azb + azf) / 2, false)); };
   const cyl = (r, hh, mat, x, y, z) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, hh, 14), mat); o.position.set(x, y, z); add(o); };
   if (m === 'cutlery') { tray(x0, x1, y0, h, zb, zf); runsX(Math.max(3, Math.round(W / 3.2)), y0, h * 0.9, zb + D * 0.3, zf); add(box3(W - 0.75, h * 0.9, 0.25, M, cx, y0 + h * 0.45, zb + D * 0.3, false)); return; }
+  // 0.64.655 (Ayden 2026-12-22, Argyle double oven tower: "The drawer on the bottom has tray dividers inside as well"):
+  // upright slats front to back across the drawer, standing almost as tall as the box, for trays and baking sheets.
+  if (m === 'traydiv') { const n = Math.max(3, Math.round(W / 5)); for (let i = 1; i < n; i++) add(box3(0.25, h, D, M, x0 + W * i / n, y0 + h / 2, cz, false)); return; }
   if (m === 'utility') { tray(x0, x1, y0, h, zb, zf); runsX(Math.max(2, Math.round(W / 6)), y0, h * 0.9, zb, zf); return; }
   if (m === 'spice') { // three tiers stepping up toward the back, jars lying on them
     for (let k = 0; k < 3; k++) { const za = zb + D * (2 - k) / 3, zc = za + D / 3, hy = 0.6 + k * 0.55;

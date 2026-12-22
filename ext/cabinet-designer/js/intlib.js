@@ -135,6 +135,8 @@ function ensureInteriorLib(s) {
   if (!s.intWood1214 && typeof WOOD_INT_LIB !== 'undefined') { const have = new Set(s.interiorLib.map(x => x.id)); s.interiorLib.push(...clone(WOOD_INT_LIB.filter(x => !have.has(x.id)))); s.intWood1214 = 1; }
   // 0.64.590: wood inserts added since (the peg board filler pull-out) join every job's library once.
   if (!s.intWood1219 && typeof WOOD_INT_LIB !== 'undefined') { const have = new Set(s.interiorLib.map(x => x.id)); s.interiorLib.push(...clone(WOOD_INT_LIB.filter(x => x.id === 'hrw-bfposs-6' && !have.has(x.id)))); s.intWood1219 = 1; }
+  // 0.64.655: tray dividers in a drawer (woodins.js), once per job and the shop library.
+  if (!s.intWood1222 && typeof WOOD_INT_LIB !== 'undefined') { const have = new Set(s.interiorLib.map(x => x.id)); s.interiorLib.push(...clone(WOOD_INT_LIB.filter(x => x.id === 'shop-drw-traydiv' && !have.has(x.id)))); s.intWood1222 = 1; }
   // 0.64.95: products saved in the old "Other" folder move to a real one (Corbel to Corbels and brackets, Utensil to Organizers).
   if (!s.intFold1130) { s.interiorLib.forEach(x => { if (!x.folder || x.folder.trim().toLowerCase() === 'other') x.folder = intFolderOf(x); }); s.intFold1130 = 1; }
   // 0.64.387: libraries made before get the shoe fence once (deleting it later keeps it deleted).
@@ -209,7 +211,8 @@ function intOpening(c, i) {
 function intOpeningIns(c, k, i) {
   const it = (c.inserts || [])[k], p = effParams(c), lay = interiorLayout(c, p, computeFronts(c, p));
   const q = it && [...lay.bins, ...lay.pulls].find(b => b.ins === k && b.rideF !== undefined);
-  return q ? { w: lay.inW, h: q.z1 - q.z0, d: c.d - (faceFrame(c) ? ffThick(c) : 0) - p.backInset } : intOpening(c, i);
+  // 0.64.657: one on one side of the divider gets that side's width.
+  return q ? { w: q.side ? q.x1 - q.x0 : lay.inW, h: q.z1 - q.z0, d: c.d - (faceFrame(c) ? ffThick(c) : 0) - p.backInset } : intOpening(c, i);
 }
 // Why item x does not fit opening i, or '' when it fits (blank minimums always fit).
 function intFitWhy(c, i, x) {

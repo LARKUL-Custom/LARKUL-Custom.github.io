@@ -159,6 +159,7 @@ function stairBox() {
   return `<div class="psec box">${secHead('ruler', 'Stairs', 'slate')}
     ${rows ? `<div class="row-actions">${rows}</div>` : '<div class="note show">No stairs in this room.</div>'}
     <div class="row-actions"><button class="btn sm${on ? ' on' : ''}" data-act="v-st-draw" aria-pressed="${on}">${icon('wall')}${on ? 'Drawing… (Esc to stop)' : 'Draw stairs'}</button></div>
+    ${typeof stairPresetRows === 'function' ? stairPresetRows() : ''}
     <div class="note show">Draw stairs on the plan like walls: click the bottom, click at each turn (a landing goes there), and double-click or right-click at the top. Two turns close together make a U. The steps come from the floor-to-floor height; change it, the width, the steps or each flight's treads in the stairs' panel, and pick the room they lead up to.</div></div>`;
 }
 if (typeof vAct === 'function') {

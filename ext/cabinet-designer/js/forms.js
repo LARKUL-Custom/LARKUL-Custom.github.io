@@ -154,6 +154,9 @@ function resolve(ref) {
     case 'shdpt': return S.shapeDesign && S.shapeDesign.pts[+id];
     case 'shp': return shapeById(id);
     case 'fixt': return typeof fixtById === 'function' ? fixtById(id) : null;
+    // 0.64.651: a stair style (ststy:<style id>) and a stair preset (stp:<preset id>), stairstyle.js.
+    case 'ststy': return typeof stairStyleRef === 'function' ? stairStyleRef(id) : null;
+    case 'stp': return typeof stairPresets === 'function' ? stairPresets().find(p => p.id === id) || null : null;
     // 0.64.131: a wood hood's Mozaik settings on the Hood tab (hoodmaker.js): hoodp:<cabinet id>
     case 'hoodp': return typeof hoodPrmRef === 'function' ? hoodPrmRef(id) : null;
     // 0.64.284: a hood's quick taper numbers on the Shape tab (hoodshape.js): hshq:<cabinet id>

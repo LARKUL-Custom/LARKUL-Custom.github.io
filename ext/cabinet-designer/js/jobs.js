@@ -363,7 +363,7 @@ async function openJob(path) {
 // What belongs to one job only and never comes into a new job made while it is open (blankJob).
 const JOB_OWN_KEYS = ['missBase', 'misses', 'missDone', 'marks', 'bidResult', 'uid', 'bidId', 'bidName', 'bidReview',
   'whatIf', 'gpl', 'gplPicOff', 'wiPicOff', 'printEdits', 'visuals', 'scope', 'carves', 'recuts', 'shopDone', 'topSq',
-  'site', 'address', 'compass', 'bid', 'bidSheets', 'bidDraw', 'shopHours', 'extraHours', 'instWas', 'specDisc', 'id'];
+  'site', 'address', 'compass', 'bid', 'bidSheets', 'bidDraw', 'shopHours', 'extraHours', 'instWas', 'specDisc', 'id', 'looks', 'dnotes'];
 // A new job starts with this job's libraries (materials, doors, hardware, products, templates) and one empty room.
 function blankJob(name, customer) {
   const s = clone(S), d = seed();

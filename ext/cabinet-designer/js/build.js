@@ -1631,7 +1631,11 @@ const insRide = low => low.rideF !== undefined ? { rideF: low.rideF } : {};
 function interiorLayout(c, p, fronts) {
   p = p || effParams(c); fronts = fronts || computeFronts(c, p);
   const cm = mat(cabMatTOf(c).carcass) || S.materials[0], t = cm.thick;
-  const tk = hasToe(c) ? p.toeKickHeight : 0, zIn0 = tk + t, zIn1 = c.h - t, inW = c.w - 2 * t;
+  // 0.64.656 (Covered Bridge #103, a 6" pull-out with no box of its own, between the cabinets beside it): a side turned off
+  // in the part editor leaves its room to the opening, so the inside runs to the cabinet's edge there (a utensil pull-out
+  // made for a 6" opening fits the 6" space, and draws that wide).
+  const sOff = n => !!(c.partEdits && c.partEdits[n] && c.partEdits[n].off), tL = sOff('Left side') ? 0 : t, tR = sOff('Right side') ? 0 : t;
+  const tk = hasToe(c) ? p.toeKickHeight : 0, zIn0 = tk + t, zIn1 = c.h - t, inW = c.w - tL - tR;
   // A microwave opening holds the microwave, not shelves or inserts; the doors over one start on its fixed shelf.
   const mwRow = i => typeof mwSpot === 'function' && !!mwSpot(c, i);
   const doorZones = fronts.filter(f => (f.type === 'door' || f.type === 'open') && f.idx === 0 && f.cell === undefined && !mwRow(f.row))
@@ -1648,19 +1652,36 @@ function interiorLayout(c, p, fronts) {
   const hasDoors = fronts.some(f => f.type === 'door');
   // Pocket doors: each pocket (slot + pocket panel) takes its width out of the inside (pocket.js).
   const pk = typeof pocketInfo === 'function' ? pocketInfo(c, p, fronts, t, zIn0, zIn1) : null;
-  const out = { p, t, zIn0, zIn1, inW: pk ? inW - pk.wL - pk.wR : inW, x0: t + (pk ? pk.wL : 0), pocket: pk, zones, low, spacer: Math.max(hasDoors && !faceFrame(c) ? t : 0, ffOverhang(c, t)), divX: null, rollouts: [], trays: [], bins: [], lazy: [], pulls: [], bom: [] };
+  const out = { p, t, zIn0, zIn1, inW: pk ? inW - pk.wL - pk.wR : inW, x0: tL + (pk ? pk.wL : 0), pocket: pk, zones, low, spacer: Math.max(hasDoors && !faceFrame(c) ? t : 0, ffOverhang(c, t)), divX: null, linkZones: [], rollouts: [], trays: [], bins: [], lazy: [], pulls: [], bom: [] };
   // An insert goes in the door opening it names (it.row), or else the bottom one.
   const used = new Set();
+  // 0.64.657 (Ayden 2026-12-22, Argyle butlers pantry trash #311: "The trash pulls the drawer fronts out the lower two and
+  // then the pull out trays are just pulled seperatly", "the interior editor should be like mozaiks where i can just split
+  // and seperate and change whats their the size of it"): the space behind fronts that open with a waste bin or pull-out
+  // (linked fronts) is an inside opening of its own, keyed by the leading front's row, so it can be split like a door
+  // opening (row.inner, intsplit.js); a split can be a roll-out tray or just a line, and an insert can go in one of the
+  // split openings (it.at = its key), getting that opening's width and height.
+  out.linkZones = [];
+  ins.forEach((it, k) => {
+    if (!it || !LINK_INS.includes(it.type)) return;
+    const lk = fronts.find(f => f.insIdx === k); if (!lk || out.linkZones.some(z => z.row === lk.row)) return;
+    out.linkZones.push(Object.assign([r3(Math.max(zIn0, lk.insZ0)), r3(Math.min(zIn1, lk.insZ1))], { row: lk.row, link: it.link }));
+  });
+  const inr0 = typeof innerTree === 'function' ? innerTree(c, p, out, t) : null;
+  const leafOf = it => inr0 && it && it.at !== undefined && it.at !== '' ? inr0.zones.find(z => z.key === String(it.at)) || null : null;
+  const insX = it => { const lf = leafOf(it); return lf ? { x0: lf.x0, x1: lf.x1, side: 'in' } : { x0: out.x0, x1: out.x0 + out.inW }; };
   ins.forEach((it, ii) => {
     // 0.64.341: a bin linked to fronts (linkFronts) fills the space behind them all, from the lowest to the highest, and
     // slides out with them.
     const lk = fronts.find(f => f.insIdx === ii);
-    const low = (lk && Object.assign([Math.max(zIn0, lk.insZ0), Math.min(zIn1, lk.insZ1)], { rideF: fronts.indexOf(lk) }))
+    const lf = leafOf(it);
+    const low = (lf && Object.assign([lf[0], lf[1]], lk ? { rideF: fronts.indexOf(lk) } : {})) || (lk && Object.assign([Math.max(zIn0, lk.insZ0), Math.min(zIn1, lk.insZ1)], { rideF: fronts.indexOf(lk) }))
       || (it.row !== undefined && it.row !== '' && zones.find(z => z.row === +it.row)) || out.low;
     // A product made in the insert designer builds its own parts (dpBuild); it is still drawn like its kind.
     const designed = typeof intItemOf === 'function' && ((intItemOf(it) || {}).parts || []).length > 0;
     // These fill their opening top to bottom, so it gets no adjustable shelves (tray dividers would have to go through them).
     if (SHELF_BLOCKERS.includes(it.type) && low) used.add(low);
+    const sx = insX(it);
     if (it.type === 'divider') out.divX = it.x > 0 ? Math.min(c.w - t * 1.5, t + it.x) : c.w / 2;
     // 0.64.590: one at its own height (it.z) goes in even with no door opening (behind fronts that slide out with a bin).
     else if (['rollout', 'rotray', 'roshelf'].includes(it.type) && (low || +it.z > 0)) {
@@ -1668,18 +1689,18 @@ function interiorLayout(c, p, fronts) {
       const label = { rollout: 'Roll-out', rotray: 'Roll-out tray', roshelf: 'Roll-out shelf' }[it.type];
       const n = Math.max(1, it.n | 0), h = it.h > 0 ? it.h : { rollout: 4, rotray: 2.5, roshelf: 1.5 }[it.type], step = low ? (low[1] - low[0]) / n : 0;
       // 0.64.343: one placed at its own height (it.z up from the cabinet bottom, a Mozaik import) stays there.
-      if (it.z > 0) out.rollouts.push({ z: Math.max(zIn0, Math.min(zIn1 - h, +it.z)), h: Math.min(h, zIn1 - zIn0), label, designed, ins: ii });
-      else for (let i = 0; i < n; i++) out.rollouts.push({ z: low[0] + 0.5 + i * step, h: Math.min(h, step - 1), label, designed, ins: ii });
+      if (it.z > 0) out.rollouts.push({ z: Math.max(zIn0, Math.min(zIn1 - h, +it.z)), h: Math.min(h, zIn1 - zIn0), label, designed, ins: ii, ...sx });
+      else for (let i = 0; i < n; i++) out.rollouts.push({ z: low[0] + 0.5 + i * step, h: Math.min(h, step - 1), label, designed, ins: ii, ...sx });
     } else if (it.type === 'traydiv' && low) {
       // 0.64.395: Mozaik places each tray divider as its own insert (n 1): those in one opening share it, spaced evenly
       // across it together, not stacked on one spot.
-      const tr = { n: Math.max(1, it.n | 0), z0: low[0], z1: low[1], designed, ins: ii, thick: +it.thick > 0.3 ? 0.5 : 0.25, dado: it.dado === 'on' };
-      const same = !designed && out.trays.find(q => !q.designed && q.z0 === tr.z0 && q.z1 === tr.z1 && q.thick === tr.thick && q.dado === tr.dado);
+      const tr = { n: Math.max(1, it.n | 0), z0: low[0], z1: low[1], designed, ins: ii, thick: +it.thick > 0.3 ? 0.5 : 0.25, dado: it.dado === 'on', ...sx };
+      const same = !designed && out.trays.find(q => !q.designed && q.z0 === tr.z0 && q.z1 === tr.z1 && q.x0 === tr.x0 && q.x1 === tr.x1 && q.thick === tr.thick && q.dado === tr.dado);
       if (same) same.n += tr.n; else out.trays.push(tr);
     }
-    else if (it.type === 'trash') { if (low) out.bins.push({ z0: low[0], z1: low[1], ins: ii, ...insRide(low) }); out.bom.push(it.name || insertType('trash').def.name); }
+    else if (it.type === 'trash') { if (low) out.bins.push({ z0: low[0], z1: low[1], ins: ii, ...insRide(low), ...sx }); out.bom.push(it.name || insertType('trash').def.name); }
     else if (it.type === 'lazy') { if (low) out.lazy.push({ z0: low[0], z1: low[1], ins: ii }); out.bom.push(it.name || insertType('lazy').def.name); }
-    else if (it.type === 'pullout') { if (low) out.pulls.push({ z0: low[0], z1: low[1], ins: ii, ...insRide(low) }); out.bom.push(it.name || insertType('pullout').def.name); }
+    else if (it.type === 'pullout') { if (low) out.pulls.push({ z0: low[0], z1: low[1], ins: ii, ...insRide(low), ...sx }); out.bom.push(it.name || insertType('pullout').def.name); }
     else if (it.type === 'other') out.bom.push(it.name || 'Insert');
     else if (it.type === 'drawerins') out.bom.push(it.name || 'Drawer insert');   // drawn in its drawer (woodIns3d, woodins.js)
   });
@@ -1687,12 +1708,17 @@ function interiorLayout(c, p, fronts) {
   // the top of that cabinet"): a roll-out placed at its own height (it.z) in the same opening as a waste bin or pull-out
   // takes its space: the bin or pull-out stops 1/2" under it, so the two never build into each other.
   out.rollouts.filter(ro => (c.inserts[ro.ins] || {}).z > 0).forEach(ro => [...out.bins, ...out.pulls].forEach(b => {
+    if (ro.x1 <= b.x0 + 1e-6 || ro.x0 >= b.x1 - 1e-6) return;   // 0.64.657: beside it, the other side of the divider
     if (ro.z > b.z0 + 6 && ro.z < b.z1) b.z1 = r3(ro.z - 0.5);
   }));
   out.shelfZones = zones.filter(z => !used.has(z));
   // 0.63.74: an opening split inside (row.inner, intsplit.js) has its own fixed shelves, partitions and shelves.
-  const inr = typeof innerTree === 'function' ? innerTree(c, p, out, t) : null;
-  if (inr) { out.inner = inr; out.shelfZones = out.shelfZones.filter(z => !inr.rows.includes(z.row)); }
+  const inr = inr0;
+  if (inr) {
+    // A split that is a roll-out tray is a roll-out across its opening, pulled on its own; an opening holding a bin,
+    // pull-out or roll-out gets no automatic shelves.
+    inr.shelves.filter(q => q.tray).forEach(q => out.rollouts.push({ z: q.z, h: q.t, label: 'Roll-out tray', designed: false, ins: -1, x0: q.x0, x1: q.x1, side: 'in', split: q.key + '|' + q.j }));
+    inr.zones.forEach(zn => { if (!zn.own && ins.some(it => it && String(it.at) === zn.key && SHELF_BLOCKERS.includes(it.type))) zn.k = 0; }); out.inner = inr; out.shelfZones = out.shelfZones.filter(z => !inr.rows.includes(z.row)); }
   // Shelves set opening by opening (row.shelves) replace the cabinet's single shelf count.
   const rows = c.rows || [];
   out.perRow = rows.some(r => r.shelves !== undefined && r.shelves !== '') ? out.shelfZones.map(z => ({ z, k: Math.max(0, (rows[z.row] || {}).shelves | 0) })) : null;
@@ -2401,7 +2427,9 @@ function buildParts(c) {
     if (!sl || ro.designed) return;
     const nominal = nominalFor(sl, inD); if (!nominal) { if (!i) warn.push(`No ${sl.name} length fits behind the doors for roll-outs.`); return; }
     const dm = mat(dmt.sides) || cm, dbm = mat(dmt.bottom) || bm, st = dm.thick, bdT = dbm.thick, bd = p.drawerBottomDado, rec = sl.bottomRecessMM * MM;
-    const ow = lay.inW - 2 * lay.spacer - sl.widthDeductMM * MM, bh = ro.h;
+    // 0.64.657: a roll-out on one side of the divider is as wide as that side; the hinge spacer only on the cabinet's side.
+    const roSp = (ro.x0 <= lay.x0 + 1e-6 ? lay.spacer : 0) + (ro.x1 >= lay.x0 + lay.inW - 1e-6 ? lay.spacer : 0);
+    const ow = (ro.x1 - ro.x0) - roSp - sl.widthDeductMM * MM, bh = ro.h;
     const bx = drawerBoxBuild(dmt, st, bdT, bd, rec, nominal, ow, bh);
     const groove = len => ({ type: 'groove', x1: 0, y1: rec + bdT / 2, x2: len, y2: rec + bdT / 2, width: r3(bdT + gcB), depth: bx.gd, face: 'inside', why: 'roll-out bottom' });
     const trimOp = len => bx.trim > 0 ? [{ type: 'groove', x1: 0, y1: rec / 2, x2: len, y2: rec / 2, width: rec, depth: bx.trim, face: 'inside', why: 'trim for the runner' }] : [];
@@ -2451,7 +2479,7 @@ function buildParts(c) {
   let shelves = falseOn(c) ? 0 : lay.perRow ? lay.perRow.reduce((a, r) => a + r.k, 0) : Math.max(0, p.shelfCount | 0);
   const zones = lay.perRow ? lay.perRow.filter(r => r.k).map(r => r.z) : lay.shelfZones;
   if (shelves && !zones.length) { if (!lay.colZones.length && !lay.inner) warn.push(lay.zones.length ? 'Inserts fill the door opening, so adjustable shelves were skipped.' : 'Shelves are set but this cabinet has no door opening. Shelves skipped.'); shelves = 0; }
-  if (lay.divX !== null && (lay.rollouts.length || lay.bins.length || lay.lazy.length)) warn.push('The divider runs through the roll-outs or pull-out. Remove one of them, or check the sizes by hand.');
+  if (lay.divX !== null && ([...lay.rollouts, ...lay.bins].some(q => !q.side) || lay.lazy.length)) warn.push('The divider runs through the roll-outs or pull-out. Remove one of them, or check the sizes by hand.');
   if (shelves && pin) {
     const pitch = pin.pitchMM * MM, ys = [iT + pin.pinSetbackMM * MM, iT + inD - pin.pinSetbackMM * MM], divOps = [];
     // Line bore drills the whole opening on the pin pitch; a set drills a few holes (5 to start) centered on each shelf.

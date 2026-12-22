@@ -17,7 +17,9 @@
 const IN_SEP = '/';
 // A row whose inside can be split: a plain door or open row (not side by side, not a microwave opening).
 function inRowOK(c, r) {
-  return !!r && (r.type === 'door' || r.type === 'open') && !rowCols(c, r) && !r.mw && !faceFrame(c) && !angledCorner(c) && !blindCorner(c) && !hasCabShape(c) && !(cabTopShape(c) || {}).edges;
+  // 0.64.657: also the drawer row leading fronts that open with a waste bin or pull-out (the space behind them all).
+  const lnk = !!r && r.type === 'drawer' && !!r.link && (c.inserts || []).some(it => it && it.link === r.link && LINK_INS.includes(it.type));
+  return !!r && (r.type === 'door' || r.type === 'open' || lnk) && !rowCols(c, r) && !r.mw && !faceFrame(c) && !angledCorner(c) && !blindCorner(c) && !hasCabShape(c) && !(cabTopShape(c) || {}).edges;
 }
 // The node a key names (the row itself, or a part of a split), or null.
 function inNode(c, key) {
@@ -52,9 +54,13 @@ function innerTree(c, p, lay, t) {
   // as thick as the cabinet's own shelf material (2" W1 oak), the same as its cut list part and its adjustable shelves;
   // it was spaced and drawn at the box thickness, so 2" shelves overlapped the openings above them.
   const sT = inShelfT(c, t), out = { rows: [], zones: [], shelves: [], parts: [], sT };
+  // 0.64.657: a split across can be a roll-out tray (types[j] 'tray', as tall as the tray, sp.th or 3") or just a line
+  // between two openings ('open', no part); openings behind linked fronts get no automatic shelves.
+  const gapOf = (sp, j) => { const ty = (sp.types || [])[j]; return ty === 'tray' ? (+sp.th > 0 ? +sp.th : 3) : ty === 'open' ? 0 : sT; };
+  let lnkZ = false;
   const walk = (node, key, x0, x1, z0, z1, depth) => {
     const sp = node.inner, n = sp && Array.isArray(sp.parts) ? sp.parts.length : 0;
-    if (n < 2 || depth > 6) { const h = z1 - z0, k = node.k !== undefined && node.k !== '' ? Math.max(0, node.k | 0) : inAutoK(p, t, h); out.zones.push(Object.assign([r3(z0), r3(z1)], { key, x0: r3(x0), x1: r3(x1), k })); return; }
+    if (n < 2 || depth > 6) { const h = z1 - z0, own = node.k !== undefined && node.k !== '', k = own ? Math.max(0, node.k | 0) : lnkZ ? 0 : inAutoK(p, t, h); out.zones.push(Object.assign([r3(z0), r3(z1)], { key, x0: r3(x0), x1: r3(x1), k, own })); return; }
     if (sp.dir === 'v') {
       const ws = inSizes(sp.parts, x1 - x0 - (n - 1) * t); let x = x0;
       sp.parts.forEach((q, j) => {
@@ -62,16 +68,16 @@ function innerTree(c, p, lay, t) {
         if (j < n - 1) { out.parts.push({ key, j, x: r3(x), z0: r3(z0), z1: r3(z1) }); x += t; }
       });
     } else {
-      const hs = inSizes(sp.parts, z1 - z0 - (n - 1) * sT); let z = z1;
+      const gs = sp.parts.slice(0, -1).map((q, j) => gapOf(sp, j)), hs = inSizes(sp.parts, z1 - z0 - gs.reduce((a, b) => a + b, 0)); let z = z1;
       sp.parts.forEach((q, j) => {
         walk(q, key + IN_SEP + j, x0, x1, z - hs[j], z, depth + 1); z -= hs[j];
-        if (j < n - 1) { z -= sT; out.shelves.push({ key, j, x0: r3(x0), x1: r3(x1), z: r3(z), t: sT, adj: (sp.types || [])[j] === 'adj' }); }
+        if (j < n - 1) { const ty = (sp.types || [])[j]; z -= gs[j]; out.shelves.push({ key, j, x0: r3(x0), x1: r3(x1), z: r3(z), t: gs[j], adj: ty === 'adj', tray: ty === 'tray', open: ty === 'open' }); }
       });
     }
   };
-  lay.zones.forEach(z => {
-    const r = rows[z.row]; if (z.row == null || !r || !r.inner || !inRowOK(c, r)) return;
-    out.rows.push(z.row); walk(r, String(z.row), lay.x0, lay.x0 + lay.inW, z[0], z[1], 0);
+  [...lay.zones, ...(lay.linkZones || [])].forEach(z => {
+    const r = rows[z.row]; if (z.row == null || !r || !r.inner || !inRowOK(c, r) || out.rows.includes(z.row)) return;
+    lnkZ = !!z.link; out.rows.push(z.row); walk(r, String(z.row), lay.x0, lay.x0 + lay.inW, z[0], z[1], 0);
   });
   return out.rows.length ? out : null;
 }
@@ -93,7 +99,7 @@ function innerParts(c, x) {
     Object.defineProperty(pt, 'inq', { value: { x: q.x, z0: q.z0 }, enumerable: false });
     out.parts.push({ ...q, pt });
   });
-  inr.shelves.filter(q => !q.adj).forEach(q => {
+  inr.shelves.filter(q => !q.adj && !q.tray && !q.open).forEach(q => {
     const pt = part(`Fixed shelf (${inBetween(c, q, L)})`, sm, r3(q.x1 - q.x0), Math.max(1, r3(inD - 0.0625)), { kind: 'shelf' });
     Object.defineProperty(pt, 'inq', { value: { x0: q.x0, z: q.z }, enumerable: false });
     out.shelves.push({ ...q, pt });
@@ -181,7 +187,7 @@ function inPickParts(c) {
   (lay.colZones || []).forEach(zn => colWants(zn).map(z => pinRest(p, zn[0], zn[1], z)).forEach((z, j) => out.push({ key: `cs|${zn.cell}|${j}`, kind: 'cs', name: `Adjustable shelf, section ${L[zn.cell] || ''}`, x0: zn.x0, x1: zn.x1, z0: z, z1: z + t, open: zn.cell })));
   if (lay.inner) {
     lay.inner.zones.forEach(zn => inLeafShelves(zn, p).forEach((z, j) => out.push({ key: `adj|${zn.key}|${j}`, kind: 'adj', name: `Adjustable shelf, opening ${inLabel(c, zn.key, L)}`, x0: zn.x0, x1: zn.x1, z0: z, z1: z + t, open: zn.key })));
-    lay.inner.shelves.forEach(q => out.push({ key: `bd|${q.key}|${q.j}`, kind: q.adj ? 'bdadj' : 'bdfix', name: `${q.adj ? 'Adjustable' : 'Fixed'} shelf under ${inLabel(c, q.key + IN_SEP + q.j, L)}`, x0: q.x0, x1: q.x1, z0: q.z, z1: q.z + (q.t || t), open: q.key + IN_SEP + q.j }));
+    lay.inner.shelves.forEach(q => out.push({ key: `bd|${q.key}|${q.j}`, kind: q.tray ? 'bdtray' : q.open ? 'bdopen' : q.adj ? 'bdadj' : 'bdfix', name: `${q.tray ? 'Roll-out tray' : q.open ? 'Opening line' : q.adj ? 'Adjustable shelf' : 'Fixed shelf'} under ${inLabel(c, q.key + IN_SEP + q.j, L)}`, x0: q.x0, x1: q.x1, z0: q.open ? q.z - 0.3 : q.z, z1: q.open ? q.z + 0.3 : q.z + (q.t || t), open: q.key + IN_SEP + q.j }));
     lay.inner.parts.forEach(q => out.push({ key: `bd|${q.key}|${q.j}`, kind: 'bdpart', name: `Partition right of ${inLabel(c, q.key + IN_SEP + q.j, L)}`, x0: q.x, x1: q.x + t, z0: q.z0, z1: q.z1, open: q.key + IN_SEP + q.j }));
   }
   // Fixed shelves and stretchers between rows (automatic or set by hand). Microwave shelves and the ones that hold
@@ -190,8 +196,10 @@ function inPickParts(c) {
   rl.shelves.filter(q => !q.mw && !q.cols).forEach(q => out.push({ key: `stop|${q.row}`, kind: 'stop', name: `Fixed shelf under opening ${L[q.row] || q.row + 1}`, x0: t, x1: c.w - t, z0: q.z - t / 2, z1: q.z + t / 2, open: String(q.row) }));
   rl.stretchers.forEach(q => out.push({ key: `stop|${q.row}`, kind: 'stop', name: `${q.door ? 'Door' : 'Drawer'} stretcher under ${L[q.row] || q.row + 1}`, x0: t, x1: c.w - t, z0: q.z - t / 2, z1: q.z + t / 2, open: String(q.row) }));
   const ins = c.inserts || [], nm = k => { const it = ins[k]; return it ? (typeof intItemOf === 'function' && (intItemOf(it) || {}).name) || it.name || (typeof intName === 'function' ? intName(it.type) : it.type) : ''; };
-  lay.rollouts.forEach(ro => out.push({ key: `ins|${ro.ins}`, kind: 'ins', name: nm(ro.ins), x0: xa + lay.spacer + 0.5, x1: xb - lay.spacer - 0.5, z0: ro.z, z1: ro.z + ro.h, open: String((ins[ro.ins] || {}).row ?? '') }));
-  [...lay.trays, ...lay.bins, ...lay.lazy, ...(lay.pulls || [])].forEach(q => out.push({ key: `ins|${q.ins}`, kind: 'ins', name: nm(q.ins), x0: xa + lay.inW * 0.2, x1: xb - lay.inW * 0.2, z0: q.z0 + 1, z1: q.z1 - 1, open: String((ins[q.ins] || {}).row ?? ''), fill: true }));
+  // 0.64.657: an insert in a split opening (it.at) is picked there, at its own width; a tray split is picked as its split.
+  const opn = k => { const it = ins[k] || {}; return String(it.at !== undefined && it.at !== '' ? it.at : it.row ?? ''); };
+  lay.rollouts.filter(ro => ro.ins >= 0).forEach(ro => out.push({ key: `ins|${ro.ins}`, kind: 'ins', name: nm(ro.ins), x0: (ro.side ? ro.x0 : xa + lay.spacer) + 0.5, x1: (ro.side ? ro.x1 : xb - lay.spacer) - 0.5, z0: ro.z, z1: ro.z + ro.h, open: opn(ro.ins) }));
+  [...lay.trays, ...lay.bins, ...lay.lazy, ...(lay.pulls || [])].forEach(q => { const a = q.side ? q.x0 : xa, w = q.side ? q.x1 - q.x0 : lay.inW; out.push({ key: `ins|${q.ins}`, kind: 'ins', name: nm(q.ins), x0: a + w * 0.2, x1: a + w * 0.8, z0: q.z0 + 1, z1: q.z1 - 1, open: opn(q.ins), fill: true }); });
   if (lay.divX !== null) out.push({ key: 'div', kind: 'div', name: 'Vertical divider', x0: lay.divX - t / 2, x1: lay.divX + t / 2, z0: lay.zIn0, z1: lay.zIn1, open: '' });
   return out;
 }
@@ -295,8 +303,10 @@ function inRemove(c, sel) {
 // What the picked parts can change to: [[value, label]]; only choices every picked part can take.
 const IN_TO = {
   adj: [['fixed', 'Fixed shelf'], ['rollout', 'Roll-out shelf']],
-  bdadj: [['fixed', 'Fixed shelf']],
-  bdfix: [['adj', 'Adjustable shelf']],
+  bdadj: [['fixed', 'Fixed shelf'], ['tray', 'Roll-out tray'], ['open', 'Nothing, just the opening line']],
+  bdfix: [['adj', 'Adjustable shelf'], ['tray', 'Roll-out tray'], ['open', 'Nothing, just the opening line']],
+  bdtray: [['fixed', 'Fixed shelf'], ['adj', 'Adjustable shelf'], ['open', 'Nothing, just the opening line']],
+  bdopen: [['fixed', 'Fixed shelf'], ['adj', 'Adjustable shelf'], ['tray', 'Roll-out tray']],
   stop: [], cs: [], bdpart: [], div: [],
   ins: [['adj', 'Adjustable shelf'], ['rollout', 'Roll-out'], ['rotray', 'Roll-out tray'], ['roshelf', 'Roll-out shelf, lip only'], ['traydiv', 'Tray dividers'], ['trash', 'Waste bin pull-out'], ['pullout', 'Full-height pull-out']]
 };
@@ -315,7 +325,7 @@ function inChange(c, sel, v) {
   g.bd.forEach(([key, j]) => {
     const sp = (inNode(c, key) || {}).inner; if (!sp || sp.dir !== 'h') return;
     sp.types = sp.types || []; while (sp.types.length < sp.parts.length - 1) sp.types.push('');
-    sp.types[j] = v === 'adj' ? 'adj' : ''; if (!sp.types.some(Boolean)) delete sp.types;
+    sp.types[j] = ['adj', 'tray', 'open'].includes(v) ? v : ''; if (!sp.types.some(Boolean)) delete sp.types;
   });
   Object.entries(g.adj).forEach(([key, js]) => {
     if (v === 'fixed') inShelvesToFixed(c, key, js);
@@ -378,11 +388,30 @@ function inLeafPanel(c, key, zn, L) {
     <div class="fs-row"><span>Adjustable shelves</span><div class="fs-step"><button class="btn sm icon-only" data-act="isp-k" data-id="${esc(key)}|-1" aria-label="One shelf less"${k ? '' : ' disabled'}>−</button><b>${k}</b><button class="btn sm icon-only" data-act="isp-k" data-id="${esc(key)}|1" aria-label="One shelf more">+</button></div></div>
     ${own ? `<button class="btn sm" data-act="isp-k" data-id="${esc(key)}|auto" title="Let the shelf count follow the opening's height">Auto count</button>` : ''}
     <label class="fs-row"><span>${dir === 'v' ? 'Width' : 'Height'}</span><input type="text" inputmode="decimal" data-ispsize="${esc(key)}" value="${sz === '' ? '' : esc(fmtLen(+sz))}" placeholder="* shares" aria-label="${dir === 'v' ? 'Width' : 'Height'} inside"></label>
+    ${inLeafIns(c, key)}
     ${inSplitBox(c, key)}
     <button class="btn sm" data-act="isp-join" data-id="${esc(pk)}|${j}" title="Take out the ${dir === 'v' ? 'partition' : 'fixed shelf'} ${j < par.inner.parts.length - 1 ? 'after' : 'before'} this opening and join it to the next one">Join with the next opening</button>
     <div class="note show">Click a shelf or partition in the drawing to pick it, then change it or remove it.</div></aside>`;
 }
 
+// 0.64.657: what is in an inside opening (inserts with it.at = its key), each with an ×, and what can be put in it:
+// a roll-out tray, roll-out or tray dividers, or one of the cabinet's waste bins or pull-outs moved into it.
+const IN_PUT = [['rotray', 'Roll-out tray'], ['rollout', 'Roll-out'], ['traydiv', 'Tray dividers']];
+function inLeafIns(c, key) {
+  const ins = c.inserts || [], nm = it => (typeof intItemOf === 'function' && (intItemOf(it) || {}).name) || it.name || insertType(it.type).name;
+  const here = ins.map((it, k) => [it, k]).filter(([it]) => it && String(it.at) === key);
+  const mov = ins.map((it, k) => [it, k]).filter(([it]) => it && LINK_INS.includes(it.type) && String(it.at) !== key);
+  return `<div class="in-leafins"><span class="eyebrow">In this opening</span>
+    ${here.length ? here.map(([it, k]) => `<div class="fs-row"><span>${esc(nm(it))}</span><button class="btn sm" data-act="isp-unput" data-id="${k}" aria-label="Take ${esc(nm(it))} out of this opening">×</button></div>`).join('') : '<div class="note show">Nothing yet.</div>'}
+    <div class="fs-adds">${IN_PUT.map(([t, l]) => `<button class="btn sm fs-add" data-act="isp-put" data-id="${esc(key)}|${t}" title="Add a ${l.toLowerCase()} to this opening">${typeof intPic === 'function' ? intPic(t) : ''}${l}</button>`).join('')}
+    ${mov.map(([it, k]) => `<button class="btn sm fs-add" data-act="isp-put" data-id="${esc(key)}|ins:${k}" title="Move it into this opening; it keeps opening with its fronts">Put ${esc(nm(it))} here</button>`).join('')}</div></div>`;
+}
+function inPut(c, key, what) {
+  const ri = +String(key).split(IN_SEP)[0];
+  if (what.startsWith('ins:')) { const it = (c.inserts || [])[+what.slice(4)]; if (it) it.at = key; return; }
+  const T = insertType(what); if (!T) return;
+  (c.inserts = c.inserts || []).push({ type: what, ...clone(T.def), ...(what === 'traydiv' ? {} : { n: 1 }), row: ri, at: key });
+}
 /* ---------- Actions ---------- */
 function inPickOpen(c, q) { if (q && q.open) { ui.fsSel = q.open; ui.fsSelCab = c.id; const ri = +String(q.open).split(/[./]/)[0]; if (Number.isFinite(ri)) ui.qeRow = ri; } }
 document.addEventListener('click', e => {
@@ -404,6 +433,8 @@ document.addEventListener('click', e => {
     if (msg) flash(msg); else { ui.fsSel = key + IN_SEP + '0'; ui.fsSelCab = c.id; ui.inSel = []; renderQuick(); }
     return;
   }
+  if (a === 'isp-put') { const j = id.indexOf('|'); mutate(() => inPut(c, id.slice(0, j), id.slice(j + 1))); return; }
+  if (a === 'isp-unput') { mutate(() => { const k = +id, it = (c.inserts || [])[k]; if (!it) return; if (LINK_INS.includes(it.type)) delete it.at; else c.inserts.splice(k, 1); }); return; }
   if (a === 'isp-join') { const j = id.lastIndexOf('|'), key = id.slice(0, j); let k = +id.slice(j + 1); const par = inNode(c, key); if (par && par.inner && k >= par.inner.parts.length - 1) k--; mutate(() => inJoin(c, key, k)); ui.fsSel = key; ui.inSel = []; renderQuick(); return; }
   if (a === 'isp-k') {
     const j = id.lastIndexOf('|'), key = id.slice(0, j), v = id.slice(j + 1);
@@ -442,6 +473,6 @@ document.addEventListener('keydown', e => {
 function inDrawParts(lay) {
   const inr = lay.inner, t = lay.t; if (!inr) return [];
   return [...inr.parts.map(q => ({ x0: q.x, x1: q.x + t, z0: q.z0, z1: q.z1, kind: 'part' })),
-    ...inr.shelves.map(q => ({ x0: q.x0, x1: q.x1, z0: q.z, z1: q.z + (q.t || t), kind: q.adj ? 'adj' : 'fixed' })),
+    ...inr.shelves.filter(q => !q.tray && !q.open).map(q => ({ x0: q.x0, x1: q.x1, z0: q.z, z1: q.z + (q.t || t), kind: q.adj ? 'adj' : 'fixed' })),
     ...inr.zones.flatMap(zn => inLeafShelves(zn, lay.p).map(z => ({ x0: zn.x0, x1: zn.x1, z0: z, z1: z + (inr.sT || t), kind: 'adj' })))];
 }

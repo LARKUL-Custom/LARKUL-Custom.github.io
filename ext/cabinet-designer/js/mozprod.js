@@ -802,7 +802,11 @@ function mozMeshes(c, opts = {}) {
     // longer side. c.grain 'short' turns them all the other way.
     const ys = q.outline.map(p => p.y), lenV = Math.max(...ys) - Math.min(...ys), vAx = new THREE.Vector3(0, 1, 0).transformDirection(mtx);
     const shelfX = r.def.group === 'shelf' ? (Math.abs(up.y) > 0.7 ? true : Math.abs(vAx.y) > 0.7 ? false : lenV > lenU) !== (c.grain === 'short') : null;
-    const across = shelfX !== null ? shelfX : r.def.group === 'hood' && q.group === 'show' && Math.abs(up.y) > 0.7 && lenU <= 12 * 25.4;
+    // 0.64.656 (Ayden 2026-12-22, Covered Bridge hood: inspiration picture with the boards and grain running across the
+    // whole hood): the cabinet's Grain pick (grainDir, job/room/cabinet) set to Horizontal turns every show piece of a
+    // Mozaik product so its grain runs level, whichever way the piece was drawn (a sloped hood front, a skirt, a chimney).
+    const levelX = grainH(c) && q.group === 'show' ? (Math.abs(up.y) > 0.7 ? true : Math.abs(vAx.y) > 0.7 ? false : null) : null;
+    const across = shelfX !== null ? shelfX : levelX !== null ? levelX : r.def.group === 'hood' && q.group === 'show' && Math.abs(up.y) > 0.7 && lenU <= 12 * 25.4;
     if (uv) for (let j = 0; j < uv.count; j++) { const u0 = uv.getX(j), v0 = uv.getY(j); if (across) uv.setXY(j, u0 / k, v0 / k); else uv.setXY(j, v0 / k, u0 / k); }
     const mesh = new THREE.Mesh(g, M); mesh.applyMatrix4(mtx);
     if (!R3) mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), edgeMat3()));

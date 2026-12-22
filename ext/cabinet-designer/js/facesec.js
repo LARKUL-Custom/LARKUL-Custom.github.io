@@ -307,7 +307,7 @@ function fsFaceSVG(c, sel, inside) {
   let g = '';
   if (inside) {
     const p = effParams(c), fr = computeFronts(c, p), lay = interiorLayout(c, p, fr), L = faceLetters(c);
-    const zs = [...lay.zones.filter(z => z.row != null && !(lay.inner && lay.inner.rows.includes(z.row))).map(z => ({ key: String(z.row), x0: lay.x0, x1: lay.x0 + lay.inW, z0: z[0], z1: z[1] })),
+    const zs = [...[...lay.zones, ...(lay.linkZones || [])].filter(z => z.row != null && !(lay.inner && lay.inner.rows.includes(z.row))).map(z => ({ key: String(z.row), x0: lay.x0, x1: lay.x0 + lay.inW, z0: z[0], z1: z[1] })),
       ...(lay.colZones || []).map(z => ({ key: z.cell, x0: z.x0, x1: z.x1, z0: z[0], z1: z[1] })),
       ...(lay.inner ? lay.inner.zones.map(z => ({ key: z.key, x0: z.x0, x1: z.x1, z0: z[0], z1: z[1], lab: inLabel(c, z.key, L) })) : [])];
     zs.forEach(z => {
@@ -511,7 +511,7 @@ function fsInteriorTab(c) {
   if (c.made || (c.moz && typeof isMoz === 'function' && isMoz(c))) return `<div class="psec box"><div class="note show">${fsApFront(c) ? 'An appliance panel front has no inside.' : 'This product has no interior to set here.'}</div></div>`;
   const p = effParams(c), fr = computeFronts(c, p), lay = interiorLayout(c, p, fr), L = faceLetters(c);
   // The picked opening: a plain row's door or open opening, or a side-by-side section's.
-  const zones = [...lay.zones.filter(z => z.row != null && !(lay.inner && lay.inner.rows.includes(z.row))).map(z => ({ key: String(z.row), z })), ...(lay.colZones || []).map(z => ({ key: z.cell, z })),
+  const zones = [...[...lay.zones, ...(lay.linkZones || [])].filter(z => z.row != null && !(lay.inner && lay.inner.rows.includes(z.row))).map(z => ({ key: String(z.row), z })), ...(lay.colZones || []).map(z => ({ key: z.cell, z })),
     ...(lay.inner ? lay.inner.zones.map(z => ({ key: z.key, z })) : [])];
   let key = ui.fsSel && ui.fsSelCab === id ? ui.fsSel : String(ui.qeRow | 0);
   if (!zones.some(z => z.key === key)) { const r0 = String(key).split(/[./]/)[0], r = zones.find(z => String(z.key).split(/[./]/)[0] === r0); key = r ? r.key : zones.length ? zones[0].key : key; }

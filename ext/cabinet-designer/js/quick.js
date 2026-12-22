@@ -244,7 +244,9 @@ function qPriceExtras(c) {
   // 0.64.190: a floating shelf's gallery rail.
   const rail = typeof isShelfPiece === 'function' && isShelfPiece(c) ? `<div class="grid2">${fld('Railing', R, 'shelfRail', c.shelfRail || '', 'select', { options: [{ v: '', l: 'None' }, ...Object.entries(SHELF_RAILS).map(([v, a]) => ({ v, l: a[0] + ' rail' }))] })}</div>` : '';
   // 0.64.441: a floating shelf's grain runs the long way (horizontal) unless set here.
-  const grainF = typeof isShelfPiece === 'function' && isShelfPiece(c) ? `<div class="grid2">${fld('Grain', R, 'grain', c.grain || '', 'select', { options: [{ v: '', l: 'The long way (horizontal)' }, { v: 'short', l: 'The short way' }] })}</div>` : '';
+  const grainF = typeof isShelfPiece === 'function' && isShelfPiece(c) ? `<div class="grid2">${fld('Grain', R, 'grain', c.grain || '', 'select', { options: [{ v: '', l: 'The long way (horizontal)' }, { v: 'short', l: 'The short way' }] })}</div>`
+    // 0.64.656: a hood's grain up and down or across (the cabinet's own Grain pick; blank follows the room and job).
+    : c.moz && typeof isHood === 'function' && isHood(c) ? `<div class="grid2">${fld('Grain', R, 'grainDir', c.grainDir || '', 'select', { options: setOpts('grainDir', GRAIN_DIRS, 'cab') })}</div>` : '';
   // 0.64.401: a panel or filler painted on one side or both (paintSides, pricing.js); blank = from the layout.
   const md = c.moz && typeof mozDef === 'function' && mozDef(c.moz), sideable = typeof paintSides === 'function' && (ownPanelFace(c) || (md && md.group === 'filler' && !/ceiling/.test(c.moz)));
   const sides = sideable ? `<div class="grid2">${fld('Paint', R, 'paintSides', c.paintSides || '', 'select', { options: [{ v: '', l: `Automatic (${paintSidesAuto(c) === 2 ? 'both sides show' : 'one side'})` }, { v: '1', l: 'One side' }, { v: '2', l: 'Both sides' }] })}</div>` : '';
