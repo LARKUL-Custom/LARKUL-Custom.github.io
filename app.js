@@ -334,12 +334,45 @@ async function loadFiles() {
   $('#crumbs').innerHTML = [`<a href="#/files">All files</a>`]
     .concat(parts.map((p, i) => `<span>/</span><a href="#/files/${parts.slice(0, i + 1).map(encodeURIComponent).join('/')}">${esc(p)}</a>`))
     .join('');
-  const [items, schedules, archived, rules] = await Promise.all([
-    api(`/api/files?folder=${encodeURIComponent(folder)}`),
+  const shared = folder && state.group?.joined ? groupItemFor('library', folder) : null;
+  const [items, schedules, archived, rules, team] = await Promise.all([
+    api(`/api/files?folder=${encodeURIComponent(folder)}`).catch((e) => (shared || folder === 'Team Drafts' ? [] : Promise.reject(e))),
     api('/api/archive/schedules'),
     inArchive(folder) ? api('/api/archive') : [],
     api('/api/archive/rules').catch(() => ({})),
+    shared?.pick && shared.pick !== 'all' ? api(`/api/group/items/${encodeURIComponent(shared.id)}/files`).catch(() => null) : null,
   ]);
+  // In a shared folder, what the team has that isn't on this computer is listed too, so people
+  // can see everything there and add just the jobs they want.
+  const away = [];
+  if (team) {
+    const here = new Set(items.map((f) => f.path));
+    const rows = new Map();
+    for (const f of team.files) {
+      if (f.here || !f.key.startsWith(`${folder}/`)) continue;
+      const rest = f.key.slice(folder.length + 1);
+      const slash = rest.indexOf('/');
+      const p = slash < 0 ? f.key : `${folder}/${rest.slice(0, slash)}`;
+      if (here.has(p) && slash < 0) continue;
+      const row = rows.get(p) || { path: p, name: slash < 0 ? rest : rest.slice(0, slash), type: slash < 0 ? 'file' : 'folder', size: 0, count: 0, at: '', byName: '', inside: here.has(p) };
+      row.size += f.size || 0;
+      row.count += 1;
+      if ((f.at || '') > row.at) Object.assign(row, { at: f.at, byName: f.byName });
+      rows.set(p, row);
+    }
+    away.push(...[...rows.values()].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'folder' ? -1 : 1)));
+  }
+  // Shared folders right inside this one that aren't here yet, such as a teammate's unpushed work in Team Drafts.
+  if (state.group?.joined) {
+    const here = new Set(items.map((f) => f.path));
+    for (const i of state.group.items || []) {
+      if (i.scope !== 'library' || i.base !== folder || i.pick !== 'none') continue;
+      const p = folder ? `${folder}/${i.name}` : i.name;
+      if (here.has(p) || away.some((r) => r.path === p)) continue;
+      away.push({ path: p, name: i.name, type: i.kind, size: 0, count: i.files, at: i.last?.at || i.sharedAt, byName: i.last?.byName || i.sharedByName, itemId: i.id, title: i.title });
+    }
+  }
+  state.teamAway = { itemId: shared?.id, rows: away };
   state.rules = rules;
   const rule = rules[folder];
   $('#auto-archive').hidden = inArchive(folder);
@@ -349,7 +382,14 @@ async function loadFiles() {
   renderTeamBanner(folder);
   const zips = new Map(archived.map((z) => [z.path, z]));
   $('#archive-intro').hidden = folder !== ARCHIVE;
-  $('#file-list').innerHTML = items.length ? `
+  const awayRows = away.map((f) => `
+        <tr class="team-away" data-path="${esc(f.path)}" data-type="${f.type}"${f.itemId ? ` data-item="${esc(f.itemId)}"` : ''} style="opacity:.75">
+          <td><span class="name"${f.type === 'folder' && !f.itemId ? ' data-act="open"' : ''}><span>☁️</span><span>${esc(f.name)}</span></span><div class="file-note">${f.title ? `${esc(f.title)} · ` : ''}${f.inside ? `${f.count} more file${f.count === 1 ? '' : 's'} in the team folder` : `In the team folder${f.type === 'folder' ? ` · ${f.count} file${f.count === 1 ? '' : 's'}` : ''}`}${f.byName ? ` · last saved by ${esc(f.byName)}` : ''}</div></td>
+          <td class="num hide-sm">${f.itemId ? '' : formatSize(f.size)}</td>
+          <td class="num hide-sm">${f.at ? formatDate(f.at) : ''}</td>
+          <td class="row-actions"><button class="btn primary small" data-act="team-add">Add to my computer</button></td>
+        </tr>`).join('');
+  $('#file-list').innerHTML = items.length || away.length ? `
     <table class="file-table">
       <thead><tr><th>Name</th><th class="hide-sm">Size</th><th class="hide-sm">Modified</th><th></th></tr></thead>
       <tbody>${items.map((f) => {
@@ -368,13 +408,14 @@ async function loadFiles() {
           <td class="row-actions">
             ${zip ? '<button class="btn small" data-act="restore">Restore</button>' : ''}
             ${f.type === 'file' ? '<button class="btn ghost small" data-act="download">Download</button>' : ''}
+            ${state.group?.joined && /^Team Drafts\/[^/]+\/[^/]+\/./.test(f.path) && !f.path.startsWith(`${state.group.draftsDir}/`) ? '<button class="btn primary small" data-act="take-draft" title="Copy it into the job on this computer as your own change. Their draft stays as it is.">Make it mine</button>' : ''}
             ${state.group?.joined && !inArchive(f.path) ? (groupItemFor('library', f.path) ? '<button class="btn small shared-btn" data-act="group">👥 Shared</button>' : '<button class="btn ghost small" data-act="share">Share…</button>') : ''}
             ${inArchive(f.path) ? '' : '<button class="btn ghost small" data-act="archive">Archive…</button>'}
             <button class="btn ghost small" data-act="rename">Rename</button>
             <button class="btn ghost small danger" data-act="delete">Delete</button>
           </td>
         </tr>`;
-      }).join('')}
+      }).join('')}${awayRows}
       </tbody>
     </table>` : `<div class="empty">${folder === ARCHIVE ? 'Nothing archived yet. Use Archive… on any file or folder.' : 'This folder is empty.'}</div>`;
 }
@@ -412,9 +453,13 @@ async function renderTeamBanner(folder) {
     return;
   }
   const online = (g.members || []).filter((m) => m.online && m.id !== g.me.id).length;
-  el.innerHTML = `<div><strong>🤝 Team files · shared with ${esc(g.group.name)}</strong><p class="muted">Anything you upload here copies to everyone in the group, and what they upload shows up here. ${g.connected ? `<span class="sync-ok">● Connected</span>` : '<span class="sync-bad">● Not connected</span>, your changes will copy over when it\'s back'}${online ? ` · ${online} other${online === 1 ? '' : 's'} online` : ''}${g.pending ? ` · ${g.pending} waiting to copy` : ''}.<br>${g.backup?.on ? '🛟 This computer keeps a backup of every version, so nothing deleted here is gone for good.' : "🛟 The group's main computer keeps a backup of every version and every deleted file."}</p></div>
-    ${state.phone ? '' : '<button class="btn" id="team-backup">🛟 Backup &amp; deleted files</button>'}`;
+  const team = (g.items || []).find((i) => i.id === g.teamFolder);
+  el.innerHTML = `<div><strong>🤝 Team files · shared with ${esc(g.group.name)}</strong><p class="muted">${team?.pick && team.pick !== 'all' ? `Everything in the team folder is listed here. Jobs marked ☁️ aren't on this computer yet: click <strong>Add to my computer</strong> on the ones you want. What you add or upload here copies to everyone.` : 'Anything you upload here copies to everyone in the group, and what they upload shows up here.'} ${g.connected ? `<span class="sync-ok">● Connected</span>` : '<span class="sync-bad">● Not connected</span>, your changes will copy over when it\'s back'}${online ? ` · ${online} other${online === 1 ? '' : 's'} online` : ''}${g.pending ? ` · ${g.pending} waiting to copy` : ''}.<br>${g.backup?.on ? '🛟 This computer keeps a backup of every version, so nothing deleted here is gone for good.' : "🛟 The group's main computer keeps a backup of every version and every deleted file."}</p></div>
+    <div>${g.manual ? `<button class="btn${g.toPull ? ' primary' : ''}" id="team-pull">⬇ Pull${g.toPull ? ` (${g.toPull})` : ''}</button> <button class="btn${g.toPush ? ' primary' : ''}" id="team-push">⬆ Push${g.toPush ? ` (${g.toPush})` : ''}…</button> ` : ''}${team?.pick ? `<button class="btn${team.pick === 'all' ? '' : ' primary'}" id="team-choose">Pick jobs…</button> ` : ''}${state.phone ? '' : '<button class="btn" id="team-backup">🛟 Backup &amp; deleted files</button>'}</div>`;
   if ($('#team-backup')) $('#team-backup').onclick = () => backupDialog();
+  if ($('#team-pull')) $('#team-pull').onclick = () => pullChanges().then(() => renderTeamBanner(folder));
+  if ($('#team-push')) $('#team-push').onclick = () => pushDialog();
+  if ($('#team-choose')) $('#team-choose').onclick = () => chooseImportDialog(team.id);
 }
 
 // Everything the team backup has kept: deleted files first, then older versions, each restorable.
@@ -604,6 +649,45 @@ $('#file-list').onclick = async (e) => {
     if (await shareDialog({ scope: 'library', path, name, type })) loadFiles();
   }
   if (act === 'group') location.hash = '#/group';
+  if (act === 'take-draft') {
+    try {
+      const c = await api('/api/group/take-draft', { method: 'POST', json: { path, check: true } });
+      let override = false;
+      if (c.clashes.length) {
+        const pick = await choiceDialog(`You've also changed ${c.clashes.length === 1 ? `<strong>${esc(c.clashes[0].split('/').pop())}</strong>` : `${c.clashes.length} of these files`} and haven't pushed it.`, [
+          ['keep', `Keep mine, put ${esc(c.owner)}'s beside it`],
+          ['override', `Override: replace mine with ${esc(c.owner)}'s`],
+        ], `With override, your version is kept in Files › ${esc('Replaced by override')} on this computer, so you can get it back.`);
+        if (!pick) return;
+        override = pick === 'override';
+      }
+      const r = await api('/api/group/take-draft', { method: 'POST', json: { path, override } });
+      if (r.replaced?.length) {
+        toast(`Replaced with ${c.owner}'s version. Yours is in Files › Replaced by override.`);
+        await pollGroup();
+        return;
+      }
+      const beside = r.copied.filter((k) => /'s draft/.test(k));
+      toast(beside.length
+        ? `Copied. You'd also changed ${beside.length === 1 ? 'that file' : 'some of those files'}, so theirs is beside yours as "${beside[0].split('/').pop()}".`
+        : `Copied into the job as your own change. Open it, change what you like, then Push.`);
+      await pollGroup();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+  if (act === 'team-add') {
+    try {
+      const own = e.target.closest('tr')?.dataset.item;
+      if (own) await api(`/api/group/items/${encodeURIComponent(own)}/pick`, { method: 'PUT', json: { all: true } });
+      else await api(`/api/group/items/${encodeURIComponent(state.teamAway.itemId)}/add`, { method: 'POST', json: { key: path } });
+      toast(`Adding ${name} to this computer.`);
+      await pollGroup();
+      loadFiles();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
   if (act === 'restore') {
     e.target.disabled = true;
     e.target.textContent = 'Restoring…';
@@ -1470,9 +1554,12 @@ function renderGroup() {
       : `<span class="sync-bad">● ${s.cloud === 'google' ? `Can't reach Google Drive${s.error ? `: ${esc(s.error)}` : ''}` : s.mode === 'folder' ? "Can't open the shared folder" : `Can't reach the host${s.hosting ? '' : ` at ${esc(s.hostUrl)}`}`}</span> · your changes are saved on this ${state.phone ? 'phone' : 'computer'} and will copy over when it's back`}${s.pending ? ` · ${s.pending} change${s.pending === 1 ? '' : 's'} waiting` : ''}`;
   if ($('#group-google')) $('#group-google').onclick = () => window.hubPhone?.googleSignIn();
   $('#group-actions').innerHTML = `
-    <button class="btn" id="group-sync">Sync now</button>
-    <button class="btn primary" id="group-share">Share a job…</button>`;
-  $('#group-sync').onclick = async (e) => {
+    ${s.manual ? `<button class="btn${s.toPull ? ' primary' : ''}" id="group-pull">⬇ Pull${s.toPull ? ` (${s.toPull})` : ''}</button>
+    <button class="btn${s.toPush ? ' primary' : ''}" id="group-push">⬆ Push${s.toPush ? ` (${s.toPush})` : ''}…</button>` : '<button class="btn" id="group-sync">Sync now</button>'}
+    <button class="btn${s.manual ? '' : ' primary'}" id="group-share">Share a job…</button>`;
+  if ($('#group-pull')) $('#group-pull').onclick = () => pullChanges();
+  if ($('#group-push')) $('#group-push').onclick = () => pushDialog();
+  if ($('#group-sync')) $('#group-sync').onclick = async (e) => {
     e.target.disabled = true;
     try { state.group = await api('/api/group/sync-now', { method: 'POST' }); renderGroup(); } catch (err) { toast(err.message, 'error'); }
     e.target.disabled = false;
@@ -1481,26 +1568,48 @@ function renderGroup() {
 
   const me = s.me.id;
   const others = s.members.filter((m) => m.id !== me);
-  const items = [...s.items].sort((a, b) => (b.last?.at || b.sharedAt).localeCompare(a.last?.at || a.sharedAt));
+  const allItems = [...s.items].sort((a, b) => (b.last?.at || b.sharedAt).localeCompare(a.last?.at || a.sharedAt));
+  // The list can get long: search, a filter, and only the most recent until "Show all".
+  const gf = (state.groupFilter ||= { q: '', show: 'all', more: false });
+  const words = gf.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const shows = { all: () => true, here: (i) => !i.pick || i.pick !== 'none', notHere: (i) => i.pick === 'none', waiting: (i) => i.toPush || i.toPull, mine: (i) => i.sharedBy === me };
+  const matching = allItems.filter((i) => (shows[gf.show] || shows.all)(i) && words.every((w) => `${i.title} ${i.name} ${i.base} ${i.sharedByName} ${appName(i)}`.toLowerCase().includes(w)));
+  const LIMIT = 12;
+  const items = gf.more || words.length ? matching : matching.slice(0, LIMIT);
+  const hadFocus = document.activeElement?.id === 'job-search' ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+  const chip = (key, label, n) => `<button class="btn small ${gf.show === key ? 'primary' : 'ghost'}" data-show="${key}">${label}${n !== undefined ? ` (${n})` : ''}</button>`;
   const working = (item) => s.members.filter((m) => m.presence && item.extId && m.presence.app === item.extId && m.id !== me);
   body.innerHTML = `
     ${s.error && s.connected ? `<p class="err">${esc(s.error)}</p>` : ''}
     <div class="home-grid">
       <div class="card span-2">
-        <div class="card-head"><h2>Shared jobs</h2></div>
+        <div class="card-head"><h2>Shared jobs${allItems.length ? ` <span class="muted small">${allItems.length}</span>` : ''}</h2></div>
+        ${allItems.length > 5 ? `<div class="row" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px">
+          <input id="job-search" type="search" placeholder="Search jobs, people, apps…" value="${esc(gf.q)}" style="flex:1;min-width:180px">
+          ${chip('all', 'All')}${allItems.some((i) => i.pick) ? `${chip('here', 'On this computer')}${chip('notHere', 'Not imported', allItems.filter(shows.notHere).length)}` : ''}${s.manual ? chip('waiting', 'To push or pull', allItems.filter(shows.waiting).length) : ''}${chip('mine', 'Shared by me')}
+        </div>` : ''}
+        ${!items.length && allItems.length ? '<div class="empty">No shared jobs match.</div>' : ''}
         ${items.length ? `<div class="job-list">${items.map((i) => {
           const here = working(i);
           return `
           <div class="job-row" data-id="${esc(i.id)}">
             <span class="job-icon">${appIcon(i)}</span>
             <div class="grow">
-              <div><a href="${openItemHref(i)}"><strong>${esc(i.title)}</strong></a> <span class="tag">${esc(appName(i))}</span>${i.live ? ' <span class="live">● Live</span>' : ''}</div>
+              <div><a href="${openItemHref(i)}"><strong>${esc(i.title)}</strong></a> <span class="tag">${esc(appName(i))}</span>${i.drafts ? ` <span class="tag">${i.sharedBy === me ? 'Your unpushed work · saves here by itself' : 'Unpushed work · read only'}</span>` : ''}${i.live ? ' <span class="live">● Live</span>' : ''}</div>
               <div class="muted small">${i.last ? `${esc(i.last.by === me ? 'You' : i.last.byName)} ${esc(i.last.text)} ${ago(i.last.at)}` : ''}${here.length ? ` · ${here.map((m) => esc(m.name)).join(', ')} ${here.length === 1 ? 'has' : 'have'} ${esc(appName(i))} open` : ''}</div>
               <div class="muted small">Shared by ${esc(i.sharedBy === me ? 'you' : i.sharedByName)} · ${i.files} file${i.files === 1 ? '' : 's'} · <code>${esc(i.scope === 'library' ? 'Files/' : '')}${esc(i.base ? `${i.base}/` : '')}${esc(i.name)}</code></div>
+              ${i.pick ? `<div class="small">${i.pick === 'all' ? '<span class="sync-ok">✓ On this computer</span>' : i.pick === 'some' ? `<span class="sync-ok">✓ ${i.here} of ${i.files} file${i.files === 1 ? '' : 's'} on this computer</span>` : '<span class="muted">Not on this computer yet</span>'}${i.toPush ? ` · <strong>${i.toPush} to push</strong>` : ''}${i.toPull ? ` · <strong>${i.toPull} to pull</strong>` : ''}</div>` : ''}
             </div>
+            ${i.pick === 'none' ? '<button class="btn primary small" data-act="import-all">Import</button>' : ''}
+            ${i.pick && i.kind === 'folder' ? '<button class="btn ghost small" data-act="choose">Pick jobs…</button>' : ''}
+            ${i.pick && i.pick !== 'none' && i.sharedBy !== me ? '<button class="btn ghost small" data-act="import-none">Stop importing</button>' : ''}
             ${i.sharedBy === me || s.admin ? '<button class="btn ghost small" data-act="unshare">Stop sharing</button>' : ''}
           </div>`;
-        }).join('')}</div>` : '<div class="empty">Nothing shared yet. Click <strong>Share a job…</strong>, or <strong>Share…</strong> next to a folder in Files.</div>'}
+        }).join('')}</div>${items.length < matching.length ? `<p><button class="btn ghost small" data-show-more="1">Show all ${matching.length}</button></p>` : ''}` : allItems.length ? '' : '<div class="empty">Nothing shared yet. Click <strong>Share a job…</strong>, or <strong>Share…</strong> next to a folder in Files.</div>'}
+        ${items.some((i) => i.pick) ? `<p class="muted small">Everyone in the group can see every shared job here. Nothing comes onto this computer until you pick it. For a big shared folder, open it in Files (or click <strong>Pick jobs…</strong>) and add just the jobs you want. <strong>Import</strong> brings in the whole thing. What you save in something you added still copies to everyone.</p>
+        <label class="toggle"><input type="checkbox" id="auto-import" ${s.autoImport ? 'checked' : ''}> Import every newly shared job onto this computer by itself</label>
+        <label class="toggle"><input type="checkbox" id="manual-sync" ${s.manual ? 'checked' : ''}> Push and pull by hand: my saves stay on this computer until I press <strong>Push</strong>, and others' changes come in when I press <strong>Pull</strong></label>
+        ${s.manual ? `<p class="muted small">Anything you save but haven't pushed is copied by itself into <a href="#/files/Team%20Drafts">Team Drafts</a> under your name, so if you forget to push, the team can still open it. It never goes over anyone's work: only Push changes the shared jobs.</p>` : ''}` : ''}
       </div>
 
       <div class="card">
@@ -1576,6 +1685,17 @@ function renderGroup() {
         await api(`/api/group/items/${encodeURIComponent(id)}`, { method: 'DELETE' });
         toast(`${item.title} is no longer shared.`);
       }
+      if (act === 'import-all') {
+        const item = s.items.find((i) => i.id === id);
+        await api(`/api/group/items/${encodeURIComponent(id)}/pick`, { method: 'PUT', json: { all: true } });
+        toast(`Importing ${item.title} onto this computer.`);
+      }
+      if (act === 'choose') return chooseImportDialog(id);
+      if (act === 'import-none') {
+        const item = s.items.find((i) => i.id === id);
+        if (!(await confirmDialog(`Stop importing "${item.title}"? What's on this computer now stays here, but stops syncing. It isn't deleted for anyone else, and you can import it again any time.`, 'Stop importing'))) return;
+        await api(`/api/group/items/${encodeURIComponent(id)}/pick`, { method: 'PUT', json: { keys: [] } });
+      }
       if (act === 'remove') {
         const m = s.members.find((x) => x.id === id);
         if (!(await confirmDialog(`Remove ${m.name} from the group? Their computer stops syncing. They keep the files they have.`, 'Remove'))) return;
@@ -1604,6 +1724,175 @@ function renderGroup() {
     }
   };
   $('#show-presence').onchange = (e) => api('/api/group/show-presence', { method: 'PUT', json: { on: e.target.checked } }).then(() => groupPresence(true));
+  if ($('#manual-sync')) $('#manual-sync').onchange = (e) => api('/api/group/manual', { method: 'PUT', json: { on: e.target.checked } }).then((r) => {
+    state.group = r;
+    toast(r.manual ? 'Push and pull is on. Your saves stay here until you press Push.' : 'Back to automatic: saves copy both ways by themselves.');
+    renderGroup();
+  }, (err) => toast(err.message, 'error'));
+  const search = $('#job-search');
+  if (search) {
+    if (hadFocus) {
+      search.focus();
+      search.setSelectionRange(...hadFocus);
+    }
+    search.oninput = () => {
+      gf.q = search.value;
+      renderGroup();
+    };
+  }
+  body.querySelectorAll('[data-show]').forEach((b) => { b.onclick = (e) => { e.stopPropagation(); gf.show = b.dataset.show; gf.more = false; renderGroup(); }; });
+  const more = body.querySelector('[data-show-more]');
+  if (more) more.onclick = (e) => { e.stopPropagation(); gf.more = true; renderGroup(); };
+  if ($('#auto-import')) $('#auto-import').onchange = (e) => api('/api/group/auto-import', { method: 'PUT', json: { on: e.target.checked } }).then((r) => { state.group = r; }, (err) => toast(err.message, 'error'));
+}
+
+// Pick which files and folders of a shared job come onto this computer. Shows everything in the
+// job, whether or not it's here yet.
+async function chooseImportDialog(id) {
+  let r;
+  try {
+    r = await api(`/api/group/items/${encodeURIComponent(id)}/files`);
+  } catch (err) {
+    return toast(err.message, 'error');
+  }
+  // One row per folder or file right inside the job; a folder row brings in everything in it.
+  const top = new Map();
+  for (const f of r.files) {
+    const rest = f.key.slice(r.item.name.length + 1);
+    const slash = rest.indexOf('/');
+    const key = slash < 0 ? f.key : `${r.item.name}/${rest.slice(0, slash)}`;
+    const row = top.get(key) || { key, name: slash < 0 ? rest : rest.slice(0, slash), folder: slash >= 0, count: 0, size: 0, here: 0, at: '' };
+    row.count += 1;
+    row.size += f.size || 0;
+    row.here += f.here ? 1 : 0;
+    if ((f.at || '') > row.at) {
+      row.at = f.at;
+      row.byName = f.byName;
+    }
+    top.set(key, row);
+  }
+  const rows = [...top.values()].sort((a, b) => (a.folder === b.folder ? a.name.localeCompare(b.name) : a.folder ? -1 : 1));
+  const checked = (row) => r.all || r.picked.some((p) => p === row.key || p.startsWith(`${row.key}/`) || row.key.startsWith(`${p}/`)) || row.here === row.count;
+  openDialog(`
+    <form method="dialog" class="choose-import">
+      <h2>Pick jobs to add</h2>
+      <p class="muted">${esc(r.item.title)}: tick the jobs you want on this computer. Everything else stays in the team folder for everyone, and you can add it later.</p>
+      <label class="toggle"><input type="checkbox" name="all" ${r.all ? 'checked' : ''}> <span><strong>Everything</strong>, including files added later</span></label>
+      ${rows.length > 8 ? '<input type="search" id="choose-search" placeholder="Search…" style="width:100%;margin:6px 0">' : ''}
+      <div class="picker-list" style="max-height:50vh;overflow:auto">
+        ${rows.map((row) => `<label class="picker-row" style="display:flex;align-items:center;gap:8px;padding:4px 0">
+          <input type="checkbox" name="key" value="${esc(row.key)}" ${checked(row) ? 'checked' : ''}>
+          <span>${row.folder ? '📁' : '📄'}</span>
+          <span class="grow">${esc(row.name)}<span class="muted small"> · ${row.folder ? `${row.count} file${row.count === 1 ? '' : 's'} · ` : ''}${formatSize(row.size)}${row.at ? ` · ${ago(row.at)}` : ''}${row.byName ? ` by ${esc(row.byName)}` : ''}${row.here === row.count ? ' · on this computer' : row.here ? ` · ${row.here} on this computer` : ''}</span></span>
+        </label>`).join('') || '<div class="empty">This job has no files yet.</div>'}
+      </div>
+      <p class="muted small">Unticking something doesn't delete it. It stays on this computer as it is, but stops syncing.</p>
+      <div class="dialog-actions"><button class="btn" value="cancel">Cancel</button><span class="grow"></span><button class="btn primary" value="save">Save</button></div>
+    </form>`, async (d) => {
+    if (d.returnValue !== 'save') return;
+    const f = new FormData($('form', d));
+    try {
+      const out = await api(`/api/group/items/${encodeURIComponent(id)}/pick`, { method: 'PUT', json: { all: f.get('all') === 'on', keys: f.getAll('key') } });
+      const n = out.files.filter((x) => x.here).length;
+      toast(out.all ? `Importing all of ${r.item.title}.` : n ? `Importing ${n} file${n === 1 ? '' : 's'} of ${r.item.title}.` : `Nothing from ${r.item.title} is imported now.`);
+      await pollGroup();
+      if (!$('#view-group').hidden) renderGroup();
+      if (r.item.scope === 'library') loadFiles();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+  const all = $('#dialog [name=all]');
+  const boxes = [...document.querySelectorAll('#dialog [name=key]')];
+  all.onchange = () => { if (all.checked) boxes.forEach((b) => { b.checked = true; }); };
+  boxes.forEach((b) => { b.onchange = () => { if (!b.checked) all.checked = false; }; });
+  const cs = $('#choose-search');
+  if (cs) cs.oninput = () => {
+    const q = cs.value.toLowerCase();
+    boxes.forEach((b) => { b.closest('label').hidden = q && !b.value.toLowerCase().slice(r.item.name.length).includes(q); });
+  };
+}
+
+// Push and pull mode: send this computer's saves to the group, with an optional note. Everyone
+// sees "Ayden pushed 3 changes: …" in the activity.
+async function pushDialog() {
+  let w;
+  try {
+    w = await api('/api/group/waiting');
+  } catch (err) {
+    return toast(err.message, 'error');
+  }
+  const jobs = w.items.filter((i) => i.push.length);
+  const label = { new: 'new', changed: 'changed', deleted: 'deleted' };
+  const short = (k) => k.split('/').slice(1).join('/') || k;
+  const clashes = jobs.flatMap((j) => j.push.filter((f) => f.clash));
+  openDialog(`
+    <form method="dialog" class="push-dialog">
+      <h2>⬆ Push your changes</h2>
+      ${jobs.length ? `<p class="muted">These are saved on this computer but not sent to the group yet. Everyone will see that <strong>${esc(state.group.me.name)}</strong> pushed them.</p>
+      <div class="picker-list" style="max-height:45vh;overflow:auto">${jobs.map((j) => `
+        <label style="display:block;padding:6px 0"><input type="checkbox" name="item" value="${esc(j.id)}" checked> <strong>${esc(j.title)}</strong> <span class="muted small">· ${j.push.length} change${j.push.length === 1 ? '' : 's'}</span>
+          <div class="muted small" style="margin-left:24px">${j.push.slice(0, 6).map((f) => `${esc(short(f.key))} (${label[f.change]})`).join(', ')}${j.push.length > 6 ? `, and ${j.push.length - 6} more` : ''}</div>
+          ${j.push.filter((f) => f.clash).map((f) => `<div class="small" style="margin-left:24px">⚠️ ${esc(f.clash.byName)} also changed <strong>${esc(short(f.key))}</strong> ${ago(f.clash.at)}.</div>`).join('')}</label>`).join('')}</div>
+      ${clashes.length ? `<div class="card" style="padding:10px;margin:8px 0">
+        <p class="small">Someone else pushed some of these files since you last pulled. Normally both are kept: theirs stays as the file and yours is saved beside it as "(${esc(state.group.me.name)}'s copy)".</p>
+        <label class="toggle"><input type="checkbox" name="override"> <span><strong>Override:</strong> replace ${esc([...new Set(clashes.map((f) => f.clash.byName))].join(' and '))}'s version with mine</span></label>
+        <p class="muted small">Their version isn't lost: it stays in Backup &amp; deleted files, where anyone can restore it.</p>
+      </div>` : ''}
+      <label class="field"><span>Note for the team (optional)</span><input name="note" maxlength="200" placeholder="Fixed the island depth"></label>` : '<p>Nothing to push. Everything you saved is already with the group.</p>'}
+      <div class="dialog-actions"><button class="btn" value="cancel">${jobs.length ? 'Cancel' : 'Close'}</button><span class="grow"></span>${jobs.length ? '<button class="btn primary" value="push">Push</button>' : ''}</div>
+    </form>`, async (d) => {
+    if (d.returnValue !== 'push') return;
+    const f = new FormData($('form', d));
+    try {
+      const override = f.get('override') === 'on';
+      if (override && !(await confirmDialog(`Replace ${[...new Set(clashes.map((x) => x.clash.byName))].join(' and ')}'s version of ${clashes.length === 1 ? short(clashes[0].key) : `${clashes.length} files`} with yours? Everyone gets your version. Theirs stays in Backup & deleted files.`, 'Override'))) return;
+      const r = await api('/api/group/push', { method: 'POST', json: { itemIds: f.getAll('item'), note: String(f.get('note') || ''), override } });
+      const n = r.pushed.reduce((a, x) => a + x.count, 0);
+      toast(n ? `Pushed ${n} change${n === 1 ? '' : 's'}.` : 'Nothing was pushed.');
+      state.group = r.status;
+      if (!$('#view-group').hidden) renderGroup();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+}
+
+// Asks one question with a few answers. Resolves to the answer's key, or null for Cancel.
+function choiceDialog(html, choices, note = '') {
+  return new Promise((resolve) => {
+    openDialog(`
+      <form method="dialog">
+        <p>${html}</p>
+        <div style="display:flex;flex-direction:column;gap:8px;margin:12px 0">${choices.map(([k, label], i) => `<button class="btn${i ? '' : ' primary'}" value="${esc(k)}">${label}</button>`).join('')}</div>
+        ${note ? `<p class="muted small">${note}</p>` : ''}
+        <div class="dialog-actions"><button class="btn ghost" value="cancel">Cancel</button></div>
+      </form>`, (d) => resolve(d.returnValue && d.returnValue !== 'cancel' ? d.returnValue : null));
+  });
+}
+
+async function pullChanges() {
+  try {
+    // Files you changed too: keep yours (the default), or override them with the team's.
+    const w = await api('/api/group/waiting');
+    const both = w.items.flatMap((i) => i.pull.filter((f) => f.mineToo));
+    let override = false;
+    if (both.length) {
+      const pick = await choiceDialog(`You've changed ${both.length === 1 ? `<strong>${esc(both[0].key.split('/').pop())}</strong>` : `${both.length} files`} that ${esc([...new Set(both.map((f) => f.byName))].join(' and '))} also pushed.`, [
+        ['keep', 'Pull, but keep my versions of those'],
+        ['override', `Override: replace mine with the team's`],
+      ], `With override, your versions are kept in Files › Replaced by override on this computer. If you keep yours, pushing them later saves both.`);
+      if (!pick) return;
+      override = pick === 'override';
+    }
+    const r = await api('/api/group/pull', { method: 'POST', json: { override } });
+    toast(r.pulled ? `Pulled ${r.pulled} change${r.pulled === 1 ? '' : 's'} from the team.${override ? ' Your replaced versions are in Files › Replaced by override.' : ''}` : "You're up to date.");
+    state.group = r.status;
+    if (!$('#view-group').hidden) renderGroup();
+    loadFiles();
+  } catch (err) {
+    toast(err.message, 'error');
+  }
 }
 
 // Pick the shared cloud folder (OneDrive, Google Drive, Dropbox). Resolves to { folder } to join a group already there,
@@ -1736,7 +2025,7 @@ async function groupStatusFor(extId) {
     connected: s.connected,
     people: s.members.map((m) => ({ name: m.name, online: m.online, here: Boolean(extId && m.presence?.app === extId), me: m.id === s.me.id })),
     shared: s.items.filter((i) => i.scope === `ext:${extId}` || (i.extId && i.extId === extId)).map((i) => ({
-      id: i.id, title: i.title, path: i.base ? `${i.base}/${i.name}` : i.name, inFiles: i.scope === 'library', live: i.live, last: i.last,
+      id: i.id, title: i.title, path: i.base ? `${i.base}/${i.name}` : i.name, inFiles: i.scope === 'library', live: i.live, last: i.last, imported: i.pick ? i.pick !== 'none' : true,
     })),
   };
 }
