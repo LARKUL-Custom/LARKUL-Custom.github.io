@@ -181,6 +181,8 @@ function wallEndJoined(w, end) {
   const x = end === 'S' ? w.x1 : w.x2, y = end === 'S' ? w.y1 : w.y2;
   return S.walls.some(k => k !== w && [[k.x1, k.y1], [k.x2, k.y2]].some(([a, b]) => Math.hypot(a - x, b - y) < 0.5));
 }
+// 0.64.648: walls disconnected by hand (w.apart, layout.js) touch without joining.
+const wallsApartB = (a, b) => typeof wallsApart === 'function' && wallsApart(a, b);
 /* 0.64.442 (Ayden 2026-12-15, Covered Bridge kitchen: "molding still doesnt run to the back consistently"): a molding
    end at a wall's end face took "another wall shares this end point" (wallEndJoined) as a wall standing there. A wall
    also shares its end with a hidden wall it runs on into (a room open to the next one) or with one in line, so the crown
@@ -205,7 +207,7 @@ function wallShutAt(w, side, a, dir, dist) {
 function wallJoinAt(w, end) {
   if (w.hidden) return null;
   const x = end === 'S' ? w.x1 : w.x2, y = end === 'S' ? w.y1 : w.y2, near = (a, b) => Math.hypot(a - x, b - y) < 0.5, out = [];
-  (S.walls || []).forEach(k => { if (k === w || k.hidden) return; if (near(k.x1, k.y1)) out.push({ k, end: 'S' }); else if (near(k.x2, k.y2)) out.push({ k, end: 'E' }); });
+  (S.walls || []).forEach(k => { if (k === w || k.hidden || wallsApartB(w, k)) return; if (near(k.x1, k.y1)) out.push({ k, end: 'S' }); else if (near(k.x2, k.y2)) out.push({ k, end: 'E' }); });
   return out.length === 1 ? out[0] : null;
 }
 // Along-wall positions where the wall's faces stop at one end: lo on the -n face (b = -thick/2), hi on the +n face.

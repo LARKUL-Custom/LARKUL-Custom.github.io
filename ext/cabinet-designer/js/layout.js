@@ -1061,11 +1061,104 @@ function shiftRun(c, d) {
 const samePt = (x, y, p) => Math.abs(x - p.x) < 0.01 && Math.abs(y - p.y) < 0.01;
 // Keeps a wall's cabinets where they are in the room when its start point moves by d.
 function startMoved(w, d) { const g = wg(w), k = d.x * g.u.x + d.y * g.u.y; S.cabinets.forEach(c => { if (c.wall === w.id) c.off = Math.round((c.off - k) * 1000) / 1000; }); }
+/* 0.64.648 (Ayden 2026-12-22: "i also need a way to disconnect walls or split walls at cursor, that way i can delete
+   sections of walls"). Two walls are joined where their ends meet; a disconnected pair keeps its ids in w.apart (both
+   walls), so they still touch but no longer act as one: moving one end or the whole wall leaves the other where it is,
+   and the ends stay square (no miter) until they are reconnected. wallsApart is the one test every join uses
+   (carryJoined, a Shift-dragged corner, a new thickness, the miter in wallJoinAt). Tops and molding still stop
+   against a disconnected wall that stands there (wallEndJoined is where walls are, not how they join). */
+const wallsApart = (a, b) => !!(a && b && ((Array.isArray(a.apart) && a.apart.includes(b.id)) || (Array.isArray(b.apart) && b.apart.includes(a.id))));
+// The other walls whose end meets this wall's end ('S' start, 'E' end), joined or not.
+const wallsAtEnd = (w, end) => { const p = end === 'S' ? { x: w.x1, y: w.y1 } : { x: w.x2, y: w.y2 }; return S.walls.filter(k => k !== w && (samePt(k.x1, k.y1, p) || samePt(k.x2, k.y2, p))); };
+function wallSetApart(w, k, on) {
+  [[w, k], [k, w]].forEach(([a, b]) => {
+    const L = (Array.isArray(a.apart) ? a.apart : []).filter(id => id !== b.id && S.walls.some(x => x.id === id));
+    if (on) L.push(b.id);
+    if (L.length) a.apart = L; else delete a.apart;
+  });
+}
+// Disconnects one end of a wall from every wall meeting it there; returns how many.
+function disconnectWallEnd(w, end) { const ks = wallsAtEnd(w, end).filter(k => !wallsApart(w, k)); ks.forEach(k => wallSetApart(w, k, true)); return ks.length; }
+// Joins a wall again to every disconnected wall its ends still meet; returns how many.
+function reconnectWall(w) { const ks = [...wallsAtEnd(w, 'S'), ...wallsAtEnd(w, 'E')].filter(k => wallsApart(w, k)); ks.forEach(k => wallSetApart(w, k, false)); return ks.length; }
+/* Splits a wall in two at a (inches along it from its start). The first piece keeps the wall's id and name, the second is a
+   new wall (the last in the list) with the same settings; the two meet in line (flush, joined), so nothing looks
+   different until one piece is moved or deleted. Whatever stands on the wall goes to the piece holding its middle and
+   keeps its place in the room: cabinets and panels, shapes, fixtures (windows, doors, lights, stairs), placed tops and
+   molding, soffits (one across the split is cut in two), end caps, wall art and wall finishes. Both pieces keep the
+   side the wall was looked at from, so "left" stays the same. Returns the new piece. */
+// What stands across the spot a split would cut (within 1/2"): a cabinet run, a top or molding run, a window or door.
+// Those runs are built wall by wall, so a split there would stop them at the cut: the split is refused instead.
+function wallSplitBlock(w, a) {
+  const over = (x, w0, len) => x.wall === w.id && w0 < a + 0.5 && w0 + len > a - 0.5;
+  const c = (S.cabinets || []).find(k => over(k, +k.off || 0, +k.w || 0)); if (c) return c.name || 'a cabinet';
+  // Tops and molding as built (automatic runs reach across small gaps between cabinets) and as placed by hand.
+  const run = r => r && r.wall === w.id && r.on !== false && over(r, (+r.start || 0) - (+r.ovS || 0), (+r.end || 0) + (+r.ovE || 0) - (+r.start || 0) + (+r.ovS || 0));
+  if ((S.genTops || []).some(g => over(g, +g.off || 0, +g.len || 0)) || (typeof countertopRuns === 'function' && countertopRuns().some(run))) return 'a countertop';
+  if ((S.genMolds || []).some(g => !g.sof && over(g, +g.off || 0, +g.len || 0)) || (typeof moldingRuns === 'function' && moldingRuns().some(run))) return 'a molding run';
+  const f = (S.fixtures || []).find(x => (typeof fixtHole !== 'function' || fixtHole(x)) && over(x, +x.off || 0, +x.w || 0));
+  return f ? (typeof fixtName === 'function' ? fixtName(f) : 'a window or door') : '';
+}
+function splitWall(w, a) {
+  const g = wg(w), L = g.L; a = Math.round(+a * 1000) / 1000;
+  if (!(a > 0.5 && a < L - 0.5)) return null;
+  const es = elevSide(w), id = uid('w'), P = { x: w.x1 + g.u.x * a, y: w.y1 + g.u.y * a };
+  const w2 = { ...JSON.parse(JSON.stringify(w)), id, x1: P.x, y1: P.y, viewSide: es };
+  w.x2 = P.x; w.y2 = P.y; w.viewSide = es;
+  delete w2.capS; delete w.capE;
+  const r3s = v => Math.round(v * 1000) / 1000, onB = x => (+x.off || 0) + (+x.w || +x.len || 0) / 2 >= a;
+  // Every item standing on it (off from the wall start, w or len along it). A piece that belongs to a cabinet (an end
+  // panel piece, autoOf; a part placed on its front, aplOf) goes with that cabinet, and a panel piece nobody has moved
+  // keeps its signature (autoSig, panelItemSync) so it still counts as untouched and stays priced with its cabinet.
+  const sig = k => [k.wall, k.side, k.off, k.w, k.h, k.d, k.elev, k.outset || 0].map(v => typeof v === 'number' ? r3s(v) : v).join('|');
+  const onW = x => x && x.wall === w.id, cabs = (S.cabinets || []).filter(onW), toB = new Set(cabs.filter(onB).map(c => c.id));
+  const owner = x => x.autoOf || (x.aplOf ? String(x.aplOf).split('|')[0] : null);
+  const goes = x => { const o = owner(x); return o && cabs.some(c => c.id === o) ? toB.has(o) : onB(x); };
+  const move = x => {
+    if (!onW(x) || !goes(x)) return;
+    const kept = x.autoOf && x.autoSig && x.autoSig === sig(x);
+    x.wall = id; x.off = r3s((+x.off || 0) - a); if (kept) x.autoSig = sig(x);
+  };
+  [S.cabinets, S.shapes, S.fixtures, S.genTops].forEach(A => (A || []).forEach(move));
+  (S.genMolds || []).forEach(x => { if (!x.sof) move(x); });
+  const sofs = [];
+  (S.soffits || []).forEach(s => {
+    if (s.wall !== w.id) return;
+    const a0 = Math.min(+s.a0, +s.a1), a1 = Math.max(+s.a0, +s.a1);
+    if (a0 >= a - 0.5) { s.wall = id; s.a0 = r3s(Math.max(0, a0 - a)); s.a1 = r3s(a1 - a); }
+    else if (a1 > a + 0.5) { const t = JSON.parse(JSON.stringify(s)); t.id = uid('sf'); t.wall = id; t.a0 = 0; t.a1 = r3s(a1 - a); s.a1 = a; sofs.push(t); }
+  });
+  if (sofs.length) S.soffits.push(...sofs);
+  // End caps placed along it (a = the cap face nearer the start).
+  if (Array.isArray(w.caps)) { w2.caps = w.caps.filter(c => +c.a >= a).map(c => ({ ...c, a: r3s(+c.a - a) })); w.caps = w.caps.filter(c => !(+c.a >= a)); if (!w.caps.length) delete w.caps; if (!w2.caps.length) delete w2.caps; }
+  // Wall art (x from the left end as the elevation shows it) and wall finishes (from / to, the same way).
+  const L1 = a, L2 = L - a, toA = x => es === 1 ? x : L - x, fromA = (A, len) => es === 1 ? A : len - A;
+  if (Array.isArray(w.art)) {
+    const one = [], two = [];
+    w.art.forEach(t => { const W = typeof wwaSize === 'function' ? wwaSize(t).W : 0, mid = toA(+t.x + W / 2); (mid >= a ? two : one).push(t); });
+    two.forEach(t => { t.x = r3s(es === 1 ? +t.x - a : +t.x); });
+    w.art = one; w2.art = two; if (!one.length) delete w.art; if (!two.length) delete w2.art;
+  }
+  if (w.detail && w.detail.kind) {
+    const d = w.detail, num = v => (v === '' || v == null || !isFinite(+v) ? null : +v);
+    const A0 = toA(num(d.from) || 0), A1 = num(d.to) == null ? (es === 1 ? L : 0) : toA(num(d.to)), lo = Math.min(A0, A1), hi = Math.max(A0, A1);
+    const span = (s0, s1, len, base) => { const b0 = Math.max(lo, s0) - base, b1 = Math.min(hi, s1) - base; if (b1 - b0 < 0.5) return null; const f = fromA(es === 1 ? b0 : b1, len), t = fromA(es === 1 ? b1 : b0, len); return { from: f < 0.01 ? '' : r3s(f), to: t > len - 0.01 ? '' : r3s(t) }; };
+    const s1 = span(0, L1, L1, 0), s2 = span(a, L, L2, a);
+    if (s1) Object.assign(w.detail, s1); else delete w.detail;
+    if (s2) Object.assign(w2.detail, s2); else delete w2.detail;
+  }
+  // Disconnected neighbours at the far end stay disconnected from the piece now there.
+  (Array.isArray(w.apart) ? w.apart : []).forEach(kid => { const k = S.walls.find(x => x.id === kid); if (k) (k.apart = k.apart || []).push(id); });
+  ['x1', 'y1'].forEach(f => { w2[f] = r3s(w2[f]); }); w.x2 = r3s(w.x2); w.y2 = r3s(w.y2);
+  S.walls.push(w2); // last, so the other walls keep their numbers (Wall 3 stays Wall 3)
+  return w2;
+}
 // Walls joined at point p follow a move of d: a wall running the same way stretches, any other wall slides along with it.
-function carryJoined(p, d, seen) {
+// from = the wall whose end moved there: a wall disconnected from it stays put.
+function carryJoined(p, d, seen, from) {
   const dl = Math.hypot(d.x, d.y); if (dl < 1e-9) return;
   S.walls.forEach(k => {
-    if (seen.has(k.id)) return;
+    if (seen.has(k.id) || wallsApart(from, k)) return;
     const e = samePt(k.x1, k.y1, p) ? 1 : samePt(k.x2, k.y2, p) ? 2 : 0; if (!e) return;
     seen.add(k.id);
     const g = wg(k), across = Math.abs(g.u.x * d.y - g.u.y * d.x) / dl;
@@ -1074,7 +1167,7 @@ function carryJoined(p, d, seen) {
     } else {
       const other = e === 1 ? { x: k.x2, y: k.y2 } : { x: k.x1, y: k.y1 };
       k.x1 += d.x; k.y1 += d.y; k.x2 += d.x; k.y2 += d.y;
-      carryJoined(other, d, seen);
+      carryJoined(other, d, seen, k);
     }
   });
 }
@@ -1082,14 +1175,14 @@ function carryJoined(p, d, seen) {
 function moveWallEnd(w, end, d) {
   const p = end === 1 ? { x: w.x1, y: w.y1 } : { x: w.x2, y: w.y2 };
   if (end === 1) { w.x1 += d.x; w.y1 += d.y; startMoved(w, d); } else { w.x2 += d.x; w.y2 += d.y; }
-  carryJoined(p, d, new Set([w.id]));
+  carryJoined(p, d, new Set([w.id]), w);
   tidyWalls();
 }
 // Slides a whole wall by d; walls joined to either end stretch or follow.
 function moveWall(w, d) {
   const p1 = { x: w.x1, y: w.y1 }, p2 = { x: w.x2, y: w.y2 }, seen = new Set([w.id]);
   w.x1 += d.x; w.y1 += d.y; w.x2 += d.x; w.y2 += d.y;
-  carryJoined(p1, d, seen); carryJoined(p2, d, seen);
+  carryJoined(p1, d, seen, w); carryJoined(p2, d, seen, w);
   tidyWalls();
 }
 // 0.63.57 (Ayden): a new thickness keeps the room side where it is and grows or shrinks outward. Walls running
@@ -1099,10 +1192,10 @@ function setWallThick(w, t) {
   const d = (t - w.thick) / 2; if (w.hidden || Math.abs(d) < 1e-9) { w.thick = t; return; }
   const g = wg(w), out = -elevSide(w), D = { x: g.n.x * out * d, y: g.n.y * out * d };
   const grp = [w], par = k => Math.abs(wg(k).u.x * g.u.y - wg(k).u.y * g.u.x) < 0.02, ends = k => [{ x: k.x1, y: k.y1 }, { x: k.x2, y: k.y2 }];
-  for (let i = 0; i < grp.length; i++) S.walls.forEach(k => { if (!grp.includes(k) && !k.hidden && par(k) && ends(grp[i]).some(p => ends(k).some(q => samePt(q.x, q.y, p)))) grp.push(k); });
-  const pts = grp.flatMap(ends), seen = new Set(grp.map(k => k.id));
+  for (let i = 0; i < grp.length; i++) S.walls.forEach(k => { if (!grp.includes(k) && !k.hidden && !wallsApart(grp[i], k) && par(k) && ends(grp[i]).some(p => ends(k).some(q => samePt(q.x, q.y, p)))) grp.push(k); });
+  const pts = grp.flatMap(k => ends(k).map(p => [p, k])), seen = new Set(grp.map(k => k.id));
   grp.forEach(k => { k.x1 += D.x; k.y1 += D.y; k.x2 += D.x; k.y2 += D.y; k.thick = t; });
-  pts.forEach(p => carryJoined(p, D, seen));
+  pts.forEach(([p, k]) => carryJoined(p, D, seen, k));
   tidyWalls();
 }
 function setWallLen(w, L) {

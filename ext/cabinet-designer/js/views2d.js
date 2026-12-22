@@ -1171,6 +1171,7 @@ function initPlan() {
         // Free corner: every wall that meets here follows the point.
         const sp = wallSnap(p, { x: d.ox, y: d.oy });
         S.walls.forEach(k => {
+          if (k !== w && typeof wallsApart === 'function' && wallsApart(w, k)) return;
           if (samePt(k.x1, k.y1, { x: d.ox, y: d.oy })) { k.x1 = sp.x; k.y1 = sp.y; }
           if (samePt(k.x2, k.y2, { x: d.ox, y: d.oy })) { k.x2 = sp.x; k.y2 = sp.y; }
         });

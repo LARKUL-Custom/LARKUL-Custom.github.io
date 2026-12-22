@@ -940,12 +940,21 @@ function showWallCtx(wid, a, x, y) {
   m.innerHTML = `<div class="ctxhead">${esc(wallName(w))}</div>` + item('capx-add', `${wid}:${r3(a)}`, `Add end cap here (${fmtLen(Math.max(0, from), 1)} from left)`)
     + (on('L') ? '' : item('cap-end', `${wid}:${end('L')}`, 'Add left end cap')) + (on('R') ? '' : item('cap-end', `${wid}:${end('R')}`, 'Add right end cap'))
     + (typeof WALL_FX === 'object' ? item('wall-fx', `${wid}:${WALL_FX.window}:${r3(a)}`, 'Add window here') + item('wall-fx', `${wid}:${WALL_FX.door}:${r3(a)}`, 'Add door here') + item('wall-fx', `${wid}:${WALL_FX.opening}:${r3(a)}`, 'Add doorway here') + (WALL_FX.mirror ? item('wall-fx', `${wid}:${WALL_FX.mirror}:${r3(a)}`, 'Add mirror here') : '') : '')
-    + (clip ? item('clip-paste-at', `${wid}:${r3(a)}`, `Paste ${clipName()} here`) : '') + item('wall-sel', wid, 'Wall details');
+    + (clip ? item('clip-paste-at', `${wid}:${r3(a)}`, `Paste ${clipName()} here`) : '') + wallCutItems(w, a, item) + item('wall-sel', wid, 'Wall details');
   m.hidden = false;
   const r = m.getBoundingClientRect();
   m.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
   m.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
   const first = m.querySelector('[role=menuitem]'); if (first) first.focus({ preventScroll: true });
+}
+// 0.64.648 (Ayden 2026-12-22): split the wall where you clicked, and disconnect or reconnect its ends (layout.js).
+function wallCutItems(w, a, item) {
+  if (w.hidden || w.island || typeof splitWall !== 'function') return '';
+  const es = elevSide(w), L = wg(w).L, endOf = sd => (es === 1) === (sd === 'L') ? 'S' : 'E';
+  const joined = sd => wallsAtEnd(w, endOf(sd)).some(k => !wallsApart(w, k)), apart = ['S', 'E'].some(e => wallsAtEnd(w, e).some(k => wallsApart(w, k)));
+  return (a > 0.5 && a < L - 0.5 ? item('wall-split', `${w.id}:${r3(a)}`, `Split wall here (${fmtLen(es === 1 ? a : L - a, 1)} from left)`) : '')
+    + (joined('L') ? item('wall-apart', `${w.id}:${endOf('L')}`, 'Disconnect left end') : '') + (joined('R') ? item('wall-apart', `${w.id}:${endOf('R')}`, 'Disconnect right end') : '')
+    + (apart ? item('wall-rejoin', w.id, 'Reconnect ends') : '');
 }
 function showPasteCtx(x, y) {
   const m = $('#ctxmenu');
@@ -1525,6 +1534,9 @@ document.addEventListener('click', e => {
     }); break; }
     case 'cab-end': { const [cid, end, k] = id.split(':'), c = cab(cid), ch = END_CHOICES.find(x => x[0] === k); if (c && ch) mutate(() => { c.endHand = { ...(c.endHand || {}), [end]: 1 }; c['fill' + end] = ch[2]; c['panel' + end] = ch[3]; }); break; }
     case 'cap-end': { const [wid, end] = id.split(':'), w = wall(wid); if (w && capEndFree(w, end, capSideOf(w, end))) { mutate(() => { w['cap' + end] = { ...capDefaults(w), side: elevSide(w), ...(w['cap' + end] || {}), on: true }; settleWall(w); }); select({ type: 'wall', id: wid }); } break; }
+    case 'wall-split': { const [wid, a] = id.split(':'), w = wall(wid); if (!w) break; let w2 = null; const blk = wallSplitBlock(w, +a); if (blk) { flash(`${blk[0].toUpperCase() + blk.slice(1)} stands right there. Split the wall where nothing is on it, past the cabinets, windows and doors.`); break; } mutate(() => { w2 = splitWall(w, +a); }); if (w2) { select({ type: 'wall', id: w.id }); flash(`Split into ${wallName(w)} and ${wallName(w2)}. Pick either piece to move or delete it.`); } break; }
+    case 'wall-apart': { const [wid, end] = id.split(':'), w = wall(wid); if (!w) break; let n = 0; mutate(() => { n = disconnectWallEnd(w, end); }); flash(n ? 'Disconnected: that end no longer pulls the wall it meets along when either one moves.' : 'Nothing is joined to that end.'); break; }
+    case 'wall-rejoin': { const w = wall(id); if (!w) break; let n = 0; mutate(() => { n = reconnectWall(w); }); flash(n ? 'Reconnected.' : 'No wall touches its ends to reconnect.'); break; }
     case 'wall-fx': { const [wid, pid, a] = id.split(':'); fixtAddOnWall(pid, wid, a === '' ? NaN : +a); break; }
     case 'wall-sel': select({ type: 'wall', id }); ui.elevWall = id; renderRoom(); break;
     case 'wall-del': mutate(() => { S.walls = S.walls.filter(w => w.id !== id); S.cabinets = S.cabinets.filter(c => c.wall !== id); S.fixtures = (S.fixtures || []).filter(f => f.wall !== id); }); ui.sel = null; render(); break;

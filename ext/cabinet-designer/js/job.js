@@ -23,6 +23,7 @@ function duplicateRoom(src) {
   const r = clone(src), ids = {};
   r.id = uid('r'); r.name = src.name + ' copy';
   r.walls.forEach(w => { ids[w.id] = uid('w'); w.id = ids[w.id]; });
+  r.walls.forEach(w => { if (Array.isArray(w.apart)) w.apart = w.apart.map(id => ids[id] || id); }); // 0.64.648 disconnected walls
   r.cabinets.forEach(c => { ids[c.id] = uid('c'); c.id = ids[c.id]; c.wall = ids[c.wall] || c.wall; });
   (r.shapes = r.shapes || []).forEach(s => { s.id = uid('s'); s.wall = ids[s.wall] || s.wall; });
   (r.fixtures = r.fixtures || []).forEach(f => { f.id = uid('fx'); f.wall = ids[f.wall] || f.wall; });
