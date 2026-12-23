@@ -1771,6 +1771,10 @@ function wallInSide3(w, g, mx, my, mid) {
   if (a !== b) return a ? 1 : -1;
   return roomSideOf(w);
 }
+// The room side of a wall (+1: its g.n side): the side its cabinets are on (elevSide), else the side facing into the room.
+function wallRoomSide3(w, g = wg(w)) {
+  return S.cabinets.some(c => c.wall === w.id) || w.viewSide ? elevSide(w) : wallInSide3(w, g, (w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2);
+}
 // 0.64.109 (Ayden 2026-12-01: "have the camera autohide walls when it looks through them so i can still easily edit
 // fully drawn rooms"): every wall (with its windows, doors, stone and caps) whose room side faces away from the camera
 // hides, live as the view turns, in every joined room too (each tested in its own room's frame). Cabinets stay. In the
@@ -1885,7 +1889,7 @@ function roomSceneBase3(v, o) {
     const wm = wallShadow3(wallLook3(op, R3 ? realWall3(op) : flat3(cssVar('--wall3d'), op)));
     fixtWall3(w, g, wm, wallMode !== 'faded').forEach(m => grp.add(m));
     // The room side of a wall is the side its cabinets are on (elevSide), else the side facing the middle of the room.
-    const hasCabs = S.cabinets.some(c => c.wall === w.id), inward = hasCabs || w.viewSide ? elevSide(w) : wallInSide3(w, g, mx, my, mid);
+    const inward = wallRoomSide3(w, g);
     const cut = { x: mx, z: my, nx: g.n.x * inward, nz: g.n.y * inward, ux: g.u.x, uz: g.u.y, half: g.L / 2 + (w.thick || 4), thick: w.thick || 4 };
     grp.userData.wall = true; if (cutaway) { grp.userData.cut = cut; v.wallCuts[w.id] = cut; }
     v.root.add(grp);

@@ -80,7 +80,12 @@ const dinsStyle = id => dinsStyles().find(s => s.id === id) || null;
 const dinsAtOf = st => DINS_AT.some(a => a[0] === st.at) ? st.at : 'top';
 const dinsAcrossOf = st => DINS_ACROSS.some(a => a[0] === st.across) ? st.across : 'mid';
 const dinsOnOf = (c, st) => [c.dinsOn, st.on].find(v => DINS_ON.some(a => a[0] === v)) || 'all';
-const dinsNew = hw => ({ id: uid('dins'), name: hw ? hw.name : 'Door grill', hw: hw ? hw.id : '', at: 'top', from: 3, across: 'mid', side: 2, rot: 0, cut: true, vdOpen: true, client: false, inst: '', on: 'all' });
+// 0.64.697 (Ayden 2026-12-23: "i know the hardware comes with the back door but are we able to leave that off if she wants?"):
+// a grill's inside frame and viewing door can be left off. The style says it for every door it is on (st.back false = front
+// grill only), a cabinet's own pick (c.dinsBack 'on' | 'off', right-click › Door grills…) wins, so a ghost option can show it
+// on some cabinets. Styles saved before have the back door.
+const dinsBackOf = (c, st) => c && (c.dinsBack === 'on' || c.dinsBack === 'off') ? c.dinsBack === 'on' : !(st && st.back === false);
+const dinsNew = hw => ({ id: uid('dins'), name: hw ? hw.name : 'Door grill', hw: hw ? hw.id : '', at: 'top', from: 3, across: 'mid', side: 2, rot: 0, cut: true, back: true, vdOpen: true, client: false, inst: '', on: 'all' });
 
 // The doors of a cabinet a style goes on: 'all', or the top, middle or bottom row of doors (a row = doors at the same
 // height). With fewer than three rows the middle row is the doors between the outside ones across a single row.
@@ -248,7 +253,8 @@ function dins3dFront(c, f, fronts, ds, framed, ft, D0, add) {
   const put = (g, z) => { const m = new THREE.Mesh(g, dinsMat3(D.color)); m.applyMatrix4(base(z)); m.castShadow = false; m.receiveShadow = true; m.userData.noBounds = true; m.userData.dins = z === D0 ? 'back' : 'grill'; add(m, 'pulls'); };
   put(dinsGeo(D), zFace);
   // the hole itself is cut through the drawn door (dinsHoles), so you see into the cabinet through the basket
-  if (D.door) put(dinsBackGeo(D, q.st.vdOpen !== false), D0);
+  // without its back door (dinsBackOf) the hole's cut edge shows inside the door, in the door's own wood (drawn by doorMeshes)
+  if (D.door && dinsBackOf(c, q.st)) put(dinsBackGeo(D, q.st.vdOpen !== false), D0);
 }
 
 /* ---------- Elevations and pictures ---------- */
@@ -330,6 +336,8 @@ function showDinsMenu(ids, x, y) {
     + `<button role="menuitemradio" data-act="dins-put" data-id=""${on('dins', '')}>None</button>`
     + sts.map(s => `<button role="menuitemradio" data-act="dins-put" data-id="${esc(s.id)}"${on('dins', s.id)}>${esc(s.name)}${dinsHw(s.hw) ? '' : ' <span class="muted">(hardware gone)</span>'}</button>`).join('')
     + (one ? `<div class="ctxhead">On which doors</div>` + DINS_ON.map(([v, l]) => `<button role="menuitemradio" data-act="dins-on" data-id="${v}"${cur('dinsOn').length === 1 && (cur('dinsOn')[0] || one.on || 'all') === v ? ' aria-checked="true"' : ''}>${l}</button>`).join('') : '')
+    + (cur('dins').some(id => { const st = dinsStyle(id), hw = st && dinsHw(st.hw); return hw && dinsDims(hw).door; }) ? `<div class="ctxhead">Back door (inside frame and viewing door)</div>`
+      + [['on', 'With the back door'], ['off', 'Front grill only']].map(([v, l]) => { const b = [...new Set(dinsFor.map(id => { const c = cab(id); return c.dins ? (dinsBackOf(c, dinsStyle(c.dins)) ? 'on' : 'off') : ''; }).filter(Boolean))]; return `<button role="menuitemradio" data-act="dins-back" data-id="${v}"${b.length === 1 && b[0] === v ? ' aria-checked="true"' : ''}>${l}</button>`; }).join('') : '')
     + `<div class="ctxhead">This job's grill styles</div>`
     + (one ? `<button role="menuitem" data-act="dins-edit" data-id="${esc(one.id)}">Edit "${esc(one.name)}"…</button>` : '')
     + `<button role="menuitem" data-act="dins-new" data-id="">New grill style…</button>`;
@@ -337,7 +345,7 @@ function showDinsMenu(ids, x, y) {
 }
 function dinsApply(id) {
   const st = id ? dinsStyle(id) : null; if (!dinsFor.length) return;
-  mutate(() => dinsFor.forEach(cid => { const c = cab(cid); if (!c) return; if (st) { c.dins = st.id; delete c.dinsOn; } else { delete c.dins; delete c.dinsOn; } cabLog(c, `Door grill: ${st ? st.name : 'none'}`); }));
+  mutate(() => dinsFor.forEach(cid => { const c = cab(cid); if (!c) return; if (st) { c.dins = st.id; delete c.dinsOn; delete c.dinsBack; } else { delete c.dins; delete c.dinsOn; delete c.dinsBack; } cabLog(c, `Door grill: ${st ? st.name : 'none'}`); }));
   flash(`${st ? st.name : 'No grill'} on ${dinsFor.length === 1 ? LBL[dinsFor[0]] || '1 cabinet' : `${dinsFor.length} cabinets`}`);
 }
 function dinsSetOn(v) {
@@ -345,6 +353,13 @@ function dinsSetOn(v) {
   mutate(() => dinsFor.forEach(cid => { const c = cab(cid); if (!c || !c.dins) return; const st = dinsStyle(c.dins); if (st && (st.on || 'all') === v) delete c.dinsOn; else c.dinsOn = v; cabLog(c, `Door grill on: ${l.toLowerCase()}`); }));
   const k = dinsFor.reduce((a, cid) => { const c = cab(cid); try { return a + (c && c.dins ? dinsPicks(computeFronts(c), dinsOnOf(c, dinsStyle(c.dins) || {})).length : 0); } catch (_) { return a; } }, 0);
   flash(`Grill on the ${l.toLowerCase()}: ${k} door${k === 1 ? '' : 's'}`);
+}
+
+// The back door on or off on the picked cabinets' grills: the same as their style -> the style's (no own pick).
+function dinsSetBack(v) {
+  if (!dinsFor.length) return; const on = v === 'on';
+  mutate(() => dinsFor.forEach(cid => { const c = cab(cid); if (!c || !c.dins) return; const st = dinsStyle(c.dins); if (st && (st.back !== false) === on) delete c.dinsBack; else c.dinsBack = v; cabLog(c, `Door grill: ${on ? 'with the back door' : 'front grill only'}`); }));
+  flash(on ? 'Grills with the back door' : 'Grills without the back door: the hole\'s edge shows inside the door');
 }
 
 /* ---------- The style editor (a job's style) ---------- */
@@ -362,7 +377,7 @@ function dinsDlgRead() {
   ['name', 'hw', 'at', 'across', 'on'].forEach(k => { const x = v(k); if (x !== undefined) st[k] = k === 'name' ? x.trim() : x; });
   st.from = len('from', st.from); st.side = len('side', st.side);
   const r = v('rot'); if (r !== undefined && isFinite(parseFloat(r))) st.rot = ((parseFloat(r) % 360) + 360) % 360;
-  ['cut', 'client', 'vdOpen'].forEach(k => { const x = v(k); if (x !== undefined) st[k] = !!x; });
+  ['cut', 'client', 'vdOpen', 'back'].forEach(k => { const x = v(k); if (x !== undefined) st[k] = !!x; });
   const ins = v('inst'); if (ins !== undefined) st.inst = String(ins).trim() === '' ? '' : (isFinite(parseFloat(String(ins).replace(/[$,]/g, ''))) ? parseFloat(String(ins).replace(/[$,]/g, '')) : st.inst);
 }
 function renderDinsDlg() {
@@ -384,7 +399,8 @@ function renderDinsDlg() {
       ${row('Across', `<select id="dn-across">${opt(DINS_ACROSS, ac)}</select>`)}${ac === 'mid' ? '' : row('Distance from the stile', txt('side', fmtLen(+st.side || 0)))}
       ${row('Turn (degrees)', txt('rot', String(+st.rot || 0)))}${row('On which doors', `<select id="dn-on">${opt(DINS_ON, st.on || 'all')}</select>`)}</div>
       <label class="checkrow"><input type="checkbox" id="dn-cut"${st.cut !== false ? ' checked' : ''}> Cut the hole through the door (CNC)</label>
-      ${D && D.door ? `<label class="checkrow"><input type="checkbox" id="dn-vdOpen"${st.vdOpen !== false ? ' checked' : ''}> Show the viewing door open in 3D (you see into the cabinet)</label>` : ''}
+      ${D && D.door ? `<label class="checkrow"><input type="checkbox" id="dn-back"${st.back !== false ? ' checked' : ''}> Put on the back door (the inside frame and viewing door). Off: front grill only, the hole's cut edge shows inside the door</label>` : ''}
+      ${D && D.door && st.back !== false ? `<label class="checkrow"><input type="checkbox" id="dn-vdOpen"${st.vdOpen !== false ? ' checked' : ''}> Show the viewing door open in 3D (you see into the cabinet)</label>` : ''}
       <label class="checkrow"><input type="checkbox" id="dn-client"${st.client ? ' checked' : ''}> The client buys it (no cost on this job, still installed)</label>
       ${row('Install each ($)', txt('inst', st.inst === '' || st.inst == null ? '' : String(st.inst), hw ? String(+hw.install || 0) + ' (hardware)' : ''))}
       <div class="note">Distances are from the inside of the frame (the rail or stile) on a framed door, from the door's edge on a slab. Saved in this job only. Right-click a cabinet › More › Door grills… puts it on its doors.</div>
@@ -405,14 +421,14 @@ function saveDinsDlg() {
 }
 function delDinsStyle() {
   const q = DINS_DLG; if (!q) return; const id = q.st.id;
-  mutate(() => { S.job.doorIns = dinsStyles().filter(s => s.id !== id); (S.rooms || []).forEach(r => (r.cabinets || []).forEach(c => { if (c.dins === id) { delete c.dins; delete c.dinsOn; } })); (S.cabinets || []).forEach(c => { if (c.dins === id) { delete c.dins; delete c.dinsOn; } }); });
+  mutate(() => { S.job.doorIns = dinsStyles().filter(s => s.id !== id); (S.rooms || []).forEach(r => (r.cabinets || []).forEach(c => { if (c.dins === id) { delete c.dins; delete c.dinsOn; delete c.dinsBack; } })); (S.cabinets || []).forEach(c => { if (c.dins === id) { delete c.dins; delete c.dinsOn; delete c.dinsBack; } }); });
   flash('Grill style deleted'); closeDinsDlg();
 }
 document.addEventListener('click', e => {
   const el = e.target.closest && e.target.closest('#ctxmenu [data-act^="dins-"]');
   if (el) {
     const a = el.dataset.act, id = el.dataset.id;
-    if (a === 'dins-put') dinsApply(id); else if (a === 'dins-on') dinsSetOn(id);
+    if (a === 'dins-put') dinsApply(id); else if (a === 'dins-on') dinsSetOn(id); else if (a === 'dins-back') dinsSetBack(id);
     else if (a === 'dins-edit' || a === 'dins-new') { e.stopImmediatePropagation(); hideCtx(); openDinsDlg(a === 'dins-edit' ? id : null, a === 'dins-new' ? dinsFor.slice() : []); return; }
     return;
   }

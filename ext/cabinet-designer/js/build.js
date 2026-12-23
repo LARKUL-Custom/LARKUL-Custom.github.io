@@ -2239,6 +2239,8 @@ function buildParts(c) {
     if (pp) addB(pp.hw.name, pp.push ? 1 : pullSpots(pp).length);
     // Buyout fronts come from the door maker: hinges and pulls stay on the list, but no parts get cut.
     // 0.64.688: a grill hole in a bought door is cut in the shop once the door is in: on the hardware list, where it goes.
+    // 0.64.697: a grill left without its back door shows the hole's cut edge inside the door: it gets sanded and finished.
+    if (dinsOps.length) { const q = dinsOnFront(c, f, fronts); if (q && q.D.door && !dinsBackOf(c, q.st)) addB(`Grill hole edge sanded and finished inside the ${label.toLowerCase()} (no back door on the grill)`, 1); }
     if (ds.source === 'buyout' && dinsOps.length) { const q = dinsOnFront(c, f, fronts), sp = dinsSpot(q, f, ds, framed), ac = Math.abs(sp.cx - fw / 2) < 0.01 ? 'centered across' : `${fmtLen(sp.cx)}" from its left edge`;
       addB(`Grill hole cut by hand in the bought ${label.toLowerCase()}: ${fmtLen(q.D.holeW)}" × ${fmtLen(q.D.holeH)}", its middle ${fmtLen(r3(fh - sp.cz))}" down from the top, ${ac}`, 1); }
     if (ds.source === 'buyout') return;

@@ -1030,50 +1030,57 @@ function fixtWall3(w, g, wm, edges, only = fixtHole) {
   // 0.63.53: where a joined room drawn earlier already has its wall on this line, that stretch is left to it (house.js).
   if (typeof houseCover === 'function') (houseCover(w) || []).forEach(c => holes.push({ a0: c.a0, a1: c.a1, z0: 0, z1: H }));
   holes.sort((a, b) => a.a0 - b.a0);
+  // 0.64.698: where a joined room's wall stands back to back on this line, only this room's half of the thickness (house.js
+  // houseHalf, keep: +1 the +z face's side) up to the lower wall's top.
+  const halves = typeof houseHalf === 'function' ? (houseHalf(w) || []) : [];
   // 0.64.360: an end joined to another wall is mitered to meet it (wallEndCut, build.js); only square ends make a plain box.
   const cs = wallEndCut(w, 'S'), ce = wallEndCut(w, 'E'), sq = cs.lo === -t / 2 && cs.hi === -t / 2 && ce.lo === L + t / 2 && ce.hi === L + t / 2;
   const A0 = Math.min(cs.lo, cs.hi), A1 = Math.max(ce.lo, ce.hi);
-  if (!holes.length && sq) return [box3(L + t, H, t, wm, 0, H / 2, 0, edges)];
+  if (!holes.length && !halves.length && sq) return [box3(L + t, H, t, wm, 0, H / 2, 0, edges)];
   // 0.64.106 (Ayden 2026-11-30: "weird seams above doorways"): the pieces round a doorway meet with square edges (an eased
   // edge on each left a groove up the wall from each jamb) and their faces carry the wall's texture on from piece to
   // piece (each face's texture started at its own corner).
   const k = (wm.userData && wm.userData.texScale) || 24;
   // Every piece is also cut at the heights of every hole's top and bottom, so the pieces beside a doorway meet the ones
   // over it corner to corner (a piece edge running past another piece's corner leaves a hairline crack).
-  const zs = [...new Set(holes.flatMap(o => [o.z0, o.z1]).filter(z => z > 0.01 && z < H - 0.01).map(z => Math.round(z * 1000) / 1000))].sort((a, b) => a - b);
+  const zs = [...new Set([...holes.flatMap(o => [o.z0, o.z1]), ...halves.map(o => o.z1)].filter(z => z > 0.01 && z < H - 0.01).map(z => Math.round(z * 1000) / 1000))].sort((a, b) => a - b);
   // 0.64.646 (Ayden 2026-12-21, Tracy Argyle: "the walls have constant splits? they should be seamless"; the upper row of
   // a stacked window wall drawn solid): the wall is a grid cut at every hole's sides and heights, each cell left out where a
   // hole is. Before, holes were walked left to right one at a time, so a hole over another one (a transom over a window, two
   // rows of windows) was skipped and the wall stayed solid in front of it. All the cells are one mesh, so the plain 3D's
   // edge lines only trace the wall's outline and its holes, not a line round every piece.
   const out = [], rects = [];
-  const as = [...new Set([A0, A1, ...holes.flatMap(o => [o.a0, o.a1])].map(a => Math.round(Math.max(A0, Math.min(A1, a)) * 1000) / 1000))].sort((a, b) => a - b);
+  const as = [...new Set([A0, A1, ...holes.flatMap(o => [o.a0, o.a1]), ...halves.flatMap(o => [o.a0, o.a1])].map(a => Math.round(Math.max(A0, Math.min(A1, a)) * 1000) / 1000))].sort((a, b) => a - b);
   const hs = [0, ...zs, H], inHole = (a, z) => holes.some(o => a > o.a0 + 0.001 && a < o.a1 - 0.001 && z > o.z0 + 0.001 && z < o.z1 - 0.001);
   for (let i = 0; i < as.length - 1; i++) for (let j = 0; j < hs.length - 1; j++) {
     const a0 = as[i], a1 = as[i + 1], z0 = hs[j], z1 = hs[j + 1];
-    if (a1 - a0 > 0.01 && z1 - z0 > 0.01 && !inHole((a0 + a1) / 2, (z0 + z1) / 2)) rects.push({ a0, a1, z0, z1 });
+    if (!(a1 - a0 > 0.01 && z1 - z0 > 0.01) || inHole((a0 + a1) / 2, (z0 + z1) / 2)) continue;
+    const hf = halves.find(o => (a0 + a1) / 2 > o.a0 && (a0 + a1) / 2 < o.a1 && (z0 + z1) / 2 < o.z1);
+    rects.push({ a0, a1, z0, z1, zl: hf && hf.keep > 0 ? 0 : -t / 2, zh: hf && hf.keep < 0 ? 0 : t / 2 });
   }
-  const P = [], N = [], U = [], mesh = ({ a0, a1, z0, z1 }) => {
+  const P = [], N = [], U = [], mesh = ({ a0, a1, z0, z1, zl, zh }) => {
     // A face against the next piece isn't drawn: at the shared corner it would show through as a bright line.
-    const by = (fn) => rects.some(fn), ov = (p0, p1, q0, q1) => Math.min(p1, q1) - Math.max(p0, q0) > 0.001, eq = (p, q) => Math.abs(p - q) < 0.001;
+    const by = (fn) => rects.some(r => r.zl <= zl + 0.001 && r.zh >= zh - 0.001 && fn(r)), ov = (p0, p1, q0, q1) => Math.min(p1, q1) - Math.max(p0, q0) > 0.001, eq = (p, q) => Math.abs(p - q) < 0.001;
     // Each piece is built at its own corners (not from a middle and a size), so two pieces meeting share exactly the same
     // numbers along that edge and no hairline shows between them; the faces' texture runs on from piece to piece.
-    const X0 = a0 - L / 2, X1 = a1 - L / 2, Z = t / 2, pos = [], nor = [], uvs = [];
+    const X0 = a0 - L / 2, X1 = a1 - L / 2, Z = zh, Zb = -zl, pos = [], nor = [], uvs = [];
     const quad = (p, n, uv) => [0, 1, 2, 0, 2, 3].forEach(i => { pos.push(...p[i]); nor.push(...n); uvs.push(...uv[i]); });
     const fu = (x, y, s) => [s * x / k, y / k];
     quad([[X0, z0, Z], [X1, z0, Z], [X1, z1, Z], [X0, z1, Z]], [0, 0, 1], [fu(X0, z0, 1), fu(X1, z0, 1), fu(X1, z1, 1), fu(X0, z1, 1)]);
-    quad([[X1, z0, -Z], [X0, z0, -Z], [X0, z1, -Z], [X1, z1, -Z]], [0, 0, -1], [fu(X1, z0, -1), fu(X0, z0, -1), fu(X0, z1, -1), fu(X1, z1, -1)]);
-    if (!by(r => eq(r.z0, z1) && ov(r.a0, r.a1, a0, a1))) quad([[X0, z1, Z], [X1, z1, Z], [X1, z1, -Z], [X0, z1, -Z]], [0, 1, 0], [[X0 / k, Z / k], [X1 / k, Z / k], [X1 / k, -Z / k], [X0 / k, -Z / k]]);
-    if (!by(r => eq(r.z1, z0) && ov(r.a0, r.a1, a0, a1))) quad([[X0, z0, -Z], [X1, z0, -Z], [X1, z0, Z], [X0, z0, Z]], [0, -1, 0], [[X0 / k, -Z / k], [X1 / k, -Z / k], [X1 / k, Z / k], [X0 / k, Z / k]]);
-    if (!by(r => eq(r.a0, a1) && ov(r.z0, r.z1, z0, z1))) quad([[X1, z0, Z], [X1, z0, -Z], [X1, z1, -Z], [X1, z1, Z]], [1, 0, 0], [[Z / k, z0 / k], [-Z / k, z0 / k], [-Z / k, z1 / k], [Z / k, z1 / k]]);
-    if (!by(r => eq(r.a1, a0) && ov(r.z0, r.z1, z0, z1))) quad([[X0, z0, -Z], [X0, z0, Z], [X0, z1, Z], [X0, z1, -Z]], [-1, 0, 0], [[-Z / k, z0 / k], [Z / k, z0 / k], [Z / k, z1 / k], [-Z / k, z1 / k]]);
+    quad([[X1, z0, -Zb], [X0, z0, -Zb], [X0, z1, -Zb], [X1, z1, -Zb]], [0, 0, -1], [fu(X1, z0, -1), fu(X0, z0, -1), fu(X0, z1, -1), fu(X1, z1, -1)]);
+    if (!by(r => eq(r.z0, z1) && ov(r.a0, r.a1, a0, a1))) quad([[X0, z1, Z], [X1, z1, Z], [X1, z1, -Zb], [X0, z1, -Zb]], [0, 1, 0], [[X0 / k, Z / k], [X1 / k, Z / k], [X1 / k, -Zb / k], [X0 / k, -Zb / k]]);
+    if (!by(r => eq(r.z1, z0) && ov(r.a0, r.a1, a0, a1))) quad([[X0, z0, -Zb], [X1, z0, -Zb], [X1, z0, Z], [X0, z0, Z]], [0, -1, 0], [[X0 / k, -Zb / k], [X1 / k, -Zb / k], [X1 / k, Z / k], [X0 / k, Z / k]]);
+    if (!by(r => eq(r.a0, a1) && ov(r.z0, r.z1, z0, z1))) quad([[X1, z0, Z], [X1, z0, -Zb], [X1, z1, -Zb], [X1, z1, Z]], [1, 0, 0], [[Z / k, z0 / k], [-Zb / k, z0 / k], [-Zb / k, z1 / k], [Z / k, z1 / k]]);
+    if (!by(r => eq(r.a1, a0) && ov(r.z0, r.z1, z0, z1))) quad([[X0, z0, -Zb], [X0, z0, Z], [X0, z1, Z], [X0, z1, -Zb]], [-1, 0, 0], [[-Zb / k, z0 / k], [Z / k, z0 / k], [Z / k, z1 / k], [-Zb / k, z1 / k]]);
     // 0.64.360: the wall's two ends take their miters: each face stops where wallEndCut says, the end face turns to match.
     if (!sq) {
       const XS = A0 - L / 2, XE = A1 - L / 2, nS = [-t, cs.hi - cs.lo], nE = [t, -(ce.hi - ce.lo)], un = v => { const m = Math.hypot(v[0], v[1]) || 1; return [v[0] / m, v[1] / m]; }, uS = un(nS), uE = un(nE);
       for (let i = 0; i < pos.length; i += 3) {
         const x = pos[i], z = pos[i + 2];
-        if (eq(x, XS)) { pos[i] = (z > 0 ? cs.hi : cs.lo) - L / 2; if (nor[i] === -1) { nor[i] = uS[0]; nor[i + 2] = uS[1]; } }
-        else if (eq(x, XE)) { pos[i] = (z > 0 ? ce.hi : ce.lo) - L / 2; if (nor[i] === 1) { nor[i] = uE[0]; nor[i + 2] = uE[1]; } }
+        // 0.64.698: a half-thick piece's middle face (z 0) stops halfway between the two faces' ends.
+        const f = (z + t / 2) / t;
+        if (eq(x, XS)) { pos[i] = cs.lo + (cs.hi - cs.lo) * f - L / 2; if (nor[i] === -1) { nor[i] = uS[0]; nor[i + 2] = uS[1]; } }
+        else if (eq(x, XE)) { pos[i] = ce.lo + (ce.hi - ce.lo) * f - L / 2; if (nor[i] === 1) { nor[i] = uE[0]; nor[i + 2] = uE[1]; } }
       }
     }
     P.push(...pos); N.push(...nor); U.push(...uvs);
@@ -1086,7 +1093,7 @@ function fixtWall3(w, g, wm, edges, only = fixtHole) {
     const m = new THREE.Mesh(geo, wm);
     // 0.64.665 (Ayden 2026-12-22, Tracy Argyle: "cant walk into the kitchen"): Walk bumps into a mesh's box, and one mesh
     // for the whole wall made its box fill every doorway. Walk takes the wall's own cells instead (walkSolids).
-    m.userData.walkBoxes = rects.map(r => [r.a0 - L / 2, r.z0, -t / 2, r.a1 - L / 2, r.z1, t / 2]);
+    m.userData.walkBoxes = rects.map(r => [r.a0 - L / 2, r.z0, r.zl, r.a1 - L / 2, r.z1, r.zh]);
     if (edges && !R3) m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat3()));
     out.push(m);
   }

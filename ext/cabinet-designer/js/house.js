@@ -9,7 +9,7 @@
 'use strict';
 // The last 3D build: where each drawn room is in the scene (M), and while building, the walls already drawn by an
 // earlier room (cover) and the doorway halves left to their partner (skip).
-const HOUSE3 = { M: {}, cover: null, skip: null };
+const HOUSE3 = { M: {}, cover: null, skip: null, half: null };
 function houseM(id) { return HOUSE3.M[id] || null; }
 
 // Where room B goes so that its door g is the same opening as door f of room A: B's place in A's plan. The walls
@@ -345,12 +345,30 @@ function housePrep(list) {
   // 0.64.338: a Hallway's two doorways are on walls a hallway apart: neither gives way, and each is drawn.
   const hall = (f, p) => doorHall(f) || doorHall(p.g);
   const live = h => new Set((h.r.fixtures || []).filter(f => { const p = doorPartner(f); return p && !houseStair(f) && !hall(f, p) && at.has(p.r.id) && doorLiveAt(h.r, f, h.M, p, list[at.get(p.r.id)].M); }).map(f => f.wall));
+  const all = [], half = new Map(), halfAdd = (k, iv) => { if (!half.has(k)) half.set(k, []); half.get(k).push(iv); };
   list.forEach(h => {
-    const mine = [], dw = live(h);
+    const mine = [], dw = live(h), walls = [];
     (h.r.walls || []).forEach(w => {
       if (w.hidden) return;
       const a = m2pt(h.M, w.x1, w.y1), b = m2pt(h.M, w.x2, w.y2), L = Math.hypot(b.x - a.x, b.y - a.y); if (L < 1) return;
       const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L }, T = w.thick || 4, ivs = [];
+      // 0.64.698 (Ayden 2026-12-23, Tracy Argyle: "this portion by the door is bad"): two joined rooms back to back on one
+      // wall line (the closet's wall behind the hallway's) each drew the whole wall there, so the two walls' faces lay in
+      // the same planes and flickered, one room's paint through the other's. Like a real shared wall, each keeps the half
+      // on its own room's side (up to the lower wall's top), painted as that room; no doorway on it, so neither gives way.
+      const side = withRoom(h.r, () => typeof wallRoomSide3 === 'function' ? wallRoomSide3(w) : 0), g = wg(w), n = m2dir(h.M, g.n.x, g.n.y);
+      const me = { h, w, a, u, L, T, z: h.M.z || 0, H: w.height || 0, side, sn: { x: n.x * side, y: n.y * side }, door: dw.has(w.id) };
+      all.forEach(o => {
+        if (!side || !o.side || o.h === h || o.door || me.door || Math.abs(o.z - me.z) > 1) return;
+        if (Math.abs(u.x * o.u.y - u.y * o.u.x) > 0.01 || Math.abs((o.a.x - a.x) * -u.y + (o.a.y - a.y) * u.x) > 0.75) return;
+        if (o.sn.x * me.sn.x + o.sn.y * me.sn.y > -0.5) return;
+        const q0 = (o.a.x - a.x) * u.x + (o.a.y - a.y) * u.y, q1 = q0 + o.L * (o.u.x * u.x + o.u.y * u.y);
+        const lo = Math.max(0, Math.min(q0, q1)), hi = Math.min(L, Math.max(q0, q1)); if (hi - lo <= 1) return;
+        const top = Math.min(me.H, o.H), at = p => { const x = a.x + u.x * p - o.a.x, y = a.y + u.y * p - o.a.y; return x * o.u.x + y * o.u.y; };
+        halfAdd(h.r.id + ':' + w.id, { a0: lo, a1: hi, z1: top, keep: side });
+        halfAdd(o.h.r.id + ':' + o.w.id, { a0: Math.min(at(lo), at(hi)), a1: Math.max(at(lo), at(hi)), z1: top, keep: o.side });
+      });
+      walls.push(me);
       segs.forEach(s => {
         // 0.64.107: only a wall on the same floor (a room upstairs has its own walls over this one's).
         if (Math.abs(s.z - (h.M.z || 0)) > 1) return;
@@ -364,18 +382,21 @@ function housePrep(list) {
       if (dw.has(w.id)) mine.push({ a, b, u, t: T, z: h.M.z || 0 });
     });
     segs.push(...mine);
+    all.push(...walls);
     (h.r.fixtures || []).forEach(f => {
       const p = doorPartner(f); if (!p || houseStair(f) || hall(f, p) || !at.has(p.r.id) || at.get(p.r.id) > at.get(h.r.id)) return;
       if (!doorLiveAt(h.r, f, h.M, p, list[at.get(p.r.id)].M)) return;
       if (doorHasLeaf(f) && !doorHasLeaf(p.g)) skip.add(p.r.id + ':' + p.g.id); else skip.add(h.r.id + ':' + f.id);
     });
   });
-  return { cover, skip };
+  return { cover, skip, half };
 }
 const houseStair = f => typeof isStair === 'function' && isStair(f);
 // The lowest floor of the house (rooms upstairs stand higher, M.z).
 function houseLow(list) { return Math.min(0, ...list.map(h => h.M.z || 0)); }
 function houseCover(w) { return (HOUSE3.cover && HOUSE3.cover.get(S.roomId + ':' + w.id)) || null; }
+// 0.64.698: the stretches of a wall shared back to back with a joined room's wall: only its own room's half is drawn there.
+function houseHalf(w) { return (HOUSE3.half && HOUSE3.half.get(S.roomId + ':' + w.id)) || null; }
 function houseSkip(f) { return !!(HOUSE3.skip && HOUSE3.skip.has(S.roomId + ':' + f.id)); }
 
 // Draws each room of the house (list from houseOf) in its own group at its place; draw(i) draws the open room's things.
@@ -385,7 +406,7 @@ const HOUSE_LAMPS = 36;
 function houseBuild3(v, list, draw) {
   HOUSE3.M = {}; HOUSE3.list = list; list.forEach(h => { HOUSE3.M[h.r.id] = h.M; });
   const prep = housePrep(list), root = v.root, groups = {};
-  HOUSE3.cover = prep.cover; HOUSE3.skip = prep.skip;
+  HOUSE3.cover = prep.cover; HOUSE3.skip = prep.skip; HOUSE3.half = prep.half;
   // 0.64.477: the house's 36 lamps shared by what each room's lights want (lights.js roomLampNeed), not evenly.
   // 0.64.534: the room you're in (first) and the house's main room (most cabinets) get their lights as they have them
   // alone; the others share what's left.
@@ -415,7 +436,7 @@ function houseBuild3(v, list, draw) {
     list.forEach(h => { const hl = h.hall, grp = hl && groups[hl.a]; if (grp) hallBuild3(grp, roomById(hl.a), h.r, hl); });
     Object.values(groups).forEach(grp => grp.traverse(o => { o.userData.room = grp.userData.room; }));
   } finally {
-    HOUSE3.cover = HOUSE3.skip = null; LAMPS3.cap = Infinity; LAMPS3.sh = Infinity; LAMPS3.shS = Infinity; LAMPS3.amb = true; AUTO_CEIL.n = ceilN;
+    HOUSE3.cover = HOUSE3.skip = HOUSE3.half = null; LAMPS3.cap = Infinity; LAMPS3.sh = Infinity; LAMPS3.shS = Infinity; LAMPS3.amb = true; AUTO_CEIL.n = ceilN;
   }
 }
 // The hallway of a Hallway doorway, in room A's group (its own plan): side walls (and the ends round a doorway in an open
