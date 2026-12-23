@@ -2006,6 +2006,40 @@ function frontGroupKeys(obj) {
   const all = list(cg);
   return { id, keys: frontPairKeys(id, list(top), all), all };
 }
+// 0.64.699 (Ayden 2026-12-23: "in walk mode if i open the 4 doors on a pantry and close one section it closes all 4
+// doors"): with a section's doors swung open, a tap where they shut lands on the cabinet's inside (a shelf, the back),
+// not on a front, and that used to open or shut the WHOLE cabinet (so did a tap through the gap between two shut
+// doors). The fronts of the cabinets (open(id)) are looked for where they sit shut: the nearest one whose shut place
+// the ray crosses is the front that was meant, with what moves with it (frontGroupKeys). Every front kind sits shut with its group turned back to none and slid back in (moveFront's
+// rest pose). { g, id, d } (the front's outermost moving group, its cabinet, how far along the ray) or null.
+function shutFrontAt(root, ray, open) {
+  let best = null;
+  const M = new THREE.Matrix4(), Mi = new THREE.Matrix4(), L = new THREE.Matrix4(), B = new THREE.Box3(), P = new THREE.Vector3(), lr = new THREE.Ray();
+  root.updateWorldMatrix(true, true);
+  const look = o => {
+    if (!o.visible) return;
+    const op = o.userData && o.userData.open, id = o.userData && o.userData.cabId;
+    if (op && op.fk && id) {
+      if (!open(id) || !o.parent) return;
+      // The front's own shape, in its group's frame (riders, a bi-fold's second door, its pull all inside it).
+      const box = new THREE.Box3(); Mi.copy(o.matrixWorld).invert();
+      o.traverse(m => { if (!m.isMesh || m.isSprite || !m.geometry) return; if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); B.copy(m.geometry.boundingBox).applyMatrix4(L.multiplyMatrices(Mi, m.matrixWorld)); box.union(B); });
+      if (box.isEmpty()) return;
+      // Where the group stands shut: no turn, slid back in (a drawer, a roll-out), up (a pull-down unit), at its base (a pocket door).
+      const sp = op.kind === 'pocket' && op.base ? P.set(op.base.x, 0, op.base.z) : P.copy(o.position);
+      if (op.kind === 'drawer' || op.kind === 'rollout') sp.z = 0; else if (op.kind === 'drop') sp.y = 0;
+      M.multiplyMatrices(o.parent.matrixWorld, L.makeTranslation(sp.x, sp.y, sp.z));
+      lr.copy(ray).applyMatrix4(Mi.copy(M).invert());
+      const q = lr.intersectBox(box, new THREE.Vector3()); if (!q) return;
+      const d = q.applyMatrix4(M).distanceTo(ray.origin);
+      if (!best || d < best.d) best = { g: o, id, d };
+      return;   // the outermost moving group stands for every group inside it
+    }
+    o.children.forEach(look);
+  };
+  look(root);
+  return best;
+}
 // 0.64.449 (Ayden 2026-12-15: "it opens one side or the other, sometimes both as it should"): doors that share one
 // opening are one pair and open and shut as one, wherever the tap lands: the doors of one section (a row of 2 doors)
 // and door sections tied by Opens after (a Mozaik Pair Doors leaf, frontOrder). Drawers, trash and false fronts still go
@@ -2126,6 +2160,11 @@ function walkTap(v, cx, cy, touch) {
   // 0.64.349: a tap on a front opens or shuts that front (and what is linked to it), not the whole cabinet.
   const fg = hit && hit.object && frontGroupKeys(hit.object), fc = fg && cab(fg.id);
   if (fc && openable(fc) && (!fh || fh.c.id === fg.id || hit.distance <= fh.d + 0.5)) { frontToggle(fg.id, fg.keys, fg.all); walkLoop(); return; }
+  // 0.64.699: a tap where a front shuts (inside an open cabinet, or through the gap between two shut doors) opens or shuts
+  // that front and what moves with it, not the whole cabinet.
+  const sf = shutFrontAt(v.root, rc.ray, id => { const c = cab(id); return !!c && openable(c); });
+  const sg = sf && sf.d <= rc.far && (!hit || sf.d <= hit.distance + 0.5) && (!fh || fh.c.id === sf.id || sf.d <= fh.d + 0.5) && frontGroupKeys(sf.g);
+  if (sg) { frontToggle(sg.id, sg.keys, sg.all); walkLoop(); return; }
   if (fh) { setOpen([fh.c.id]); walkLoop(); return; }
   const hr = hit && hit.object.userData.room, id = hit && (!hr || hr === S.roomId) && hit.object.userData.cabId, c = id && cab(id);
   if (c && openable(c)) { setOpen([c.id]); walkLoop(); return; }

@@ -1379,7 +1379,10 @@ class Viewer3D {
     if (!hit) return null;
     const id = hit.object.userData.cabId || hit.object.userData.shapeId;
     // 0.64.349: the moving front hit, with what moves with it (right-click › Open this front).
-    const fg = typeof frontGroupKeys === 'function' && frontGroupKeys(hit.object), fk = fg && fg.id === id ? { keys: fg.keys, all: fg.all } : {};
+    let fg = typeof frontGroupKeys === 'function' && frontGroupKeys(hit.object);
+    // 0.64.699: on the inside of an open cabinet, the front that shuts there (shutFrontAt, walk3d.js).
+    if (!fg && ui.open[id] && typeof shutFrontAt === 'function') { const sf = shutFrontAt(this.root, rc.ray, k => k === id); if (sf && sf.d <= hit.distance + 0.5) fg = frontGroupKeys(sf.g); }
+    const fk = fg && fg.id === id ? { keys: fg.keys, all: fg.all } : {};
     for (let o = hit.object; o; o = o.parent) {
       if (o.userData.endP) return { id, end: o.userData.endP, ...fk };
       if (o.userData.coFront) { const [cid, fi] = String(o.userData.coFront).split(':'); if (cid === id) return { id, fi: +fi, ...fk }; }
