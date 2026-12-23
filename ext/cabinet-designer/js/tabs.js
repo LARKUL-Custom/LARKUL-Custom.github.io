@@ -1537,7 +1537,7 @@ function renderCutlist() {
     ${b('labels', 'print', 'Print labels')}${b('sv-open', 'list', 'Shop view', '', cutOneCab())}${b('tab', 'stack', 'Other exports', '', 'export')}
     ${sel && view === 'parts' ? `<span class="edx-sep"></span><div class="prx-acth">Picked part</div>${sel.cabId && cab(sel.cabId) ? b('cut-edit-part', 'edit', 'Edit part', '', sel.cabId + '|' + peKeyOf(sel)) : ''}${b('rc-add', 'plus', 'Add to recut list', '', sel.key)}` : ''}</div>`;
   $('#tab-cutlist').innerHTML = `<div class="prx clx"><aside class="prx-side">${side}</aside>
-    <section class="prx-main"><div class="prx-top"><h2>Cut list</h2>${tabs}</div><div class="prx-body">${cutPickCard(sc.rooms)}${typeof recutCard === 'function' ? recutCard() : ''}${body}</div></section>${acts}</div>`;
+    <section class="prx-main"><div class="prx-top"><h2>Cut list</h2>${tabs}</div><div class="prx-body">${cutPickCard(sc.rooms)}${typeof recutCard === 'function' ? recutCard() : ''}${typeof dxfCard === 'function' ? dxfCard() : ''}${body}</div></section>${acts}</div>`;
   $('#cutroom').addEventListener('change', e => { ui.cutRoom = e.target.value; ui.partSel = null; renderCutlist(); });
   $('#cutcab').addEventListener('change', e => { ui.cutCab = e.target.value; ui.partSel = null; renderCutlist(); });
   document.querySelectorAll('.cut-pk[data-mixed]').forEach(x => { x.indeterminate = true; });

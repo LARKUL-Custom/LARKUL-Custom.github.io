@@ -1111,6 +1111,7 @@ document.addEventListener('click', e => {
   if (/^pe-/.test(a) && typeof partsTabAct === 'function' && partsTabAct(a, id)) return;
   if (/^ct-/.test(a) && typeof cncToolsAct === 'function' && cncToolsAct(a, id)) return;
   if (/^vc-/.test(a) && typeof vcAct === 'function' && vcAct(a, id)) return;
+  if (/^dxf-/.test(a) && typeof dxfAct === 'function' && dxfAct(a, id)) return;   // 0.64.672 DXF parts (dxfparts.js)
   if (/^tx-/.test(a) && typeof texAct === 'function' && texAct(a, id)) return;
   if (/^q-/.test(a) && typeof quickAct === 'function' && quickAct(a, id, el)) return;
   if (/^jt-/.test(a) && typeof jtAct === 'function' && jtAct(a, id, el)) return;

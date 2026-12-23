@@ -1103,7 +1103,8 @@ function peImportDXF(text) {
   // The size includes the top of each arc (the flattened arc can fall just short of it).
   const ext = [...shapeOutline(withB)]; withB.forEach((p, i) => { if (!p.b) return; const nx = withB[(i + 1) % withB.length], no = edgeOut(p, nx, ccw); ext.push({ x: (p.x + nx.x) / 2 + no.x * p.b, y: (p.y + nx.y) / 2 + no.y * p.b }); });
   const xs = ext.map(p => p.x), ys = ext.map(p => p.y), x0 = Math.min(...xs), y0 = Math.min(...ys), L = r3(Math.max(...xs) - x0), W = r3(Math.max(...ys) - y0);
-  const layerDepth = l => /THRU/i.test(l) ? 0 : (m => m ? r3(+m[1] * k) : 0.25)(l.match(/D(\d*\.?\d+)/i)), face = l => /BACK/i.test(l) ? 'back' : 'top';
+  // 0.64.672: depths written like POCKET_0.166in_DEEP (Dayde's files) are read too (dxfLayer, js/dxfparts.js); they all came in 1/4" deep.
+  const layerDepth = l => /THRU|THROUGH/i.test(l) ? 0 : (d => d > 0 ? r3(d) : 0.25)(typeof dxfLayer === 'function' ? dxfLayer(l, k).depth : (m => m ? +m[1] * k : 0)(l.match(/D(\d*\.?\d+)/i))), face = l => /BACK/i.test(l) ? 'back' : 'top';
   const flat = sh => { const P = sh.pts.map(sc), out = []; P.forEach((p, i) => { out.push({ x: p.x, y: p.y }); const nx = P[i + 1] || (sh.closed ? P[0] : null); if (nx && p.bulge) out.push(...bulgeArc(p, nx, p.bulge * Math.hypot(nx.x - p.x, nx.y - p.y) / 2, true)); }); return out; };
   const at = list => list.map(p => peAnchor({ x: r3(p.x - x0), y: r3(p.y - y0), ...(p.b ? { b: p.b } : {}) }, L, W));
   const ops = [];
@@ -1111,6 +1112,15 @@ function peImportDXF(text) {
     const l = sh.layer || '', pts = at(flat(sh)), base = { name: l || 'From DXF', face: face(l), depth: layerDepth(l), tool: peDefTool() };
     if (/GROOVE/i.test(l) && !sh.closed) { const w = l.match(/W(\d*\.?\d+)/i); ops.push({ ...base, type: 'groove', width: w ? r3(+w[1] * k) : 0.25, pts }); }
     else if (/POCKET/i.test(l) && sh.closed) ops.push({ ...base, type: 'pocket', pts });
+    // 0.64.672: a closed through cut (a slot or cut-out) is cut inside its line, not down the middle of it, which made every
+    // slot a bit wider than drawn; drawn counterclockwise its inside is to the left. Its bit is the biggest that reaches its
+    // tightest inside curve (a 1/16" dog bone means a 1/8" bit).
+    else if (sh.closed && /THRU|THROUGH|CUTOUT|CUT_OUT/i.test(l) && !/_LEFT|_RIGHT|_ON/i.test(l)) {
+      const P = flat(sh), ccw = shapeArea2(P) > 0, rads = sh.pts.map(p => p.bulge).filter(Boolean).length ? sh.pts.map((p, i) => { const nx = sh.pts[(i + 1) % sh.pts.length], b = Math.abs(p.bulge || 0), ch = Math.hypot(nx.x - p.x, nx.y - p.y) * k; return b && (p.bulge > 0) === ccw ? ch * (1 + b * b) / (4 * b) : Infinity; }) : [Infinity];
+      const rmin = Math.min(...rads), xs = P.map(p => p.x), ys = P.map(p => p.y), narrow = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+      const T = peTools(), fit = T.find(t => t.dia / 2 <= rmin + 1e-4 && t.dia < narrow - 1e-4) || T[T.length - 1];
+      ops.push({ ...base, type: 'path', closed: true, side: ccw ? 'left' : 'right', tool: fit.v, pts });
+    }
     else ops.push({ ...base, type: 'path', closed: sh.closed, side: /_LEFT/i.test(l) ? 'left' : /_RIGHT/i.test(l) ? 'right' : 'center', pts });
   });
   const groups = {}; d.circles.forEach(ci => { const key = r3(ci.r * 2 * k) + '|' + (ci.layer || ''); (groups[key] = groups[key] || []).push(ci); });
