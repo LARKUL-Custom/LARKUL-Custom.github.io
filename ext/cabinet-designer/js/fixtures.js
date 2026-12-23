@@ -1034,13 +1034,23 @@ function fixtWall3(w, g, wm, edges, only = fixtHole) {
   // houseHalf, keep: +1 the +z face's side) up to the lower wall's top.
   const halves = typeof houseHalf === 'function' ? (houseHalf(w) || []) : [];
   // 0.64.360: an end joined to another wall is mitered to meet it (wallEndCut, build.js); only square ends make a plain box.
-  const cs = wallEndCut(w, 'S'), ce = wallEndCut(w, 'E'), sq = cs.lo === -t / 2 && cs.hi === -t / 2 && ce.lo === L + t / 2 && ce.hi === L + t / 2;
+  // 0.64.700 (Ayden 2026-12-23, Tracy Argyle: "there is a big seam, i really dont want seams in my wall at all", "try and
+  // find a rule"): walls joined straight on (in line) read as one wall. Each stopped flat at the joint with an end face
+  // of its own, so the two faces met edge to edge from two meshes and a hairline showed down the wall, and each wall's
+  // texture started again from its own middle. Now at a straight joint the faces run a hair into the next wall (no crack),
+  // no end face is drawn where the next wall is as thick or thicker, and the texture is laid by the place along the wall
+  // line, so it runs on from one wall to the next.
+  const straight = end => { const j = wallJoinAt(w, end), c = wallEndCut(w, end), aJ = end === 'S' ? 0 : L; return !!j && c.lo === aJ && c.hi === aJ && (+j.k.thick || 0) >= t - 0.01; };
+  const stS = straight('S'), stE = straight('E'), HAIR = 0.02;
+  const cs = stS ? { lo: -HAIR, hi: -HAIR } : wallEndCut(w, 'S'), ce = stE ? { lo: L + HAIR, hi: L + HAIR } : wallEndCut(w, 'E'), sq = cs.lo === -t / 2 && cs.hi === -t / 2 && ce.lo === L + t / 2 && ce.hi === L + t / 2;
   const A0 = Math.min(cs.lo, cs.hi), A1 = Math.max(ce.lo, ce.hi);
   if (!holes.length && !halves.length && sq) return [box3(L + t, H, t, wm, 0, H / 2, 0, edges)];
   // 0.64.106 (Ayden 2026-11-30: "weird seams above doorways"): the pieces round a doorway meet with square edges (an eased
   // edge on each left a groove up the wall from each jamb) and their faces carry the wall's texture on from piece to
   // piece (each face's texture started at its own corner).
   const k = (wm.userData && wm.userData.texScale) || 24;
+  // 0.64.700: texture across the wall from the wall line's own zero (walls in line share it), not from this wall's middle.
+  const UO = L / 2 + w.x1 * g.u.x + w.y1 * g.u.y;
   // Every piece is also cut at the heights of every hole's top and bottom, so the pieces beside a doorway meet the ones
   // over it corner to corner (a piece edge running past another piece's corner leaves a hairline crack).
   const zs = [...new Set([...holes.flatMap(o => [o.z0, o.z1]), ...halves.map(o => o.z1)].filter(z => z > 0.01 && z < H - 0.01).map(z => Math.round(z * 1000) / 1000))].sort((a, b) => a - b);
@@ -1065,13 +1075,13 @@ function fixtWall3(w, g, wm, edges, only = fixtHole) {
     // numbers along that edge and no hairline shows between them; the faces' texture runs on from piece to piece.
     const X0 = a0 - L / 2, X1 = a1 - L / 2, Z = zh, Zb = -zl, pos = [], nor = [], uvs = [];
     const quad = (p, n, uv) => [0, 1, 2, 0, 2, 3].forEach(i => { pos.push(...p[i]); nor.push(...n); uvs.push(...uv[i]); });
-    const fu = (x, y, s) => [s * x / k, y / k];
+    const fu = (x, y, s) => [s * (x + UO) / k, y / k];
     quad([[X0, z0, Z], [X1, z0, Z], [X1, z1, Z], [X0, z1, Z]], [0, 0, 1], [fu(X0, z0, 1), fu(X1, z0, 1), fu(X1, z1, 1), fu(X0, z1, 1)]);
     quad([[X1, z0, -Zb], [X0, z0, -Zb], [X0, z1, -Zb], [X1, z1, -Zb]], [0, 0, -1], [fu(X1, z0, -1), fu(X0, z0, -1), fu(X0, z1, -1), fu(X1, z1, -1)]);
     if (!by(r => eq(r.z0, z1) && ov(r.a0, r.a1, a0, a1))) quad([[X0, z1, Z], [X1, z1, Z], [X1, z1, -Zb], [X0, z1, -Zb]], [0, 1, 0], [[X0 / k, Z / k], [X1 / k, Z / k], [X1 / k, -Zb / k], [X0 / k, -Zb / k]]);
     if (!by(r => eq(r.z1, z0) && ov(r.a0, r.a1, a0, a1))) quad([[X0, z0, -Zb], [X1, z0, -Zb], [X1, z0, Z], [X0, z0, Z]], [0, -1, 0], [[X0 / k, -Zb / k], [X1 / k, -Zb / k], [X1 / k, Z / k], [X0 / k, Z / k]]);
-    if (!by(r => eq(r.a0, a1) && ov(r.z0, r.z1, z0, z1))) quad([[X1, z0, Z], [X1, z0, -Zb], [X1, z1, -Zb], [X1, z1, Z]], [1, 0, 0], [[Z / k, z0 / k], [-Zb / k, z0 / k], [-Zb / k, z1 / k], [Z / k, z1 / k]]);
-    if (!by(r => eq(r.a1, a0) && ov(r.z0, r.z1, z0, z1))) quad([[X0, z0, -Zb], [X0, z0, Z], [X0, z1, Z], [X0, z1, -Zb]], [-1, 0, 0], [[-Zb / k, z0 / k], [Z / k, z0 / k], [Z / k, z1 / k], [-Zb / k, z1 / k]]);
+    if (!(stE && eq(a1, A1)) && !by(r => eq(r.a0, a1) && ov(r.z0, r.z1, z0, z1))) quad([[X1, z0, Z], [X1, z0, -Zb], [X1, z1, -Zb], [X1, z1, Z]], [1, 0, 0], [[Z / k, z0 / k], [-Zb / k, z0 / k], [-Zb / k, z1 / k], [Z / k, z1 / k]]);
+    if (!(stS && eq(a0, A0)) && !by(r => eq(r.a1, a0) && ov(r.z0, r.z1, z0, z1))) quad([[X0, z0, -Zb], [X0, z0, Z], [X0, z1, Z], [X0, z1, -Zb]], [-1, 0, 0], [[-Zb / k, z0 / k], [Z / k, z0 / k], [Z / k, z1 / k], [-Zb / k, z1 / k]]);
     // 0.64.360: the wall's two ends take their miters: each face stops where wallEndCut says, the end face turns to match.
     if (!sq) {
       const XS = A0 - L / 2, XE = A1 - L / 2, nS = [-t, cs.hi - cs.lo], nE = [t, -(ce.hi - ce.lo)], un = v => { const m = Math.hypot(v[0], v[1]) || 1; return [v[0] / m, v[1] / m]; }, uS = un(nS), uE = un(nE);
