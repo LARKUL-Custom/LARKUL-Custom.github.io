@@ -203,7 +203,36 @@ const metal3 = color => metal3[color] || (metal3[color] = new THREE.MeshStandard
 // shiny metal (needs the studio reflections); the plain look gets a satin metal that reads under its flat light, and
 // the pull gets the plain look's outline like every other part, so handles show without shadows or reflections.
 const pullPlain3 = {};
-function pullMat3(color) {
+// 0.64.687 (Ayden 2026-12-23, A29 rust iron): hardware with look 'rust' (Hardware › Surface) is rough cast iron with a
+// mottled rust, not polished metal, in every view (plain and Realistic, Walk, walk file, Photo, Blender).
+const rustMat3 = {};
+function rustTex3(cov) {
+  // Cast iron with rust (0.64.689, matched to the client's A29 photos): an even, matte rust with soft grey-brown shading
+  // (the iron showing; h.rust 0-1 = how much is rust, the pipe handles more than the bin pulls), fine streaks running
+  // down, and a fine grain. Light and dark only: the pull's finish colour (measured off its own photo) colours it.
+  const key = Math.round((cov >= 0 ? cov : 0.75) * 20) / 20;
+  if (rustTex3[key]) return rustTex3[key];
+  const n = 256, cv = document.createElement('canvas'); cv.width = cv.height = n; const x = cv.getContext('2d'), im = x.createImageData(n, n);
+  let sd = 11; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  const oct = (cx, cy) => { const v = new Float32Array(cx * cy).map(rnd), out = new Float32Array(n * n);
+    for (let y = 0; y < n; y++) for (let xx = 0; xx < n; xx++) { const fx = xx / n * cx, fy = y / n * cy, x0 = fx | 0, y0 = fy | 0, tx = fx - x0, ty = fy - y0, sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+      const at = (a, b) => v[(b % cy) * cx + (a % cx)]; out[y * n + xx] = (at(x0, y0) * (1 - sx) + at(x0 + 1, y0) * sx) * (1 - sy) + (at(x0, y0 + 1) * (1 - sx) + at(x0 + 1, y0 + 1) * sx) * sy; } return out; };
+  const a = oct(3, 3), b = oct(7, 7), st = oct(90, 5), st2 = oct(40, 3), f = oct(96, 96), mix = new Float32Array(n * n);
+  for (let i = 0; i < n * n; i++) mix[i] = 0.5 * a[i] + 0.5 * b[i];
+  const sorted = Float32Array.from(mix).sort(), cut = sorted[Math.min(n * n - 1, Math.floor((1 - key) * n * n))];
+  const IRON = [0.7, 0.68, 0.72];                                        // grey-brown where the iron shows
+  for (let i = 0; i < n * n; i++) {
+    const r = key >= 1 ? 1 : Math.max(0, Math.min(1, (mix[i] - cut) * 2.2 + 0.5));
+    const g = 0.9 + 0.08 * (a[i] - 0.5) + 0.05 * (st[i] - 0.5) + 0.03 * (st2[i] - 0.5) + 0.16 * (f[i] - 0.5) + 0.16 * (rnd() - 0.5);
+    for (let k = 0; k < 3; k++) im.data[i * 4 + k] = Math.max(0, Math.min(255, 255 * (IRON[k] + (1 - IRON[k]) * r) * g));
+    im.data[i * 4 + 3] = 255;
+  }
+  x.putImageData(im, 0, 0);
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace;
+  return (rustTex3[key] = t);
+}
+function pullMat3(color, h) {
+  if (h && h.look === 'rust') { const k = color + '|' + (+h.rust >= 0 ? +h.rust : ''); return rustMat3[k] || (rustMat3[k] = new THREE.MeshStandardMaterial({ color: new THREE.Color(color), map: rustTex3(+h.rust >= 0 && h.rust !== '' ? +h.rust : 0.75), roughness: 1, metalness: 0 })); }   // matte like rust
   if (R3) return metal3(color);
   return pullPlain3[color] || (pullPlain3[color] = new THREE.MeshStandardMaterial({ color: new THREE.Color(color), roughness: 0.45, metalness: 0.35 }));
 }
@@ -651,9 +680,9 @@ function cabinetMeshes0(c, opts = {}) {
     if (cutN) {
       const np = notchPts(pp.hw).map(([x, y]) => [fw / 2 + x, fh + y]).reverse();
       add(piece3([[0, 0], [fw, 0], [fw, fh], ...np, [0, fh]], ft, fmM, false, f.x0, f.z0, D));
-    } else doorMeshes(ds, framed, f, ft, fmM, L3(mat(ds.panelMat) || fm, fk), D, add);
+    } else doorMeshes(ds, framed, f, ft, fmM, L3(mat(ds.panelMat) || fm, fk), D, add, c.dins && typeof dinsHoles === 'function' ? dinsHoles(c, f, fronts, ds, framed) : null);
     if (pp) {
-      const L = Math.max(pp.hw.lengthMM * MM, 1), pm = pullMat3(pullColor(c, pp.hw));
+      const L = Math.max(pp.hw.lengthMM * MM, 1), pm = pullMat3(pullColor(c, pp.hw), pp.hw);
       const px = f.x0 + pp.x, py = f.z0 + pp.z, pz = D + ft + 0.55;
       if (pp.hw.notch && cutN) { /* cut into the front above */ }
       else if (pp.hw.notch) {
@@ -664,6 +693,8 @@ function cabinetMeshes0(c, opts = {}) {
       // 0.64.490: each pull in its own shape (pullshape.js: bar on posts, knob, cup, bail, ring, latch).
       } else pullSpots(pp).forEach(q => add(pullMesh3(q.hw, q.vertical, pm, f.x0 + q.x, f.z0 + q.z, D + ft), 'pulls'));
     }
+    // 0.64.688: a door grill or screen (doorins.js), on the door's face, its viewing door on the back.
+    if (c.dins && typeof dins3dFront === 'function') dins3dFront(c, f, fronts, ds, framed, ft, D, add);
     if (hwOn && typeof hw3dFront === 'function') hw3dFront(c, p, f, ft, D, add, o => host.add(o));
     if (f.type === 'drawer' && f.face) host.add(fg);
     else if (f.type === 'drawer') {
@@ -785,7 +816,7 @@ function endPanel3(add, look, sd, xIn, y0, h, z0, d, pt, M) {
   add(g); return true;
 }
 // Frame, panels and design grooves of one front, from the door designer's layout. z = D is the cabinet front.
-function doorMeshes(ds, framed, f, ft, fmM, panelM, D, add) {
+function doorMeshes(ds, framed, f, ft, fmM, panelM, D, add, holes) {
   const fw = f.x1 - f.x0, fh = f.z1 - f.z0, lay = doorLayout(ds, fw, fh, framed), X = x => f.x0 + x, Z = z => f.z0 + z;
   const box = (x0, z0, x1, z1, d, zc, m, edges) => add(box3(x1 - x0, z1 - z0, d, m, X((x0 + x1) / 2), Z((z0 + z1) / 2), zc, edges));
   // 0.64.277 (Ayden 2026-12-07: "all maple should be that way"): a framed door's stiles and rails are solid straight-grain wood;
@@ -793,7 +824,9 @@ function doorMeshes(ds, framed, f, ft, fmM, panelM, D, add) {
   const fmP = fmM; if (framed && R3 && typeof veneerFrameMat3 === 'function') fmM = veneerFrameMat3(fmM);
   const acr = panelAcross(ds, framed), pM = mm => acr ? grainAcross3(mm) : mm;
   if (!framed) {
-    add(box3(fw, fh, ft, pM(fmM), f.x0 + fw / 2, f.z0 + fh / 2, D + ft / 2));
+    // 0.64.688: a hole cut through it (a door grill's, doorins.js) is cut through the drawn door too, so you see in
+    if (holes && holes.length) add(piece3([[0, 0], [fw, 0], [fw, fh], [0, fh]], ft, pM(fmM), false, f.x0, f.z0, D, holes));
+    else add(box3(fw, fh, ft, pM(fmM), f.x0 + fw / 2, f.z0 + fh / 2, D + ft / 2));
   } else {
     // 0.64.272 (Ayden 2026-12-07: "a lot of the regular door rails dont split like traditional doors and dont have the grain
     // follow the rails"): a wood-look frame (a stained or clear wood picture in Realistic) is drawn as stiles and rails with
@@ -830,9 +863,15 @@ function doorMeshes(ds, framed, f, ft, fmM, panelM, D, add) {
       // two-piece: then straight down to the panel set in from the back).
       const bw = fl.pt !== 'glass' && ds.insideProfile === 'bevel' ? Math.min(+ds.bevelW || 0.25, w / 4, h / 4) : 0;
       if (bw > 0) add(bevel3(X(fl.x0), Z(fl.z0), X(fl.x1), Z(fl.z1), bw, D + ft, routed ? D + ft - pd : D + ft * 0.35 + 0.125, fmM));
-      if (routed && fl.pt === 'insert') { const pt = ds.type === 'twopiece' ? Math.min(ft - 0.1, (mat(ds.panelMat) || {}).thick || 0.375) : 0.25; return box(fl.x0, fl.z0, fl.x1, fl.z1, pt, D + pt / 2 + (ds.type === 'twopiece' ? 0 : 0.125), panelM, true); }
+      if (routed && fl.pt === 'insert') { const pt = ds.type === 'twopiece' ? Math.min(ft - 0.1, (mat(ds.panelMat) || {}).thick || 0.375) : 0.25, z0 = D + (ds.type === 'twopiece' ? 0 : 0.125);
+        const hin = (holes || []).filter(h => h.every(([x, z]) => x > fl.x0 && x < fl.x1 && z > fl.z0 && z < fl.z1));
+        if (hin.length) return add(piece3([[fl.x0, fl.z0], [fl.x1, fl.z0], [fl.x1, fl.z1], [fl.x0, fl.z1]], pt, panelM, false, f.x0, f.z0, z0, hin));
+        return box(fl.x0, fl.z0, fl.x1, fl.z1, pt, z0 + pt / 2, panelM, true); }
       const back = routed ? ft - pd : 0.25, zc = routed ? D + back / 2 : D + ft * 0.35;
-      box(fl.x0, fl.z0, fl.x1, fl.z1, back, zc, pM(routed ? fmP : panelM), !routed);
+      // 0.64.688: a door grill's hole inside this opening is cut through its panel (doorins.js)
+      const hin = (holes || []).filter(h => h.every(([x, z]) => x > fl.x0 && x < fl.x1 && z > fl.z0 && z < fl.z1));
+      if (hin.length) add(piece3([[fl.x0, fl.z0], [fl.x1, fl.z0], [fl.x1, fl.z1], [fl.x0, fl.z1]], back, pM(routed ? fmP : panelM), false, f.x0, f.z0, zc - back / 2, hin));
+      else box(fl.x0, fl.z0, fl.x1, fl.z1, back, zc, pM(routed ? fmP : panelM), !routed);
       if (fl.pt === 'raised' && r > 0.2) box(fl.x0 + r, fl.z0 + r, fl.x1 - r, fl.z1 - r, routed ? ft - 0.05 : ft * 0.75, routed ? D + (ft - 0.05) / 2 : D + ft * 0.4, pM(routed ? fmP : panelM), true);
     });
   }
@@ -861,8 +900,10 @@ function bevel3(x0, y0, x1, y1, bw, zTop, zBot, m) {
 }
 // One flat piece of a door frame from its outline [[x, z], ...] (front-local inches), placed with its back on D. The grain runs
 // up, or across for a rail. Eased edges in Realistic, like the one-piece frame.
-function piece3(pts, ft, m, across, x0, z0, D) {
+function piece3(pts, ft, m, across, x0, z0, D, holes) {
   const V = (x, y) => new THREE.Vector2(x, y), sh = new THREE.Shape(pts.map(([x, z]) => V(x, z)));
+  // 0.64.688: holes cut through it (outlines in the same coordinates as pts), like a door grill's hole
+  if (holes) holes.forEach(h => sh.holes.push(new THREE.Path(h.map(([x, z]) => V(x, z)))));
   const r = R3 && !BEVEL3.off && !m.transparent ? Math.min(EDGE3.piece, ft / 6) : 0;
   const g = new THREE.ExtrudeGeometry(sh, r ? { depth: ft - 2 * r, bevelEnabled: true, bevelThickness: r, bevelSize: r, bevelOffset: -r, bevelSegments: EDGE3.seg, curveSegments: 1 } : { depth: ft, bevelEnabled: false, curveSegments: 1 });
   if (r) { g.translate(0, 0, r); if (typeof creaseNormals3 === 'function') creaseNormals3(g); }

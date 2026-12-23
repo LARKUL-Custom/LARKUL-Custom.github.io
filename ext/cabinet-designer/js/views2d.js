@@ -1499,6 +1499,7 @@ function frontsSVG(c, ex, by, opts = {}) {
     if (!framed && panelAcross(ds, framed) && texURL(fm)) s += `<rect class="ev-front nss" x="${x}" y="${y}" width="${w}" height="${h}" style="fill:url(#txr-${fm.id})"/>`;
     s += doorFaceSVG(ds, framed, x, y, w, h, fm);
     if (typeof vGlassInside === 'function') s += vGlassInside(c, f, ds, x, y, w, h);
+    if (c.dins && typeof dinsSVG === 'function' && !f.face) s += dinsSVG(c, f, fr, ds, framed, x, y, w, h);
     if (f.type === 'door' && !opts.noSwing) {
       const hx = f.hinge === 'L' ? x : x + w, ox = f.hinge === 'L' ? x + w : x;
       // 0.64.341: the swing lines of a door with fronts riding on it run over them too (reachZ0..reachZ1).

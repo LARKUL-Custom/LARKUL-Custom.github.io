@@ -20,6 +20,9 @@ const VENEER = {
   ash: { n: 'Ash', f: 'Ash', size: 39.4, ref: '#d8c3a0', src: 'ash_veneer' },
   birch: { n: 'Birch', f: 'Birch', size: 39.4, ref: '#dcc19a', src: 'oak_veneer_03', stand: 1 },
   alder: { n: 'Alder', f: 'Alder', size: 39.4, ref: '#c99a70', src: 'okoume_veneer', stand: 1 },
+  // 0.64.684 (Ayden 2026-12-23, Tracy Argyle stairs: "i wish the texture of the wood was better"): knotty alder cut from
+  // real photos (a soft-grained board with real knots set in; tools/knotty-alder.py), like the site photos' stairs.
+  knottyAlder: { n: 'Knotty alder', f: 'Knotty Alder', size: 18, ref: '#c99a70', src: 'pexels 82256 + 129733 (tools/knotty-alder.py)', stand: 1 },
   hickory: { n: 'Hickory', f: 'Hickory', size: 39.4, ref: '#c8a378', src: 'natural_walnut_veneer', stand: 1 },
   // 0.64.342 (Ayden 2026-12-11: a customer's "reclaimed lumber beams" island legs and a rustic reclaimed plank top): one
   // weathered barnwood board face (Poly Haven rough_wood), and 8 planks of it side by side with eased edges and dark seams

@@ -564,7 +564,7 @@ function apPull(c, fx, q, fr) {
 // otherwise a plain bar on posts standing off the front face (at depth d).
 function apPullMeshes(p, d, M, add, c) {
   if (p.hw) {
-    const pm = pullMat3(typeof pullColor === 'function' ? pullColor(c, p.hw) : p.hw.finish || '#333333'), L = p.len, z = d + 0.55;
+    const pm = pullMat3(typeof pullColor === 'function' ? pullColor(c, p.hw) : p.hw.finish || '#333333', p.hw), L = p.len, z = d + 0.55;
     add(pullMesh3(p.hw, !!p.vert, pm, p.x, p.z, z - 0.55));
     return;
   }

@@ -29,7 +29,7 @@ function groupedOptions(items, id) {
 
 /* L2: the library tools beside the picker: copy, rename, group, move up/down, A-Z, delete, export and import. */
 const LIB_REFS = { doorT: ['dtpl', () => S.doorTemplates], panel: ['panel', () => S.panels], top: ['top', () => S.countertops], mold: ['mold', () => S.moldings], ptpl: ['ptpl', () => S.partTemplates], mat: ['mat', () => S.materials], eb: ['eb', () => S.edgebands] };
-function libRef(key) { if (LIB_REFS[key]) return LIB_REFS[key]; if (/^hw-/.test(key)) return ['hw', () => S.hardware, h => h.kind === key.slice(3)]; return null; }
+function libRef(key) { if (LIB_REFS[key]) return LIB_REFS[key]; if (key === 'hw-all') return ['hw', () => S.hardware, h => !!(h && h.kind)]; if (/^hw-/.test(key)) return ['hw', () => S.hardware, h => h.kind === key.slice(3)]; return null; }
 function libTools(key, items, label) {
   const r = libRef(key); if (!r || !items.length) return '';
   const id = ui.pick && ui.pick[key] || items[0].id, cur = items.find(x => x.id === id) || items[0], groups = [...new Set(r[1]().map(x => x.group).filter(Boolean))].sort();
@@ -80,7 +80,7 @@ async function libImport(key, file) {
 // Adds items to a library (from a file or from Ask Claude). Ids and names that are taken get new ones; the last one added is picked.
 function libAddItems(key, list) {
   const r = libRef(key); if (!r) return 0;
-  const kind = /^hw-/.test(key) ? key.slice(3) : null, ok = list.filter(x => x && typeof x === 'object' && (!kind || x.kind === kind));
+  const kind = /^hw-/.test(key) && key !== 'hw-all' ? key.slice(3) : null, ok = list.filter(x => x && typeof x === 'object' && (!kind || x.kind === kind));
   if (!ok.length) return 0;
   mutate(() => { const arr = r[1](); ok.forEach(x => { const c = JSON.parse(JSON.stringify(x)); if (!c.id || arr.some(y => y.id === c.id)) c.id = uid(String(c.id || r[0]).split('-')[0] || r[0]); if (arr.some(y => y.name === c.name)) c.name += ' (imported)'; arr.push(c); pickState().pick[key] = c.id; }); });
   return ok.length;

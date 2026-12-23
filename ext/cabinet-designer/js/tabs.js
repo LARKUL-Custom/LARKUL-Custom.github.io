@@ -816,16 +816,21 @@ function renderPanels() {
 /* ---------- Hardware ---------- */
 const HOLE_REFS = [{ v: 'set', l: 'Runner hole # (per length)' }, { v: 'front', l: 'From cabinet front' }, { v: 'mid32', l: 'Middle 32 mm hole' }, { v: 'rear32', l: 'Last 32 mm hole' }, { v: 'slideEnd', l: 'Back from slide end' }];
 // Hardware page, like Materials: a tab per kind, the list of that kind on the left, the picked one beside it.
-const HW_ICONS = { slide: ['shelf', 'teal'], hinge: ['door', 'violet'], pull: ['magnet', 'amber'], shelfpin: ['list', 'blue'], joint: ['join', 'rose'], leg: ['down', 'green'], rod: ['ruler', 'teal'], other: ['box', 'slate'] };
+const HW_ICONS = { all: ['list', 'slate'], slide: ['shelf', 'teal'], hinge: ['door', 'violet'], pull: ['magnet', 'amber'], shelfpin: ['list', 'blue'], joint: ['join', 'rose'], leg: ['down', 'green'], rod: ['ruler', 'teal'], grill: ['gridsplit', 'amber'], other: ['box', 'slate'] };
+// 0.64.681 (Ayden 2026-12-23): an All tab with every item, and each list grouped by category or by who sells it (hwsort.js).
 function hwTabs(k) {
-  return `<div class="mlx-tabs hw-tabs" role="tablist">${HW_KINDS.map(([kk, l]) => `<button role="tab" data-act="hw-kind" data-id="${kk}" aria-selected="${kk === k}">${icon(HW_ICONS[kk][0])}<span>${l}</span><span class="ct">${hwOf(kk).length}</span></button>`).join('')}</div>`;
+  return `<div class="mlx-tabs hw-tabs" role="tablist">${[['all', 'All hardware'], ...HW_KINDS].map(([kk, l]) => `<button role="tab" data-act="hw-kind" data-id="${kk}" aria-selected="${kk === k}">${icon(HW_ICONS[kk][0])}<span>${l}</span><span class="ct">${kk === 'all' ? S.hardware.length : hwOf(kk).length}</span></button>`).join('')}</div>`;
 }
 function hwList(k, items) {
-  const id = items.length ? pickId('hw-' + k, items) : '', key = 'hw-' + k;
+  const key = 'hw-' + k, id = items.length ? pickId(key, items) : '', all = k === 'all', by = ['seller', 'size'].includes(ui.hwGroup) ? ui.hwGroup : 'cat';
   const used = h => { try { return allCabs().filter(c => JSON.stringify([c.slide, c.hinge, c.pull, cabSet(c, 'slide'), cabSet(c, 'hinge'), cabSet(c, 'pull')]).includes('"' + h.id + '"')).length; } catch (_) { return 0; } };
-  const [ic, tone] = HW_ICONS[k] || HW_ICONS.other;
-  return `<div class="cardbody libtree"><div class="mlx-tools"><button class="btn sm" data-act="lp-expall" data-id="${key}">${icon('download')}Export</button><label class="btn sm">${icon('upload')}Import<input type="file" class="lp-imp" data-key="${key}" accept=".json,application/json" hidden></label>${aiAskBtn(key)}</div>
-    ${items.map(h => { const n = used(h); return `<button class="mli hwli tone-${tone}${h.id === id ? ' on' : ''}" data-act="hw-sel" data-id="${h.id}" data-drag="hw:${h.id}"><span class="ln-ic">${icon(ic)}</span><span><b>${esc(h.name)}</b><small>${esc(h.notes || '')}${n ? `${h.notes ? ' · ' : ''}${n} cabinet${n === 1 ? '' : 's'}` : ''}</small></span></button>`; }).join('') || '<div class="note show">None yet.</div>'}</div>`;
+  const row = h => { const n = used(h), [ic, tone] = HW_ICONS[all ? (h.kind || 'other') : k] || HW_ICONS.other, sub = [by === 'seller' ? hwCatOf(h) : hwSeller(h), h.notes, n ? `${n} cabinet${n === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
+    return `<button class="mli hwli tone-${tone}${h.id === id ? ' on' : ''}" data-act="hw-sel" data-id="${h.id}" data-drag="hw:${h.id}"><span class="ln-ic">${icon(ic)}</span><span><b>${esc(h.name)}</b><small>${esc(sub)}</small>${hwSizeMissing(h).length ? '<small class="hw-miss">Sizes missing</small>' : ''}</span></button>`; };
+  const groups = hwGroups(items, by, all);
+  return `<div class="cardbody libtree"><div class="mlx-tools"><button class="btn sm" data-act="lp-expall" data-id="${key}">${icon('download')}Export</button><label class="btn sm">${icon('upload')}Import<input type="file" class="lp-imp" data-key="${key}" accept=".json,application/json" hidden></label>${all ? '' : aiAskBtn(key)}</div>
+    <div class="seg hw-by" role="group" aria-label="Group by"><button data-act="hw-group" data-id="cat" aria-pressed="${by === 'cat'}">By category</button><button data-act="hw-group" data-id="seller" aria-pressed="${by === 'seller'}">By who sells it</button><button data-act="hw-group" data-id="size" aria-pressed="${by === 'size'}">Sizes missing</button></div>
+    ${groups.map(([g, list]) => `<div class="hw-grp"><span>${esc(g)}</span><span class="ct">${list.length}</span></div>${list.map(row).join('')}`).join('') || '<div class="note show">None yet.</div>'}
+    ${all ? `<button class="btn sm hw-sweep" data-act="hw-sweep" title="Read every saved job and add the hardware the shop library hasn't got">${icon('download')}Save every job's hardware to the shop library</button>` : ''}</div>`;
 }
 // Hinge placement: three sample doors with the hinges measured from the door's top and bottom,
 // and the cabinet side beside each one with its plates on the same lines.
@@ -864,13 +869,15 @@ function hwTiles(k, h) {
     case 'joint': return T('violet', 'join', money(+h.cost || 0), 'Each') + T('teal', 'ruler', (h.female || {}).dia ?? '', 'Female hole') + T('amber', 'ruler', (h.male || {}).dia ?? '', 'Male hole') + T('green', 'check', yes(S.job.defaults.jointU === h.id || S.job.defaults.jointF === h.id), 'Used for this job');
     case 'leg': return T('green', 'down', money(+h.cost || 0), 'Each') + T('teal', 'ruler', `${h.width ?? ''} × ${h.depth ?? ''}`, 'Leg size') + T('amber', 'ruler', h.inToe ?? '', 'Inset at toe') + T('blue', 'check', yes(S.job.defaults.leg === h.id), 'Used for this job');
     case 'rod': return T('green', 'tag', +h.perFt > 0 ? money(+h.perFt) + '/ft' : 'No price', 'Cost per foot') + T('blue', 'check', yes((S.job.defaults.rod || (hwOf('rod')[0] || {}).id) === h.id), 'Used for this job');
+    case 'grill': return typeof dinsHwTiles === 'function' ? dinsHwTiles(h, T) : '';
     default: return T('blue', 'box', h.feet ? 'Feet' : (h.perCabinet ?? 1), h.feet ? 'Counted as cabinet feet' : 'Per cabinet') + T('green', 'tag', money(+h.cost || 0), 'Each') + T('teal', 'list', [].concat(h.cats || []).join(', ') || 'All', 'Cabinet types');
   }
 }
 function renderHardware() {
-  const k = ui.hwKind || 'slide', items = hwOf(k);
+  const tab = ui.hwKind || 'slide', all = tab === 'all', items = all ? S.hardware.filter(h => h && h.kind) : hwOf(tab);
   const num = (R, key, label, unit, val) => `<label class="f"><span>${label}${unit ? ` <span class="muted">(${unit})</span>` : ''}</span>${ctl(R, key, val, 'num', { label })}</label>`;
-  const body = picked('hw-' + k, items).map(h => {
+  const body = picked('hw-' + tab, items).map(h => {
+    const k = all ? h.kind : tab;
     const R = 'hw:' + h.id; let inner = '', prev = ''; const figs = [];
     if (k === 'slide') {
       const c = sampleCab({ slide: h.id, rows: [{ type: 'drawer', h: '*', count: 1 }, { type: 'drawer', h: '*', count: 1 }, { type: 'drawer', h: '*', count: 1 }], libParams: { shelfCount: 0 }, w: 18 });
@@ -904,7 +911,7 @@ function renderHardware() {
     } else if (k === 'pull') {
       // 0.64.490: its shape and real size (pullshape.js), drawn that way in 3D, Walk, walk files and elevations.
       const pd = typeof pullDims === 'function' ? pullDims(h) : { H: 0, P: 0 };
-      inner = `<div class="autogrid"><label class="f"><span>Shape</span>${ctl(R, 'shape', typeof pullShapeOf === 'function' ? pullShapeOf(h) : 'bar', 'select', { label: 'Shape', options: (typeof PULL_SHAPES !== 'undefined' ? PULL_SHAPES : []).map(([v, l]) => ({ v, l })) })}</label>${num(R, 'ccMM', 'Hole spacing (0 = knob)', 'mm', h.ccMM)}${num(R, 'lengthMM', 'Overall length (knob: Ø)', 'mm', h.lengthMM)}${num(R, 'hMM', 'Height', 'mm', +h.hMM || Math.round(pd.H * 25.4))}${num(R, 'projMM', 'Stands out', 'mm', +h.projMM || Math.round(pd.P * 25.4))}${num(R, 'holeDiaMM', 'Hole Ø', 'mm', h.holeDiaMM)}<label class="f"><span>Finish</span>${ctl(R, 'finish', h.finish, 'color', { label: 'Finish' })}</label></div>${h.maker || h.sku ? `<div class="note">${esc([h.maker, h.sku, h.finishName].filter(Boolean).join(' · '))}</div>` : ''}
+      inner = `<div class="autogrid"><label class="f"><span>Shape</span>${ctl(R, 'shape', typeof pullShapeOf === 'function' ? pullShapeOf(h) : 'bar', 'select', { label: 'Shape', options: (typeof PULL_SHAPES !== 'undefined' ? PULL_SHAPES : []).map(([v, l]) => ({ v, l })) })}</label>${num(R, 'ccMM', 'Hole spacing (0 = knob)', 'mm', h.ccMM)}${num(R, 'lengthMM', 'Overall length (knob: Ø)', 'mm', h.lengthMM)}<label class="f"><span>Height <span class="muted">(mm)</span></span>${ctl(R, 'hMM', +h.hMM > 0 ? h.hMM : '', 'num', { label: 'Height', ph: 'drawn ' + Math.round(pd.H * 25.4) })}</label><label class="f"><span>Stands out <span class="muted">(mm)</span></span>${ctl(R, 'projMM', +h.projMM > 0 ? h.projMM : '', 'num', { label: 'Stands out', ph: 'drawn ' + Math.round(pd.P * 25.4) })}</label>${num(R, 'holeDiaMM', 'Hole Ø', 'mm', h.holeDiaMM)}<label class="f"><span>Finish</span>${ctl(R, 'finish', h.finish, 'color', { label: 'Finish' })}</label><label class="f"><span>Surface</span>${ctl(R, 'look', h.look || '', 'select', { label: 'Surface', options: [{ v: '', l: 'Smooth metal' }, { v: 'rust', l: 'Rough cast iron (rust)' }] })}</label></div>${h.maker || h.sku ? `<div class="note">${esc([h.maker, h.sku, h.finishName].filter(Boolean).join(' · '))}</div>` : ''}
         <label class="checkrow">${ctl(R, 'notch', !!h.notch, 'bool', { label: 'U notch cut in the front' })} U notch cut in the front (no pull: Overall length is its width)</label>${h.notch ? `<div class="autogrid">${num(R, 'notchMM', 'Notch depth', 'mm', h.notchMM || Math.round((+h.lengthMM || 76) * 0.6))}<label><span>Notch shape</span>${ctl(R, 'notchShape', h.notchShape || '', 'select', { label: 'Notch shape', options: [{ v: '', l: 'Round bottom' }, { v: 'square', l: 'Square bottom' }] })}</label></div>` : ''}
         <div class="note">Where pulls land on each front is set in the door template (Doors tab).</div>`;
       const c = sampleCab({ doorT: S.doorTemplates[0].id, pull: h.id, w: 21 });
@@ -945,6 +952,10 @@ function renderHardware() {
     } else if (k === 'rod') {
       inner = `<div class="autogrid">${fld('Cost per foot', R, 'perFt', h.perFt, 'num')}</div>
         <div class="note">Every closet rod (Closet rod inserts and Mozaik closet rods) is listed with its length and priced by the foot. Which rod a job or room uses: Settings › Templates and hardware › Cabinet and panels › Closet rods.</div>`;
+    } else if (k === 'grill' && typeof dinsHwFields === 'function') {
+      // 0.64.688: a door grill or screen (doorins.js); where it goes on doors is a job's Door grill style.
+      inner = dinsHwFields(h, R, fld, ctl);
+      figs.push(['On a door', dinsDoorSVG({ at: 'top', from: 3, across: 'mid', rot: 0, cut: true }, h, 190), 'A 15" × 30" door, 3" below the top rail']);
     } else {
       inner = `<label class="checkrow">${ctl(R, 'feet', h.feet, 'bool', { label: 'Cabinet feet' })} These are the cabinet feet (counted from the Feet per cabinet setting)</label>${h.feet ? '' : `<div class="autogrid">${fld('Per cabinet', R, 'perCabinet', h.perCabinet, 'int')}</div>`}${fld('Cabinet types (Base, Wall, Tall)', R, 'cats', [].concat(h.cats || []).join(', '), 'text', { wide: true })}<div class="note">Counted into the hardware list for every matching cabinet.</div>`;
     }
@@ -953,16 +964,17 @@ function renderHardware() {
     const parts = inner.split(/<div class="eyebrow">([\s\S]*?)<\/div>/); ui.hwOpen = ui.hwOpen || {};
     inner = parts[0] + parts.slice(1).map((x, j, a) => j % 2 ? '' : `<details class="hwx-fold"${ui.hwOpen[x.replace(/<[^>]+>/g, '')] ? ' open' : ''}><summary>${x}</summary><div class="hwx-fbody">${a[j + 1] || ''}</div></details>`).join('');
     return `<div class="hwx3" data-drag="hw:${h.id}">
-      <div class="card plx-pic hwx-picc">${cardHead(esc(h.name), `${dupBtn('hw-dup', h.id)}${delBtn('hw-del', h.id, items.length < 2 && k !== 'other')}`)}
+      <div class="card plx-pic hwx-picc">${cardHead(esc(h.name), `${dupBtn('hw-dup', h.id)}${delBtn('hw-del', h.id, hwOf(k).length < 2 && k !== 'other')}`)}
         ${figs.length > 1 ? `<div class="hwx-seg"><div class="seg">${figs.map((f, i) => `<button data-act="hw-pv" data-id="${i}" aria-pressed="${i === fi}">${f[0]}</button>`).join('')}</div></div>` : ''}
         <div class="hwx-pv">${figs.length ? `<div class="preview">${figs[fi][1]}</div><div class="hwx-cap">${esc(figs[fi][2] || '')}</div>` : prev || `<div class="hwx-ic">${icon(hic)}</div>`}</div>
         <div class="edx-stats plx-stats mlx-stats">${hwTiles(k, h)}</div></div>
       <div class="card hwcard hwx-props${ui.hwHelp ? ' help' : ''}">${cardHead('Settings', `<button class="btn sm${ui.hwHelp ? ' on' : ''}" data-act="hw-help" aria-pressed="${!!ui.hwHelp}" title="Show or hide the explanations">?</button>`)}
-        <div class="cardbody"><div class="stack">${fld('Name', R, 'name', h.name, 'text', { wide: true })}${k === 'joint' ? '' : `<label class="checkrow">${ctl(R, 'ownerFurnished', !!h.ownerFurnished, 'bool', { label: 'Owner supplies it' })} Owner supplies it (no cost on the job; still drilled and installed)</label>`}${inner}<div class="note">Hardware drives part sizes and drilling: change a hole here and every cabinet using it updates. Starting numbers are typical published values; check them against the maker's spec sheet.</div></div></div></div></div>`;
+        <div class="cardbody"><div class="stack">${fld('Name', R, 'name', h.name, 'text', { wide: true })}${hwSortFields(R, h)}${hwSizeBoxes(R, h)}${k === 'joint' ? '' : `<label class="checkrow">${ctl(R, 'ownerFurnished', !!h.ownerFurnished, 'bool', { label: 'Owner supplies it' })} Owner supplies it (no cost on the job; still drilled and installed)</label>`}${inner}<div class="note">Hardware drives part sizes and drilling: change a hole here and every cabinet using it updates. Starting numbers are typical published values; check them against the maker's spec sheet.</div></div></div></div></div>`;
   }).join('');
-  $('#tab-hardware').innerHTML = `<div class="pagehead"><div><h2>Hardware</h2></div><button class="btn primary" data-act="hw-add" data-id="${k}">${icon('plus')}Add ${HW_KINDS.find(x => x[0] === k)[1].toLowerCase().replace(/s$/, '').replace('pulls and knob', 'pull')}</button></div>
-  ${hwTabs(k)}
-  <div class="plx mlx hwx"><div class="card plx-list">${hwList(k, items)}</div><div class="hwx-main">${body || `<div class="card rlx-empty"><div class="rlx-art">${icon((HW_ICONS[k] || HW_ICONS.other)[0])}</div><h3>No ${esc(HW_KINDS.find(x => x[0] === k)[1].toLowerCase())} yet</h3><p>Anything here is counted into the hardware list for every matching cabinet.</p><button class="btn primary" data-act="hw-add" data-id="${k}">${icon('plus')}Add one</button></div>`}</div></div>`;
+  const k = all ? 'other' : tab, kl = all ? 'Hardware' : HW_KINDS.find(x => x[0] === k)[1];
+  $('#tab-hardware').innerHTML = `<div class="pagehead"><div><h2>Hardware</h2></div><button class="btn primary" data-act="hw-add" data-id="${k}">${icon('plus')}Add ${kl.toLowerCase().replace(/s$/, '').replace('pulls and knob', 'pull').replace('door grills and screen', 'door grill or screen')}</button></div>
+  ${hwTabs(tab)}
+  <div class="plx mlx hwx"><div class="card plx-list">${hwList(tab, items)}</div><div class="hwx-main">${body || `<div class="card rlx-empty"><div class="rlx-art">${icon((HW_ICONS[tab] || HW_ICONS.other)[0])}</div><h3>No ${esc(kl.toLowerCase())} yet</h3><p>Anything here is counted into the hardware list for every matching cabinet.</p><button class="btn primary" data-act="hw-add" data-id="${k}">${icon('plus')}Add one</button></div>`}</div></div>`;
 }
 
 /* ---------- Countertops ---------- */

@@ -352,7 +352,7 @@ const insertType = id => INSERT_TYPES.find(t => t.id === id) || INSERT_TYPES[INS
 // It stays on the hardware list by name, at $0, and the Quote check does not ask for its cost.
 const APPLIANCE_RE = /\b(wolf|sub-?zero|miele|thermador|bosch|viking|monogram|kitchenaid|jenn-?air|frigidaire|samsung|lg|fisher\s*(&|and)?\s*paykel|dacor|bertazzoni|u-line|zline|sharp|whirlpool|electrolux|speed\s*queen|ge\s+(profile|cafe|café|appliances)|caf[eé]\s+appliances|true\s+residential|perlick|marvel|scotsman|asko|gaggenau|la\s*cornue|bluestar|smeg)\b|warming\s+drawer|microwave|\boven\b|refrigerat|\bfridge\b|\bfreezer\b|dish\s*washer|ice\s*maker|wine\s*(cooler|fridge|column)|beverage\s*(center|cooler|fridge)|coffee\s*(system|maker|machine)|\bwasher\b|\bdryer\b|cook\s*top|\brange\b|hood\s*(insert|liner|blower)/i;
 const isApplianceName = n => APPLIANCE_RE.test(String(n || ''));
-const HW_KINDS = [['slide', 'Drawer slides'], ['hinge', 'Hinges'], ['pull', 'Pulls and knobs'], ['shelfpin', 'Shelf pins'], ['joint', 'Joint templates'], ['leg', 'Legs'], ['rod', 'Closet rods'], ['other', 'Other hardware']];
+const HW_KINDS = [['slide', 'Drawer slides'], ['hinge', 'Hinges'], ['pull', 'Pulls and knobs'], ['shelfpin', 'Shelf pins'], ['joint', 'Joint templates'], ['leg', 'Legs'], ['rod', 'Closet rods'], ['grill', 'Door grills and screens'], ['other', 'Other hardware']];
 // 0.64.395 (Ayden 2026-12-12/14, Argil (2) Master Closet: "plain wood rods, any wood, $4 a ft"; Hardware Resources sells only
 // metal ones): closet rods are hardware priced by the foot (perFt). The job's or room's Closet rods pick (Settings ›
 // Templates and hardware › Cabinet and panels) is the rod every closet rod in it is: a Closet rod insert and a Mozaik

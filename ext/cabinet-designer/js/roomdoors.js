@@ -465,7 +465,7 @@ function doorLeaves3(f, grp, T, a0, a1, z0, z1, m) {
       const fm = mat(ds.mat) || cm, ft = Math.min(th, fm.thick || 0.75), fk = frontKey(pf), M = mm => m.hot || mat3(texLook(mm, fk, c));
       const add = o => inner.add(o), fz = { ...pf, z0: sp.lo + pf.z0, z1: sp.lo + pf.z1 };
       doorMeshes(ds, framed, fz, ft, M(fm), M(mat(ds.panelMat) || fm), -ft / 2, add);
-      if (pull) { const q = Math.max(1, (pull.hw.lengthMM || 0) * MM), pm = m.hot || pullMat3(pullColor(c, pull.hw)), x = pf.x1 - pull.d, y = sp.lo + pf.z0 + pull.z;
+      if (pull) { const q = Math.max(1, (pull.hw.lengthMM || 0) * MM), pm = m.hot || pullMat3(pullColor(c, pull.hw), pull.hw), x = pf.x1 - pull.d, y = sp.lo + pf.z0 + pull.z;
         add(pullMesh3(pull.hw, pull.vertical !== false && !!pull.hw.ccMM, pm, x, y, ft / 2)); }
     });
     inner.scale.set(dir < 0 ? -1 : 1, 1, out); g.add(inner);

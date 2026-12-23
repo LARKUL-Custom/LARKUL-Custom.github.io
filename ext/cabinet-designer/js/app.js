@@ -915,7 +915,7 @@ function showCtx(id, x, y) {
   // the top that was clicked, copy/cut/paste/duplicate, delete). Everything else sits under "More", which opens in place.
   const topHere = ui.ctxTop && typeof ctjSideName === 'function' ? (() => { const [k, p] = ui.ctxTop.split('|'), r = countertopRuns().find(q => q.key === k); return r ? `<button role="menuitem" data-act="tsel-pick" data-id="${esc(k)}">Move or size the countertop</button>` + `<button role="menuitem" data-act="ctj-side" data-id="${esc(ui.ctxTop)}">Countertop: ${ctjSideName(r, p).toLowerCase()}</button>` : ''; })() : '';
   const more = item('light-draw-one', cabStrips(id).some(x => x.where === stripWhereFor(c)) ? 'Remove LED strip' : 'Add LED strip', ` data-kb="${esc((STRIP_SPOTS.find(x => x.v === stripWhereFor(c)) || {}).l || '')}"`) + (cabStrips(id).length ? item('light-copy', 'Copy its lights') : '') + (lightClip && lightClip.length ? item('light-paste', `Paste lights (${lightClip.length})`) : '')
-    + (hasFace(c) ? item('multi-faces', 'Faces…') + item('multi-doors', 'Door style…') + item('multi-panels', 'Door panels (glass…)…') : '')
+    + (hasFace(c) ? item('multi-faces', 'Faces…') + item('multi-doors', 'Door style…') + item('multi-panels', 'Door panels (glass…)…') + (typeof showDinsMenu === 'function' ? item('multi-dins', 'Door grills…') : '') : '')
     + (typeof splitTargets === 'function' && splitTargets(c, null).some(t => t.info) ? item('spl-open', 'Split vertical or horizontal…') : '')
     + (toeSkinable(c) ? item('toe-toggle', toeSkinIsOn(c) ? 'Toe skin off' : 'Add toe skin') : '')
     + item('te-start', 'Edit top shape here')
@@ -1663,14 +1663,16 @@ document.addEventListener('click', e => {
     case 'hw-kind': ui.hwKind = id; ui.hwPv = 0; renderHardware(); break;
     case 'hw-pv': ui.hwPv = +id; renderHardware(); break;
     case 'ins-view': ui.insView = id; renderInserts(); break;
-    case 'hw-sel': { const h = hw(id); if (h) pickState().pick['hw-' + h.kind] = id; renderHardware(); break; }
+    case 'hw-sel': { const h = hw(id); if (h) { pickState().pick['hw-' + h.kind] = id; pickState().pick['hw-all'] = id; } renderHardware(); break; }
+    case 'hw-group': ui.hwGroup = id; renderHardware(); break;
+    case 'hw-sweep': if (typeof hwSweepJobs === 'function') { flash('Reading every saved job…'); hwSweepJobs(true).then(r => { if (!r) flash('The shop library is only kept in the Extension Hub.'); }); } break;
     case 'hw-add': {
       const base = hwOf(id)[0];
-      const blank = { slide: hwOf('slide')[0], hinge: hwOf('hinge')[0], pull: hwOf('pull')[0], shelfpin: hwOf('shelfpin')[0], joint: defaultJoints()[0], leg: { kind: 'leg', feet: true, ...LEG_DEF }, rod: { kind: 'rod', perFt: '' } }[id];
-      mutate(() => { S.hardware.push(base || blank ? { ...clone(base || blank), id: uid('hw'), name: 'New ' + ({ slide: 'drawer slide', hinge: 'hinge', pull: 'pull', shelfpin: 'shelf pin', joint: 'joint template', leg: 'leg', rod: 'closet rod' }[id] || 'hardware') } : { id: uid('hw'), kind: 'other', name: 'New hardware', perCabinet: 1, cats: ['Base', 'Wall', 'Tall'] }); const nh = S.hardware[S.hardware.length - 1]; pickState().pick['hw-' + nh.kind] = nh.id; });
+      const blank = { slide: hwOf('slide')[0], hinge: hwOf('hinge')[0], pull: hwOf('pull')[0], shelfpin: hwOf('shelfpin')[0], joint: defaultJoints()[0], leg: { kind: 'leg', feet: true, ...LEG_DEF }, rod: { kind: 'rod', perFt: '' }, grill: { kind: 'grill', shape: 'speakeasy', w: 5.75, h: 7, d: 0.75, finish: '#7a3f22', cost: '', install: '', hwCat: 'Screens and grills' } }[id];
+      mutate(() => { S.hardware.push(base || blank ? { ...clone(base || blank), id: uid('hw'), name: 'New ' + ({ slide: 'drawer slide', hinge: 'hinge', pull: 'pull', shelfpin: 'shelf pin', joint: 'joint template', leg: 'leg', rod: 'closet rod', grill: 'door grill' }[id] || 'hardware') } : { id: uid('hw'), kind: 'other', name: 'New hardware', perCabinet: 1, cats: ['Base', 'Wall', 'Tall'] }); const nh = S.hardware[S.hardware.length - 1]; pickState().pick['hw-' + nh.kind] = nh.id; });
       break;
     }
-    case 'hw-dup': { const h = hw(id), nid = uid('hw'); mutate(() => S.hardware.push({ ...clone(h), id: nid, name: h.name + ' copy' })); pickState().pick['hw-' + h.kind] = nid; break; }
+    case 'hw-dup': { const h = hw(id), nid = uid('hw'); mutate(() => S.hardware.push({ ...clone(h), id: nid, name: h.name + ' copy' })); pickState().pick['hw-' + h.kind] = nid; pickState().pick['hw-all'] = nid; break; }
     case 'hw-del': mutate(() => {
       const k = hw(id).kind; S.hardware = S.hardware.filter(h => h.id !== id); const f = hwOf(k)[0];
       if (['slide', 'hinge', 'pull', 'shelfpin', 'leg', 'rod'].includes(k)) unsetPick(k, id, k === 'pull' ? '' : f && f.id);

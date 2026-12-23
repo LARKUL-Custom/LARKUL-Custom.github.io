@@ -1803,6 +1803,9 @@ function roomPart(r, ps, only = null, wide = true) {
     const topInst = [], list = who && !pctI && (who.items || []).filter(it => +it.amount && it.per !== 'job' && instCount(it.per));
     if (list && list.length) { const n = instCounts(inst0, owned, wide); list.forEach(it => { const q = n[it.per]; if (!q) return; const [, label, unit] = instCount(it.per);
       (it.per === 'top8' ? topInst : inst).push({ name: `Installation, ${(it.name || label).replace(/^./, ch => ch.toLowerCase())} (${INST_EST[it.per] ? 'est. ' : ''}${q} × ${money(+it.amount)}${['per 8 sq ft', 'per 4 sq ft', 'per 48"'].includes(unit) ? ' ' + unit : ''})`, amount: q * +it.amount, inst: true, ...(it.per === 'top8' ? { top: true } : {}) }); }); }
+    // 0.64.688: door grills and screens (doorins.js): their install each in Installation, a bought one's cost as hardware.
+    const dns = wide && typeof dinsPrices === 'function' ? dinsPrices(only) : { lines: [], inst: [], hw: {} };
+    inst.push(...dns.inst);
     const lb = inst0.map(k => lamBottomOf(k.c)).filter(Boolean), ad = ps.adders || {}, lbRate = (+ad.lamSq || 0) * (1 + (+((ps.materials || {}).waste) || 0) / 100);
     const lamB = lb.length ? [{ name: `Laminated wall cabinet bottoms (${lb.length} × ${money(+ad.perLamBottom || 0)} labor, ${sqft(lb.reduce((a, x) => a + x, 0))} sq ft laminate)`, amount: lb.length * (+ad.perLamBottom || 0) + lb.reduce((a, x) => a + x, 0) * lbRate, cost: lb.reduce((a, x) => a + x, 0) * lbRate, mko: { labor: lb.length * (+ad.perLamBottom || 0), materials: lb.reduce((a, x) => a + x, 0) * lbRate } }] : [];
     // 0.63.4: each wall in the room marked Scribe (Wall finish box on the wall).
@@ -1833,10 +1836,11 @@ function roomPart(r, ps, only = null, wide = true) {
     const rails = wide && typeof railPrices === 'function' ? railPrices() : { lines: [], hw: {} };
     // 0.64.381: bought corbels, mantels, legs and appliques (decor.js) at their supplier price, like the rails.
     const decs = wide && typeof decorPrices === 'function' ? decorPrices(ps) : { lines: [], hw: {} };
-    const lines = lineTyped(r.id + (only ? '|add' : ''), [...pre, ...kd(rails.lines, 'hardware'), ...kd(decs.lines, 'hardware'), ...inst, ...kd(xs, 'other')]);
+    const lines = lineTyped(r.id + (only ? '|add' : ''), [...pre, ...kd(rails.lines, 'hardware'), ...kd(decs.lines, 'hardware'), ...kd(dns.lines, 'hardware'), ...inst, ...kd(xs, 'other')]);
     const hw = {}; cabs.forEach(k => Object.entries(k.bom || {}).forEach(([n, x]) => { hw[n] = (hw[n] || 0) + x; }));
     Object.entries(rails.hw).forEach(([n, x]) => { hw[n] = r3((hw[n] || 0) + x); });
     Object.entries(decs.hw).forEach(([n, x]) => { hw[n] = (hw[n] || 0) + x; });
+    Object.entries(dns.hw).forEach(([n, x]) => { hw[n] = (hw[n] || 0) + x; });
     return { r, cabs, lines, hw, sq: addSq(cabs.map(k => k.sq)), total: cabs.reduce((a, k) => a + k.total, 0) + lines.reduce((a, k) => a + k.amount, 0), tops: topLs, topsTotal: topLs.reduce((a, l) => a + l.amount, 0), topsAny: topRuns.length > 0 };
 }
 function priceJob(ps) {

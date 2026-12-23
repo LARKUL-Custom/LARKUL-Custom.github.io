@@ -11,7 +11,7 @@
 // old Railing style picks (f.rs '' and 'iron'), so stairs drawn before keep their look.
 'use strict';
 const STS_BASE = {
-  bal: 'wood', balEvery: 4.5, bRail: false, newelW: 3.5, newelCap: false, newelUp: 4, hrW: 2.5, hrH: 2.25,
+  bal: 'wood', balEvery: 4.5, bRail: false, wallEnd: 'post', newelW: 3.5, newelCap: false, newelUp: 4, hrW: 2.5, hrH: 2.25,
   str: 'under', fH: 7.25, fT: 1.5, fOver: 1, lH: 7.25, band: false, bandH: 1.5, bandT: 0.75,
   cTread: '#a8744a', cRiser: '#f1efe9', cTrim: '#f1efe9', cRail: '#5a3a24', cNewel: '#5a3a24', cBal: '#f4f2ee', cBand: '#f1efe9',
 };
@@ -20,7 +20,7 @@ const STS_BUILT = [
   { id: 'sts-iron', name: 'Wood rail and newels, black iron balusters', bal: 'iron-s', newelW: 4.5, newelCap: true, newelUp: 8, hrW: 3, hrH: 2.75, cTrim: '#b07b4a', cRail: '#b07b4a', cNewel: '#b07b4a', cBal: '#1d1c1b' },
   // 0.64.669 (Ayden 2026-12-22, Tracy Argyle site photo): stained wood all through (treads, risers, trim, rail, newels),
   // black iron S balusters curving smoothly into a bottom rail.
-  { id: 'sts-stained', name: 'Stained wood, curved iron balusters on a bottom rail', bal: 'iron-s', bRail: true, newelW: 4.5, newelCap: true, newelUp: 8, hrW: 3, hrH: 2.75, cTread: '#5e3d24', cRiser: '#553720', cTrim: '#553720', cRail: '#553720', cNewel: '#553720', cBal: '#1d1c1b', cBand: '#553720' },
+  { id: 'sts-stained', name: 'Stained wood, curved iron balusters on a bottom rail', wood: 'knottyAlder', bal: 'iron-s', bRail: true, newelW: 4.5, newelCap: true, newelUp: 8, hrW: 3, hrH: 2.75, cTread: '#a68c68', cRiser: '#9e8462', cTrim: '#9e8462', cRail: '#9e8462', cNewel: '#9e8462', cBal: '#1d1c1b', cBand: '#9e8462' },
 ];
 const STS_BALS = [['wood', 'Square wood'], ['wood-turned', 'Turned wood'], ['iron-s', 'Iron, S bend'], ['iron-straight', 'Iron, straight'], ['iron-knuckle', 'Iron, single knuckle'], ['iron-basket', 'Iron, single basket']];
 const STS_STRS = [['under', 'Board under the steps (steps show past it)'], ['closed', 'Closed (board covers the step ends)'], ['open', 'Open (no board, step ends show)']];
@@ -52,7 +52,17 @@ function stsMat(hex, metal) {
 // The materials stair3 draws with, from the style (hot: the picked look, everything).
 function stairStyleMats(st, hot) {
   if (hot) return { tread: hot, riser: hot, trim: hot, rail: hot, newel: hot, bal: hot, band: hot };
-  return { tread: stsMat(st.cTread), riser: stsMat(st.cRiser), trim: stsMat(st.cTrim), rail: stsMat(st.cRail), newel: stsMat(st.cNewel), bal: stsMat(st.cBal, stsIron(st)), band: stsMat(st.cBand) };
+  const w = hex => stsWood(st.wood, hex);
+  return { tread: w(st.cTread), riser: w(st.cRiser), trim: w(st.cTrim), rail: w(st.cRail), newel: w(st.cNewel), bal: stsMat(st.cBal, stsIron(st)), band: w(st.cBand) };
+}
+// 0.64.683 (Ayden 2026-12-23, Tracy Argyle: "can we match the texture as well as possible"): a style's wood (st.wood, a
+// veneer key such as 'rusticOak') shows that scan stained to each piece's color (grain and knots), in place of a flat color.
+// Look only: stairs are not priced by species.
+function stsWood(k, hex) {
+  if (!k || typeof VENEER === 'undefined' || !VENEER[k] || typeof veneerLook !== 'function') return stsMat(hex);
+  const key = 'w|' + k + '|' + hex; let m = stsMats.get(key);
+  if (!m) { m = veneerMat3(veneerLook(k, hex, false, null), {}); stsMats.set(key, m); }
+  return m;
 }
 
 /* ---------- The style's side picture (like the face editor): click a piece to edit it ---------- */
@@ -105,16 +115,17 @@ function stsBal(st, x, yb, yt, cls, hit, n) {
   if (st.bal === 'iron-basket') s += `<ellipse class="${cls('bal')}" ${hit('bal')} cx="${n(x)}" cy="${n(m)}" rx="1.4" ry="3" fill="none" stroke="${esc(st.cBal)}" stroke-width="0.5"/>`;
   return s;
 }
-// The fields of one piece of the style.
+// The fields of one piece of the style. 0.64.686 (Ayden 2026-12-23, Tracy Argyle: "the railing needs to end at the wall with
+// a post"): st.wallEnd 'post' (a newel tight against the wall, rails running into it) or 'plate' (0.64.673's round plate).
 function stairStylePartFields(st, p) {
   const R = 'ststy:' + st.id, col = (l, k) => fld(l, R, k, st[k], 'color');
-  if (p === 'newel') return fld('Post width', R, 'newelW', st.newelW, 'len') + fld('Above the handrail', R, 'newelUp', st.newelUp, 'len') + fld('Cap on top', R, 'newelCap', !!st.newelCap, 'bool') + col('Color', 'cNewel');
+  if (p === 'newel') return fld('Post width', R, 'newelW', st.newelW, 'len') + fld('Above the handrail', R, 'newelUp', st.newelUp, 'len') + fld('Cap on top', R, 'newelCap', !!st.newelCap, 'bool') + fld('Where a rail ends at a wall', R, 'wallEnd', st.wallEnd || 'post', 'select', { options: [{ v: 'post', l: 'A post against the wall' }, { v: 'plate', l: 'A round plate on the wall' }], wide: true }) + col('Color', 'cNewel');
   if (p === 'bal') return fld('Baluster', R, 'bal', st.bal, 'select', { options: STS_BALS.map(([v, l]) => ({ v, l })), wide: true }) + fld('Spacing (on the landings)', R, 'balEvery', st.balEvery, 'len') + fld('Bottom rail', R, 'bRail', !!st.bRail, 'bool') + col('Color', 'cBal');
   if (p === 'hr') return fld('Handrail width', R, 'hrW', st.hrW, 'len') + fld('Handrail height', R, 'hrH', st.hrH, 'len') + col('Color', 'cRail');
   if (p === 'flight') return fld('Stringer', R, 'str', st.str, 'select', { options: STS_STRS.map(([v, l]) => ({ v, l })), wide: true }) + (st.str === 'open' ? '' : fld('Board height', R, 'fH', st.fH, 'len') + fld('Board thickness', R, 'fT', st.fT, 'len') + (st.str === 'under' ? fld('Steps stand out past it', R, 'fOver', st.fOver, 'len') : '')) + col('Trim color', 'cTrim');
   if (p === 'land') return fld('Landing trim height', R, 'lH', st.lH, 'len') + col('Trim color', 'cTrim') + '<div class="note show">Its top is level with the landing; where a flight comes up to the landing, the trim on that side drops one step so it meets the stringer.</div>';
   if (p === 'band') return fld('Band under the trim', R, 'band', !!st.band, 'bool') + (st.band ? fld('Band height', R, 'bandH', st.bandH, 'len') + fld('Band thickness', R, 'bandT', st.bandT, 'len') + col('Color', 'cBand') : '');
-  if (p === 'tread') return col('Treads', 'cTread') + col('Risers and the landing block', 'cRiser');
+  if (p === 'tread') return fld('Wood grain (every wood piece)', R, 'wood', st.wood || '', 'select', { options: [{ v: '', l: 'None (flat color)' }, ...Object.keys(VENEER).map(k => ({ v: k, l: VENEER[k].n }))], wide: true }) + col('Treads', 'cTread') + col('Risers and the landing block', 'cRiser');
   return '';
 }
 // The stair panel's Style part: pick a style, edit it (the picture and the picked piece's sizes), save as a new style,

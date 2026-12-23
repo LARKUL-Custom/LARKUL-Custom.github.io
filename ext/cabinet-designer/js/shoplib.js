@@ -111,6 +111,9 @@ function shopLibOpen(s) {
       if (c.startsWith('lib.') && c !== 'lib.main' && !shopArr(s, c)) return; // a backup product set comes when it's switched to
       shopPut(s, k, JSON.parse(v), c.includes(':') ? null : shopOrder(L, c));
     });
+    // 0.64.681 (Ayden 2026-12-23: "save all hardware in our personal hardware library"): the job's hardware the shop
+    // doesn't have yet goes into it (hwsort.js; same kind and name = the same item; deleted from the shop stays out).
+    if (typeof hwToShop === 'function' && hwToShop(s.hardware)) shopWrite();
   }
   // 0.64.112: a sheet the shop copy made under its own id (White Oak Veneer 1/4 from a migration) joins the job's own, so a
   // material is listed once.

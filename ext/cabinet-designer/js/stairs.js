@@ -163,6 +163,23 @@ function stairGeoDrawn(d) {
     }
     path.push(c);
   });
+  // 0.64.673 (Ayden 2026-12-22, Tracy Argyle site photo: the top landing's rail "one unbroken rail ... to the tall wall"):
+  // level pieces side by side at one height (a straight run's square and the length past it) are one landing, its rails
+  // joined where they run on in line, so no post or seam stands between them.
+  const near = (p, q) => Math.abs(p[0] - q[0]) < 0.01 && Math.abs(p[1] - q[1]) < 0.01;
+  const joinRails = rs => { rs = rs.map(sg => sg.slice()); for (let k = true; k;) { k = false;
+    for (let i = 0; i < rs.length && !k; i++) for (let j = i + 1; j < rs.length && !k; j++) {
+      const [a, b] = rs[i], [c2, e] = rs[j], ends = [[a, b, c2, e], [b, a, c2, e], [a, b, e, c2], [b, a, e, c2]].find(([, x, y]) => near(x, y));
+      if (!ends) continue; const [p0, m, , p1] = ends, cr = (m[0] - p0[0]) * (p1[1] - m[1]) - (m[1] - p0[1]) * (p1[0] - m[0]), dt = (m[0] - p0[0]) * (p1[0] - m[0]) + (m[1] - p0[1]) * (p1[1] - m[1]);
+      if (Math.abs(cr) > 0.01 || dt <= 0) continue; rs[i] = [p0, p1]; rs.splice(j, 1); k = true; } }
+    return rs; };
+  for (let k = true; k;) { k = false;
+    for (let i = 0; i < lands.length && !k; i++) for (let j = i + 1; j < lands.length && !k; j++) {
+      const P = lands[i], Q = lands[j]; if (Math.abs(P.top - Q.top) > 0.01) continue;
+      const eq = (x, y) => Math.abs(x - y) < 0.01, side = eq(P.b0, Q.b0) && eq(P.b1, Q.b1) && (eq(P.a1, Q.a0) || eq(Q.a1, P.a0)), up = eq(P.a0, Q.a0) && eq(P.a1, Q.a1) && (eq(P.b1, Q.b0) || eq(Q.b1, P.b0));
+      if (!side && !up) continue;
+      lands[i] = { ...P, a0: Math.min(P.a0, Q.a0), a1: Math.max(P.a1, Q.a1), b0: Math.min(P.b0, Q.b0), b1: Math.max(P.b1, Q.b1), rails: joinRails([...P.rails, ...Q.rails]) };
+      lands.splice(j, 1); k = true; } }
   // Into its box.
   const A0 = Math.min(...rects.map(q => q.a0)), B0 = Math.min(...rects.map(q => q.b0));
   const W = Math.max(...rects.map(q => q.a1)) - A0, D = Math.max(...rects.map(q => q.b1)) - B0, mv = p => [p[0] - A0, p[1] - B0];
@@ -509,14 +526,15 @@ function stairDoorPlane(d, w) {
 // The knob's side of a closet door: away from the low end of the wall (the hinges go where it's lower).
 function hi0(x0, x1, zl) { return zl(x1) >= zl(x0) ? x0 + 3 : x1 - 3; }
 // The walls' look (a closed wall under the stairs).
-function stairWallMat() { return typeof R3 !== 'undefined' && R3 && typeof realWall3 === 'function' ? realWall3(1) : flat3(cssVar('--wall3d')); }
+// 0.64.683 (Tracy Argyle: the wall under the stairs stayed grey under cream walls): the room's wall paint, like its walls.
+function stairWallMat() { const d = typeof R3 !== 'undefined' && R3 && typeof realWall3 === 'function' ? realWall3(1) : flat3(cssVar('--wall3d')); return typeof wallLook3 === 'function' ? wallLook3(1, d) : d; }
 // 0.64.650 (Ayden 2026-12-21: "this trim doesnt stop and go below the column"): a stringer cut plumb at both ends,
 // top edge from zt0 over p to zt1 over q (frame points), h deep (never below the floor), T thick; a tilted box's ends
 // dipped below the landing it starts from.
 function stairStringer3(p, q, zt0, zt1, h, T, m) {
   const L = Math.hypot(q[0] - p[0], q[1] - p[1]); if (L < 0.01) return null;
   const sh = new THREE.Shape(); sh.moveTo(0, Math.max(0, zt0 - h)); sh.lineTo(L, Math.max(0, zt1 - h)); sh.lineTo(L, zt1); sh.lineTo(0, zt0); sh.closePath();
-  const ge = new THREE.ExtrudeGeometry(sh, { depth: T, bevelEnabled: false }); ge.translate(0, 0, -T / 2);
+  const ge = stairUV(new THREE.ExtrudeGeometry(sh, { depth: T, bevelEnabled: false }), m); ge.translate(0, 0, -T / 2);
   const me = new THREE.Mesh(ge, m); me.rotation.y = -Math.atan2(q[1] - p[1], q[0] - p[0]); me.position.set(p[0], 0, p[1]);
   return me;
 }
@@ -535,7 +553,13 @@ function stairBeam3(p, q, w, h, m) {
 // down to the foot of its trim, like the photo's, instead of floating on the landing's edge).
 // The bottom rail's top under the handrail's middle (31": 3" over the nosings under a 34" handrail).
 const STAIR_BRAIL = 31;
-function stairRail3(grp, p, q, z0, z1, base, m, every = 4.5, pb = null) {
+// An end of a rail (frame point) against a drawn wall's face.
+function stairEndAtWall(f, p) {
+  const F = stairFrame(f); if (!F) return false;
+  const P = F.pt(p[0], p[1]);
+  return (S.walls || []).some(w => { if (w.hidden) return false; const r = segDist(P, w); return r.t > -0.5 && r.t < r.g.L + 0.5 && r.d <= (+w.thick || 4) / 2 + 1.5; });
+}
+function stairRail3(grp, p, q, z0, z1, base, m, every = 4.5, pb = null, atWall = [false, false]) {
   const L = Math.hypot(q[0] - p[0], q[1] - p[1]); if (L < 1) return;
   // 0.64.651: every size and color from the stair's style (stairstyle.js): newels, balusters, handrail.
   const st = m.st, iron = stsIron(st);
@@ -545,6 +569,10 @@ function stairRail3(grp, p, q, z0, z1, base, m, every = 4.5, pb = null) {
   for (let i = 0; i <= n; i++) {
     const t = i / n, a = p[0] + (q[0] - p[0]) * t, b = p[1] + (q[1] - p[1]) * t, top = z0 + (z1 - z0) * t - st.hrH / 2 + 0.25, bot0 = base(t);
     let post = i === 0 || i === n;
+    if (post && atWall[i === 0 ? 0 : 1]) {   // at a wall: a round plate the handrail ends on, no newel
+      const pl = new THREE.Mesh(new THREE.CylinderGeometry(2.25, 2.25, 0.75, 20), m.rail); pl.rotation.z = Math.PI / 2; pl.rotation.y = -Math.atan2(uy, ux);
+      pl.position.set(a - (i === 0 ? -ux : ux) * 0.36, z0 + (z1 - z0) * t, b - (i === 0 ? -uy : uy) * 0.36); grp.add(pl); continue;   // 0.64.677: on the wall's face, not half in it
+    }
     if (post && m.np) { if (m.np.some(([x, y]) => Math.hypot(x - a, y - b) < 14)) continue; m.np.push([a, b]); }
     // 0.64.669: with a bottom rail the balusters stand on it (its top 3" over the nosings, parallel to the handrail).
     const bot = post && pb ? Math.max(0, Math.min(bot0, pb[i === 0 ? 0 : 1])) : st.bRail ? z0 + (z1 - z0) * t - STAIR_BRAIL : bot0;
@@ -635,7 +663,7 @@ function stair3(v, f, w, hot) {
       const sh = new THREE.Shape(); sh.moveTo(0, foot(0));
       for (let i = 1; i <= fl.k; i++) { sh.lineTo((i - 1) * run, fl.z0 + i * r); sh.lineTo(i * run, fl.z0 + i * r); }
       sh.lineTo(S1, foot(S1)); sh.closePath();
-      const ge = new THREE.ExtrudeGeometry(sh, { depth: 1, bevelEnabled: false }); ge.translate(0, 0, -0.5);
+      const ge = stairUV(new THREE.ExtrudeGeometry(sh, { depth: 1, bevelEnabled: false }), m.trim); ge.translate(0, 0, -0.5);
       const me = new THREE.Mesh(ge, m.trim), P = stFlPt(fl, 0, t);
       me.rotation.y = -Math.atan2(fl.dir[1], fl.dir[0]); me.position.set(P[0], 0, P[1]); grp.add(me);
     });
@@ -699,22 +727,68 @@ function stair3(v, f, w, hot) {
     if (!stairRailFree(f, p, q)) return;
     const L = Math.hypot(q[0] - p[0], q[1] - p[1]); if (L < 2 * rin + 1) return;
     const U = [(q[0] - p[0]) / L, (q[1] - p[1]) / L], cx = (l.a0 + l.a1) / 2 - p[0], cy = (l.b0 + l.b1) / 2 - p[1], sg = cx * -U[1] + cy * U[0] > 0 ? 1 : -1, N = [-U[1] * sg, U[0] * sg];
-    const P = [p[0] + (N[0] + U[0]) * rin, p[1] + (N[1] + U[1]) * rin], Q = [q[0] + (N[0] - U[0]) * rin, q[1] + (N[1] - U[1]) * rin], zb = l.top - st.lH - bandH; // to the trim's foot, no lower ("comes down to far")
-    stairRail3(grp, P, Q, l.top + 36, l.top + 36, () => l.top, m, st.balEvery, [zb, zb]);
+    // 0.64.673 (Ayden 2026-12-22, Tracy Argyle site photo): an end against a wall has no newel: the rail runs on to the
+    // wall and ends on a round plate there.
+    // 0.64.686: the style says how (st.wallEnd): a post tight against the wall (default; its rails run into it) or the plate.
+    const w0 = stairEndAtWall(f, p), w1 = stairEndAtWall(f, q), pl = st.wallEnd === 'plate', i0 = w0 ? (pl ? 0 : st.newelW / 2) : rin, i1 = w1 ? (pl ? 0 : st.newelW / 2) : rin;
+    const P = [p[0] + N[0] * rin + U[0] * i0, p[1] + N[1] * rin + U[1] * i0], Q = [q[0] + N[0] * rin - U[0] * i1, q[1] + N[1] * rin - U[1] * i1], zb = l.top - st.lH - bandH; // to the trim's foot, no lower ("comes down to far")
+    stairRail3(grp, P, Q, l.top + 36, l.top + 36, () => l.top, m, st.balEvery, [zb, zb], [w0 && pl, w1 && pl]);
   }));
   // Where the floor above is higher than this room's ceiling: the sides of the opening between the two.
-  const ch = Math.max(...S.walls.map(x => x.height || 96));
-  if (G.d.h > ch + 0.5) G.hole.forEach((p, i) => {
-    const q = G.hole[(i + 1) % G.hole.length], o = stairBeam3([p[0], (ch + G.d.h) / 2, p[1]], [q[0], (ch + G.d.h) / 2, q[1]], 0.5, G.d.h - ch, m.riser);
+  // 0.64.673: the ceiling over the stairs themselves (was the tallest wall's), and a stairwell up to wt when they need one.
+  const ch = stairCeilAt(f, G), wt = stairWellTop(f), up = wt || G.d.h, F = stairFrame(f);
+  if (up > ch + 0.5) G.hole.forEach((p, i) => {
+    const q = G.hole[(i + 1) % G.hole.length];
+    // A drawn wall along this side, as tall as the well, already closes it (its doorway stays open).
+    if (wt && F) { const A = F.pt(p[0], p[1]), B = F.pt(q[0], q[1]), L = Math.hypot(B.x - A.x, B.y - A.y) || 1, M = { x: (A.x + B.x) / 2, y: (A.y + B.y) / 2 };
+      if (S.walls.some(w => !w.hidden && (+w.height || 96) >= wt - 0.5 && (() => { const wl = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1, ux = (w.x2 - w.x1) / wl, uy = (w.y2 - w.y1) / wl, t = (M.x - w.x1) * ux + (M.y - w.y1) * uy, dn = Math.abs((M.x - w.x1) * -uy + (M.y - w.y1) * ux);
+        return t > -1 && t < wl + 1 && dn <= (+w.thick || 4) / 2 + 3.5 && Math.abs(((B.x - A.x) * ux + (B.y - A.y) * uy) / L) > 0.99; })())) return; }
+    const o = stairBeam3([p[0], (ch + up) / 2, p[1]], [q[0], (ch + up) / 2, q[1]], 0.5, up - ch, wt ? hot || stairWallMat() : m.riser);
     if (o) { o.userData.noBounds = true; grp.add(o); }
+  });
+  if (wt && wt > ch + 0.5) {   // the stairwell's lid, in the ceiling's look
+    const sh = new THREE.Shape(G.hole.map(q => new THREE.Vector2(q[0], q[1]))), lid = new THREE.Mesh(new THREE.ShapeGeometry(sh), hot || (typeof ceilLook3 === 'function' ? ceilLook3(typeof R3 !== 'undefined' && R3 && typeof realCeil3 === 'function' ? realCeil3() : flat3(cssVar('--wall3d'))) : stairWallMat()));
+    lid.rotation.x = Math.PI / 2; lid.position.y = wt;   // faces down lid.userData.noBounds = true; grp.add(lid);
+  }
+  // 0.64.683 (Ayden 2026-12-23: the stairs' wood "match the texture"): a wood scan's grain runs along each piece: up the
+  // newels and balusters, along rails, trim and treads (box3 runs it up the sides, so a lying piece is turned).
+  if (typeof grainLong3 === 'function') grp.traverse(o => {
+    const mm = o.isMesh && o.material; if (!mm || Array.isArray(mm) || !(mm.userData && mm.userData.veneer) || !o.geometry) return;
+    const g = o.geometry; if (!g.boundingBox) g.computeBoundingBox(); const b = g.boundingBox, dx = b.max.x - b.min.x, dy = b.max.y - b.min.y, dz = b.max.z - b.min.z;
+    // 0.64.684: each piece cut from its own part of the picture, so no two boards match.
+    const uv = g.attributes.uv; if (uv && !g.userData.uvShift) { g.userData.uvShift = 1; const h = (o.id * 2654435761 >>> 0) / 4294967296, ox = h, oy = (h * 7.31) % 1; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) + ox, uv.getY(i) + oy); uv.needsUpdate = true; }
+    if (Math.max(dx, dz) > dy) o.material = grainLong3(mm, dx, dz);
   });
   v.root.add(grp); return grp;
 }
 // The openings of this room's stairs in its own plan (for the ceiling here and the floor upstairs).
 // 0.64.665 (Ayden 2026-12-22, Tracy Argyle: open sky through the ceiling over the stairs): a stair cuts its room's
 // ceiling only when it goes up to a room over it; one that stays in its room (a landing under a tall ceiling) doesn't.
+// 0.64.673 (Ayden 2026-12-22, Tracy Argyle: the top landing is 10' up under a 14' ceiling, "add a slight hallway at
+// the top of the stairs"): stairs with no room drawn above that climb too high for a door under the room's ceiling
+// (landing + 84") get a stairwell: the ceiling is open over their opening up to landing + 96" (an 8' ceiling upstairs),
+// with its sides and lid drawn, so a door or hallway at the top stands full height. The ceiling height there.
+// 0.64.683: an extruded stair piece's picture at the material's size (its UVs come in inches; a wood scan tiled every inch).
+function stairUV(g, m) {
+  const k = (m && m.userData && m.userData.texScale) || 0, uv = g.attributes.uv; if (!(k > 0) || !uv) return g;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / k, uv.getY(i) / k);
+  return g;
+}
+function stairCeilAt(f, G) {
+  const F = stairFrame(f); if (!F) return ceilTallest();
+  // Over the top of the stairs (the highest landing, else the hole's middle), where the headroom is needed.
+  const tl = G.lands.reduce((a, l) => !a || l.top > a.top ? l : a, null), c = tl ? [(tl.a0 + tl.a1) / 2, (tl.b0 + tl.b1) / 2] : G.hole.reduce((a, q) => [a[0] + q[0] / G.hole.length, a[1] + q[1] / G.hole.length], [0, 0]), P = F.pt(c[0], c[1]);
+  const cl = roomCeiling(); if (+cl.h > 0) return +cl.h;
+  const g = typeof ceilGrid === 'function' ? ceilGrid() : null; if (g) { const [i, j] = g.cellAt(P.x, P.y), h = g.H[i] && g.H[i][j]; if (h > 0) return h; }
+  return ceilTallest();
+}
+function stairWellTop(f) {
+  if (!f || f.kind !== 'stair' || roomById(f.leadsTo)) return null;
+  const G = stairGeo(f), top = G.d.h + 96;
+  return G.d.h + 84 > stairCeilAt(f, G) + 0.5 ? top : null;
+}
 function stairHoles(kind) {
-  return (S.fixtures || []).filter(f => f.kind === kind && (kind !== 'stair' || roomById(f.leadsTo))).map(f => { const F = stairFrame(f); return F ? stairGeo(f).hole.map(q => F.pt(q[0], q[1])) : null; }).filter(Boolean);
+  return (S.fixtures || []).filter(f => f.kind === kind && (kind !== 'stair' || roomById(f.leadsTo) || stairWellTop(f))).map(f => { const F = stairFrame(f); return F ? stairGeo(f).hole.map(q => F.pt(q[0], q[1])) : null; }).filter(Boolean);
 }
 // A floor with the stairs' openings cut out (outline pts in plan, holes in plan), top at y: a room upstairs. thick > 0:
 // a slab that deep (its edges in the walls' look), so the floor between two storeys shows from outside.

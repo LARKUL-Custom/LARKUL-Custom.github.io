@@ -2978,6 +2978,14 @@ main.lib-on .page > .card.cardbody.note,main.lib-on .page .t td.muted[colspan]{p
 .hwx{grid-template-columns:300px minmax(0,1fr)}
 .hwx .plx-list{height:calc(100vh - 214px)}
 .hwli{padding-left:8px}
+/* 0.64.681 hardware list grouped by category or by who sells it */
+.hw-by{display:flex;flex:none;margin:0 4px 8px}.hw-by button{flex:1;font-size:12px}
+.hw-grp{display:flex;flex:none;align-items:center;justify-content:space-between;gap:6px;margin:10px 6px 3px;font:700 12px var(--f-ui);color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.hw-grp:first-of-type{margin-top:2px}.hw-grp .ct{font-size:11px;font-weight:600;background:var(--sunk);border-radius:99px;padding:0 7px;text-transform:none}
+.hwli .hw-miss{color:#b45309;font-weight:600}
+.hw-miss-note{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border-radius:8px;background:#fef3c7;color:#78350f;font-size:13px}.hw-miss-note .ic{width:16px;height:16px;flex:none;margin-top:2px}
+.hw-size-line{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--ink)}.hw-size-line .ic{width:16px;height:16px;flex:none;margin-top:2px;color:var(--muted)}
+.hw-sweep{flex:none;width:calc(100% - 8px);margin:12px 4px 2px;justify-content:center;font-size:12px}
 .hwli .ln-ic{width:32px;height:32px}
 .hwx-main{min-width:0;display:flex;flex-direction:column;gap:14px}
 .hwx-main .hwcard > .cardbody{padding:16px 18px}
@@ -5729,3 +5737,12 @@ rect.in-part[data-id^="bd|"]{cursor:move}
 .dxfparts .sm{font-size:12px}
 .dxfparts select{max-width:220px;width:auto}
 .dxfparts tr.dxf-set th:last-child{width:40px}
+/* 0.64.688 door grill style (doorins.js) */
+.dins-dlg{width:min(780px,100%)}
+.dins-cols{display:grid;grid-template-columns:minmax(0,1fr) 180px;gap:18px;align-items:start}
+.dins-form{display:flex;flex-direction:column;gap:10px;min-width:0}
+.dins-dlg .qm-grid .f{grid-template-columns:minmax(0,1fr) 150px}
+.dins-dlg .qm-grid .f input.num{width:100%}
+.dins-pv{display:flex;flex-direction:column;align-items:center;gap:6px;position:sticky;top:0}
+.dins-pv svg{max-width:100%;height:auto}
+@media (max-width:640px){.dins-cols{grid-template-columns:minmax(0,1fr)}.dins-pv{position:static}}

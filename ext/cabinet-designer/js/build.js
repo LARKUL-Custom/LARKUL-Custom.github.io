@@ -1538,6 +1538,17 @@ function pullPlacement1(c, f, dt, asDoor, p) {
   // 0.64.317 (Ayden 2026-12-09, Covered Bridge scullery appliance garage: "looks like its supposed to swing up and the
   // handel is in the center middle"): a lift-up door (hinged at the top, f.hinge 'T') takes its pull across, centred, on
   // the bottom rail (a slab door: the template's From end up from the bottom edge).
+  // 0.64.674 (Ayden 2026-12-23, Tracy Argyle: client's cast iron bin pulls on doors and drawers): a bin (cup) pull only
+  // works lying across, its hood opening down, so on a side-hinged door it goes across the middle of the rail nearest the
+  // hand: the top rail on a base door or a door low on a tall, the bottom rail on a wall door or a door high on a tall.
+  // Stood on end, as every door pull was, it would hang sideways. (Slab door: the template's From end in from that edge.)
+  if (typeof pullShapeOf === 'function' && ['cup', 'bin'].includes(pullShapeOf(p))) {
+    const low = c.cat === 'Wall' || (c.cat === 'Tall' && (+c.elev || 0) + f.z0 >= 48);
+    let zr = dt.pullFromEnd;
+    try { const fs = frontStyle(c, f); if (fs.framed) { const rr = low ? (+fs.ds.rB > 0 ? +fs.ds.rB : +fs.ds.rail) : (+fs.ds.rT > 0 ? +fs.ds.rT : +fs.ds.rail); if (rr > 0) zr = rr / 2; } } catch (_) {}
+    zr = Math.min(Math.max(zr, 0.5), fh / 2);
+    return { hw: p, x: fw / 2, z: low ? zr : fh - zr, vertical: false };
+  }
   if (f.hinge === 'T') {
     let zb = dt.pullFromEnd;
     try { const fs = frontStyle(c, f); if (fs.framed) { const rb = +fs.ds.rB > 0 ? +fs.ds.rB : +fs.ds.rail; if (rb > 0) zb = rb / 2; } } catch (_) {}
@@ -2223,8 +2234,13 @@ function buildParts(c) {
     const pp = pullPlacement(c, f), pullOps = pullSpots(pp).flatMap(q => pullHoles(q, dm.thick));
     // 0.64.543: where an applique goes on this front, a small crosshair the applique hides (decor.js decorMarks).
     const markOps = typeof decorMarks === 'function' ? decorMarks(c, f) : [];
+    // 0.64.688: the hole cut through the door for a grill or screen (doorins.js), a through path.
+    const dinsOps = c.dins && typeof dinsCutOps === 'function' ? dinsCutOps(c, f, fronts, ds, framed) : [];
     if (pp) addB(pp.hw.name, pp.push ? 1 : pullSpots(pp).length);
     // Buyout fronts come from the door maker: hinges and pulls stay on the list, but no parts get cut.
+    // 0.64.688: a grill hole in a bought door is cut in the shop once the door is in: on the hardware list, where it goes.
+    if (ds.source === 'buyout' && dinsOps.length) { const q = dinsOnFront(c, f, fronts), sp = dinsSpot(q, f, ds, framed), ac = Math.abs(sp.cx - fw / 2) < 0.01 ? 'centered across' : `${fmtLen(sp.cx)}" from its left edge`;
+      addB(`Grill hole cut by hand in the bought ${label.toLowerCase()}: ${fmtLen(q.D.holeW)}" × ${fmtLen(q.D.holeH)}", its middle ${fmtLen(r3(fh - sp.cz))}" down from the top, ${ac}`, 1); }
     if (ds.source === 'buyout') return;
     const lay = doorLayout(ds, fw, fh, framed), dName = (PANEL_DESIGNS.find(d => d.v === ds.design) || {}).l || '';
     const edgeOp = ds.edgeProfile !== 'square' ? [{ type: 'edge', profile: ds.edgeProfile, face: 'front', why: 'outside edge' }] : [];
@@ -2258,7 +2274,10 @@ function buildParts(c) {
         // an applique mark inside this field goes on its panel (measured from the panel's own edge, tenon included)
         const pMarks = markOps.filter(o => Math.min(o.x1, o.x2) > fl.z0 && Math.max(o.x1, o.x2) < fl.z1 && Math.min(o.y1, o.y2) > fl.x0 && Math.max(o.y1, o.y2) < fl.x1)
           .map(o => ({ ...o, x1: r3(o.x1 - fl.z0 + tn - 0.0625), x2: r3(o.x2 - fl.z0 + tn - 0.0625), y1: r3(o.y1 - fl.x0 + tn - 0.0625), y2: r3(o.y2 - fl.x0 + tn - 0.0625) }));
-        const pfl = { x0: 0, z0: 0, x1: Wd, z1: L }, ops = [...grooveOps(pfl), ...pMarks], k = L.toFixed(3) + Wd.toFixed(3) + raised + (pMarks.length ? JSON.stringify(pMarks) : '');
+        // a grill hole inside this field is cut through its panel (its points measured the same way)
+        const pIn = o => o.pts.every(q => q.x > fl.z0 && q.x < fl.z1 && q.y > fl.x0 && q.y < fl.x1);
+        const pHoles = dinsOps.filter(pIn).map(o => ({ ...o, pts: o.pts.map(q => ({ x: r3(q.x - fl.z0 + tn - 0.0625), y: r3(q.y - fl.x0 + tn - 0.0625) })) }));
+        const pfl = { x0: 0, z0: 0, x1: Wd, z1: L }, ops = [...grooveOps(pfl), ...pMarks, ...pHoles], k = L.toFixed(3) + Wd.toFixed(3) + raised + (pMarks.length ? JSON.stringify(pMarks) : '') + (pHoles.length ? JSON.stringify(pHoles) : '');
         if (raised) ops.push({ type: 'profile', x: 0, y: 0, w: L, h: Wd, inset: ds.raiseW + tn, depth: ds.pocketDepth || 0.25, face: 'front', tool: 'raised panel bit', why: 'raised panel' });
         (panels[k] = panels[k] || { L, Wd, ops, raised, qty: 0 }).qty++;
         if (ds.design === 'xbrace') part(label + ' X brace', dm, Math.hypot(fl.x1 - fl.x0, fl.z1 - fl.z0), ds.grooveW, { qty: 2, kind: 'frame' });
@@ -2270,7 +2289,7 @@ function buildParts(c) {
       // 0.64.75: on a framed door whose opening is cut out for a separate panel (two-piece, Shaker bevel), a pull hole
       // inside the opening would land in the part that drops out, so it is drilled through that panel instead.
       const inOpen = o => framed && lay.fields.some(fl => (fl.pt === 'insert' || twoPt(ds, fl.pt) === 'insert') && o.x > fl.z0 && o.x < fl.z1 && o.y > fl.x0 && o.y < fl.x1);
-      const ops = [...cupOps, ...pullOps.filter(o => !inOpen(o)), ...markOps.filter(o => !inOpen({ x: o.x1, y: o.y1 }) && !inOpen({ x: o.x2, y: o.y2 })), ...edgeOp], inserts = {};
+      const ops = [...cupOps, ...pullOps.filter(o => !inOpen(o)), ...markOps.filter(o => !inOpen({ x: o.x1, y: o.y1 }) && !inOpen({ x: o.x2, y: o.y2 })), ...dinsOps.filter(o => !o.pts.some(q => inOpen(q))), ...edgeOp], inserts = {};
       lay.fields.forEach(fl => {
         const pk = { x: fl.z0, y: fl.x0, w: fl.z1 - fl.z0, h: fl.x1 - fl.x0 };
         if (!framed) { ops.push(...grooveOps(fl)); return; }
@@ -2294,8 +2313,10 @@ function buildParts(c) {
             const shapeOp = fl.out ? [{ type: 'path', closed: true, pocket: false, side: 'left', through: true, depth: 0, face: 'front', why: 'panel shape (' + cutShapeName(ds, fl).toLowerCase() + ')',
               pts: grow(off).map(([x, z]) => ({ x: r3(z - fl.z0 + off), y: r3(x - fl.x0 + off) })).reverse() }] : [];
             const ph = pullOps.filter(o => o.x > fl.z0 && o.x < fl.z1 && o.y > fl.x0 && o.y < fl.x1).map(o => ({ ...o, x: r3(o.x - fl.z0 + off), y: r3(o.y - fl.x0 + off), depth: pt }));
-            const k = L.toFixed(3) + Wd.toFixed(3) + ph.map(o => o.x + ',' + o.y).join(';') + (fl.out ? JSON.stringify(shapeOp[0].pts) : '');
-            (inserts[k] = inserts[k] || { L, Wd, ops: [...grooveOps({ x0: 0, z0: 0, x1: Wd, z1: L }), ...ph, ...shapeOp], qty: 0 }).qty++;
+            // 0.64.688: a grill hole in this opening goes through the panel set in it
+            const dh = dinsOps.filter(o => o.pts.every(q => q.x > fl.z0 && q.x < fl.z1 && q.y > fl.x0 && q.y < fl.x1)).map(o => ({ ...o, pts: o.pts.map(q => ({ x: r3(q.x - fl.z0 + off), y: r3(q.y - fl.x0 + off) })) }));
+            const k = L.toFixed(3) + Wd.toFixed(3) + ph.map(o => o.x + ',' + o.y).join(';') + (fl.out ? JSON.stringify(shapeOp[0].pts) : '') + (dh.length ? JSON.stringify(dh) : '');
+            (inserts[k] = inserts[k] || { L, Wd, ops: [...grooveOps({ x0: 0, z0: 0, x1: Wd, z1: L }), ...ph, ...shapeOp, ...dh], qty: 0 }).qty++;
           }
           return;
         }

@@ -24,3 +24,4 @@ Reclaimed (0.64.342), from Poly Haven rough_wood (CC0, one weathered board face,
 Reclaimed Beam     the board toned to weathered barnwood (#7c6655), 19.7 in (beam legs)
 Reclaimed Planks   8 planks side by side cut from the board (stretched 2x along the grain, cut where fewest checks run across),
                    each its own tone, 1/8" eased edges and a dark seam; 8 plank widths wide (material picture size 40 = 5" boards)
+Knotty Alder      pexels.com photos 82256 (soft-grained board) + 129733 (knots), Pexels License (free to use); made by tools/knotty-alder.py

@@ -877,7 +877,7 @@ function mozPull3d(c, d, r, D) {
   let px = (d.x0 + d.x1) / 2, pzz = dn > 0 ? d.z1 - Math.min(dn, (d.z1 - d.z0) / 2) : (d.z0 + d.z1) / 2;
   const q = !own && d.pulls.length && r.parts[d.pulls[0]];
   if (q) { const at = mozPlace(q), v = q.outline.flatMap(p => [at(p.x, p.y, 0), at(p.x, p.y, q.T)]), mid = k => (Math.min(...v.map(p => p[k])) + Math.max(...v.map(p => p[k]))) / 2; pzz = mid('z'); }
-  const L = Math.max(hwp.lengthMM * MM, 1), pm = pullMat3(pullColor(c, hwp)), pz = D - d.yF + 0.55;
+  const L = Math.max(hwp.lengthMM * MM, 1), pm = pullMat3(pullColor(c, hwp), hwp), pz = D - d.yF + 0.55;
   const o = pullMesh3(hwp, false, pm, px, pzz, pz - 0.55);
   o.userData.layer = 'pulls'; o.userData.part = 'Pull'; return o;
 }

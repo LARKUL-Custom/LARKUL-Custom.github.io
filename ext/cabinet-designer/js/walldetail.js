@@ -32,6 +32,10 @@ const WALL_STONES = {
   whitesand: WD_T('White sandstone', 'whitesand', 78.75, '#837b6a', 'Fireplace stone'),
   ledge: { ...WD_T('Ledgestone', 'ledgestone', 59, '#a8977f', 'Fireplace stone') },
   field: { ...WD_T('Fieldstone', 'fieldstone', 78.75, '#b4a993', 'Fireplace stone'), jw: 1 },
+  // 0.64.676 (Ayden 2026-12-23, Tracy Argyle: the client picked West Desert, photo of the sample pillar): laid from the
+  // sample's own stones in a seamless wall by tools/west-desert-stone.py, light mortar joint about 1" pointed nearly flush
+  // (jw: wide enough to take in the joints' meeting points, jd: joint depth, lightJoint: joints shaded only a little).
+  westdesert: { ...WD_T('West Desert', 'westdesert', 96, '#a39886', 'Fireplace stone'), jw: 1.8, jd: 0.6, lightJoint: true, gain: 1.3 },
   whitebrick: WD_T('White brick', 'whitebrick', 78.75, '#978c80', 'Fireplace stone', 1),
   redbrick: WD_T('Red brick', 'redbrick', 39.4, '#5a463f', 'Fireplace stone', 1),
   // 0.64.505 (Covered Bridge T1, Zia Tile Casablanca 4x4 zellige): drawn by tools/zellige-tile.py, glazed (gloss: shiny
@@ -56,7 +60,9 @@ function wallDetail(w) {
   // elevation; to blank = the right end) and bot (its bottom off the floor, e.g. the counter top for a backsplash).
   const num = v => (v === '' || v == null || !isFinite(+v) ? null : Math.max(0, +v));
   const x0 = num(d.from) || 0, x1 = num(d.to), z0 = Math.min(num(d.bot) || 0, h - 0.5);
-  return { kind: d.kind, stone, h, z0, x0, x1: x1 != null && x1 > x0 + 0.5 ? x1 : null, full: h >= H - 0.01, depth: +d.depth > 0 ? Math.min(+d.depth, 6) : dd, color: d.color || '#f4f2ec', tint: d.kind === 'stone' && /^#[0-9a-f]{6}$/i.test(d.tint || '') ? d.tint.toLowerCase() : '' };
+  // 0.64.678 (Ayden 2026-12-23, Tracy Argyle pantry + half bath stone all round): around = the cabinets go on the wall first
+  // and the stone is laid round them (they keep their place); otherwise they stand out in front of it.
+  return { around: !!d.around, kind: d.kind, stone, h, z0, x0, x1: x1 != null && x1 > x0 + 0.5 ? x1 : null, full: h >= H - 0.01, depth: +d.depth > 0 ? Math.min(+d.depth, 6) : dd, color: d.color || '#f4f2ec', tint: d.kind === 'stone' && /^#[0-9a-f]{6}$/i.test(d.tint || '') ? d.tint.toLowerCase() : '' };
 }
 // The stretch of wall a finish covers, in its own x (from the viewer's left inside face) and along the wall (a).
 function wdSpan(w, side, d) {
@@ -87,6 +93,7 @@ function wdDepthAt(w, side, z0, z1, a0, a1) {
 // The detail on wall k as a plan outline, for what stands beside it at spec's heights; null for none.
 function wdSlabPoly(k, spec) {
   if (WD.raw || !k || !k.detail || !k.detail.kind) return null;
+  if (wallDetail(k)?.around) return null;   // 0.64.678: laid round the cabinets, so nothing beside it stops at its face
   const s = elevSide(k), z0 = +spec.elev || 0, D = wdDepthAt(k, s, z0, z0 + (+spec.h || 0)); if (!D) return null;
   const sp = wdSpan(k, s, wallDetail(k)), g = wg(k), t = k.thick / 2;
   return [wallPt(k, g, s, sp.a0, t), wallPt(k, g, s, sp.a1, t), wallPt(k, g, s, sp.a1, t + D), wallPt(k, g, s, sp.a0, t + D)];
@@ -100,7 +107,7 @@ function wdSync() {
       // (panelItemSync gives it the cabinet's outset); standing it out again here changed it behind panelItemSync's back,
       // so the next change took it for one moved by hand and cut it loose (its cabinet's end turned to Never).
       if (c.autoOf) return;
-      const w = c.wall && wall(c.wall), ext = w && wdAlong(w, c), t = w && c.made !== 'pocketdoors' ? wdDepthAt(w, c.side, +c.elev || 0, (+c.elev || 0) + (+c.h || 0), ext && ext[0], ext && ext[1]) : 0, was = +c.wdOut || 0;
+      const w = c.wall && wall(c.wall), ext = w && wdAlong(w, c), t = w && c.made !== 'pocketdoors' && !wallDetail(w)?.around ? wdDepthAt(w, c.side, +c.elev || 0, (+c.elev || 0) + (+c.h || 0), ext && ext[0], ext && ext[1]) : 0, was = +c.wdOut || 0;
       if (Math.abs(t - was) < 1e-6) return;
       c.outset = Math.round(((+c.outset || 0) - was + t) * 1000) / 1000; if (t) c.wdOut = t; else delete c.wdOut;
     }));
@@ -219,7 +226,8 @@ function wdCut(pieces, rects) {
 // The stone's depth off the wall (what cabinets stand out by) is unchanged.
 // Joint depth: how far back toward the wall the joints go, as a share of the stone's depth (0 = to the wall, 1 = flush).
 const WD_JOINT = { 'Fireplace stone': 0.07, 'Backsplash tile': 0.62, brick: 0.38 };
-const wdJoint = (key, st) => (/brick/.test(key) ? WD_JOINT.brick : WD_JOINT[st.g] ?? 0.3);
+// 0.64.676: a stone can set its own (st.jd): West Desert's light mortar is pointed nearly flush, the stones only a little proud.
+const wdJoint = (key, st) => (+st.jd >= 0 && st.jd !== undefined ? +st.jd : /brick/.test(key) ? WD_JOINT.brick : WD_JOINT[st.g] ?? 0.3);
 function wdSurfOn(m, sm) {
   m.bumpMap = null; m.normalMap = sm.n; m.normalScale = new THREE.Vector2(1, 1); m.roughnessMap = sm.r; m.roughness = 1;
   const k = m.userData.wdTint ? 'g' : 'c'; if (sm[k]) m.map = sm[k];
@@ -364,8 +372,14 @@ function wdField(key) {
       rd.data[q] = 0; rd.data[q + 1] = Math.round(r * 255); rd.data[q + 2] = 0; rd.data[q + 3] = 255;
       // The joints and the shadow under each stone darken the picture.
       // 0.64.505: glazed tile set with thin light grout (zellige, "minimize grout lines") keeps its grout light.
-      const s = sh(i), k = st.gloss ? 0.8 + 0.2 * s * s : 0.25 + 0.75 * s * s;
-      for (let ch = 0; ch < 3; ch++) cd.data[q + ch] = Math.round(col.data[q + ch] * k);
+      // 0.64.676: so does stone in light, nearly flush mortar (st.lightJoint, West Desert): its joints are shaded only a little.
+      const s = sh(i), k = st.gloss ? 0.8 + 0.2 * s * s : st.lightJoint ? 0.92 + 0.08 * s * s : 0.25 + 0.75 * s * s;
+      // 0.64.678 (Ayden 2026-12-23, West Desert "doesnt look bright enough" next to the sample): st.gain lifts the live view's
+      // picture only (Photo and Blender trace real light on the raw picture).
+      // 0.64.682: the lift never clips one colour before the others (a cream mortar lifted past white lost its cream and
+      // read grey in the room's light): it stops where the brightest of the three reaches white.
+      const g0 = st.gain || 1, mx = Math.max(col.data[q], col.data[q + 1], col.data[q + 2]) * k, g = mx > 0 ? Math.min(g0, Math.max(1, 255 / mx)) : g0;
+      for (let ch = 0; ch < 3; ch++) cd.data[q + ch] = Math.min(255, Math.round(col.data[q + ch] * k * g));
       const jw = Math.max(0, Math.min(1, (0.45 - h) / 0.35)), lift = Math.max(0, Math.min(1, (90 - L[i] * 255) / 60)) * 0.8;
       for (let ch = 0; ch < 3; ch++) { const c0 = col.data[q + ch], dark = c0 + (faceM[ch] - c0) * lift; rd2.data[q + ch] = Math.round(c0 + (Math.max(c0, dark) - c0) * Math.max(jw, lift)); }
       rd2.data[q + 3] = 255;
@@ -604,13 +618,14 @@ function wallDetailBox(w) {
       : fld('Paint', R, 'color', d.color || '#f4f2ec', 'select', { options: (typeof WALL_PAINTS !== 'undefined' ? WALL_PAINTS : [['#f4f2ec', 'White']]).map(([v, l]) => ({ v, l })) })}
     <div class="grid2">${fld('Height', R, 'h', d.h ?? '', 'len', { blank: true, ph: def.h ? fmtLen(def.h) : 'Ceiling' })}${fld('Depth', R, 'depth', d.depth ?? '', 'len', { blank: true, ph: fmtLen(def.depth) })}</div>
     <div class="grid2">${fld('From left', R, 'from', d.from ?? '', 'len', { blank: true, ph: 'Wall start' })}${fld('To', R, 'to', d.to ?? '', 'len', { blank: true, ph: 'Wall end' })}</div>
-    ${fld('Bottom', R, 'bot', d.bot ?? '', 'len', { blank: true, ph: 'Floor' })}`;
+    ${fld('Bottom', R, 'bot', d.bot ?? '', 'len', { blank: true, ph: 'Floor' })}
+    <label class="checkrow">${ctl(R, 'around', !!d.around, 'bool', { label: 'Laid round the cabinets' })} <b>Laid round the cabinets</b></label>`;
   const sx = wallScribeX(w);
   return `<div class="psec box">${secHead('wall', 'Wall finish', 'amber')}
     ${fld('Detail', R, 'kind', k, 'select', { options: WALL_DETAILS.map(([v, l]) => ({ v, l })) })}${body}
     <label class="checkrow">${ctl(W, 'scribe', !!w.scribe, 'bool', { label: 'Scribe to this wall' })} <b>Scribe to this wall</b></label>
     ${w.scribe ? fld('Scribe extra', W, 'scribeX', w.scribeX ?? '', 'len', { blank: true, ph: fmtLen(0.5) }) : ''}
-    <div class="note">${k ? 'Real depth: cabinets on this wall stand out by it, cabinets and tops beside it stop at its face. Shows in 3D, Realistic, Walk, the plan and the elevation. ' : ''}Scribe cuts fillers and end panels against this wall ${sx ? fmtLen(sx) : '1/2"'} wider and adds the scribe charge to the quote (Pricing › Adders).</div></div>`;
+    <div class="note">${k ? (d.around ? 'Real depth: laid round the cabinets, which stay on the wall. ' : 'Real depth: cabinets on this wall stand out by it, cabinets and tops beside it stop at its face. ') + 'Shows in 3D, Realistic, Walk, the plan and the elevation. ' : ''}Scribe cuts fillers and end panels against this wall ${sx ? fmtLen(sx) : '1/2"'} wider and adds the scribe charge to the quote (Pricing › Adders).</div></div>`;
 }
 
 /* ---------- Plan ---------- */
