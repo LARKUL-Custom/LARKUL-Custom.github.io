@@ -6,7 +6,8 @@
    - Pictures: Arauco Prism colors from Arauco's full 4x8 sheet pictures (true size, ~43.7 in tile); Uniboard
      colors from Uniboard's own full 4x8 sheet pictures (digitalbox.uniboard.com, 100 dpi, ~43.7 in tile; Sierra's
      pictures of them were most of a sheet shrunk, not 12 in, so 0.64.690 drew them ~4x too small); Stevenswood 592, 596, W51 and G86
-     from Sierra's full 4x8 sheet pictures of them (2000 x ~1000 px, ~44 in tile); the other Stevenswood and SpecLam from Sierra's 12 x 12 in swatch pictures (2000 px = 12 in, checked against the Arauco WF467
+     from Sierra's full 4x8 sheet pictures of them (2000 x ~1000 px, ~44 in tile), the other six Stevenswood from
+     Stevenswood's own full-sheet pictures (stevens-wood.com product pages, 700 x 1440 px, ~42 in tile); SpecLam from Sierra's 12 x 12 in swatch pictures (2000 px = 12 in, checked against the Arauco WF467
      sheet), made seamless. WF467 Pelee Island Pear keeps the picture added in 0.64.332.
    - Prices: Sierra shows only price tiers (1 to 4 dots), no dollars, and dealers don't post TFL prices. Ayden: Pelee
      Island Pear (tier 1) "is like $80 a sheet", and "k24 dalia ... is 93 a sheet" (tier 3, the one real price, SIERRA_SAID).
@@ -60,14 +61,14 @@ const SIERRA_STOCK = [ // [code, color, texture, maker, tier, est. $/sheet, colo
   ["SP502", "Jade", "SuperMatte", "SpecLam", 3, 93, "#7e887f", "textures/Melamine/Sierra/SpecLam/SP502 Jade.jpg", 11.0, 0, "SP502SUSPE"],
   ["592", "Battle Creek Oak", "Timber", "Stevenswood", 3, 93, "#c8b89b", "textures/Melamine/Sierra/Stevenswood/592 Battle Creek Oak.jpg", 42.5, 1, "592VESTE"],
   ["596", "Morning Fog", "Artika", "Stevenswood", 3, 93, "#d5d4d0", "textures/Melamine/Sierra/Stevenswood/596 Morning Fog.jpg", 44.2, 1, "596ARSTE"],
-  ["603", "Door Country Oak", "Timber", "Stevenswood", 3, 93, "#ac9771", "textures/Melamine/Sierra/Stevenswood/603 Door Country Oak.jpg", 8.0, 1, "603VESTE"],
+  ["603", "Door Country Oak", "Timber", "Stevenswood", 3, 93, "#ac9872", "textures/Melamine/Sierra/Stevenswood/603 Door Country Oak.jpg", 42.5, 1, "603VESTE"],
   ["W51", "Richmond Cherry", "Artika", "Stevenswood", 3, 93, "#978269", "textures/Melamine/Sierra/Stevenswood/W51 Richmond Cherry.jpg", 43.8, 1, "W51ARSTE"],
-  ["W66", "Dark Walnut", "Timber", "Stevenswood", 3, 93, "#897562", "textures/Melamine/Sierra/Stevenswood/W66 Dark Walnut.jpg", 7.7, 1, "W66VESTE"],
-  ["W64", "Dahat Teak", "Artika", "Stevenswood", 3, 93, "#2c2317", "textures/Melamine/Sierra/Stevenswood/W64 Dahat Teak.jpg", 8.0, 1, "W64ARSTE"],
+  ["W66", "Dark Walnut", "Timber", "Stevenswood", 3, 93, "#7a5d4e", "textures/Melamine/Sierra/Stevenswood/W66 Dark Walnut.jpg", 43.7, 1, "W66VESTE"],
+  ["W64", "Dahat Teak", "Artika", "Stevenswood", 3, 93, "#312b21", "textures/Melamine/Sierra/Stevenswood/W64 Dahat Teak.jpg", 42.5, 1, "W64ARSTE"],
   ["G86", "Grigio Notte", "Artika", "Stevenswood", 3, 93, "#393a3b", "textures/Melamine/Sierra/Stevenswood/G86 Grigio Notte.jpg", 43.7, 1, "G86ARSTE"],
-  ["G88", "Natural Rustik", "Artika", "Stevenswood", 3, 93, "#cab093", "textures/Melamine/Sierra/Stevenswood/G88 Natural Rustik.jpg", 8.0, 1, "G88ARSTE"],
-  ["G92", "Drift Loud", "Artika", "Stevenswood", 3, 93, "#4f4137", "textures/Melamine/Sierra/Stevenswood/G92 Drift Loud.jpg", 8.0, 1, "G92ARSTE"],
-  ["WC4", "Straight Noce", "Timber", "Stevenswood", 3, 93, "#9a7d62", "textures/Melamine/Sierra/Stevenswood/WC4 Straight Noce.jpg", 8.0, 1, "WC4VESTE"],
+  ["G88", "Natural Rustik", "Artika", "Stevenswood", 3, 93, "#c5b296", "textures/Melamine/Sierra/Stevenswood/G88 Natural Rustik.jpg", 42.5, 1, "G88ARSTE"],
+  ["G92", "Drift Loud", "Artika", "Stevenswood", 3, 93, "#4d443c", "textures/Melamine/Sierra/Stevenswood/G92 Drift Loud.jpg", 42.5, 1, "G92ARSTE"],
+  ["WC4", "Straight Noce", "Timber", "Stevenswood", 3, 93, "#8d6b4e", "textures/Melamine/Sierra/Stevenswood/WC4 Straight Noce.jpg", 42.5, 1, "WC4VESTE"],
   ["K61", "Silk", "Nobella", "Uniboard", 4, 100, "#9f9386", "textures/Melamine/Sierra/Uniboard/K61 Silk.jpg", 43.7, 1, "K61NOUNI"],
   ["K67", "Rumour", "Nobella", "Uniboard", 4, 100, "#9e8363", "textures/Melamine/Sierra/Uniboard/K67 Rumour.jpg", 43.7, 1, "K67NOUNI"],
   ["K62", "Feather White", "Nobella", "Uniboard", 4, 100, "#c5c1bd", "textures/Melamine/Sierra/Uniboard/K62 Feather White.jpg", 43.7, 1, "K62NOUNI"],
