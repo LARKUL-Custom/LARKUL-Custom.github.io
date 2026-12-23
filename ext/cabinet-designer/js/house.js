@@ -298,8 +298,10 @@ function houseSize(id = S.roomId) { return houseOf(id).length; }
 const HOUSE_CL = new Map();
 function houseCut3(v) {
   if (typeof roomViewer === 'undefined' || v !== roomViewer) return;
-  const keep = new Set();
-  const done = () => { HOUSE_CL.forEach((k, m) => { if (!keep.has(m)) { k.forEach(c => c.dispose && c.dispose()); HOUSE_CL.delete(m); } }); };
+  // 0.64.696: the spare-moment stand-in (preload.js roomStandIn3) keeps its copies apart, so getting the house ready
+  // never lets go of the copies the view is drawing.
+  const CL = v.houseCl || HOUSE_CL, keep = new Set();
+  const done = () => { CL.forEach((k, m) => { if (!keep.has(m)) { k.forEach(c => c.dispose && c.dispose()); CL.delete(m); } }); };
   v.houseCut = false;
   if (!v || !v.root || !v.renderer || houseWalking() || !HOUSE3.M) return done();
   const r = curRoom(), M = r && HOUSE3.M[r.id]; if (!M) return done();
@@ -319,7 +321,7 @@ function houseCut3(v) {
       if (!o.material || o.isLight) return;
       const cl = m => {
         if (!m || m.clippingPlanes) return m;
-        keep.add(m); let c = HOUSE_CL.get(m); if (!c) HOUSE_CL.set(m, c = new Map());
+        keep.add(m); let c = CL.get(m); if (!c) CL.set(m, c = new Map());
         let k = c.get(key); if (k && k.userData.srcV !== m.version) { k.dispose(); k = null; }
         if (!k) { k = m.clone(); k.userData.srcV = m.version; c.set(key, k); }
         k.clippingPlanes = pl; k.clipIntersection = true; return k;
@@ -726,6 +728,18 @@ function doorMadeGone(r, g, f) {
   const w = (r.walls || []).find(x => x.id === g.wall);
   if (w && w.meetFor === f.id && !(r.fixtures || []).some(x => x.wall === w.id) && !(r.cabinets || []).some(c => c.wall === w.id) && !(r.shapes || []).some(x => x.wall === w.id)) r.walls = r.walls.filter(x => x !== w);
 }
+// 0.64.695 (Ayden 2026-12-23, Tracy Argyle butler's pantry: "this oven cabinet ... is into the wall"): an open side of a
+// room is where its runs end (Mozaik draws no wall there; its wall lengths are clear to that line). The hidden wall a
+// doorway Meets adds there stood with its centre line on it, and joined rooms share one centre line (houseJoinM), so the
+// other room's wall stood half its thickness inside this room: 3" over the pantry's fillers, oven tower and drawer bank.
+// The wall now takes the thickness of the wall it meets and stands just outside the room, its room face on that line.
+function openSideOut(r, w, f) {
+  const here = roomById(S.roomId), fw = here && (here.walls || []).find(x => x.id === f.wall);
+  const T = +(fw && fw.thick) || +w.thick || 4.5, m = typeof roomMid === 'function' && roomMid(r); w.thick = T;
+  if (!m) return;
+  const g = wg(w), s = (m.x - w.x1) * g.n.x + (m.y - w.y1) * g.n.y > 0 ? -1 : 1, d = s * T / 2;
+  w.x1 = r3(w.x1 + g.n.x * d); w.y1 = r3(w.y1 + g.n.y * d); w.x2 = r3(w.x2 + g.n.x * d); w.y2 = r3(w.y2 + g.n.y * d);
+}
 function doorMeet(f, v) {
   const here = S.roomId, r = roomById(f.leadsTo); if (!r || r.id === here) return;
   // Whatever this door was linked with lets go of it.
@@ -743,7 +757,12 @@ function doorMeet(f, v) {
       const like = (r.walls || []).find(x => !x.hidden) || {};
       w = { id: uid('w'), x1: r3(q.ax), y1: r3(q.ay), x2: r3(q.bx), y2: r3(q.by), thick: like.thick || 4.5, height: like.height || 96, hidden: true, meetFor: f.id };
       (r.walls = r.walls || []).push(w);
-    } else w = (r.walls || []).find(x => x.id === v.slice(4));
+      openSideOut(r, w, f);
+    } else {
+      w = (r.walls || []).find(x => x.id === v.slice(4));
+      // An open side drawn as a wall with no thickness (a bid's open side) stands out of the room the same way.
+      if (w && w.hidden && !(+w.thick > 0) && !(r.fixtures || []).some(x => x.wall === w.id)) openSideOut(r, w, f);
+    }
     if (!w) return;
     const sp = doorFreeSpot(r, w, f.w) || { off: r3(Math.max(0, (wg(w).L - f.w) / 2)) };
     g = { ...clone(f), id: uid('fx'), wall: w.id, off: sp.off, side: 1, meetFor: f.id };

@@ -291,15 +291,27 @@ function roomsWarmTick() {
   const key = roomsWarmKey(); if (!key || typeof S !== 'object' || !S.rooms || ui.tab !== 'room') return;
   if (RW3.job !== S.job) { RW3.job = S.job; RW3.done.clear(); }
   const shown = ui.viewMode === '3d' || (typeof pop3On === 'function' && pop3On());
-  // The room you're in is ready once the 3D view has drawn it; with no 3D up it is warmed first.
-  if (shown) RW3.done.add(S.roomId + '|' + key);
-  const todo = [S.rooms.find(r => r.id === S.roomId), ...S.rooms].filter(r => r && (r.walls || []).length && !RW3.done.has(r.id + '|' + key));
+  // 0.64.696 (Ayden 2026-12-23: "swapping to joined house is still so slow"): the Joined house (room menu) is got ready
+  // too, right after the room you're in. It has every room's lights at once (Argyle: 24 plain spots where a room has at
+  // most 16) and the other rooms cut where they reach into the open one (looks with cut planes), so every look of the
+  // house was built again the first time it was picked (Argyle 31 shaders, all while the screen stood still).
+  // A house is warmed from the room it is picked from (the open room when it is in it): that room is its frame.
+  const HS = typeof houseList === 'function' ? houseList() : [];
+  const frameOf = h => h.rooms.some(r => r.id === S.roomId) ? S.roomId : h.id;
+  const inHouse = !!(ui.house3d && HS.some(h => h.rooms.some(r => r.id === S.roomId)));
+  const tag = (id, house) => (house ? 'H:' : '') + id + '|' + key;
+  // The room (or house) you're in is ready once the 3D view has drawn it; with no 3D up it is warmed first.
+  if (shown) RW3.done.add(tag(inHouse ? '' + (HS.find(h => h.rooms.some(r => r.id === S.roomId)) || {}).id : S.roomId, inHouse));
+  const one = r => r && (r.walls || []).length ? [{ id: r.id, house: false, tag: tag(r.id, false) }] : [];
+  const mine = HS.filter(h => h.rooms.some(r => r.id === S.roomId)), others = HS.filter(h => !mine.includes(h));
+  const houses = hs => hs.map(h => ({ id: frameOf(h), house: true, tag: tag(h.id, true) }));
+  const todo = [...one(S.rooms.find(r => r.id === S.roomId)), ...houses(mine), ...S.rooms.flatMap(one), ...houses(others)].filter(t => !RW3.done.has(t.tag));
   if (!todo.length) return;
   if (typeof ensureRoomViewer === 'function') ensureRoomViewer();
   const v = roomViewer; if (!v || !v.ok) return;
   if (!roomsWarmFree(v)) return roomsWarmSoon(1000);
-  const id = todo[0].id;
-  RW3.run = { id, key, v };
+  const { id, house } = todo[0];
+  RW3.run = { id, key, v, tag: todo[0].tag };
   const idle = f => (typeof requestIdleCallback === 'function' ? requestIdleCallback(f, { timeout: 4000 }) : setTimeout(f, 50));
   // Each step waits for a spare moment; anything else starting in between puts the room back for later.
   const step = (f, ms = 0) => setTimeout(() => idle(() => {
@@ -309,29 +321,33 @@ function roomsWarmTick() {
     try { f(); } catch (e) { console.warn('roomsWarm3', e); roomsWarmEnd(true); }
   }), ms);
   // 1: built once so its models and pictures start coming in. 2: once they're in, built again and got ready.
-  step(() => { roomStandInOff3(roomStandIn3(v, id), v); step(() => {
-    const w = roomStandIn3(v, id, true);
+  // 3: the looks with cut planes, which only a draw builds (clipWarm3), a few in each spare moment.
+  step(() => { roomStandInOff3(roomStandIn3(v, id, false, house), v); step(() => {
+    const w = roomStandIn3(v, id, true, house);
     const t0 = performance.now(), list = RW3.run.list || [];
     const sent = () => { roomStandInOff3(w, v); roomsWarmEnd(true); };
+    const cuts = clipWarm3(w);
+    const cut = () => { if (!cuts.length) return texWarm3(w, sent); step(() => { cuts.next(); cut(); }); };
     const wait = () => {
       const p = RW3.run; if (!p || p.id !== id) return roomStandInOff3(w, v);
       if (list.length && !progReady3(Object.assign(Object.create(w), { progWait: { list, t0 } })) && performance.now() - t0 < 8000) return setTimeout(wait, 100);
-      texWarm3(w, sent);
+      cut();
     };
     wait();
   }, 300); });
 }
 function roomsWarmEnd(ok) {
   const r = RW3.run; RW3.run = null; if (!r) return;
-  if (ok) RW3.done.add(r.id + '|' + r.key);
+  if (ok) RW3.done.add(r.tag);
   roomsWarmSoon(ok ? 800 : 1500);
 }
 // Builds room id into a stand-in of the 3D view v: the same card (renderer), its own scene and lights, nothing drawn.
-// ready: also hand its looks to the card. Everything the build sets for the view itself (which room is open, the house
-// layout, the lights shared out) is put back as it was.
-function roomStandIn3(v, id, ready) {
+// ready: also hand its looks to the card. house: build the Joined house framed on room id (0.64.696), else room id alone.
+// Everything the build sets for the view itself (which room is open, the house layout, the lights shared out, its cut
+// copies of looks) is put back as it was.
+function roomStandIn3(v, id, ready, house) {
   const w = Object.create(v);
-  Object.assign(w, { real: false, fitted: true, walk: false, raf: 0, progWait: null, progProxy: null, progDirty: false, houseBuilt: false, houseCut: false, beforeDraw: null, wallCuts: {}, hwc: null, warmed: null, mirT: 0 });
+  Object.assign(w, { real: false, fitted: true, walk: false, raf: 0, progWait: null, progProxy: null, progDirty: false, houseBuilt: false, houseCut: false, houseCl: new Map(), beforeDraw: null, wallCuts: {}, hwc: null, warmed: null, mirT: 0 });
   w.requestRender = () => {}; w.look = () => {};
   // The view's lights as it draws them: the same high-water counts (lightRig3), so the looks match.
   if (!v.rig) v.rig = { grp: new THREE.Group(), pads: {}, hi: [{}, {}], used: {} };
@@ -340,10 +356,10 @@ function roomStandIn3(v, id, ready) {
   w.setReal = function (on) { if (v.real === on) this.realLook(on); else Viewer3D.prototype.setReal.call(this, on); };
   w.initScene();
   const r = v.renderer, keepR = [r.shadowMap.enabled, r.shadowMap.type, r.shadowMap.autoUpdate, r.shadowMap.needsUpdate, r.toneMapping, r.toneMappingExposure, r.localClippingEnabled];
-  const keep = { room: S.roomId, R3, rv: roomViewer, house: typeof HOUSE3 === 'object' ? { ...HOUSE3 } : null, ceil: typeof AUTO_CEIL === 'object' ? AUTO_CEIL.n : 0, autoN: typeof WALK === 'object' ? WALK.autoN : 0 };
+  const keep = { room: S.roomId, R3, rv: roomViewer, h3: ui.house3d, house: typeof HOUSE3 === 'object' ? { ...HOUSE3 } : null, ceil: typeof AUTO_CEIL === 'object' ? AUTO_CEIL.n : 0, autoN: typeof WALK === 'object' ? WALK.autoN : 0 };
   RW3.busy = true;
   try {
-    S.roomId = id; R3 = true; roomViewer = w;
+    S.roomId = id; R3 = true; roomViewer = w; ui.house3d = !!house;
     const hi0 = JSON.stringify(v.rig.hi);
     buildRoomScene(w);
     if (ready) {
@@ -356,7 +372,7 @@ function roomStandIn3(v, id, ready) {
     }
   } finally {
     RW3.busy = false;
-    S.roomId = keep.room; R3 = keep.R3; roomViewer = keep.rv;
+    S.roomId = keep.room; R3 = keep.R3; roomViewer = keep.rv; ui.house3d = keep.h3;
     if (keep.house) Object.assign(HOUSE3, keep.house);
     if (typeof AUTO_CEIL === 'object') AUTO_CEIL.n = keep.ceil;
     if (typeof WALK === 'object') WALK.autoN = keep.autoN;
@@ -369,5 +385,68 @@ function roomStandInOff3(w, v) {
   const live = new Set(); v.scene.traverse(o => { if (o.geometry) live.add(o.geometry); });
   w.root.traverse(o => { if (o.geometry && !live.has(o.geometry)) o.geometry.dispose(); });
   while (w.root.children.length) w.root.remove(w.root.children[0]);
+  if (w.houseCl) { w.houseCl.forEach(c => c.forEach(k => k.dispose())); w.houseCl.clear(); }
   w.scene = w.root = null;
+}
+// 0.64.696: the looks of stand-in w cut by their own planes (the Joined house's other rooms, house.js houseCut3), got
+// ready by drawing them. three.js's compile() can't build them (it never sets up the cut planes, progPrep3), so before
+// this the first frame of the house built them one by one. Their parts are drawn a few at a time with the rest hidden,
+// with the view's lights (lightRig3), into a 4 px picture that stands in for the screen (same output, so the very look the
+// screen will ask for), no shadows drawn. { length, next() }: next() draws the next few, about 30 ms at most.
+const CLIPW = { rt: null, ao: null };
+function clipWarm3(w) {
+  const r = w.renderer, out = { length: 0, next() {} };
+  if (!r || !w.scene || !w.cam || !r.localClippingEnabled || typeof THREE !== 'object') return out;
+  const seen = new Set(), all = [], todo = [];
+  const shows = o => { for (let x = o.parent; x && x !== w.scene; x = x.parent) if (!x.visible) return false; return true; };
+  w.scene.traverse(o => {
+    if (!(o.isMesh || o.isLine || o.isLineSegments || o.isPoints || o.isSprite)) return;
+    all.push(o);
+    const ms = [].concat(o.material || []); if (!ms.some(m => m && m.clippingPlanes && m.clippingPlanes.length)) return;
+    // Shown, or hardware kept hidden until its front opens (warmPrep3 shows it too); a part in a hidden group is left.
+    if ((!o.visible && !(o.userData && (o.userData.hwHide || o.userData.walkUnseen))) || !shows(o)) return;
+    // One part per look and what the part adds to it (as progPrep3 tells looks apart).
+    const g = o.geometry, a = (g && g.attributes) || {};
+    const k = o.type + (o.receiveShadow ? 1 : 0) + (a.color ? 1 : 0) + (a.tangent ? 1 : 0) + (a.uv2 ? 1 : 0) + '|' + ms.map(m => m ? m.uuid : '').join(',');
+    if (!seen.has(k)) { seen.add(k); todo.push(o); }
+  });
+  out.length = todo.length;
+  out.next = () => {
+    if (!todo.length || !w.scene) { todo.length = out.length = 0; return; }
+    const rt = CLIPW.rt || (CLIPW.rt = new THREE.WebGLRenderTarget(4, 4));
+    // A render target three.js treats like the screen (an XR one keeps the screen's output), so the looks match.
+    rt.isXRRenderTarget = true; rt.texture.encoding = r.outputEncoding;
+    const vis = all.map(o => o.visible), cul = all.map(o => o.frustumCulled), sh = [r.shadowMap.autoUpdate, r.shadowMap.needsUpdate], was = r.getRenderTarget();
+    const t0 = performance.now();
+    try {
+      if (typeof lightRig3 === 'function') lightRig3(w, true);
+      r.shadowMap.autoUpdate = false; r.shadowMap.needsUpdate = false;
+      all.forEach(o => { o.visible = false; });
+      // The shade picture (real3d.js aoRun) draws the same parts with its own cut normal look, untoned, into its own
+      // picture: those looks too.
+      const ao = typeof AO === 'object' && AO.on && typeof aoSetup === 'function' && typeof aoNormalOf === 'function' ? aoSetup(w) : null;
+      const rtA = CLIPW.ao || (CLIPW.ao = new THREE.WebGLRenderTarget(4, 4));
+      while (todo.length && performance.now() - t0 < 30) {
+        const few = todo.splice(0, 16);
+        few.forEach(o => { o.visible = true; o.frustumCulled = false; });
+        r.setRenderTarget(rt); r.render(w.scene, w.cam);
+        if (ao) {
+          const mats = few.map(o => o.material), tm = r.toneMapping;
+          try {
+            few.forEach(o => { const m = Array.isArray(o.material) ? o.material[0] : o.material; if (o.isMesh && m && !m.transparent && m.depthWrite !== false && m.colorWrite !== false) o.material = aoNormalOf(ao, m); else o.visible = false; });
+            r.toneMapping = THREE.NoToneMapping; r.setRenderTarget(rtA); r.render(w.scene, w.cam);
+          } finally { r.toneMapping = tm; few.forEach((o, i) => { o.material = mats[i]; }); }
+        }
+        few.forEach(o => { o.visible = false; });
+      }
+      if (typeof keepLooks3 === 'function') keepLooks3(w);
+    } catch (e) { console.warn('clipWarm3', e); todo.length = 0; }
+    finally {
+      all.forEach((o, i) => { o.visible = vis[i]; o.frustumCulled = cul[i]; });
+      r.setRenderTarget(was); [r.shadowMap.autoUpdate, r.shadowMap.needsUpdate] = sh;
+      if (typeof lightRigOff3 === 'function') lightRigOff3(w);
+      out.length = todo.length;
+    }
+  };
+  return out;
 }
