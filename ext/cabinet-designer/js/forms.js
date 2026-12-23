@@ -35,7 +35,8 @@ function setOpts(k, list, level = 'room') {
 }
 // L1: name pickers list A to Z under their group headers.
 const azOpts = (arr, filter) => arr.filter(filter || (() => true)).map(m => ({ v: m.id, l: m.name, g: m.group || '' })).sort((p, q) => String(p.l).localeCompare(String(q.l), undefined, { numeric: true }));
-const matOpts = kind => azOpts(S.materials, kind ? m => (m.kind || 'sheet') === kind : null);
+// 0.64.690: a material's line goes in its dropdown heading ("Melamine · Sierra · Arauco Prism").
+const matOpts = kind => azOpts(S.materials, kind ? m => (m.kind || 'sheet') === kind : null).map(o => { const m = S.materials.find(x => x.id === o.v); return m && m.sub ? { ...o, g: `${m.group || 'Other'} · ${m.sub}` } : o; });
 
 function resolve(ref) {
   if (ref.startsWith('sub:')) {

@@ -1591,7 +1591,7 @@ document.addEventListener('click', e => {
     case 'dtpl-pv': ui.dtplPv = id; renderDoors(); break;
     case 'gaps-settings': ui.setTab = 'params'; goTab('settings'); break;
     case 'mat-sort': mutate(() => { S.materials.sort((a, b) => (b.thick || 0) - (a.thick || 0) || String(a.name).localeCompare(String(b.name), undefined, { numeric: true })); }); flash('Sorted thickest first in each group'); break;
-    case 'mat-fold-all': { const f = pageFold(); [...new Set(S.materials.map(m => m.group || ''))].forEach(g => { if (id === 'open') f['mat/' + g] = 1; else delete f['mat/' + g]; }); try { localStorage.setItem(KEY + '.pfold', JSON.stringify(f)); } catch (_) {} renderMaterials(); break; }
+    case 'mat-fold-all': { const f = pageFold(); [...new Set(S.materials.flatMap(m => ['mat/' + (m.group || ''), ...(m.sub ? ['mat/' + (m.group || '') + '/' + m.sub] : [])]))].forEach(k => { if (id === 'open') f[k] = 1; else delete f[k]; }); try { localStorage.setItem(KEY + '.pfold', JSON.stringify(f)); } catch (_) {} renderMaterials(); break; }
     case 'mat-view': ui.matView = id; renderMaterials(); break;
     case 'mat-add': foldOpen('mat/'); mutate(() => { ui.matSel = uid('m'); S.materials.push({ id: ui.matSel, name: 'New material', kind: 'sheet', thick: 0.75, sheetW: 49, sheetL: 97, grain: false, cost: 0, color: '#d8cfc0', texture: null, procedural: null, texScale: 24 }); }); break;
     case 'mat-del': {

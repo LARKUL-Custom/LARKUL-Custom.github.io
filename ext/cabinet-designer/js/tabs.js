@@ -252,6 +252,8 @@ function matDrop(kind, from, to, toGrp, before) {
     const m = S.materials.find(x => x.id === from); if (!m) return;
     if (!S.matGroupOrder) S.matGroupOrder = matGroups();
     S.materials.splice(S.materials.indexOf(m), 1); m.group = toGrp || '';
+    // 0.64.690: dropped on a material it joins that material's line too; on a group heading, the group's own list.
+    { const t = to && S.materials.find(x => x.id === to); if (t && t.sub) m.sub = t.sub; else delete m.sub; }
     let i;
     if (to) { i = S.materials.findIndex(x => x.id === to); if (i < 0) i = S.materials.length; else if (!before) i++; }
     else { const last = S.materials.map(x => x.group || '').lastIndexOf(m.group); i = last < 0 ? S.materials.length : last + 1; }
@@ -283,12 +285,22 @@ function famTag(x) {
 function matListHTML(use, sheetsOf) {
   // Your own order: groups in S.matGroupOrder (new ones after, A to Z), materials in library order. Drag to change either.
   pickState(); const fq = (ui.pickQ.mat || '').toLowerCase();
-  const shown = S.materials.filter(x => pickMatch(x, fq) || String(x.group || '').toLowerCase().includes(fq));
+  const shown = S.materials.filter(x => pickMatch(x, fq) || String(x.group || '').toLowerCase().includes(fq) || String(x.sub || '').toLowerCase().includes(fq));
+  // 0.64.690 (Ayden 2026-12-23: "we can reorganize the material library"): inside a group, materials with a line
+  // (m.sub, e.g. "Sierra · Arauco Prism") fold under it, after the group's own materials; lines A to Z.
   const rows = [];
-  matGroups().forEach(g => { const items = shown.filter(x => (x.group || '') === g); if (!items.length && fq) return; const fk = 'mat/' + g, shut = !fq && foldShut(fk); rows.push({ hdr: g || 'No group', g, fk, n: items.length, shut }); if (!shut) items.forEach(x => rows.push(x)); });
-  const anyOpen = rows.some(x => x.hdr && !x.shut);
-  const body = rows.map(x => x.hdr ? `<div class="lgrp mg" draggable="true" data-mdrag="grp" data-mgrp="${esc(x.g)}">${foldHead(x.fk, esc(x.hdr), x.n, x.shut, 'lgrp-h')}</div>`
-    : `<button class="mli${x.id === ui.matSel ? ' on' : ''}" draggable="true" data-mdrag="mat" data-mgrp="${esc(x.group || '')}" data-act="mat-sel" data-id="${x.id}">${swatch(x, 30)}<span><b>${esc(x.name)}</b><small>${x.costGuess ? '<span class="warn">Set its cost</span> · ' : ''}${esc(fmtLen(x.thick))}${famTag(x)}${(use[x.id] || {}).count ? ` · ${sheetsOf(x)} ${x.kind === 'top' ? 'tops' : 'sheets'}` : ''}</small></span></button>`).join('');
+  matGroups().forEach(g => {
+    const items = shown.filter(x => (x.group || '') === g); if (!items.length && fq) return;
+    const fk = 'mat/' + g, shut = !fq && foldShut(fk); rows.push({ hdr: g || 'No group', g, fk, n: items.length, shut }); if (shut) return;
+    items.filter(x => !x.sub).forEach(x => rows.push(x));
+    [...new Set(items.map(x => x.sub).filter(Boolean))].sort((a, b) => a.localeCompare(b)).forEach(sb => {
+      const its = items.filter(x => x.sub === sb), sk = fk + '/' + sb, sshut = !fq && foldShut(sk);
+      rows.push({ hdr: sb, g, fk: sk, n: its.length, shut: sshut, sub: 1 }); if (!sshut) its.forEach(x => rows.push(x));
+    });
+  });
+  const anyOpen = rows.some(x => x.hdr && !x.sub && !x.shut);
+  const body = rows.map(x => x.hdr ? (x.sub ? `<div class="lgrp mg msub">${foldHead(x.fk, esc(x.hdr), x.n, x.shut, 'lgrp-h')}</div>` : `<div class="lgrp mg" draggable="true" data-mdrag="grp" data-mgrp="${esc(x.g)}">${foldHead(x.fk, esc(x.hdr), x.n, x.shut, 'lgrp-h')}</div>`)
+    : `<button class="mli${x.sub ? ' msubi' : ''}${x.id === ui.matSel ? ' on' : ''}" draggable="true" data-mdrag="mat" data-mgrp="${esc(x.group || '')}" data-act="mat-sel" data-id="${x.id}">${swatch(x, 30)}<span><b>${esc(x.name)}</b><small>${x.costGuess ? '<span class="warn">Set its cost</span> · ' : ''}${x.tier ? `Tier ${esc(String(x.tier))} · ` : ''}${esc(fmtLen(x.thick))}${famTag(x)}${(use[x.id] || {}).count ? ` · ${sheetsOf(x)} ${x.kind === 'top' ? 'tops' : 'sheets'}` : ''}</small></span></button>`).join('');
   const q = (ui.pickQ || {}).mat || '';
   return `<div class="cardbody libtree"><label class="f pick-findf"><span>Find</span><input type="search" class="pick-find" data-key="mat" value="${esc(q)}" placeholder="Find a material" aria-label="Find materials"></label>
     <div class="mlx-tools"><button class="btn sm" data-act="mat-sort" title="Put the materials in each group thickest first, then by name. Drag to change it after.">${icon('sort')}Sort</button><button class="btn sm" data-act="lp-expall" data-id="mat" title="Save every material to a file">${icon('download')}Export</button><label class="btn sm" title="Add materials from a file">${icon('upload')}Import<input type="file" class="lp-imp" data-key="mat" accept=".json,application/json" hidden></label>${aiAskBtn('mat')}</div>
@@ -312,13 +324,13 @@ function matDetailHTML(m, u, sheets, kinds) {
         <div class="mlx-cap"><b>${esc(m.name)}</b><span>${esc((kinds.find(k => k.v === (m.kind || 'sheet')) || {}).l || '')} · ${fmtThick(m.thick)} thick${sheet ? ` · ${fmtLen(m.sheetW)} × ${fmtLen(m.sheetL)} sheet` : ''}</span></div></div>
       <div class="edx-stats plx-stats mlx-stats">${t('amber', 'list', u.count, 'Parts in this job')}${t('blue', 'cube', (u.area / 144).toFixed(1), 'Square feet')}${t('violet', 'stack', sheets, m.kind === 'top' ? 'Tops' : 'Sheets with waste')}${t('green', 'tag', '$' + Math.round(useSheets(m, u).cost).toLocaleString(), 'Cost in this job')}</div></div>
     <div class="card plx-props mlx-props">
-      ${cardHead('Material', '')}<div class="cardbody">${fld('Name', R, 'name', m.name, 'text', { wide: true })}${fld('Group', R, 'group', m.group || '', 'text', { ph: 'No group', list: 'matgroups' })}${fld('Kind', R, 'kind', m.kind || 'sheet', 'select', { options: kinds })}</div>
+      ${cardHead('Material', '')}<div class="cardbody">${fld('Name', R, 'name', m.name, 'text', { wide: true })}${fld('Group', R, 'group', m.group || '', 'text', { ph: 'No group', list: 'matgroups' })}${fld('Line', R, 'sub', m.sub || '', 'text', { ph: 'None (folds under its group)', list: 'matsubs' })}${fld('Kind', R, 'kind', m.kind || 'sheet', 'select', { options: kinds })}</div>
       ${cardHead('Size', '')}<div class="cardbody">${fld('Thickness', R, 'thick', m.thick, 'len', { dec: true })}${sheet || m.kind === 'top' ? fld('Sheet width', R, 'sheetW', m.sheetW, 'len') + fld('Sheet length', R, 'sheetL', m.sheetL, 'len') : ''}<div class="mlx-checks">${fld('Has grain', R, 'grain', m.grain, 'bool')}${fld('Takes the room finish', R, 'dynamic', !!m.dynamic, 'bool')}</div>${typeof matSizesHTML === 'function' ? matSizesHTML(m) : ''}</div>
       ${cardHead('Look', '')}<div class="cardbody">${fld('Color', R, 'color', m.color, 'color')}${fld('Texture size', R, 'texScale', m.texScale || 24, 'len')}<div class="mlx-tex"><button class="btn sm" data-act="tex-lib" data-id="${m.id}">${icon('palette')}Texture library</button>${m.texture ? `<button class="btn sm" data-act="tex-clear" data-id="${m.id}">Clear texture</button>` : ''}</div></div>
       ${cardHead('Price and CNC', '')}<div class="cardbody">${m.costGuess ? `<div class="warnbox">${quarterBig(m) ? `No price typed yet: costs 65% of ${esc(quarterBig(m).name)}, $${esc(String(matLibCost(m)))}, and follows it.` : `Starting price only: the program made this sheet and guessed $${esc(String(m.cost))}.`} Type your real cost per sheet.</div>` : ''}${fld(m.kind === 'top' ? 'Cost per top' : 'Cost per sheet', R, 'cost', matLibCost(m), 'num')}${m.kind === 'top' ? '' : fld('Finishing', R, 'fin', matFin(m), 'select', { options: [{ v: 'paint', l: 'Painted or stained' }, { v: 'pre', l: 'Prefinished, edgebanding only' }], wide: true })}${sheet ? fld('Cost per linear foot (bought boards; blank = by the sheet)', R, 'lfCost', m.lfCost ?? '', 'num', { blank: true }) + fld('Board width', R, 'boardW', m.boardW ?? '', 'len') : ''}${m.kind === 'top' ? '' : fld('Waste % (blank = price sheet)', R, 'waste', m.waste ?? '', 'num', { blank: true })}${m.kind === 'top' ? '' : fld('No materials markup (price is our cost)', R, 'noMark', !!m.noMark, 'bool')}${m.kind === 'top' ? '' : fld('Labor $ per sq ft, supply and install', R, 'addSq', m.addSq ?? '', 'num', { blank: true })}${m.kind === 'top' ? '' : fld('Labor $ per sq ft, install only (owner supplies it)', R, 'instSq', m.instSq ?? '', 'num', { blank: true })}${sheet ? fld('CNC feed %', R, 'feedRate', m.feedRate || 100, 'num') : ''}</div>
       ${m.id === TG_BACK_MAT.id && +m.addSq === TG_LAB_EST[0] && +m.instSq === TG_LAB_EST[1] ? `<div class="note">Labor $${TG_LAB_EST[0]} (supply and install) and $${TG_LAB_EST[1]} (install only) per sq ft are estimates until you type your own.</div>` : ''}
       ${sheet && m.doorBuy ? boughtDoorFields(m, R) : ''}
-    </div><datalist id="matgroups">${[...new Set(S.materials.map(x => x.group).filter(Boolean))].sort().map(g => `<option value="${esc(g)}">`).join('')}</datalist></div>`;
+    </div><datalist id="matgroups">${[...new Set(S.materials.map(x => x.group).filter(Boolean))].sort().map(g => `<option value="${esc(g)}">`).join('')}</datalist><datalist id="matsubs">${[...new Set(S.materials.map(x => x.sub).filter(Boolean))].sort().map(g => `<option value="${esc(g)}">`).join('')}</datalist></div>`;
 }
 function renderMaterials() {
   ensureLibPrices();

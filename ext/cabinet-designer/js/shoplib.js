@@ -102,7 +102,9 @@ function shopShell(s) {
 /* ----- Opening a job: it gets the shop's items it's missing; what it has stays ----- */
 function shopLibOpen(s) {
   if (!s) return s;
-  if (!shopLib) { shopLib = { lib: shopShell(s), gone: [] }; shopWrite(); } // first run: the open job is the starting shop library
+  // 0.64.690: the Sierra stocking collection goes into the shop library once (sierra.js); jobs get it below like any item.
+  if (shopLib && typeof sierraSeed === 'function' && sierraSeed(shopLib.lib)) shopWrite();
+  if (!shopLib) { if (typeof sierraSeed === 'function') sierraSeed(s); shopLib = { lib: shopShell(s), gone: [] }; shopWrite(); } // first run: the open job is the starting shop library
   else {
     const have = shopUnits(s), L = shopLib.lib;
     shopUnits(L).forEach((v, k) => {

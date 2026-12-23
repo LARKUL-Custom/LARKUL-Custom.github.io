@@ -2939,6 +2939,10 @@ main.lib-on .page > .card.cardbody.note,main.lib-on .page .t td.muted[colspan]{p
 .mlx-foldall:hover{text-decoration:underline}
 .plx-list .lgrp.mg .lgrp-h{padding-block:8px;border-top:1px solid var(--line);border-radius:0}
 .plx-list .lgrp.mg:first-of-type .lgrp-h{border-top:0}
+/* 0.64.690 a group's lines (m.sub, e.g. Sierra · Arauco Prism) fold one step in */
+.plx-list .lgrp.msub{margin-left:18px}
+.plx-list .lgrp.msub .lgrp-h{padding-block:5px;border-top:0;font-size:12px;letter-spacing:.02em;text-transform:none}
+.mli.msubi{padding-left:44px}
 /* drag and drop in the material list */
 #tab-materials [data-mdrag]{cursor:grab}
 #tab-materials .mdragging{opacity:.4}
