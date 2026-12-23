@@ -1071,7 +1071,9 @@ async function importMozaik(files, opts = {}) {
   const tk = typeof bidTakeoffOf === 'function' ? await bidTakeoffOf(files) : null;
   // A native takeoff (no Mozaik files at all): the rooms, walls and cabinets are built straight from it.
   if (!data.rooms.length && tk && (tk.native || (Array.isArray(tk.rooms) && tk.rooms.length)) && typeof bidNativeData === 'function') data = bidNativeData(tk);
-  if (!data.rooms.length && !(tk && bidTakeoffItems(tk).length)) { flash('No rooms, walls or cabinets found in that Mozaik file. Send it to Claude so the import can learn it.'); return null; }
+  // DXF part files sent from Bid Reader 0.66.0 (takeoff dxfParts) are a job on their own (js/dxfparts.js).
+  const dxfIn = tk && Array.isArray(tk.dxfParts) ? tk.dxfParts.filter(x => x && typeof x.text === 'string' && /\.dxf$/i.test(x.file || '')) : [];
+  if (!data.rooms.length && !(tk && bidTakeoffItems(tk).length) && !dxfIn.length) { flash('No rooms, walls or cabinets found in that Mozaik file. Send it to Claude so the import can learn it.'); return null; }
   await flushJob();
   const first = files[0].name.replace(/\.[^.]+$/, '').replace(/ - Cabinet Designer$/, '');
   const s = blankJob(safeName(data.jobName || (tk && tk.job) || first) || 'Mozaik job', '');
@@ -1107,8 +1109,10 @@ async function importMozaik(files, opts = {}) {
     // 0.60.0: and the way the chat takeoffs draw bids (tops by others at $0, finish look, corner panels, overlap check).
     if (tk && typeof bidRules === 'function') added = bidRules(rooms, tk, added);
   } finally { S = prev; }
+  if (!rooms.length && dxfIn.length) rooms = s.rooms; // DXF parts only: the new job's empty room
   if (!rooms.length) { flash('Nothing in that job to bring in.'); return null; }
   s.rooms = rooms; s.roomId = rooms[0].id; s.job.notes = `Imported from ${opts.from || 'Mozaik'} ${new Date().toLocaleDateString()}`;
+  if (dxfIn.length && typeof dxfFromTakeoff === 'function') s.job.notes += '\n' + dxfFromTakeoff(dxfIn, s);
   const kept = importShopOnly(s, shop); if (kept.length) s.job.notes += '\nUsed the shop\'s own in place of ones the import would have added:\n' + kept.join('\n');
   if (added && added.overlaps && typeof bidOverlapNote === 'function') s.job.notes += '\n' + bidOverlapNote(added.overlaps);
   if (added && added.fitNotes && added.fitNotes.length) s.job.notes += '\nSize priority on import (rule 3.14):\n' + added.fitNotes.join('\n');

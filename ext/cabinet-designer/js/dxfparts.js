@@ -365,6 +365,18 @@ async function dxfImportFiles(files) {
   const bad = got.length - dxfList().filter(r => got.some(g => g.set === r.set && g.file === r.file) && dxfCheck(r).ok).length;
   flash(`Brought in ${got.length} DXF part${got.length > 1 ? 's' : ''}${bad ? `; ${bad} held back, see DXF parts` : ', all checked'}`);
 }
+// DXF part files that came with a Bid Reader takeoff (tk.dxfParts: [{ set, file, text }], Bid Reader 0.66.0) go into
+// the new job s as they are, each with the sheet material drawn for it when there is exactly one. Returns the job note.
+function dxfFromTakeoff(list, s) {
+  const prev = S; S = s;
+  try {
+    s.job.dxfParts = list.map(x => { const info = dxfNameInfo(x.file); return { id: uid('dx'), set: String(x.set || 'DXF parts').slice(0, 80), file: String(x.file).split('/').pop(), text: x.text, qty: info.qty || 1, mat: dxfAutoMat(info.T) }; });
+    DXF_CACHE.clear();
+    const held = s.job.dxfParts.filter(r => !dxfCheck(r).ok).length, sets = [...new Set(s.job.dxfParts.map(r => r.set))];
+    return `DXF parts from Bid Reader (Cut list › DXF parts): ${s.job.dxfParts.length} part${s.job.dxfParts.length === 1 ? '' : 's'} in ${sets.join(', ')}, cut exactly as drawn.` +
+      (held ? ` ${held} held back until fixed (most often: pick the material, or its thickness doesn't match the drawing).` : ' All checked.');
+  } finally { S = prev; }
+}
 // The sheet material as thick as the part was drawn (within 0.002"), if there is exactly one; else none (the card asks).
 function dxfAutoMat(T) {
   if (!(T > 0)) return '';
