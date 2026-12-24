@@ -987,6 +987,21 @@ function walkLoop() {
    sets renderer.shadowMap.needsUpdate itself (a rebuilt room, the sun, a doorway) still gets every shadow at once.
    Runs just before each Walk frame is drawn (Viewer3D.draw0), the walk file too. */
 const SH_PER_FRAME = 2;
+/* 0.64.702 (Ayden 2026-12-24, Argyle: "un natural lighting", "butlers pantry is still broke": walk into the laundry, open
+   the washer and dryer door, walk back out, and the butler's pantry seen from the kitchen is washed out, sun pouring out
+   of its doorway onto the kitchen floor; Reset lighting cleared it). Only some lights' shadows are drawn again (shOnly:
+   the lamps taking a shadow as you walk, the sun when the hour changes) unless every shadow is already due: a step
+   through a doorway hides the rooms you can't see from the new room and shows the ones you can (walkRooms asks for
+   every shadow again for that), but the walk's light plan (walkShadowPlan) ran right after it and turned that into
+   "only the lamps taking a shadow", so the sun's shadow picture stayed as it was last drawn. Opening the washer door
+   in the laundry drew it with the pantry hidden (out of sight from there), so back in the kitchen the pantry had no
+   walls or ceiling in the sun's shadow and the sun lit it right through. Any shadow ask now keeps a full redraw that
+   is already due. */
+function walkShSome(v) {
+  const sm = v.renderer.shadowMap;
+  if (!(sm.needsUpdate && !WALK.shOnly)) WALK.shOnly = true;
+  sm.needsUpdate = true;
+}
 function walkShLights(v) {
   const c = WALK.shL;
   if (c && c.first === v.root.children[0] && c.n === v.root.children.length && c.sn === v.scene.children.length) return c.list;
@@ -1130,7 +1145,7 @@ function walkShHook(v) {
   };
 }
 // The time of day changed: only the sun's shadow is drawn again (the lamps' shadows don't depend on it).
-function walkSunShadow(v) { WALK.shSun = true; WALK.shOnly = true; v.requestRender(true); }
+function walkSunShadow(v) { WALK.shSun = true; walkShSome(v); v.requestRender(true); }
 function walkSunEase(v) {
   WALK.sunRaf = 0; const to = WALK.sunTo; if (!WALK.on || to === undefined) return;
   const d = to - SUN.hour, end = Math.abs(d) < 0.03, h = end ? to : SUN.hour + Math.sign(d) * Math.max(0.03, Math.abs(d) * 0.12);
@@ -1903,7 +1918,7 @@ function walkShadowPlan(v) {
   if (!now.length) return;
   // Drawn this frame (walkShadowStep: shOnly keeps it from drawing all the others again too).
   WALK.shL = null; now.forEach(l => { l.shadow.autoUpdate = false; l.shadow.needsUpdate = true; l.userData.shStale = false; });
-  WALK.shOnly = true; v.renderer.shadowMap.needsUpdate = true; v.requestRender(true);
+  walkShSome(v); v.requestRender(true);
 }
 // Out of Walk: every light as the room was built (no rooms out of sight, its own shadows, the first bounce light).
 function walkPlanOff(v) {
