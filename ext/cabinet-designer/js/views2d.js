@@ -1520,7 +1520,7 @@ function frontsSVG(c, ex, by, opts = {}) {
     pullSpots(pp).forEach(pp => {
       const L = Math.max(pp.hw.lengthMM * MM, 1), px = x + pp.x * w / ((f.x1 - f.x0) || 1), py = y + h - pp.z, th = 0.5;
       if (pp.hw.notch) s += `<path class="ev-pull ev-notch" d="M${notchPts(pp.hw).map(([a, b]) => `${r3(px + a)} ${r3(y - b)}`).join('L')}Z" style="fill:#34302b"/>`;
-      else s += pullSVG(pp.hw, px, py, pp.vertical, esc(pp.hw.finish));
+      else s += pullSVG(pp.hw, px, py, pp.vertical, esc(pp.hw.finish), pp.turn);
     });
   });
   return opts.withDefs ? { svg: s, mats } : s;

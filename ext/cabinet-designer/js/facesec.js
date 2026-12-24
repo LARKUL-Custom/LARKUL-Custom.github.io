@@ -492,6 +492,7 @@ function fsPanel(c, s) {
     ${pick('Type', 'type', types, t)}
     ${lf.type === 'door' && n === 1 ? pick('Hinge', 'hinge', [['', `Auto · ${(f0 && f0.hinge) === 'R' ? 'Right' : 'Left'}`], ['L', 'Left'], ['R', 'Right'], ['T', 'Top (lifts up)']], lf.hinge || '') : ''}
     ${lf.type === 'door' || lf.type === 'drawer' ? pick('Pull or knob', 'hwPull', [['', `Cabinet · ${(f0 && (() => { try { const q = pullPlacement(c, { ...f0, hwPull: '' }); return q ? q.hw.name : 'None'; } catch (_) { return ''; } })()) || 'Template'}`], ...hwOf('pull').map(h => [h.id, h.name])], lf.hwPull || '') : ''}
+    ${lf.type === 'door' && lf.hinge !== 'T' && f0 && (() => { try { const q = pullPlacement(c, { ...f0, pullOn: '' }); return q && ['cup', 'bin'].includes(pullShapeOf(q.hw)); } catch (_) { return false; } })() ? pick('Cup pull goes', 'pullOn', [['', 'Across the rail'], ['stile', 'On end, on the latch stile (opens to the door edge)']], lf.pullOn || '') : ''}
     ${lf.type === 'drawer' || (lf.type === 'door' && n === 1 && lf.hinge === 'T') ? pick('On each front', 'pullN', [['', '1'], ['2', '2 (a quarter in from each end)'], ['3', '3']], lf.pullN ? String(lf.pullN) : '') : ''}
     ${(lf.type === 'drawer' || lf.type === 'false') && f0 ? (() => { let auto = ''; try { const q = frontStyle(c, { ...f0, redRail: '' }).ds; auto = q.type === 'slab' ? '' : (+q.rT || q.rail) < q.rail ? 'Reduced' : 'Style\'s rails'; } catch (_) {} return auto ? pick('Top drawer rails', 'redRail', [['', 'Auto · ' + auto], ['on', `Reduced (${fmtLen(topDrawerRail().w || 1.5)})`], ['off', 'Style\'s rails']], lf.redRail || '') : ''; })() : ''}
     ${lf.type === 'false' ? pick('Pull', 'pull', [['', 'None'], ['1', 'Drawer pull']], (f0 ? f0.pull : lf.pull) ? '1' : '') : ''}
@@ -614,7 +615,7 @@ document.addEventListener('click', e => {
   if (a === 'fs-splitset') { const [k, v] = id.split(':'); if (ui.fsSplit) { ui.fsSplit[k] = v; fsSplitLive(); } return; }
   if (a === 'fs-split-close') { ui.fsSplit = null; renderQuick(); return; }
   if (a === 'fs-del') { let msg = ''; mutate(() => { msg = fsDelete(c, id); }); if (msg) flash(msg); return; }
-  if (a === 'fs-reset') { mutate(() => { fsEnsureRows(c); const lf = fsLeaf(c, id); if (lf) { delete lf.style; delete lf.hinge; delete lf.pnl; delete lf.pshape; delete lf.hwPull; delete lf.pullN; delete lf.redRail; FRONT_EXT.forEach(([k]) => delete lf[k]); } }); return; }
+  if (a === 'fs-reset') { mutate(() => { fsEnsureRows(c); const lf = fsLeaf(c, id); if (lf) { delete lf.style; delete lf.hinge; delete lf.pnl; delete lf.pshape; delete lf.hwPull; delete lf.pullN; delete lf.pullOn; delete lf.redRail; FRONT_EXT.forEach(([k]) => delete lf[k]); } }); return; }
   if (a === 'fs-equal') { mutate(() => { fsEnsureRows(c); fsEqual(c); }); return; }
   if (a === 'fs-clear') { mutate(() => fsClear(c)); flash('Face cleared to one front. Undo brings the sections back.'); return; }
   if (a === 'fs-ins') { ui.fsIns = !ui.fsIns; renderQuick(); return; }
@@ -644,6 +645,8 @@ document.addEventListener('change', e => {
       // 0.64.319: the opening's own pull or knob, and how many on each front.
       else if (k === 'hwPull') { if (v) lf.hwPull = v; else delete lf.hwPull; }
       else if (k === 'pullN') { if (+v > 1) lf.pullN = +v; else delete lf.pullN; }
+      // 0.64.701: a cup/bin pull across the rail, or stood on end on the latch stile.
+      else if (k === 'pullOn') { if (v === 'stile') lf.pullOn = 'stile'; else delete lf.pullOn; }
       // 0.64.483: this front's top drawer rails, reduced or the style's, over the Product rule (build.js frontKind).
       else if (k === 'redRail') { if (v === 'on' || v === 'off') lf.redRail = v; else delete lf.redRail; }
       else if (k === 'link') fsLink(c, key, v);

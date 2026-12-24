@@ -29,8 +29,8 @@ function pullDims(h) {
 }
 // One merged geometry per pull look (cached), so a pull stays ONE mesh, as the boxes were (draw calls, walk file batching).
 const PULL_GEO = new Map();
-function pullGeo3(h, vertical) {
-  const d = pullDims(h), key = [d.s, d.L, d.C, d.H, d.P, !!vertical].map(v => typeof v === 'number' ? v.toFixed(3) : v).join('|');
+function pullGeo3(h, vertical, turn) {
+  const d = pullDims(h), tn = (d.s === 'cup' || d.s === 'bin') && (turn === 1 || turn === -1) ? turn : 0, key = [d.s, d.L, d.C, d.H, d.P, !!vertical, tn].map(v => typeof v === 'number' ? v.toFixed(3) : v).join('|');
   if (PULL_GEO.has(key)) return PULL_GEO.get(key);
   const parts = [], T = THREE, put = (g, x = 0, y = 0, z = 0) => { g.translate(x, y, z); parts.push(g); };
   // Round along x (bar, posts): a cylinder turned to lie on x or z.
@@ -116,6 +116,9 @@ function pullGeo3(h, vertical) {
     rodZ(0.14, 0.12, P * 0.55, 0, 0, 0.16); ball(Math.min(w, hh) * 0.3, 0, 0, P * 0.72, 1.35, 0.85, 0.55);
   }
   if (vertical && (s === 'bar' || s === 'latch' || s === 'pipe')) parts.forEach(q => q.rotateZ(Math.PI / 2));   // before the merge, so its picture's up is up
+  // 0.64.701: a cup/bin pull stood on end on a door stile (pullPlacement turn): its hood opening (down, -y) turned to face
+  // +x (turn 1) or -x (turn -1).
+  if (tn) parts.forEach(q => q.rotateZ(tn * Math.PI / 2));
   let g = pullMerge3(parts);
   g.computeBoundingBox(); g.computeBoundingSphere();
   PULL_GEO.set(key, g); return g;
@@ -135,13 +138,16 @@ function pullMerge3(list) {
   return out;
 }
 // The pull mesh: (x, y) its centre on the front, face = the front's face (z), standing out toward +z.
-function pullMesh3(h, vertical, pm, x, y, face) {
-  const m = new THREE.Mesh(pullGeo3(h, vertical), pm); m.position.set(x, y, face);
+function pullMesh3(h, vertical, pm, x, y, face, turn) {
+  const m = new THREE.Mesh(pullGeo3(h, vertical, turn), pm); m.position.set(x, y, face);
   m.userData.noBounds = true; return m;
 }
 // The pull in an elevation (SVG, y down): px, py its centre, fill its finish.
-function pullSVG(h, px, py, vertical, fill) {
-  const d = pullDims(h), { s, L, C, H } = d, f = `fill:${fill}`, sk = `fill:none;stroke:${fill};stroke-width:0.14`, R = v => Math.round(v * 1000) / 1000;
+function pullSVG(h, px, py, vertical, fill, turn) {
+  const d = pullDims(h), { s, L, C, H } = d;
+  // 0.64.701: a cup/bin pull stood on end on a stile (turn as in pullGeo3; SVG y runs down, so the turn is the other way round).
+  if ((s === 'cup' || s === 'bin') && (turn === 1 || turn === -1)) return `<g transform="rotate(${-turn * 90} ${Math.round(px * 1000) / 1000} ${Math.round(py * 1000) / 1000})">${pullSVG(h, px, py, false, fill)}</g>`;
+  const f = `fill:${fill}`, sk = `fill:none;stroke:${fill};stroke-width:0.14`, R = v => Math.round(v * 1000) / 1000;
   if (s === 'knob') return `<circle class="ev-pull" cx="${R(px)}" cy="${R(py)}" r="${R(L / 2)}" style="${f}"/>`;
   if (s === 'ring') { const ro = Math.max(0.2, L * 0.27), rr = Math.max(0.25, (H - ro) / 2); return `<g class="ev-pull"><circle cx="${R(px)}" cy="${R(py)}" r="${R(ro)}" style="${f}"/><circle cx="${R(px)}" cy="${R(py + rr)}" r="${R(rr)}" style="${sk}"/></g>`; }
   if (s === 'cup') return `<path class="ev-pull" d="M${R(px - L / 2)} ${R(py - H / 2)}H${R(px + L / 2)}V${R(py - H / 2 + 0.12)}C${R(px + L / 2)} ${R(py + H / 2)} ${R(px - L / 2)} ${R(py + H / 2)} ${R(px - L / 2)} ${R(py - H / 2 + 0.12)}Z" style="${f}"/>`;

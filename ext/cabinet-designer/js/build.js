@@ -1232,7 +1232,8 @@ function doorMids(ds, fw, fh) {
    or panel's own count (Face tab, mids {S, R}) wins over the rules. Counts that would not leave a panel field drop to fit. */
 const SPLIT_KINDS = [['any', 'Every front and panel'], ['door', 'Doors'], ['drawer', 'Drawer and false fronts'], ['topdrawer', 'Top drawer fronts'], ['panel', 'End panels (all)'], ['island', 'Island end panels'], ['apfront', 'Appliance panel fronts'], ['leg', 'Leg faces']];
 // 0.64.319: and its own pull or knob (hwPull, a hardware id) and how many on each front (pullN), from the row or leaf.
-const fPull = o => ({ ...(o && o.hwPull ? { hwPull: o.hwPull } : {}), ...(o && +o.pullN > 1 ? { pullN: +o.pullN | 0 } : {}) });
+// 0.64.701: and where a cup/bin pull goes on a side-hinged door (pullOn 'stile': stood on end on the latch stile).
+const fPull = o => ({ ...(o && o.hwPull ? { hwPull: o.hwPull } : {}), ...(o && +o.pullN > 1 ? { pullN: +o.pullN | 0 } : {}), ...(o && o.pullOn === 'stile' ? { pullOn: 'stile' } : {}) });
 // 0.64.483: an opening's own top drawer rails pick (redRail 'on' = reduced, 'off' = the style's; Face tab), over the rule.
 const fRed = o => o && (o.redRail === 'on' || o.redRail === 'off') ? { redRail: o.redRail } : {};
 const fMids = o => ({ ...(o && o.mids && (o.mids.S != null || o.mids.R != null) ? { mids: { ...o.mids } } : {}), ...fPanel(o), ...fPull(o), ...fRed(o) });
@@ -1542,7 +1543,12 @@ function pullPlacement1(c, f, dt, asDoor, p) {
   // works lying across, its hood opening down, so on a side-hinged door it goes across the middle of the rail nearest the
   // hand: the top rail on a base door or a door low on a tall, the bottom rail on a wall door or a door high on a tall.
   // Stood on end, as every door pull was, it would hang sideways. (Slab door: the template's From end in from that edge.)
-  if (typeof pullShapeOf === 'function' && ['cup', 'bin'].includes(pullShapeOf(p))) {
+  // 0.64.701 (Ayden 2026-12-23, Argyle laundry: "turned these sideways and used them on the stiles where the door would open
+  // and use them like cups"): a front set to On the stile (pullOn 'stile') stands it on end where a door pull goes, centred on
+  // the latch-side stile, its hood opening toward the door's latch edge so the fingers hook in from there (turn: +1 opens to
+  // +x, hinge on the left). Holes run up and down like any upright pull.
+  const cupStile = f.pullOn === 'stile' && (f.hinge === 'L' || f.hinge === 'R');
+  if (!cupStile && typeof pullShapeOf === 'function' && ['cup', 'bin'].includes(pullShapeOf(p))) {
     const low = c.cat === 'Wall' || (c.cat === 'Tall' && (+c.elev || 0) + f.z0 >= 48);
     let zr = dt.pullFromEnd;
     try { const fs = frontStyle(c, f); if (fs.framed) { const rr = low ? (+fs.ds.rB > 0 ? +fs.ds.rB : +fs.ds.rail) : (+fs.ds.rT > 0 ? +fs.ds.rT : +fs.ds.rail); if (rr > 0) zr = rr / 2; } } catch (_) {}
@@ -1585,7 +1591,7 @@ function pullPlacement1(c, f, dt, asDoor, p) {
   else if (c.cat === 'Tall') z = 40 - c.elev - f.z0;
   else z = hi;
   z = Math.max(Math.min(lo, hi), Math.min(Math.max(lo, hi), z));
-  return { hw: p, x, z, vertical: true };
+  return cupStile && typeof pullShapeOf === 'function' && ['cup', 'bin'].includes(pullShapeOf(p)) ? { hw: p, x, z, vertical: true, turn: f.hinge === 'L' ? 1 : -1 } : { hw: p, x, z, vertical: true };
 }
 // Pull holes go right through the front, so their depth is the front material's thickness (T).
 // A U notch: lengthMM wide, notchMM deep (default 3/5 of its width), cut from the front's top edge. No holes.

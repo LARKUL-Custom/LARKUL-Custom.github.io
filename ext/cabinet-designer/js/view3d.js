@@ -691,7 +691,7 @@ function cabinetMeshes0(c, opts = {}) {
         nm.position.set(f.x0 + fw / 2, f.z1 - 0.01, D + ft + 0.03); add(nm, 'pulls');
       // 0.64.319: every spot (two knobs on a wide drawer: pullSpots).
       // 0.64.490: each pull in its own shape (pullshape.js: bar on posts, knob, cup, bail, ring, latch).
-      } else pullSpots(pp).forEach(q => add(pullMesh3(q.hw, q.vertical, pm, f.x0 + q.x, f.z0 + q.z, D + ft), 'pulls'));
+      } else pullSpots(pp).forEach(q => add(pullMesh3(q.hw, q.vertical, pm, f.x0 + q.x, f.z0 + q.z, D + ft, q.turn), 'pulls'));
     }
     // 0.64.688: a door grill or screen (doorins.js), on the door's face, its viewing door on the back.
     if (c.dins && typeof dins3dFront === 'function') dins3dFront(c, f, fronts, ds, framed, ft, D, add);
