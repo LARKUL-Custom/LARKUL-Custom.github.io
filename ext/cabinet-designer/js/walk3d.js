@@ -1535,6 +1535,10 @@ function walkNote(t) {
    closes it, so it never stands in the way. Kept in this file because the walk file copies it in as it is. */
 // A walk file (clients): the short Walk bar.
 function walkLean() { return typeof WXP === 'object'; }
+// 0.64.709 (Ayden 2026-12-25: "remove options on performance and phone for lighting changes and things related to
+// that"): the Phone and Best performance walk files (WXP.noLight, walkexport.js) open on the light set in the app and
+// keep it: no Time of day, no Lights off, and a click on a light does nothing. The Computer file keeps them.
+function walkNoLight() { return typeof WXP === 'object' && !!WXP.noLight; }
 function walkHelpRows(coarse) {
   const bar = WALK.ui && WALK.ui.querySelector('.walkbar'); if (!bar) return [];
   const has = sel => { const e = (WALK.ui || bar).querySelector(sel); return !!(e && e.getClientRects().length); };
@@ -1562,11 +1566,11 @@ function walkHelpHTML() {
   const move = coarse ? [
     ['walk', 'Walk', 'Push the stick, or tap the floor.'],
     ['expand', 'Look around', 'Drag one finger.'],
-    ['door', 'Doors, drawers, lights', 'Tap to open or switch.'],
+    walkNoLight() ? ['door', 'Doors and drawers', 'Tap to open.'] : ['door', 'Doors, drawers, lights', 'Tap to open or switch.'],
   ] : [
     ['walk', 'Walk', `${kb('W')}${kb('A')}${kb('S')}${kb('D')} or arrows, ${kb('Shift')} faster`],
     ['expand', 'Look around', 'Drag with the mouse.'],
-    ['door', 'Doors, drawers, lights', 'Click to open or switch.'],
+    walkNoLight() ? ['door', 'Doors and drawers', 'Click to open.'] : ['door', 'Doors, drawers, lights', 'Click to open or switch.'],
   ];
   const rows = walkHelpRows(coarse);
   return `<div class="walkhelp-card" role="dialog" aria-label="How to walk"><div class="walkhelp-head"><b>How to walk</b><button class="btn sm" data-wh="x" title="Close (H)">${icon('close')}</button></div>`
@@ -1627,8 +1631,8 @@ function walkUI(v, on) {
     + `<button class="btn sm" data-walk="help" aria-pressed="false" title="How to walk: moving, and what each button does (H)">${icon('hint')}${wkLabel('Help', 'help')}</button>`
     + (fullOk ? `<button class="btn sm" data-walk="full" title="${coarse ? 'Fill the screen' : 'Fill the screen and look by moving the mouse (F). Esc comes back.'}">${icon('expand')}${wkLabel('Full screen', 'full')}</button>` : '')
     // 0.63.31 (Ayden 2026-11-24): the time of day and the room's lights, right in the Walk bar, to set before full screen.
-    + (v.real && typeof SUN === 'object' ? `<label class="walksun" title="Time of day ([ earlier, ] later)">${coarse ? icon('sun') : `<span class="wkl">${icon('sun')}<kbd class="wkk">[ ]</kbd></span>`}<input type="range" min="5" max="22" step="0.25" value="${SUN.hour}" aria-label="Time of day"><span class="wst">${sunLabel(SUN.hour)}</span></label>` : '')
-    + `<button class="btn sm walklights" data-walk="lights" aria-pressed="false" title="Turn the room's ceiling lights and LED strips off or on"></button>`
+    + (v.real && typeof SUN === 'object' && !walkNoLight() ? `<label class="walksun" title="Time of day ([ earlier, ] later)">${coarse ? icon('sun') : `<span class="wkl">${icon('sun')}<kbd class="wkk">[ ]</kbd></span>`}<input type="range" min="5" max="22" step="0.25" value="${SUN.hour}" aria-label="Time of day"><span class="wst">${sunLabel(SUN.hour)}</span></label>` : '')
+    + (walkNoLight() ? '' : `<button class="btn sm walklights" data-walk="lights" aria-pressed="false" title="Turn the room's ceiling lights and LED strips off or on"></button>`)
     + `<span class="walkgrps"></span>`
     + (coarse ? '' : `<button class="btn sm" data-walk="crouch" aria-pressed="false" title="Crouch down to look into the base cabinets (C). C again stands up."></button>`)
     // 0.64.162 (Ayden 2026-12-01: "people need a way of going to the next room in walks"): the room you are in, with
@@ -2136,7 +2140,7 @@ function walkTap(v, cx, cy, touch) {
   const hit = rc.intersectObjects(v.root.children, true).find(h => h.object.isMesh && !h.object.isSprite && !h.object.userData.batch && h.object.visible && walkSolid(h.object));
   // 0.64.464 (Ayden 2026-12-16: "a way to turn them on in walk as well without light switches ... so the customer can
   // turn them on or off"): a click or tap on a light (a can, a pendant, a sconce) flips its switch, in the app and walk files.
-  const lk = walkLightAt(v, rc, hit ? hit.distance : Infinity); if (lk) { walkLgToggle(v, lk); return; }
+  const lk = !walkNoLight() && walkLightAt(v, rc, hit ? hit.distance : Infinity); if (lk) { walkLgToggle(v, lk); return; }
   const fx = hit && hit.object.userData.fixtId && fixtById(hit.object.userData.fixtId);
   // A door leaf (this room's or a joined room's) opens wherever it is hit; a casing opens its doorway's door.
   let leaf = null; for (let p = hit && hit.object; p && !leaf; p = p.parent) leaf = p.userData.doorLeaf || null;

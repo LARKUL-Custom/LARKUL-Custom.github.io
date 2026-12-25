@@ -636,6 +636,8 @@ function wxPlayer(W) {
   WXP.phone = force === '1' ? true : force === '0' ? false : !!D.phone || matchMedia('(pointer: coarse)').matches || Math.min(screen.width, screen.height) < 600;
   // 0.64.641: the Best performance file runs this mode on every device (?safe=0 still turns it off).
   if (D.fast && force !== '0') WXP.phone = true;
+  // 0.64.709: the Phone and Best performance files keep the app's light: no light or time of day controls (walk3d.js walkNoLight).
+  WXP.noLight = !!(D.phone || D.fast);
   const phone = WXP.phone;
   if (phone) {
     v.renderer.setPixelRatio(1); v.sun.shadow.mapSize.set(1024, 1024); v.resize();
