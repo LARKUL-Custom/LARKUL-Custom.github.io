@@ -147,7 +147,8 @@ function lightGroupsSync() {
    other rooms, unless they're turned on from there (Lights tab > Other rooms: room.ltOn, saved with the job). Its own
    switches still say which of its lights those are. WALK.lgAway = { roomId: true } for every room left dark from
    elsewhere; walkLgIsOff (walk3d.js) turns its lamps and glows off while another room is the open one. No rebuild: the
-   lamps stay in the scene at 0 (same as a switch), so moving from room to room builds no look again. */
+   lamps stay in the scene at 0 (same as a switch), so moving from room to room builds no look again.
+   0.64.708: in Walk a room you can see into is lit as its switches say (walk3d.js walkLgIsOff); this rule is the 3D view's. */
 function lightAwaySync() {
   const away = {}; ((S && S.rooms) || []).forEach(r => { if (!r.ltOn) away[r.id] = true; });
   return away;
@@ -252,7 +253,7 @@ function lightOtherBox() {
     const sws = x.on && x.G.length > 1 ? x.G.map(g => `<button class="btn sm lt-sw${g.off ? '' : ' on'}" data-act="lg-toggle" data-id="${esc(x.r.id + ':' + g.id)}" aria-pressed="${!g.off}" title="${nm}, ${esc(g.name)}: ${g.off ? 'off, click to turn on' : 'on, click to turn off'}">${esc(g.name)}<span class="muted">${g.n}</span></button>`).join('') : '';
     return main + sws;
   };
-  return `<div class="lt-box lt-sws lt-others"><div class="lt-head"><b>Other rooms</b><span class="muted">off from here unless turned on; a room's lights come on when you go into it</span></div><div class="lt-row lt-swrow">${O.map(row).join('')}</div></div>`;
+  return `<div class="lt-box lt-sws lt-others"><div class="lt-head"><b>Other rooms</b><span class="muted">off from here unless turned on; a room's lights come on when you go into it, and in Walk when you can see into it</span></div><div class="lt-row lt-swrow">${O.map(row).join('')}</div></div>`;
 }
 
 /* The Lights tab under the room view. Kept small (Ayden 2026-11-24: it took up most of the screen): LED strips and

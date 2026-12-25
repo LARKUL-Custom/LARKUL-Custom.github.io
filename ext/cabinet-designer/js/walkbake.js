@@ -25,8 +25,10 @@ function bakeOk(v) {
   return !!(r.extensions && (r.extensions.has('EXT_color_buffer_float') || r.extensions.has('EXT_color_buffer_half_float')));
 }
 // The user's pick (kept on this computer), on in Walk and walk files alike.
-function bakeWanted() { if (BAKE.want === null) { try { BAKE.want = localStorage.getItem('cdWalkBake') === '1'; } catch (_) { BAKE.want = false; } } return BAKE.want; }
-function bakeSetWanted(on) { BAKE.want = !!on; try { localStorage.setItem('cdWalkBake', on ? '1' : '0'); } catch (_) {} }
+// 0.64.707: the Walk bar has no Baked light button any more (Ayden 2026-12-25, fewer Walk options), so a choice saved
+// by an older version is not read back: Walk starts on live light. The fast walk file still turns it on (walkexport.js).
+function bakeWanted() { if (BAKE.want === null) BAKE.want = false; return BAKE.want; }
+function bakeSetWanted(on) { BAKE.want = !!on; }
 
 /* ---------- What is baked ---------- */
 const bakeUp = (o, f) => { for (let p = o; p; p = p.parent) if (f(p.userData || {}, p)) return true; return false; };

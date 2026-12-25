@@ -25,7 +25,7 @@ function walkCrouch(on) {
 }
 // 0.64.125 (Ayden 2026-12-01: "add keybinds for all of the walk tools with a tiny key below the word so they know what
 // to press"): each Walk bar button's word with its key in small letters under it (not on touch screens).
-const WALK_KEYS = { help: 'H', prev: 'P', next: 'N', full: 'F', lights: 'L', winonly: 'O', walls: 'B', reset: 'R', crouch: 'C', stop: 'Esc', sun: '[ ]', bake: 'K' };
+const WALK_KEYS = { help: 'H', prev: 'P', next: 'N', full: 'F', lights: 'L', crouch: 'C', stop: 'Esc', sun: '[ ]' };
 function wkLabel(text, k) {
   const key = WALK_KEYS[k]; if (!key || matchMedia('(pointer: coarse)').matches) return text;
   return `<span class="wkl">${text}<kbd class="wkk">${key}</kbd></span>`;
@@ -1420,7 +1420,7 @@ window.addEventListener('keydown', e => {
   // 0.64.125: the rest of the Walk bar's buttons by key (the same as clicking them); [ and ] move the time of day.
   if ((e.code === 'KeyN' || e.code === 'KeyP') && !e.repeat && walkRoomList().length > 1) { walkStepRoom(e.code === 'KeyN' ? 1 : -1); return; }
   if (/^Digit[1-9]$/.test(e.code) && !e.repeat) { const b = WALK.ui && WALK.ui.querySelectorAll('[data-lg],[data-gh]')[+e.code.slice(5) - 1]; if (b) b.click(); return; }
-  const btn = { KeyL: 'lights', KeyO: 'winonly', KeyB: 'walls', KeyR: 'reset', KeyK: 'bake' }[e.code];
+  const btn = { KeyL: 'lights' }[e.code];
   if (btn) { if (!e.repeat) { const b = WALK.ui && WALK.ui.querySelector(`[data-walk=${btn}]`); if (b) b.click(); } return; }
   if (e.code === 'BracketLeft' || e.code === 'BracketRight') {
     const r = WALK.ui && WALK.ui.querySelector('.walksun input');
@@ -1545,13 +1545,9 @@ function walkHelpRows(coarse) {
   add('.walksun', 'sun', 'Time of day', '[ ]', 'Morning, afternoon or evening light.');
   add('.walklight', 'bulb', 'Light', '', 'Daylight and lamps together, lamps only, window light only, or everything off.');
   add('[data-walk=lights]', 'bulb', WALK.dark ? 'Lights on' : 'Lights off', 'L', "The room's lights off or on.");
-  add('[data-walk=bake]', 'sparkle', 'Baked light', 'K', 'Works out the light from every lamp once (a few seconds), so walking and opening doors stays smooth. Press again for live light.');
   const lg = [...bar.querySelectorAll('[data-lg]')], gh = [...bar.querySelectorAll('[data-gh]')];
   if (lg.length) rows.push({ ic: 'bulb', name: 'Light switches', k: key(lg.length > 1 ? '1-' + Math.min(9, lg.length) : '1'), what: 'Like the switches on the wall: each one turns its own lights on or off (' + lg.map(b => b.textContent.replace(/\d+$/, '').trim()).join(', ') + ').' });
   if (gh.length) { const n0 = lg.length + 1, n1 = Math.min(9, lg.length + gh.length); rows.push({ ic: 'eye', name: 'Options', k: key(n0 > 9 ? '' : n0 === n1 ? String(n0) : n0 + '-' + n1), what: 'Choices to compare (' + gh.map(b => b.textContent.replace(/\d+$/, '').trim()).join(', ') + '). Each shows or hides one; blue is showing.' }); }
-  add('[data-walk=winonly]', 'sun', 'Only through windows', 'O', 'Daylight comes in through the windows only, as it would in the finished room.');
-  add('[data-walk=walls]', 'wall', 'Close open sides', 'B', 'Puts plain walls along open sides of a room so you never look out into empty space. Only for the walk.');
-  add('[data-walk=reset]', 'regen', 'Reset lighting', 'R', 'Back to 3 PM daylight with the room lights on.');
   add('[data-walk=crouch]', 'down', 'Crouch', 'C', 'Look into the base cabinets. Again to stand up.');
   add('.walkroom', 'home', 'Rooms', 'P N', 'Go to another room.');
   add('[data-wxd=photo]', 'camera', 'Photo', '', 'A photo-quality picture of this view (takes a minute or two).');
@@ -1617,9 +1613,11 @@ function walkUI(v, on) {
   const coarse = matchMedia('(pointer: coarse)').matches;
   // 0.64.665 (Ayden 2026-12-22: "for the walk file, way to many options for them ... we need to reduce the amount of
   // options, like closed room or some other stuff"): a walk file (WXP, walkexport.js) is for clients, so its bar keeps
-  // only Help, Full screen, Time of day, Lights off, Options, Crouch and the rooms. Baked light, Close open sides, Reset
-  // lighting and the light switch row stay in the app's Walk only (a click on a light still turns it on or off).
-  const lean = walkLean();
+  // only Help, Full screen, Time of day, Lights off, Options, Crouch and the rooms. The light switch row stays in the
+  // app's Walk only (a click on a light still turns it on or off).
+  // 0.64.707 (Ayden 2026-12-25: "lets get rid of a lot of the walk options"): the app's Walk has the same short bar.
+  // Baked light, Only through windows (still in the Lights tab), Close open sides and Reset lighting are gone, with
+  // their keys K, O, B and R.
   const box = document.createElement('div'); box.className = 'walkui';
   // 0.64.26: on a phone or tablet that allows it (Android, iPad), Full screen hides the browser's own bars; 0.64.636: one
   // that doesn't (iPhone) fills the whole browser window instead, so every device gets the button.
@@ -1631,15 +1629,7 @@ function walkUI(v, on) {
     // 0.63.31 (Ayden 2026-11-24): the time of day and the room's lights, right in the Walk bar, to set before full screen.
     + (v.real && typeof SUN === 'object' ? `<label class="walksun" title="Time of day ([ earlier, ] later)">${coarse ? icon('sun') : `<span class="wkl">${icon('sun')}<kbd class="wkk">[ ]</kbd></span>`}<input type="range" min="5" max="22" step="0.25" value="${SUN.hour}" aria-label="Time of day"><span class="wst">${sunLabel(SUN.hour)}</span></label>` : '')
     + `<button class="btn sm walklights" data-walk="lights" aria-pressed="false" title="Turn the room's ceiling lights and LED strips off or on"></button>`
-    // 0.64.635: Baked light (walkbake.js): every lamp's light and shadows worked out once and kept on the surfaces.
-    + (!lean && v.real && typeof bakeOk === 'function' ? `<button class="btn sm" data-walk="bake" aria-pressed="false" title="Baked light (K): every lamp's light and soft shadows are worked out once and kept on the surfaces, so walking and opening doors and drawers never draw the lamps' shadows again. Takes a few seconds to bake; off goes back to live light. The sun and time of day stay live."></button>` : '')
-    // 0.64.464: the room's light switches (lights.js), one button each, keys 1 to 9.
     + `<span class="walkgrps"></span>`
-    // 0.64.1: Only through windows, the same setting as the Lights tab's (0.64.7), off unless turned on.
-    + (!lean && v.real && typeof winSeal3 === 'function' ? `<button class="btn sm" data-walk="winonly" aria-pressed="false" title="Daylight only comes in through the windows (no sky light from outside the drawing), following the time of day. Lights you placed stay on; the automatic cans go off. Same setting as the Lights tab's."></button>` : '')
-    // 0.64.1: the walls Walk puts along open sides of the room, on or off.
-    + (!lean && typeof walkAutoWalls === 'function' && typeof roomScene3 === 'function' ? `<button class="btn sm" data-walk="walls" aria-pressed="false" title="Close in the open sides of the room with plain walls while walking, so you never look out into empty space. Only for the walk: nothing is added to the drawing."></button>` : '')
-    + (!lean && v.real && typeof resetLighting === 'function' ? `<button class="btn sm" data-walk="reset" title="Reset lighting (R): 3 PM daylight, room lights on, automatic ceiling cans, Only through windows off">${icon('regen')}${wkLabel('Reset lighting', 'reset')}</button>` : '')
     + (coarse ? '' : `<button class="btn sm" data-walk="crouch" aria-pressed="false" title="Crouch down to look into the base cabinets (C). C again stands up."></button>`)
     // 0.64.162 (Ayden 2026-12-01: "people need a way of going to the next room in walks"): the room you are in, with
     // the previous and next rooms either side, right in the Walk bar (N and P), in the app and in the Walk file.
@@ -1653,17 +1643,6 @@ function walkUI(v, on) {
   const fb = box.querySelector('[data-walk=full]'); if (fb) fb.addEventListener('click', e => { e.stopPropagation(); fb.blur(); walkFull(!walkIsFull()); });
   const sr = box.querySelector('.walksun input');
   if (sr) sr.addEventListener('input', e => { e.stopPropagation(); walkSunSet(v, +sr.value); });
-  const rb = box.querySelector('[data-walk=reset]'); if (rb) rb.addEventListener('click', e => { e.stopPropagation(); rb.blur(); resetLighting(); });
-  const wb = box.querySelector('[data-walk=winonly]');
-  if (wb) wb.addEventListener('click', e => {
-    e.stopPropagation(); wb.blur();
-    // The job's setting (undo brings it back); the room is drawn again by the change, the walker stays put.
-    mutate(() => { const L = { ...(S.job.layout || {}) }; L.winOnly = !winOnlyNow(); delete L.noDay; S.job.layout = L; });
-    walkRooms(v); walkSolids(v); walkLights(v); walkBarBtns(); walkCam(v); v.requestRender();
-    walkNote(lay().winOnly ? 'Daylight only through the windows' : 'Daylight as usual');
-  });
-  const ab = box.querySelector('[data-walk=walls]');
-  if (ab) ab.addEventListener('click', e => { e.stopPropagation(); ab.blur(); WALK.autoWalls = !WALK.autoWalls; walkRebuild(v); walkNote(WALK.autoWalls ? (WALK.autoN ? 'Open sides closed in' : 'This room has no open sides') : 'Open sides left open'); });
   box.addEventListener('click', e => {
     const g = e.target.closest && e.target.closest('[data-gh]'); if (g) { e.stopPropagation(); g.blur(); walkGplToggle(v, g.dataset.gh); return; }
     const b = e.target.closest && e.target.closest('[data-lg]'); if (!b) return; e.stopPropagation(); b.blur(); walkLgToggle(v, b.dataset.lg);
@@ -1679,8 +1658,6 @@ function walkUI(v, on) {
   if (cb) { walkCrouchBtn(); cb.addEventListener('pointerdown', e => e.stopPropagation()); cb.addEventListener('click', e => { e.stopPropagation(); cb.blur(); walkCrouch(); }); }
   const lb = box.querySelector('[data-walk=lights]');
   if (lb) { walkLightsBtn(); lb.addEventListener('click', e => { e.stopPropagation(); lb.blur(); WALK.dark = !WALK.dark; walkLights(v); walkLightsBtn(); v.requestRender(); }); }
-  const kb = box.querySelector('[data-walk=bake]');
-  if (kb) { walkBakeBtn(); kb.addEventListener('click', e => { e.stopPropagation(); kb.blur(); walkBakeToggle(v); }); }
 
   // Dragging looks; a short tap or click on a cabinet opens or closes it.
   const drags = new Map();
@@ -1771,11 +1748,16 @@ const WALK_OFF = {};
 function walkLgKey(o) { for (let p = o; p; p = p.parent) if (p.userData && p.userData.lg) return p.userData.lg; return null; }
 // 0.64.477: and a joined room's lights are off while another room is the open one, unless that room's lights were
 // turned on from the others (WALK.lgAway, lights.js lightAwaySync).
+// 0.64.708 (Ayden 2026-12-25, Argyle at night: the kitchen seen from the laundry doorway was dark, its floor and island
+// top brown, and bright once he stepped in): not while walking. Walk already turns off the lights of every room you
+// can't see (walkCullRooms, 0.64.522: the light from other rooms of 0.64.477 stays gone), so a room you can see into
+// through an open way shows its lights as its own switches have them: the same through the door as inside it. The 3D
+// view (not walking) keeps the 0.64.477 rule.
 function walkLgIsOff(o) {
   const k = walkLgKey(o); if (!k) return false;
   if (WALK.lgOff && WALK.lgOff[k]) return true;
   const rid = k.slice(0, k.indexOf(':'));
-  return !!(WALK.lgAway && WALK.lgAway[rid] && typeof S === 'object' && S && rid !== S.roomId);
+  return !!(WALK.lgAway && WALK.lgAway[rid] && typeof S === 'object' && S && rid !== S.roomId && !WALK.on);
 }
 function walkLgAny() { return (!!WALK.lgOff && Object.keys(WALK.lgOff).some(k => WALK.lgOff[k])) || walkLgAwayAny(); }
 // Some room in the scene other than the open one is dark from here (its lamps carry its room id in their lg tag).
@@ -1986,11 +1968,6 @@ function walkLgToggle(v, k) {
 // The Walk bar's Only through windows and Close open sides buttons show what is on.
 function walkBarBtns() {
   walkGroupBtns();
-  const b = WALK.ui && WALK.ui.querySelector('[data-walk=winonly]');
-  const wo = typeof winOnlyNow === 'function' && winOnlyNow();
-  if (b) { b.innerHTML = `${icon(wo ? 'check' : 'sun')}${wkLabel('Only through windows', 'winonly')}`; b.classList.toggle('on', wo); b.setAttribute('aria-pressed', String(wo)); }
-  const a = WALK.ui && WALK.ui.querySelector('[data-walk=walls]'), on = WALK.autoWalls === true;
-  if (a) { a.innerHTML = `${icon(on ? 'check' : 'wall')}${wkLabel('Close open sides', 'walls')}`; a.classList.toggle('on', on); a.setAttribute('aria-pressed', String(on)); }
 }
 // The room drawn again in the middle of a walk (a Walk bar setting changed): the walker stays put.
 function walkRebuild(v) {
