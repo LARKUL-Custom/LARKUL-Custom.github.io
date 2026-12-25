@@ -176,7 +176,7 @@ function mozVal0(v, env, fb, bad) {
 // The thickness a Mozaik part type is cut from in Ayden's Mozaik materials (mm); the program uses its own
 // materials when it builds the parts (mozThick in the cabinet code).
 const MOZ_TYPE_THICK = { UBACK: 19.05, FBACK: 19.05, METAL: 1.5875, DOORPANEL: 19.05 };
-const mozGroup = t => /^(UBACK|FBACK)$/.test(t) ? 'back' : /^(DOOR|DOORFRAME|DOORPANEL|FRAME|PANELIZEDEND|FINSKIN|FINEXTERIOR|FININTERIOR|FEND|MOLDING|TOESKIN|FRAMELESSRAIL)$/.test(t) ? 'show' : t === 'METAL' ? 'metal' : 'box';
+const mozGroup = t => /^(UBACK|FBACK)$/.test(t) ? 'back' : /^(DOOR|DOORFRAME|DOORPANEL|FRAME|PANELIZEDEND|FINSKIN|FINEXTERIOR|FININTERIOR|FEND|MOLDING|TOESKIN|FRAMELESSRAIL|DRAWERFRAME|DRAWERPANEL)$/.test(t) ? 'show' : t === 'METAL' ? 'metal' : 'box';
 
 /* mozBuild(def, { W, H, D }, opts) → { parts: [...], warn: [...] }, all mm.
    opts.thick(type) gives a part type's thickness (mm); opts.prm adds or changes parameters; opts.libPrm is the
@@ -369,9 +369,15 @@ const mozKind = t => MOZ_KIND[t] || 'filler';
 // Each part is cut from the cabinet's material for its kind: show panels from the front material (like fillers),
 // box parts from the carcass, backs from the back material. When Mozaik cut a part from a different thickness
 // (1/4" back, 1" strapping), the sheet material closest to that thickness is used instead.
+// 0.64.705 (Ayden 2026-12-25, Argyle master closet: "drawers are all rustic oak and the fronts should be rustic oak, all the
+// closet parts should be rustic oak since you can see all of it and they count as finished"): a product from a Mozaik closet
+// library counts as finished, like c.finished: its box parts (shelves, nailers, toes, its drawer boxes) take the finish
+// material at Mozaik's own thickness (its saved sizes are cut for that). Mozaik's drawer face parts (DRAWERFRAME stiles and
+// rails, DRAWERPANEL) are show parts in every product (mozGroup): they were cut from the carcass.
+const mozCloset = c => { const d = c && mozDef(c.moz); return !!(d && /closet/i.test(d.lib || '')); };
 function mozMatFor(c, q) {
-  const mt = cabMatTOf(c), cm = mat(mt.carcass) || S.materials[0];
-  const g = mozGroup(q.t), m = g === 'back' ? mat(mt.back) || cm : g === 'show' || (c.finished && g === 'box') ? mat(finishMat(c)) || cm : cm;
+  const mt = cabMatTOf(c), cm = mat(mt.carcass) || S.materials[0], fin = c.finished || mozCloset(c);
+  const g = mozGroup(q.t), m = g === 'back' ? mat(mt.back) || cm : g === 'show' || (fin && g === 'box') ? mat(finishMat(c)) || cm : cm;
   const want = (q.mt || 19.05) / 25.4;
   if (!m || Math.abs(m.thick - want) <= 0.06) return m;
   const near = S.materials.filter(x => x.kind === 'sheet' && Math.abs(x.thick - want) <= 0.06).sort((a, b) => Math.abs(a.thick - want) - Math.abs(b.thick - want));

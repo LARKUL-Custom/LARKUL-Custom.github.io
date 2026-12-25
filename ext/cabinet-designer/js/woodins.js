@@ -86,18 +86,21 @@ const WOOD_MAPLE = '#d8b98a', WOOD_DARK = '#b38a58';
 
 // Drawer inserts on drawer f of cabinet c, drawn into the drawer's group (they open with it). bx = the drawer box as cut
 // (drawerBoxAt): sides x0..x1, bottom at z (+ recess + bottom), box front at front, depth d.
-function woodIns3d(c, f, bx, into) {
+// look(m) = the 3D material for sheet m as the drawer box draws it (view3d): shop-made tray dividers are cut from the box's
+// own material (drawerTrayMat, build.js), so they are drawn in it, as thick as that sheet.
+function woodIns3d(c, f, bx, into, look) {
   const list = (c.inserts || []).filter(it => it.type === 'drawerins' && it.row !== undefined && it.row !== '' && +it.row === f.row);
   if (!list.length || typeof THREE === 'undefined') return;
   const X0 = bx.x0 + bx.st + 0.125, X1 = bx.x1 - bx.st - 0.125, Y0 = bx.z + (bx.rec || 0) + (bx.bt || 0.5), Hh = Math.max(1.2, bx.h - (bx.rec || 0) - (bx.bt || 0.5) - 0.4);
   const Zb = bx.front - bx.d + bx.st + 0.125, Zf = bx.front - bx.st - 0.125;
   const add = o => { o.userData.layer = 'drawerBox'; into.add(o); };
   // Two or more inserts in one drawer share it side by side.
-  list.forEach((it, i) => { const w = (X1 - X0) / list.length, x = (typeof intItemOf === 'function' && intItemOf(it)) || {};
-    woodModel(x.model || it.model || 'cutlery', X0 + i * w, X0 + (i + 1) * w, Y0, Math.min(Hh, (x.model || it.model) === 'traydiv' ? Hh - 0.5 : x.model === 'peg' ? 6 : x.model === 'tier' ? 4.5 : 2.5), Zb, Zf, add); });
+  list.forEach((it, i) => { const w = (X1 - X0) / list.length, x = (typeof intItemOf === 'function' && intItemOf(it)) || {}, md = x.model || it.model || 'cutlery';
+    const tm = md === 'traydiv' && look && bx.side && typeof drawerTrayMat === 'function' ? drawerTrayMat(it, bx.side, bx.bottom || bx.side) : null;
+    woodModel(md, X0 + i * w, X0 + (i + 1) * w, Y0, Math.min(Hh, md === 'traydiv' ? Hh - 0.5 : x.model === 'peg' ? 6 : x.model === 'tier' ? 4.5 : 2.5), Zb, Zf, add, tm && { M: look(tm), t: +tm.thick || 0.25 }); });
 }
-function woodModel(m, x0, x1, y0, h, zb, zf, add) {
-  const M = flat3(WOOD_MAPLE), Dk = flat3(WOOD_DARK), W = x1 - x0, D = zf - zb, cx = (x0 + x1) / 2, cz = (zb + zf) / 2, wt = 0.375;
+function woodModel(m, x0, x1, y0, h, zb, zf, add, own) {
+  const M = own ? own.M : flat3(WOOD_MAPLE), Dk = flat3(WOOD_DARK), W = x1 - x0, D = zf - zb, cx = (x0 + x1) / 2, cz = (zb + zf) / 2, wt = 0.375;
   const tray = (ax0, ax1, ay, ah, azb, azf) => { const w = ax1 - ax0, d = azf - azb, mx = (ax0 + ax1) / 2, mz = (azb + azf) / 2;
     add(box3(w, 0.25, d, M, mx, ay + 0.125, mz, false));
     [ax0 + wt / 2, ax1 - wt / 2].forEach(x => add(box3(wt, ah, d, M, x, ay + ah / 2, mz, false)));
@@ -107,7 +110,7 @@ function woodModel(m, x0, x1, y0, h, zb, zf, add) {
   if (m === 'cutlery') { tray(x0, x1, y0, h, zb, zf); runsX(Math.max(3, Math.round(W / 3.2)), y0, h * 0.9, zb + D * 0.3, zf); add(box3(W - 0.75, h * 0.9, 0.25, M, cx, y0 + h * 0.45, zb + D * 0.3, false)); return; }
   // 0.64.655 (Ayden 2026-12-22, Argyle double oven tower: "The drawer on the bottom has tray dividers inside as well"):
   // upright slats front to back across the drawer, standing almost as tall as the box, for trays and baking sheets.
-  if (m === 'traydiv') { const n = drawerTrayN(W); for (let i = 1; i < n; i++) add(box3(0.25, h, D, M, x0 + W * i / n, y0 + h / 2, cz, false)); return; }
+  if (m === 'traydiv') { const n = drawerTrayN(W), tk = own ? own.t : 0.25; for (let i = 1; i < n; i++) add(box3(tk, h, D, M, x0 + W * i / n, y0 + h / 2, cz, false)); return; }
   if (m === 'utility') { tray(x0, x1, y0, h, zb, zf); runsX(Math.max(2, Math.round(W / 6)), y0, h * 0.9, zb, zf); return; }
   if (m === 'spice') { // three tiers stepping up toward the back, jars lying on them
     for (let k = 0; k < 3; k++) { const za = zb + D * (2 - k) / 3, zc = za + D / 3, hy = 0.6 + k * 0.55;

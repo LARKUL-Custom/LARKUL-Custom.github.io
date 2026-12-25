@@ -706,7 +706,7 @@ function cabinetMeshes0(c, opts = {}) {
     else if (f.type === 'drawer') {
       // The box as it is cut (drawerBoxAt in build.js): runner length, width and height, bottom let in its recess.
       const bx = typeof drawerBoxAt === 'function' && drawerBoxAt(c, p, f);
-      if (bx) { cutBox(bx, fg); if (typeof woodIns3d === 'function') woodIns3d(c, f, bx, fg); }
+      if (bx) { cutBox(bx, fg); if (typeof woodIns3d === 'function') woodIns3d(c, f, bx, fg, m => L3(m, 'drawerBox')); }
       else if (f.insIdx !== undefined) { /* 0.64.341: on a bin's frame, the bin goes in this group (rideIns) */ }
       else {
         const bl = blindCorner(c), fo = f.open && !bl, ox0 = fo ? f.open.x0 : f.n > 1 || bl ? f.x0 + 0.5 : t + 0.5, ox1 = fo ? f.open.x1 : f.n > 1 || bl ? f.x1 - 0.5 : W - t - 0.5, bd = Math.min(inD - 1, 21);

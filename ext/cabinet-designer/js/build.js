@@ -2166,6 +2166,11 @@ function trayMat(cm, bm, thick, warn) {
   if (warn) warn.push(`Tray dividers: no 1/2" ${cm.name.replace(/\s*(veneer\s*)?(3\/4|0?\.75)"?/i, '').trim() || 'sheet'} in Materials, so they are cut from ${bm.name}. Add the 1/2" in Materials › Sizes available.`);
   return bm;
 }
+// 0.64.704 (Ayden 2026-12-25: "make the trays in the bottom of the oven cabinet in the drawer matching material to the
+// drawer box"): tray dividers in a drawer are cut from the drawer box's own material, not the cabinet's: 1/4 = the box
+// bottom's sheet, 1/2 = the 1/2 of the box sides' material, thicker = the box sides'. One pick for the cut part
+// (buildParts) and the 3D (woodIns3d), so they always read as the box they stand in.
+function drawerTrayMat(it, sides, bottom, warn) { return trayMat(sides, bottom, +it.thick > 0.3 ? +it.thick : 0.25, warn); }
 function buildParts(c) {
   // Mozaik products (fillers, C mold, hoods...) bring their own parts (js/mozprod.js).
   if (c.moz && typeof isMoz === 'function' && isMoz(c)) { const mb = mozBuildParts(c); return typeof shelfExtras === 'function' ? shelfExtras(c, mb) : mb; }
@@ -2454,12 +2459,13 @@ function buildParts(c) {
       }
       // 0.64.670 (Ayden 2026-12-22, Argyle double oven: "the drawer has trays ... the extra work for those parts not only
       // to build but to cut and edgeband"): shop-made tray dividers in a drawer (drawer insert, model traydiv) are cut like
-      // the cabinet's tray dividers: 1/4 of the box's back sheet, front to back inside the box, as tall as the 3D draws them,
+      // the cabinet's tray dividers, front to back inside the box, as tall as the 3D draws them, in the drawer box's material
+      // (drawerTrayMat, 0.64.704; was the cabinet's back sheet),
       // as many as drawerTrayN gives for their share of the box (two inserts in one drawer share it, as in woodIns3d).
       const dIns = (c.inserts || []).filter(it => it.type === 'drawerins' && it.row !== undefined && it.row !== '' && +it.row === f.row);
       dIns.forEach(it => { if (drawerInsModel(it) !== 'traydiv') return;
         const inW = (ow - 2 * st - 0.25) / dIns.length, n = drawerTrayN(inW) - 1, h = r3(bh - rec - bdT - 0.9), dd = r3(nominal - 2 * st - 0.25);
-        if (n > 0 && h > 0.5) part('Drawer tray divider', trayMat(cm, bm, +it.thick > 0.3 ? +it.thick : 0.25, warn), dd, h, { qty: n, kind: 'divider' }); });
+        if (n > 0 && h > 0.5) part('Drawer tray divider', drawerTrayMat(it, dm, dbm, warn), dd, h, { qty: n, kind: 'divider' }); });
       addB(slideBomName(sl, nominal), 1);
       addB(sl.bomExtra, 1);
       if (ffSp > 0.03) {
