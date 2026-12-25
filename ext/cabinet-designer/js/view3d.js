@@ -573,6 +573,12 @@ function cabinetMeshes0(c, opts = {}) {
     else if (q.kind === 'fixed') { const qt = q.z1 - q.z0; grp.add(box3(q.x1 - q.x0, qt, Math.max(1, inD - 0.0625), shG3(sm, q.x1 - q.x0, inD), (q.x0 + q.x1) / 2, q.z0 + qt / 2, p.backInset + bt + Math.max(1, inD - 0.0625) / 2)); if (!(c.tex && c.tex.inside)) ebEdge('shelf', smat, q.x1 - q.x0, qt, (q.x0 + q.x1) / 2, q.z0 + qt / 2, p.backInset + bt + Math.max(1, inD - 0.0625)); }
     else { const qt = q.z1 - q.z0; grp.add(box3(q.x1 - q.x0 - 0.06, qt, inD - p.shelfFrontSetback, shG3(sm, q.x1 - q.x0, inD), (q.x0 + q.x1) / 2, q.z0 + qt / 2, p.backInset + bt + (inD - p.shelfFrontSetback) / 2)); shEdge(q.x1 - q.x0 - 0.06, (q.x0 + q.x1) / 2, q.z0 + qt / 2); }
   });
+  // 0.64.703: a shoe fence on each shelf it stands on (shoeFences in build.js): a rod across the opening over the shelf's
+  // front, on a post at each end screwed to the sides.
+  if (!angledCorner(c)) { const fm = R3 ? metal3('#b9bec2') : flat3('#b9bec2'), zf = p.backInset + bt + inD - p.shelfFrontSetback - SHOE_FENCE_IN, r = SHOE_FENCE_ROD;
+    shoeFences(lay, Math.max(0, p.shelfCount | 0), sT).forEach(q => { const w = q.x1 - q.x0 - 0.12;
+      grp.add(tagP('Shoe fence', box3(w, r, r, fm, (q.x0 + q.x1) / 2, q.z + SHOE_FENCE_UP, zf, false)));
+      [q.x0 + 0.06 + r / 2, q.x1 - 0.06 - r / 2].forEach(x => grp.add(tagP('Shoe fence', box3(r, SHOE_FENCE_UP + r / 2, r * 1.6, fm, x, q.z + (SHOE_FENCE_UP + r / 2) / 2, zf, false)))); }); }
   if (lay.divX !== null) { grp.add(tagP('Vertical divider', box3(t, lay.zIn1 - lay.zIn0, inD, cmM, lay.divX, (lay.zIn0 + lay.zIn1) / 2, p.backInset + bt + inD / 2))); ebT('Vertical divider', 'divider', cm, t, lay.zIn1 - lay.zIn0, lay.divX, (lay.zIn0 + lay.zIn1) / 2, p.backInset + bt + inD); }
   // inserts
   const dmt = cabDrawerMatT(c), dbx = L3(mat(dmt.sides) || cm, 'drawerBox');

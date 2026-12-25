@@ -1456,6 +1456,8 @@ function frontsSVG(c, ex, by, opts = {}) {
   if (fr.some(f => f.cell !== undefined)) { const rl = caseRails(c, p, fr, t);
     rl.shelves.filter(q => q.cols).forEach(q => { s += `<rect class="ev-shelf nss" x="${X(t)}" y="${Y(q.z + t / 2)}" width="${c.w - 2 * t}" height="${t}"/>`; });
     drawerPartitions(c, p, fr, t, rl).filter(q => q.cols).forEach(q => { s += `<rect class="ev-shelf nss" x="${X(q.x)}" y="${Y(q.z1)}" width="${t}" height="${q.z1 - q.z0}"/>`; }); }
+  // 0.64.703: shoe fences (shoeFences in build.js), a rail over each shelf's front.
+  shoeFences(lay, Math.max(0, p.shelfCount | 0), t).forEach(q => { s += `<line class="ev-inner nss" x1="${X(q.x0 + 0.1)}" x2="${X(q.x1 - 0.1)}" y1="${Y(q.z + SHOE_FENCE_UP)}" y2="${Y(q.z + SHOE_FENCE_UP)}" stroke-width="2"/>`; });
   if (lay.divX !== null) s += `<rect class="ev-shelf nss" x="${X(lay.divX - t / 2)}" y="${Y(lay.zIn1)}" width="${t}" height="${lay.zIn1 - lay.zIn0}"/>`;
   lay.rollouts.forEach(ro => { const a = (ro.side ? ro.x0 : t + lay.spacer) + 0.5, b = (ro.side ? ro.x1 : c.w - t - lay.spacer) - 0.5; s += `<rect class="ev-dbox nss" x="${X(a)}" y="${Y(ro.z + ro.h)}" width="${b - a}" height="${ro.h}"/>`; });
   lay.trays.forEach(tr => { for (let i = 1; i <= tr.n; i++) { const xx = t + (c.w - 2 * t) * i / (tr.n + 1); s += `<line class="ev-inner nss" x1="${X(xx)}" x2="${X(xx)}" y1="${Y(tr.z1 - 0.5)}" y2="${Y(tr.z0 + 0.5)}" stroke-width="2"/>`; } });

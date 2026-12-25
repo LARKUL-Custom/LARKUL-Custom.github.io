@@ -142,6 +142,8 @@ function sideSectionSVG(c, maxH, open) {
   s += rect('sec-part', 0, lay.zIn0 - t, D, t) + rect('sec-part', 0, H - t, D, t) + rect('sec-part', by, lay.zIn0, bt, lay.zIn1 - lay.zIn0);
   if (tk && p.toeSkin !== 'off') s += rect('sec-part', ts, 0, t, tk);
   shelfHeights(lay, Math.max(0, p.shelfCount | 0)).forEach(z => { s += rect('sec-part', p.shelfFrontSetback, z, by - p.shelfFrontSetback, t); });
+  // 0.64.703: shoe fences (shoeFences in build.js): the rod seen end on over the front of each shelf it stands on.
+  shoeFences(lay, Math.max(0, p.shelfCount | 0), t).forEach(q => { s += `<circle class="sec-part nss" cx="${p.shelfFrontSetback + SHOE_FENCE_IN}" cy="${Y(q.z + SHOE_FENCE_UP)}" r="${SHOE_FENCE_ROD / 2}"/>`; });
   const travel = D * 0.85;
   lay.rollouts.forEach(ro => { s += rect('ev-dbox', 1 - (open ? travel : 0), ro.z, by - 2, ro.h); });
   lay.trays.forEach(tr => { s += rect('ev-dbox', 1, tr.z0 + 0.5, by - 2, tr.z1 - tr.z0 - 1, ' stroke-dasharray="2 2"'); });

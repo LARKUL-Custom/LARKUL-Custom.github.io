@@ -1669,7 +1669,7 @@ function interiorLayout(c, p, fronts) {
   const hasDoors = fronts.some(f => f.type === 'door');
   // Pocket doors: each pocket (slot + pocket panel) takes its width out of the inside (pocket.js).
   const pk = typeof pocketInfo === 'function' ? pocketInfo(c, p, fronts, t, zIn0, zIn1) : null;
-  const out = { p, t, zIn0, zIn1, inW: pk ? inW - pk.wL - pk.wR : inW, x0: tL + (pk ? pk.wL : 0), pocket: pk, zones, low, spacer: Math.max(hasDoors && !faceFrame(c) ? t : 0, ffOverhang(c, t)), divX: null, linkZones: [], rollouts: [], trays: [], bins: [], lazy: [], pulls: [], bom: [] };
+  const out = { p, t, zIn0, zIn1, inW: pk ? inW - pk.wL - pk.wR : inW, x0: tL + (pk ? pk.wL : 0), pocket: pk, zones, low, spacer: Math.max(hasDoors && !faceFrame(c) ? t : 0, ffOverhang(c, t)), fences: 0, divX: null, linkZones: [], rollouts: [], trays: [], bins: [], lazy: [], pulls: [], bom: [] };
   // An insert goes in the door opening it names (it.row), or else the bottom one.
   const used = new Set();
   // 0.64.657 (Ayden 2026-12-22, Argyle butlers pantry trash #311: "The trash pulls the drawer fronts out the lower two and
@@ -1718,7 +1718,7 @@ function interiorLayout(c, p, fronts) {
     else if (it.type === 'trash') { if (low) out.bins.push({ z0: low[0], z1: low[1], ins: ii, ...insRide(low), ...sx }); out.bom.push(it.name || insertType('trash').def.name); }
     else if (it.type === 'lazy') { if (low) out.lazy.push({ z0: low[0], z1: low[1], ins: ii }); out.bom.push(it.name || insertType('lazy').def.name); }
     else if (it.type === 'pullout') { if (low) out.pulls.push({ z0: low[0], z1: low[1], ins: ii, ...insRide(low), ...sx }); out.bom.push(it.name || insertType('pullout').def.name); }
-    else if (it.type === 'other') out.bom.push(it.name || 'Insert');
+    else if (it.type === 'other') { out.bom.push(it.name || 'Insert'); if (isShoeFence(it)) out.fences++; }
     else if (it.type === 'drawerins') out.bom.push(it.name || 'Drawer insert');   // drawn in its drawer (woodIns3d, woodins.js)
   });
   // 0.64.590 (Ayden 2026-12-18, Covered Bridge #115: "they want a hidden trash drawer, so no front but you can pull it out in
@@ -1842,6 +1842,23 @@ function shelfWants(lay, n) {
 function shelfHeights(lay, n) {
   return shelfWants(lay, n).map(w => pinRest(lay.p, w.zone[0], w.zone[1], w.z));
 }
+// 0.64.703 (Ayden 2026-12-25, Argyle laundry #217: "needs shoe guards on the shelves"): a shoe fence (the library's
+// Shoe fence, or a Mozaik "Shoe Fence 18") was only a line on the order and in the price, never drawn, so a pantry that
+// had them looked like it had none. Each shoe fence now stands on one shelf: the shelves a shoe can stand on are the
+// floor of each shelf opening (the cabinet bottom or the fixed shelf under it) and every shelf in it, from the bottom up,
+// one fence each, as many as the cabinet has. Returned: [{ z: the shelf's top face, x0, x1 }], for the 3D and elevation.
+const isShoeFence = it => !!it && it.type === 'other' && (it.item === 'il-shoefence' || /\bshoe\s*fence/i.test(it.name || ''));
+function shoeFences(lay, n, sT) {
+  if (!lay || !(lay.fences > 0)) return [];
+  const xa = lay.x0, xb = lay.x0 + lay.inW, spots = [];
+  (lay.shelfZones || []).forEach(zn => spots.push({ z: zn[0], x0: xa, x1: xb }));
+  shelfHeights(lay, n).forEach(z => spots.push({ z: z + sT, x0: xa, x1: xb }));
+  (lay.colZones || []).forEach(zn => spots.push({ z: zn[0], x0: zn.x0, x1: zn.x1 }));
+  colShelves(lay).forEach(q => spots.push({ z: q.z + sT, x0: q.x0, x1: q.x1 }));
+  return spots.sort((a, b) => a.z - b.z || a.x0 - b.x0).slice(0, lay.fences);
+}
+// A shoe fence's rail: this far over the shelf and back from the shelf's front edge (a bought chrome fence, 3/8" rod).
+const SHOE_FENCE_UP = 2.5, SHOE_FENCE_IN = 1, SHOE_FENCE_ROD = 0.375;
 
 /* ---------- Edgebanding ---------- */
 // Which band goes on each edge of a part kind under a part template: { L1: bandId or '', ... }.
