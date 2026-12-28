@@ -922,6 +922,7 @@ function mozTopParms(rm, ct, sz) {
 // 0.63.25 (Ayden 2026-11-24, Argil master closet: "WM Double Hang" and "Top Cap" weren't drawn): a Mozaik product with
 // nothing like it in the library is brought in part for part from the job's own copy of it (its parts, outlines,
 // holes and formulas), like the Mozaik library products (mozprod.js). The product is kept in the job (S.mozJob).
+let mozImportPtWarn = []; // this import's Mozaik products with a path point saved as a number (mozPlainPts)
 function mozOwnProduct(rm, p, at, put) {
   if (!p.el || typeof mozParseProduct !== 'function' || typeof XMLSerializer === 'undefined') return false;
   let d; try { d = mozParseProduct(new XMLSerializer().serializeToString(p.el)); } catch (e) { d = null; }
@@ -935,7 +936,11 @@ function mozOwnProduct(rm, p, at, put) {
   const sig = JSON.stringify([d.n, d.lib, d.parts.length, d.parts.map(q => q.n).join(',')]);
   S.mozJob = S.mozJob || [];
   let def = S.mozJob.find(x => x.sig === sig);
-  if (!def) { def = { ...d, key: uid('mzj'), name: d.n, sig }; S.mozJob.push(def); }
+  if (!def) {
+    def = { ...d, key: uid('mzj'), name: d.n, sig }; S.mozJob.push(def);
+    // 0.64.713 (buildable audit 2026-12-27): a point saved as a plain number beside formulas won't follow the size.
+    if (typeof mozPlainPts === 'function') mozImportPtWarn.push(...mozPlainPts(def));
+  }
   const cat = d.sub === 3 ? 'Tall' : d.sub === 2 ? 'Wall' : 'Base';
   const lib = { id: def.key, name: d.n, cat, w: p.w, h: p.h, d: p.d, elev: p.elev, moz: def.key, rows: [], params: {}, construction: { toeKick: false, top: 'full' } };
   put(lib, p, at, { moz: def.key, cat, rows: [] });
@@ -1097,6 +1102,7 @@ async function importMozaik(files, opts = {}) {
   const shop = { ds: new Set(s.doorStyles.map(d => d.id)), dt: new Set(s.doorTemplates.map(t => t.id)), fin: new Set((s.finishes || []).map(f => f.id)) };
   const prev = S; S = s; attachRoom(S);
   let rooms, added = null;
+  mozImportPtWarn = [];
   try {
     rooms = mozRooms(data);
     // 0.63.75 (Ayden 2026-11-25: "when we import into cabinet designer it will just be correct"): every cabinet row of a
@@ -1125,6 +1131,8 @@ async function importMozaik(files, opts = {}) {
   const flagged = tally(data.flagged);
   if (flagged.length) s.job.notes += '\nNot matched, check these (not drawn):\n' + flagged.join('\n');
   if (data.matNotes && data.matNotes.length) s.job.notes += '\nMozaik materials:\n' + data.matNotes.join('\n');
+  const ptWarn = [...new Set(mozImportPtWarn)];
+  if (ptWarn.length) s.job.notes += '\nMozaik products with points saved without a formula (check them at other sizes):\n' + ptWarn.join('\n');
   const folder = opts.folder || viewFolder(jobs.view), p = freePath(folder, s.job.name);
   s.job.name = jobNameOf(p);
   ['status', 'stageAt', 'was', 'tag'].forEach(k => delete s.job[k]);
@@ -1138,7 +1146,7 @@ async function importMozaik(files, opts = {}) {
   const nc = rooms.reduce((t, r) => t + r.cabinets.length, 0), nw = rooms.reduce((t, r) => t + r.walls.filter(w => !w.island && !w.hidden).length, 0);
   const sk = {}; (data.skipped || []).forEach(n => { sk[n] = (sk[n] || 0) + 1; });
   const left = Object.entries(sk).map(([n, k]) => k > 1 ? `${k} ${n}` : n).join(', ');
-  flash(`Imported ${s.job.name} from ${opts.from || 'Mozaik'}: ${rooms.length} room${rooms.length > 1 ? 's' : ''}, ${nw} walls, ${nc} cabinets.${data.rows && data.rows.length ? ` ${data.rows.length} room${data.rows.length > 1 ? 's are' : ' is'} missing cabinet rows from the bid, listed in the job notes.` : ''}${flagged.length ? ` No match for ${flagged.length} product${flagged.length > 1 ? 's' : ''}, listed in the job notes.` : ''}${left ? ' Not brought in: ' + left + '.' : ''}${typeof bidTakeoffNote === 'function' ? bidTakeoffNote(added) : ''}`);
+  flash(`Imported ${s.job.name} from ${opts.from || 'Mozaik'}: ${rooms.length} room${rooms.length > 1 ? 's' : ''}, ${nw} walls, ${nc} cabinets.${data.rows && data.rows.length ? ` ${data.rows.length} room${data.rows.length > 1 ? 's are' : ' is'} missing cabinet rows from the bid, listed in the job notes.` : ''}${flagged.length ? ` No match for ${flagged.length} product${flagged.length > 1 ? 's' : ''}, listed in the job notes.` : ''}${ptWarn.length ? ` ${ptWarn.length} Mozaik product point${ptWarn.length > 1 ? 's are' : ' is'} saved without a formula and won't follow the size, listed in the job notes.` : ''}${left ? ' Not brought in: ' + left + '.' : ''}${typeof bidTakeoffNote === 'function' ? bidTakeoffNote(added) : ''}`);
   return p;
 }
 // Anything that is not a Cabinet Designer job file is read as Mozaik.

@@ -141,7 +141,7 @@ function cornerHinge(c, f, hg) {
   // 0.63.77 (Ayden 2026-11-25: "make that 90 corner cabinet have a 185 degree hinge thats on the cabinet side door"):
   // the door on the cabinet hangs on 185° hinges (one from the hardware list with 185 in its name, else by name).
   if (cornerMainDoor(c, f)) { const h185 = (typeof hwOf === 'function' ? hwOf('hinge') : []).find(h => /185/.test(h.name || '')); return { name: h185 ? h185.name : blum ? 'Blum CLIP top 185°' : '185° hinge', plate: true }; }
-  const h110 = /110/.test(hg.name || '') ? hg : (typeof hwOf === 'function' ? hwOf('hinge') : []).find(h => /110/.test(h.name || ''));
+  const h110 = /110/.test(hg.name || '') ? hg : (typeof hwOf === 'function' ? hwOf('hinge') : []).find(h => /110/.test(h.name || '') && !/diagonal|45°/i.test(h.name || ''));
   return { name: h110 ? h110.name : blum ? 'Blum CLIP top 110°' : `${hg.name} (bi-fold)`, plate: false };
 }
 // The door of a 90° corner's bi-fold that hinges on the cabinet: the one on the return leg (faces run left to right).
@@ -196,9 +196,12 @@ function insetPoly(pts, d) {
 }
 // Inside outline of a corner box at shelf level: in from the back by the back, from the faces by the shelf setback,
 // and from every other edge by a side's thickness.
-function cornerInside(c, p, t, bt, setback) {
+// sideClear: room left at each side (an adjustable shelf's 1/32"); a fixed shelf passes 0, it is fastened to the sides
+// (buildable audit 2026-12-27: Tracy Argyle's Wall 90 Corner fixed shelf came out 1/32" short each end, so its
+// confirmat holes missed the middle of its edge).
+function cornerInside(c, p, t, bt, setback, sideClear = 0.03125) {
   const top = cornerTop(c), faces = cornerFaceEdges(c);
-  return insetPoly(top.pts, top.pts.map((_, i) => i === 0 || top.edges[i] === 'back' ? p.backInset + bt : faces.includes(i) ? setback : t + 0.03125));
+  return insetPoly(top.pts, top.pts.map((_, i) => i === 0 || top.edges[i] === 'back' ? p.backInset + bt : faces.includes(i) ? setback : t + sideClear));
 }
 // Where a lazy susan turns in a corner and how big it can be: in the middle of a 45° corner, and at the inside corner
 // of a 90° one, pie cut so the doors fold into the cut. pie is where the cut starts (three.js cylinder angle).
@@ -256,8 +259,8 @@ function cornerParts(c, parts, k) {
 }
 
 // 3D: shelves cut to the inside outline, toe skins along the faces, and the legs at the footprint's corners.
-function cornerShelf3d(c, p, t, bt, z, m, setback) {
-  const poly = cornerInside(c, p, t, bt, setback === undefined ? p.shelfFrontSetback : setback);
+function cornerShelf3d(c, p, t, bt, z, m, setback, sideClear) {
+  const poly = cornerInside(c, p, t, bt, setback === undefined ? p.shelfFrontSetback : setback, sideClear);
   const g = new THREE.ExtrudeGeometry(new THREE.Shape(poly.map(q => new THREE.Vector2(q.x, q.y))), { depth: t, bevelEnabled: false });
   const me = new THREE.Mesh(extrudeUV3(g, m), m); me.rotation.x = Math.PI / 2; me.position.set(0, z + t, 0);
   if (!R3) me.add(new THREE.LineSegments(new THREE.EdgesGeometry(g), edgeMat3()));

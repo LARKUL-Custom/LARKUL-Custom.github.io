@@ -157,7 +157,7 @@ function hoodTab(c) {
       ${(o => o.length ? `<div class="note warn"><b>The ${esc(hoodCutKey(c) ? 'insert cutout' : 'cut')} runs ${fmtLen(Math.max(...o.map(x => x.over)) / 25.4, 1)} past the edge of the ${esc(o[0].name)}</b>, so the CNC would cut it in two. Use a narrower insert or a wider hood.${hoodCutKey(c) ? ` <button class="btn sm" data-act="hood-fitcut" data-id="${id}">Fit the cutout (1" from each edge)</button>` : ''}</div>` : '')(mozOffPart(mozRun(c)))}
       ${(b => b.length ? `<div class="note warn">At these settings Mozaik's ${esc(b.slice(0, 3).join(', '))}${b.length > 3 ? '…' : ''} would fold over ${b.length > 1 ? 'themselves' : 'itself'} and poke out of the hood, so ${b.length > 1 ? 'they are' : 'it is'} trimmed to stay inside (also on the cut list). Check the shape on the Parts tab before cutting.</div>` : '')(hoodBadParts(c))}
       <div class="note">Settings come from the Mozaik hood: its parts, kerf cuts and CNC work follow them, like in Mozaik.${price ? ` Price now <b>${price}</b> (Edit prices › Cabinets › Wood hood).` : ''}</div></div>
-    ${typeof hoodBandBox === 'function' ? hoodBandBox(c) : ''}${typeof hoodStdCard === 'function' ? hoodStdCard(c) : ''}${typeof verifyCard === 'function' ? verifyCard(c) : ''}`;
+    ${typeof hoodBandBox === 'function' ? hoodBandBox(c) : ''}${typeof hoodStdCard === 'function' ? hoodStdCard(c) : ''}${typeof verifyCard === 'function' ? verifyCard(c) : ''}${typeof howBuiltCard === 'function' ? howBuiltCard(c) : ''}`;
 }
 
 // Swap a hood's style: its build follows the new one, its size and place stay (a hood wall with shelves, or going back from

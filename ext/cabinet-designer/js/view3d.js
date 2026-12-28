@@ -511,7 +511,7 @@ function cabinetMeshes0(c, opts = {}) {
     const rlName = q => { const g = rl.stretchers.filter(s => !s.door === !q.door); return (q.door ? 'Door stretcher' : 'Drawer stretcher') + (g.length > 1 ? ' ' + (g.indexOf(q) + 1) : ''); };
     rl.stretchers.forEach(q => { const n = rlName(q); grp.add(tagP(n, box3(W - 2 * t, t, p.stretcherWidth, cmM, W / 2, q.z, D - iT - p.stretcherWidth / 2))); ebT(n, 'stretcher', cm, W - 2 * t, t, W / 2, q.z, D - iT); });
     // A corner's fixed shelf is cut to the inside of the corner, flush with the faces so the doors stop on it.
-    if (angledCorner(c)) { rl.shelves.forEach(q => grp.add(cornerShelf3d(c, p, t, bt, q.z - t / 2, shM, 0.0625))); rl.shelves.length = 0; }
+    if (angledCorner(c)) { rl.shelves.forEach(q => grp.add(cornerShelf3d(c, p, t, bt, q.z - t / 2, shM, 0.0625, 0))); rl.shelves.length = 0; }
     const shMat = mat(mt.shelf) || cm;
     rl.shelves.forEach(q => { const n = `Fixed shelf ${q.row + 1}`; grp.add(inP(tagP(n, box3(sb2 - sa, t, Math.max(1, inD0 - 0.0625), shG3(shM, sb2 - sa, inD0), (sa + sb2) / 2, q.z, p.backInset + bt + Math.max(1, inD0 - 0.0625) / 2)))); if (!(c.tex && c.tex.inside)) ebT(n, 'shelf', shMat, sb2 - sa, t, (sa + sb2) / 2, q.z, p.backInset + bt + Math.max(1, inD0 - 0.0625)); });
     [...drawerPartitions(c, p, computeFronts(c, p), t, rl), ...blindPieces(c, p, t, rl)].forEach(q => { grp.add(box3(t, q.z1 - q.z0, inD0 - 0.0625, cmM, q.x + t / 2, (q.z0 + q.z1) / 2, D - iT - (inD0 - 0.0625) / 2)); ebEdge('divider', cm, t, q.z1 - q.z0, q.x + t / 2, (q.z0 + q.z1) / 2, D - iT); }); }

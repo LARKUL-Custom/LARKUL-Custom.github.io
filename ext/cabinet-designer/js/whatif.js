@@ -195,8 +195,10 @@ const wiRoomKey = k => typeof SETTINGS !== 'undefined' && SETTINGS.some(s => s.k
 // page and the What if pages), each a whole job priced again (Covered Bridge: 10 of its 12 job prices, ~7 s).
 const WI_MEMO = new WeakMap();
 function wiMemo(ps, base, key, fn) {
-  let m = WI_MEMO.get(ps); const rev = typeof jobRev === 'number' ? jobRev : NaN;
-  if (!m || m.rev !== rev || m.total !== base.total) { m = { rev, total: base.total, map: new Map() }; WI_MEMO.set(ps, m); }
+  // 0.64.718: and the same prices: an edit in Libraries › Prices or an installer changes the very same sheet object in place
+  // and bumps only DATA_STAMP, so an option priced only by what was edited kept its old price.
+  let m = WI_MEMO.get(ps); const rev = typeof jobRev === 'number' ? jobRev : NaN, st = typeof DATA_STAMP !== 'undefined' ? DATA_STAMP : 0;
+  if (!m || m.rev !== rev || m.st !== st || m.total !== base.total) { m = { rev, st, total: base.total, map: new Map() }; WI_MEMO.set(ps, m); }
   if (Number.isNaN(rev)) return fn();
   if (!m.map.has(key)) { let q = null, err = ''; try { q = fn(); } catch (e) { err = String(e && e.message || e); } m.map.set(key, { q, err }); }
   const r = m.map.get(key); if (r.err) throw new Error(r.err); return r.q;

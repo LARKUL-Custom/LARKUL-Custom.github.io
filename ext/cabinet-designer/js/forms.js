@@ -402,19 +402,20 @@ function faceIcon(rows) {
   const fr = computeFronts(fake);
   return `<svg viewBox="-1 -1 20 32" aria-hidden="true"><rect class="fi-box" x="0" y="0" width="18" height="30"/>${fr.map(f => `<rect class="fi-front ${f.type}" x="${f.x0}" y="${30 - f.z1}" width="${f.x1 - f.x0}" height="${f.z1 - f.z0}"/>`).join('')}</svg>`;
 }
-// Construction parameter groups fold shut from their title row; which ones are shut is remembered.
-const paramShut = g => !!(ui.paramFold || {})[g];
-const pgroupRow = (g, gl, cols, n) => `<tr class="pgroup"><th colspan="${cols}"><button class="pfold" data-act="param-fold" data-id="${g}" aria-expanded="${!paramShut(g)}">${icon('chevr', paramShut(g) ? '' : 'rot90')}${gl}<span class="ct">${n}</span></button></th></tr>`;
+// Construction parameter groups fold shut from their title row; which ones are shut is remembered. A group the user never
+// folded starts shut unless it holds a change at this level (own), so a long Parameters list opens as a short list of groups.
+const paramShut = (g, own) => { const f = ui.paramFold || {}; return g in f ? !!f[g] : !own; };
+const pgroupRow = (g, gl, cols, n, own) => `<tr class="pgroup"><th colspan="${cols}"><button class="pfold" data-act="param-fold" data-id="${g}" aria-expanded="${!paramShut(g, own)}">${icon('chevr', paramShut(g, own) ? '' : 'rot90')}${gl}<span class="ct">${n}${own ? ` · ${own} changed` : ''}</span></button></th></tr>`;
 // Groups of parameters: [[group key, label, defs]], only the groups that have any.
 const paramGroups = defs => PARAM_GROUPS.map(([g, gl]) => [g, gl, defs.filter(d => d.g === g)]).filter(x => x[2].length);
 function paramRows(ref, p, ownObj, libObj, cat, ownLabel, roomObj) {
   const defs = PARAM_DEFS.filter(d => !d.cats || cat === '*' || d.cats.includes(cat));
-  return `<table class="t ptab"><tbody>${paramGroups(defs).map(([g, gl, ds]) => pgroupRow(g, gl, 3, ds.length) + (paramShut(g) ? '' : ds.map(d => {
+  return `<table class="t ptab"><tbody>${paramGroups(defs).map(([g, gl, ds]) => { const own = ds.filter(d => has(ownObj, d.k)).length; return pgroupRow(g, gl, 3, ds.length, own) + (paramShut(g, own) ? '' : ds.map(d => {
     const own = has(ownObj, d.k), lib = has(libObj, d.k), rm = has(roomObj, d.k);
     return `<tr><td>${d.label}<div class="src${own ? ' cab' : ''}">${own ? ownLabel : lib ? 'Library' : rm ? 'Room' : 'Job standard'}</div></td>
-      <td style="width:96px">${d.type === 'select' ? ctl(ref, d.k, p[d.k], 'select', { options: d.options, label: d.label }) : ctl(ref, d.k, p[d.k], d.type, { label: d.label })}</td>
+      <td class="pctl">${d.type === 'select' ? ctl(ref, d.k, p[d.k], 'select', { options: d.options, label: d.label }) : ctl(ref, d.k, p[d.k], d.type, { label: d.label })}</td>
       <td style="width:28px">${own ? `<button class="btn sm" data-act="param-reset" data-ref="${esc(ref)}" data-k="${d.k}" title="Use the ${lib ? 'library' : rm ? 'room' : 'job'} value" aria-label="Reset">↺</button>` : ''}</td></tr>`;
-  }).join(''))).join('')}</tbody></table>`;
+  }).join('')); }).join('')}</tbody></table>`;
 }
 function swatch(m, size = 18) {
   if (!m) return '';

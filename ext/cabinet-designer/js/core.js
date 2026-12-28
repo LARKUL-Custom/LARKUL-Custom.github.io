@@ -358,8 +358,8 @@ const HW_KINDS = [['slide', 'Drawer slides'], ['hinge', 'Hinges'], ['pull', 'Pul
 // Templates and hardware › Cabinet and panels) is the rod every closet rod in it is: a Closet rod insert and a Mozaik
 // closet product's metal ClosetRod alike, each listed with its length (rodBomName) and priced length x perFt (hwLibCost).
 const CLOSET_RODS = [
-  { id: 'hw-rod-wood', kind: 'rod', name: 'Wood closet rod', perFt: 4 },
-  { id: 'hw-rod-metal', kind: 'rod', name: 'Metal closet rod (Hardware Resources)', perFt: '' },
+  { id: 'hw-rod-wood', kind: 'rod', name: 'Wood closet rod', perFt: 4, flange: 'hw-flange-round' },
+  { id: 'hw-rod-metal', kind: 'rod', name: 'Metal closet rod (Hardware Resources)', perFt: '', flange: 'hw-flange-oval' },
 ];
 // 0.64.473 (Ayden 2026-12-16): what holds a Sheppard bracket shelf up (mozprod.js shelfHold): its Sheppard metal bracket,
 // priced by backplate length (prices by size, none given yet), or a wood ladder at $30.
@@ -434,6 +434,23 @@ const LEG_DEF = { inToe: 3.9685, inFin: 2.1969, inUnfin: 1.4094, inBack: 3.9685,
 const CLIPTOP_MOZAIK = { kind: 'hinge', name: 'Blum CLIP top BLUMOTION 110° full overlay', cupDiaMM: 35, cupDepthMM: 13, cupEdgeMM: 3,
   cupExtra: [{ dx: -22.5, dy: 9.5, dia: 8, depth: 13 }, { dx: 22.5, dy: 9.5, dia: 8, depth: 13 }],
   plateHoles: [{ dz: -16, y: 37, dia: 5, depth: 12.7 }, { dz: 16, y: 37, dia: 5, depth: 12.7 }], max2: 42, max3: 80, cost: 3.5, plateCost: 1 };
+// 0.64.718 (Ayden 2026-12-28, the pricing check's $0 hardware): his real costs, Würth Louis item numbers. The hinges drill like
+// his CLIP top (same 35 mm cup and plate holes); the diagonal soft-close is the one corner cabinets list (corner.js
+// cornerHinge). Plates, the 170° soft-close add-on and the closet rod flanges are Other hardware at their cost; a face frame
+// hinge's plate line costs the center-mount plate (hwLibCost), a closet rod's flanges the rod's own pick (rod.flange).
+const HINGE_DRILL = () => { const { cupDiaMM, cupDepthMM, cupEdgeMM, cupExtra, plateHoles, max2, max3 } = clone(CLIPTOP_MOZAIK); return { cupDiaMM, cupDepthMM, cupEdgeMM, cupExtra, plateHoles, max2, max3 }; };
+const HW_1228 = () => [
+  { id: 'hw-blum-diag45', kind: 'hinge', name: 'Blum CLIP top BLUMOTION 110° diagonal 45°', partNo: 'B79B3598', cost: 8.26, plateCost: 1.05, maker: 'Blum', seller: 'Würth Louis', notes: '+45° diagonal corner hinge, soft-close. Plate B175H710.', ...HINGE_DRILL() },
+  { id: 'hw-blum-diag45t', kind: 'hinge', name: 'Blum CLIP top diagonal 45°, self-closing', partNo: 'B79T558', cost: 5.10, plateCost: 1.05, maker: 'Blum', seller: 'Würth Louis', notes: '+45° diagonal corner hinge, self-closing. $5.00 for 50+. Plate B175H710.', ...HINGE_DRILL() },
+  { id: 'hw-blum-170', kind: 'hinge', name: 'Blum CLIP top 170°, screw-on', partNo: 'B71T655', cost: 4.34, plateCost: 1.05, maker: 'Blum', seller: 'Würth Louis', notes: '$4.28 for 25+. Soft-close add-on B973A6000 $4.08 (its own line). Plate B175H710.', ...HINGE_DRILL() },
+  { id: 'hw-blum-155', kind: 'hinge', name: 'Blum CLIP top BLUMOTION 155°', partNo: 'B71B755', cost: 8.46, plateCost: 1.05, maker: 'Blum', seller: 'Würth Louis', notes: 'Soft-close built in. Plate B175H710.', ...HINGE_DRILL() },
+  { id: 'hw-blum-170sc', kind: 'other', name: 'Blum soft-close add-on for the 170° hinge', partNo: 'B973A6000', cost: 4.08, maker: 'Blum', seller: 'Würth Louis' },
+  { id: 'hw-blum-plate0', kind: 'other', name: 'Blum hinge plate, frameless, 0mm', partNo: 'B175H710', cost: 1.05, maker: 'Blum', seller: 'Würth Louis', notes: '$1.02 for 100+.' },
+  { id: 'hw-blum-ffplate', kind: 'other', name: 'Blum face frame plate, center-mount, 3mm', partNo: 'B175L6030.21', cost: 0.70, maker: 'Blum', seller: 'Würth Louis' },
+  { id: 'hw-blum-ffcam', kind: 'other', name: 'Blum face frame plate, cam-adjustable, 0mm', partNo: 'B175H6000', cost: 0.99, maker: 'Blum', seller: 'Würth Louis' },
+  { id: 'hw-flange-oval', kind: 'other', name: 'Closet rod flange, oval, chrome', partNo: 'FUTOVS-CH', cost: 0.38, seller: 'Würth Louis' },
+  { id: 'hw-flange-round', kind: 'other', name: 'Closet rod flange, round 1-5/16", chrome', partNo: 'YYFLANGE-5C-CH', cost: 2.75, seller: 'Würth Louis' },
+];
 // 0.64.185: the inset version for Frameless inset cabinets (faceframe.js). Same cup and dowels; the plate holes are 37 mm
 // back from the door's inside face, so on the cabinet side they land 37 mm + the door's thickness from the front edge.
 const CLIPTOP_INSET = { ...CLIPTOP_MOZAIK, name: 'Blum CLIP top BLUMOTION 110° inset (71B3750)', inset: true };
@@ -536,6 +553,7 @@ function seed() {
       { id: 'hw-leg', ...clone(AXILO78_MOZAIK) },
       ...CLOSET_RODS.map(clone),
       ...SHELF_HOLDERS.map(clone),
+      ...HW_1228(),
       ...defaultJoints(),
     ],
     countertops: [
@@ -685,7 +703,7 @@ const TANDEM_563H = {
 // bottom recess max 12 mm. The 9" (not on that sheet) is worked out the same way. Check against an Optima slide before cutting.
 const WURTH_OPTIMA = {
   kind: 'slide', name: 'Würth Optima synchronized undermount',
-  notes: 'Full extension, soft close, synchronized, 100 lb, zinc. For 1/2" to 5/8" drawer sides (5/8" standard). Frameless or face frame (face frame needs rear brackets WROPTIMA-RB or WROPTIMA-NRB). Locking devices: WROPTIMA16F-RL 3D 6-way flanged set for 16 mm sides ($2.85/pair), WROPTIMA12F-RL for 12.5 mm sides. Würth has no Optima install sheet: sizes and drilling are from Würth\'s PRO 560 synchronized slide sheet. Check against an Optima slide before cutting.',
+  notes: 'Full extension, soft close, synchronized, 100 lb, zinc. For 1/2" to 5/8" drawer sides (5/8" standard). Frameless or face frame (face frame needs rear brackets WROPTIMA-RB or WROPTIMA-NRB). Locking devices: WROPTIMA16F-RL 3D 6-way flanged set for 16 mm sides ($2.59/pair, $2.45 for 6+), WROPTIMA12F-RL for 12.5 mm sides. Würth has no Optima install sheet: sizes and drilling are from Würth\'s PRO 560 synchronized slide sheet. Check against an Optima slide before cutting.',
   lengths: [9, 12, 15, 18, 21],
   partNos: { 9: 'WROPTIMA-09', 12: 'WROPTIMA-12', 15: 'WROPTIMA-15', 18: 'WROPTIMA-18', 21: 'WROPTIMA-21' },
   runnerMM: { 9: 229, 12: 305, 15: 381, 18: 457, 21: 533 },
@@ -696,7 +714,7 @@ const WURTH_OPTIMA = {
   sideThickMM: 16, widthDeductMM: 10, bottomRecessMM: 12, bottomClearMM: 14, topClearMM: 7, rearClearMM: 35,
   cabHoles: [{ ref: 'set', i: 1, y: 0, z: 24, dia: 5, depth: 12.7 }, { ref: 'set', i: 2, y: 0, z: 24, dia: 5, depth: 12.7 }, { ref: 'set', i: 3, y: 0, z: 24, dia: 5, depth: 12.7 }],
   boxOps: [{ part: 'side', type: 'hbore', edge: 'rear', x: 0, y: 11, inset: 7, dia: 6, depth: 10 }],
-  bomExtra: 'Würth Optima 3D locking devices WROPTIMA16F-RL (pair)',
+  bomExtra: 'Würth Optima 3D locking devices WROPTIMA16F-RL (pair)', extraCost: 2.59,   // 0.64.718 (Ayden 2026-12-28): $2.59 a pair ($2.45 for 6+)
 };
 // 0.64.172 (Ayden 2026-12-02: "these are the only sidemounts i use"): HR MAX heavy duty 100 lb full extension side mount
 // ball bearing slides, part 303FU<length> (303FU20 = 20"), 8" to 28" in 2" steps, zinc or black. Ayden's price $7.04 a pair
@@ -888,6 +906,14 @@ function ensureHwNames(s) {
   // 0.64.595: push to open, once per job.
   if (!s.push1219) { if (!s.hardware.some(h => h.id === PUSH_OPEN.id)) s.hardware.push(clone(PUSH_OPEN)); s.push1219 = 1; }
   if (!s.holders1216) { SHELF_HOLDERS.forEach(r => { if (!s.hardware.some(h => h.id === r.id)) s.hardware.push(clone(r)); }); s.holders1216 = 1; }
+  // 0.64.718: Ayden's 12-28 hardware costs, once per job (a job's own edits and deletes stay): the new items, the closet rods'
+  // flanges, the Optima locking devices' cost.
+  if (!s.hw1228 && Array.isArray(s.hardware)) {
+    HW_1228().forEach(r => { if (!s.hardware.some(h => h.id === r.id)) s.hardware.push(r); });
+    CLOSET_RODS.forEach(r => { const h = s.hardware.find(x => x.id === r.id); if (h && !h.flange) h.flange = r.flange; });
+    s.hardware.forEach(h => { if (h.id === 'hw-optima' && !(+h.extraCost > 0)) h.extraCost = WURTH_OPTIMA.extraCost; });
+    s.hw1228 = 1;
+  }
   return s;
 }
 function migrate(s) {

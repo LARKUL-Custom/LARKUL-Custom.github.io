@@ -142,7 +142,7 @@ function hw3dFront(c, p, f, ft, D, add, fixed) {
     const sideIn = onSide ? mx : R ? W - t : t, armX = sideIn + e * hwMM(9 + 5.5);
     const plY = hwMM(((hg.plateHoles || [])[0] || { y: 37 }).y), sideFront = c.d - ffThick(c) - insetT(c);   // an inset door's plate sits its thickness further back
     const ears = (hg.cupExtra || []).length ? hg.cupExtra : [{ dx: -22.5, dy: 9.5 }, { dx: 22.5, dy: 9.5 }];
-    hingeHeights(p, fh, hg).forEach(hp => {
+    frontHinges(p, f, hg).forEach(hp => {
       if (real) {
         // Blum's hinge: the cup in its hole on the door; the arm clipped on the plate, its front bent onto the cup.
         const y = f.z0 + hp, cupOff = e * (cx - sideIn);

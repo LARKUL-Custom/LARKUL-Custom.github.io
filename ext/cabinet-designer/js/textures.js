@@ -312,7 +312,14 @@ function texAbove(k, lv) {
   if (lv.s === 'room') return (S.job.tex && S.job.tex[k]) || '';
   return '';
 }
-const texName = p => !p ? '' : p[0] === '#' ? (([...TEX_PAINTS, ...WALL_PAINTS].find(([c]) => c === p.toLowerCase()) || [])[1] || p.toUpperCase()) : (skinOf(p) || {}).name || 'Texture';
+// Swarm 12-27: a color reads by its name: the shop's paints, a metal finish (pulls), then the SW / BM / F&B paint of that exact color.
+const pullMetals = () => (typeof LIGHT_METALS !== 'undefined' ? LIGHT_METALS.filter(m => m.v).map(m => [m.v, m.l]) : []);
+const texName = p => !p ? '' : p[0] === '#' ? (([...TEX_PAINTS, ...WALL_PAINTS, ...pullMetals()].find(([c]) => c === p.toLowerCase()) || [])[1] || (typeof paintName === 'function' && paintName(p)) || p.toUpperCase()) : (skinOf(p) || {}).name || 'Texture';
+// The color chips a surface offers: metal finishes for pulls (Realistic draws a color pick on a pull as metal), wall paints
+// for walls and ceiling, the shop's paints for the rest.
+const chipsFor = k => k === 'pulls' && pullMetals().length ? pullMetals() : paintsFor(k);
+// The "Paint name or code" box beside the chips: Enter puts that SW / BM / F&B color on.
+const paintBox = id => `<input id="${id}" class="tx-paintq" type="search" placeholder="Paint name or code" title="A Sherwin-Williams, Benjamin Moore or Farrow &amp; Ball color: SW 7008, Alabaster, HC-154, F&amp;B 2005. Enter puts it on." aria-label="Paint name or code">`;
 function texDock() {
   const lv = texLevel(), own = (lv.obj && lv.obj.tex) || {}, surfs = lv.s === 'cab' || lv.s === 'sel' ? TEX_CAB : TEX_SURF.map(([k]) => k);
   const kinds = lv.s === 'job' || lv.s === 'room' ? TEX_KINDS.map(([cat]) => 'kind:' + cat) : [];
@@ -341,7 +348,8 @@ function texDock() {
     <div class="tx-picks"><div class="seg" role="group" aria-label="Where the textures apply">${scope.map(([s, l]) => `<button data-act="tx-scope" data-id="${s}" aria-pressed="${lv.s === s}">${l}</button>`).join('')}</div>
       <b class="tx-for">${esc(label(k))}</b>
       <button class="btn sm${cur ? '' : ' on'}" data-act="tx-clear" aria-pressed="${!cur}">${icon('undo')}${k.startsWith('kind:') ? 'Default (same as all fronts)' : lv.s === 'job' ? (isRoomSurf(k) || k === 'floor' ? 'Default' : 'Default (follow material)') : 'Default (same as ' + (lv.s === 'cab' || lv.s === 'sel' ? 'room)' : 'job)')}</button>
-      <div class="swatches">${paintsFor(texSurfOf(k)).map(([p, n]) => chip(p, n)).join('')}<label class="accsw custom" title="Any color"><input type="color" id="tx-color" value="${esc(cur && cur[0] === '#' ? cur : '#8f9f86')}" aria-label="Any color"></label></div>
+      <div class="swatches">${chipsFor(texSurfOf(k)).map(([p, n]) => chip(p, n)).join('')}<label class="accsw custom" title="Any color"><input type="color" id="tx-color" value="${esc(cur && cur[0] === '#' ? cur : '#8f9f86')}" aria-label="Any color"></label></div>
+      ${texSurfOf(k) === 'pulls' ? '' : paintBox('tx-paint')}
       ${k === 'pulls' ? '' : `<button class="btn sm" data-act="tx-lib">${icon('palette')}Wood and photos</button>
       <label class="tx-like"><span>Like</span><select id="tx-mat" aria-label="Look like a material"><option value="">a material…</option>${mats.map(o => `<option value="${esc(o.v)}"${cur === 'm:' + o.v ? ' selected' : ''}>${esc(o.l)}</option>`).join('')}</select></label>`}
       ${used.length ? `<span class="tx-used"><span class="tx-src">In this job</span>${used.map(p => chip(p)).join('')}</span>` : ''}
@@ -389,11 +397,27 @@ function texAct(a, id) {
     case 'tx-clear': texSet(''); return true;
     case 'tx-fin': { const [cid, on] = id.split(':'), c = cab(cid); if (c) mutate(() => { if (on === '1') c.finished = true; else delete c.finished; }); return true; }
     case 'tx-reset': { const lv = texLevel(); if (lv.s === 'sel') mutate(() => lv.cs.forEach(c => { delete c.tex; })); else if (lv.obj) mutate(() => { delete lv.obj.tex; }); return true; }
+    case 'tx-paintpick': { const tp = ui.texPick; if (!tp || !/^#[0-9a-f]{6}$/i.test(id)) return true; // a paint from the texture library's search
+      const p = id.toLowerCase(); closeTexPick();
+      if (tp.quick) { const [k, rid] = txqSplit(tp.quick); txqSet(k, rid, p); } else if (tp.surf) texSet(p);
+      flash(`${texName(p)} is on (look only)`); return true; }
     case 'tx-q': case 'tx-qclose': case 'tx-qset': case 'tx-qlib': case 'tx-qdef': case 'tx-qroom': return txqAct(a, id);
     case 'tx-lib': { const b = texBase(ui.texSurf === 'all' ? 'doors' : texSurfOf(texTileKeys(ui.texSurf)[0]), texLevel().c); openTexPick(null); ui.texPick.surf = ui.texSurf; ui.texPick.cat = ui.texSurf === 'tops' ? 'Tops' : texGuessCat(b); renderTexPick(); return true; }
   }
   return false;
 }
+// Swarm 12-27: "Paint name or code" + Enter (the Textures tab, or a Look popover).
+document.addEventListener('keydown', e => {
+  const id = e.target && e.target.id; if (e.key !== 'Enter' || (id !== 'tx-paint' && id !== 'tx-qpaint')) return;
+  e.preventDefault();
+  const v = e.target.value.trim(); if (!v) return;
+  const go = () => {
+    const h = paintLookup(v); if (!h) { flash(`No Sherwin-Williams, Benjamin Moore or Farrow & Ball color is called "${v}"`); return; }
+    if (id === 'tx-qpaint') { if (!ui.txq) return; const [k, rid] = txqSplit(ui.txq.id); txqSet(k, rid, h); } else texSet(h);
+    flash(`${texName(h)} is on (look only)`);
+  };
+  if (typeof PAINTS !== 'undefined' && PAINTS) go(); else loadPaints().then(go);
+});
 document.addEventListener('change', e => {
   if (e.target.id === 'tx-color') texSet(e.target.value.toLowerCase());
   else if (e.target.id === 'tx-mat' && e.target.value) texSet('m:' + e.target.value);
@@ -505,7 +529,7 @@ function renderTxq() {
   el.innerHTML = `<div class="txq-h"><b>${esc(title)}</b><span class="muted">${room ? esc(room.name) : 'Whole job'}</span><button class="btn sm iconbtn" data-act="tx-qclose" aria-label="Close">${icon('close')}</button></div>
     <div class="txq-row"><button class="btn sm${own ? '' : ' on'}" data-act="tx-qset" data-id="" aria-pressed="${!own}" title="${own ? 'Take this look off and go back to the default' : 'Showing the default'}">${icon('undo')}${esc(clear)}</button>${TXQ_KEYS[k] && (own || cur.p) && follows !== 'follow material' ? `<button class="btn sm" data-act="tx-qdef" title="Take the look off and show the material's own texture">${icon('close')}Material's own texture</button>` : ''}</div>
     ${top || k === 'countertop' ? `<div class="txq-used"><span class="muted">Butcher block</span>${BB_TEX.map(([w]) => chip(bbTexPath(w), ((BB_WOODS.find(x => x[0] === w) || [])[1] || w) + ' butcher block')).join('')}</div>` : ''}
-    <div class="swatches">${(TXQ_KEYS[k] ? paintsFor(TXQ_KEYS[k][0][0]) : TEX_PAINTS).map(([p, n]) => chip(p, n)).join('')}<label class="accsw custom" title="Any color"><input type="color" id="tx-qcolor" value="${esc(own && own[0] === '#' ? own : '#8f9f86')}" aria-label="Any color"></label></div>
+    <div class="swatches">${(TXQ_KEYS[k] ? chipsFor(TXQ_KEYS[k][0][0]) : TEX_PAINTS).map(([p, n]) => chip(p, n)).join('')}<label class="accsw custom" title="Any color"><input type="color" id="tx-qcolor" value="${esc(own && own[0] === '#' ? own : '#8f9f86')}" aria-label="Any color"></label>${k === 'pull' ? '' : paintBox('tx-qpaint')}</div>
     ${used.length ? `<div class="txq-used"><span class="muted">In this job</span>${used.map(p => chip(p)).join('')}</div>` : ''}
     ${k === 'pull' ? '' : `<div class="txq-row"><button class="btn sm" data-act="tx-qlib">${icon('palette')}Wood and photos</button>
     <select id="tx-qmat" aria-label="Look like a material"><option value="">Like a material…</option>${mats.map(o => `<option value="${esc(o.v)}"${own === 'm:' + o.v ? ' selected' : ''}>${esc(o.l)}</option>`).join('')}</select></div>`}

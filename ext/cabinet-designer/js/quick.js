@@ -198,14 +198,14 @@ function qBuildExtras(c, parts, warn, part, x) {
     if (q && f && x.zIn0 !== undefined) q.jx = fs.z;
     // A 45° or 90° corner's fixed shelf is cut to the inside of the corner, flush with the faces (0.63.72).
     if (q && typeof angledCorner === 'function' && angledCorner(c) && typeof cornerInside === 'function') {
-      const p = effParams(c), bt = (mat(cabMatTOf(c).back) || x.cm).thick, poly = cornerInside(c, p, x.t, bt, 0.0625), b = polyBox(poly);
+      const p = effParams(c), bt = (mat(cabMatTOf(c).back) || x.cm).thick, poly = cornerInside(c, p, x.t, bt, 0.0625, 0), b = polyBox(poly);
       Object.assign(q, { L: r3(b.x1 - b.x0), W: r3(b.y1 - b.y0), outline: poly.map(v => ({ x: r3(v.x - b.x0), y: r3(v.y - b.y0) })) });
     }
   });
   (c.inserts || []).forEach(it => {
     const row = it.row !== undefined && it.row !== '' ? +it.row : rows.length - 1, f = fr.find(z => z.row === row) || fr[fr.length - 1];
     // 0.64.395: the rod is the job's Closet rods pick, priced by the foot (closetRod, rodBomName in core.js).
-    if (it.type === 'rod') { const rod = closetRod(c); x.addB(rod ? rodBomName(rod, x.inW) : `${it.name || 'Closet rod'} ${fmtLen(x.inW, 1)}`, 1); x.addB('Closet rod flange (pair)', 1); }
+    if (it.type === 'rod') { const rod = closetRod(c); x.addB(rod ? rodBomName(rod, x.inW) : `${it.name || 'Closet rod'} ${fmtLen(x.inW, 1)}`, 1); const fl = rod && rod.flange && hw(rod.flange); x.addB(fl ? `${fl.name} (pair)` : 'Closet rod flange (pair)', 1); }
     else if (it.type === 'separator') part('Separator', x.cm, f ? r3(f.z1 - f.z0) : 12, Math.max(1, x.inD - 0.0625), { kind: 'divider' });
   });
   if (typeof fxApplyRules === 'function') fxApplyRules(c, parts, warn, part, x);

@@ -132,7 +132,9 @@ function edTab(c, tab, qr) {
     }
     // 0.64.287: every product has a Shape tab: Mozaik products and shop-made pieces bend to it (hoodshape.js).
     // 0.64.472: Mozaik products get Verify it scales under their shape (verify.js).
-    case 'shape': return typeof isHood === 'function' && isHood(c) ? hoodShapeTab(c) + (typeof verifyCard === 'function' ? verifyCard(c) : '') : typeof mozShapeTab === 'function' && isMoz(c) ? mozShapeTab(c) + (typeof verifyCard === 'function' ? verifyCard(c) : '') : typeof madeShapeTab === 'function' && c.made && madeDef(c) ? madeShapeTab(c) : cabShapeTab(c);
+    // 0.64.713: and How it's built under that (howbuilt.js): the cuts, angles and what can't be built, on every shape tab.
+    case 'shape': { const hb = typeof howBuiltCard === 'function' ? howBuiltCard(c) : '';
+      return typeof isHood === 'function' && isHood(c) ? hoodShapeTab(c) + (typeof verifyCard === 'function' ? verifyCard(c) : '') + hb : typeof mozShapeTab === 'function' && isMoz(c) ? mozShapeTab(c) + (typeof verifyCard === 'function' ? verifyCard(c) : '') + hb : typeof madeShapeTab === 'function' && c.made && madeDef(c) ? madeShapeTab(c) : cabShapeTab(c) + hb; }
     case 'parts': return `${edParts(c, b)}<div class="psec box">${secHead('sliders', 'Hardware', 'blue')}<table class="t bomt"><tbody>${Object.entries(b.bom).map(([n, q]) => `<tr><td>${esc(n)}</td><td class="n">${q}</td></tr>`).join('') || '<tr><td class="muted">None</td></tr>'}</tbody></table></div>`;
     case 'hood': return typeof hoodTab === 'function' ? hoodTab(c) : '';
     case 'price': return edPrice(c) + (typeof qPriceExtras === 'function' ? qPriceExtras(c) : '');

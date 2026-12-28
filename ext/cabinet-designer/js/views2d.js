@@ -1069,7 +1069,8 @@ function initPlan() {
     }
     if (ui.placing) {
       const l = libItem(ui.placing), g = l && snapToWall(p, l, null, 0, ui.px);
-      if (!g) { flash('There is no room for that cabinet there.'); return; }
+      // Far from every wall (the ghost isn't shown blocked there, there's just no wall): say what to do instead.
+      if (!g) { flash(l && !S.walls.some(w => segDist(p, w).d < l.d + 30) ? 'Move closer to a wall' : 'There is no room for that cabinet there.'); return; }
       const keep = e.shiftKey ? ui.placing : null; placeCabinet(ui.placing, g); ui.placing = keep; ui.ghost = null; renderRoom(); return;
     }
     // 0.63.41: with the Tops tab open, a click picks the top under it (over the cabinets) and dragging moves it.

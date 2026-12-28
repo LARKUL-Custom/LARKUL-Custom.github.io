@@ -152,10 +152,14 @@ function helpSolids(r, Wmm) {
   r.parts.forEach((q, i) => {
     if (!(q.qty > 0) || q.group === 'metal' || !q.outline || q.outline.length < 3 || q.virt) return;
     if (typeof mozSkin === 'function' && mozSkin(r, q, Wmm)) return;
+    // 0.64.713 (hoods.md C6): a part Mozaik lists but never places (21RHDXB4230's door panels at 0,0,0) isn't assembled.
+    if (typeof mozLoose === 'function' && mozLoose(r, i)) return;
+    if (!(q.L > 0.5 && q.W > 0.5)) return; // works out to no size: not cut (mozBuildParts), howBuilt says so
     const T = r.mats && r.mats[i] ? r.mats[i].thick * 25.4 : q.T;
-    // Holes cut through the part (an inset door's window) are open: nothing there for a part to run into.
+    // Holes cut through the part (an inset door's window) are open: nothing there for a part to run into. Their outlines
+    // are the bit's centre line, so the hole is that much bigger all round (tool: its radius, mm).
     const look = typeof mozLook === 'function' ? mozLook(r, q) : null;
-    out.push({ q, i, R: mozRot(q.ang, q.axes), P: q.pos, poly: q.outline, T, holes: look ? look.holes.map(o => o.pts) : [] });
+    out.push({ q, i, R: mozRot(q.ang, q.axes), P: q.pos, poly: q.outline, T, holes: look ? look.holes.map(o => ({ pts: o.pts, rad: hpToolRad(o) })) : [] });
   });
   return out;
 }
@@ -163,32 +167,47 @@ const hpIn = (p, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.
 const hpEdge = (p, P) => { let d = Infinity; for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length], dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L)); d = Math.min(d, Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy)); } return d; };
 const hpW = (s, x, y, z) => ({ x: s.R[0][0] * x + s.R[0][1] * y + s.R[0][2] * z + s.P.x, y: s.R[1][0] * x + s.R[1][1] * y + s.R[1][2] * z + s.P.y, z: s.R[2][0] * x + s.R[2][1] * y + s.R[2][2] * z + s.P.z });
 const hpL = (s, p) => { const d = { x: p.x - s.P.x, y: p.y - s.P.y, z: p.z - s.P.z }; return { x: s.R[0][0] * d.x + s.R[1][0] * d.y + s.R[2][0] * d.z, y: s.R[0][1] * d.x + s.R[1][1] * d.y + s.R[2][1] * d.z, z: s.R[0][2] * d.x + s.R[1][2] * d.y + s.R[2][2] * d.z }; };
-// Points spread over a part's middle layer, each with how far in from the part's edge it is.
+// The radius of the bit that cuts a Mozaik path (its outline is the bit's centre line), mm.
+function hpToolRad(o) {
+  try { const t = typeof mozToolFor === 'function' ? mozToolFor(o, typeof peTools === 'function' ? peTools() : []) : null, d = t && typeof peToolDia === 'function' ? +peToolDia(t) : 0; if (d > 0) return d * 25.4 / 2; } catch (_) { /* default below */ }
+  return 0.375 * 25.4 / 2;
+}
+// Inside a hole cut through the part: inside its centre line, or within the bit's radius of it.
+const hpInHole = (l, h) => hpIn(l, h.pts) || hpEdge(l, h.pts) < h.rad;
+// Points spread over a part's middle layer, each with how far in from the part's edge it is. Points in the part's own
+// holes (an inside panel's window) are left out: there is no material there to run into anything (hoods.md C4).
 function hpSamples(s) {
   const xs = s.poly.map(p => p.x), ys = s.poly.map(p => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
   const st = Math.max(4, Math.min(10, Math.sqrt((x1 - x0) * (y1 - y0) / 1200))), pts = [];
   for (let x = x0 + st / 2; x < x1; x += st) for (let y = y0 + st / 2; y < y1; y += st) {
-    const l = { x, y }; if (!hpIn(l, s.poly)) continue;
-    pts.push({ inset: hpEdge(l, s.poly), w: hpW(s, x, y, s.T / 2) });
+    const l = { x, y }; if (!hpIn(l, s.poly) || (s.holes || []).some(h => hpInHole(l, h))) continue;
+    pts.push({ inset: hpEdge(l, s.poly), end: x1 - x0 >= y1 - y0 ? Math.min(x - x0, x1 - x) : Math.min(y - y0, y1 - y), w: hpW(s, x, y, s.T / 2) });
   }
   return pts;
 }
 // Pairs of parts that share space past a joint: material of one sits inside the other, further in from its own edge than
 // the other part is thick (a dado, rabbet or mitred corner only goes that far). { 'A|B': mm deepest overlap }
-function helpPartClashes(r, Wmm) {
+// A part too narrow to have points that far in (a 1" rail, a nosing, a cleat) is tested on its middle instead, away from its
+// ends: it can only sit in a dado by its edge or end (or mitre at its end), so its middle inside the other part is a clash
+// (hoods.md C4c, Charlie 2-tone's Top Frame). name(i): what to call part i (default its name).
+function helpPartClashes(r, Wmm, name) {
   const so = helpSolids(r, Wmm), out = {};
   so.forEach(a => {
-    const smp = hpSamples(a);
+    const smp = hpSamples(a), mid = smp.length ? Math.max(...smp.map(p => p.inset)) : 0;
     so.forEach(b => {
       if (b === a) return;
+      const need = Math.min(b.T + 3, mid - 1), narrow = need < b.T + 3;
+      if (!(need > 2)) return;
+      // A narrow part square to the other one at its edge is a corner Mozaik draws overlapped (a 1" filler door on its end).
+      const sq = narrow && Math.abs(a.R[0][2] * b.R[0][2] + a.R[1][2] * b.R[1][2] + a.R[2][2] * b.R[2][2]) < 0.7;
       let n = 0, deep = 0;
       smp.forEach(pt => {
-        if (pt.inset < b.T + 3) return;
-        const l = hpL(b, pt.w); if (l.z < 1 || l.z > b.T - 1 || !hpIn(l, b.poly) || b.holes.some(h => hpIn(l, h))) return;
-        const d = hpEdge(l, b.poly); if (d < 1) return;
-        n++; deep = Math.max(deep, pt.inset - b.T);
+        if (pt.inset < need || (narrow && pt.end < b.T + 3)) return;
+        const l = hpL(b, pt.w); if (l.z < 1 || l.z > b.T - 1 || !hpIn(l, b.poly) || b.holes.some(h => hpInHole(l, h))) return;
+        const d = hpEdge(l, b.poly); if (d < 1 || (sq && d < a.T + 3)) return;
+        n++; deep = Math.max(deep, narrow ? pt.inset : pt.inset - b.T);
       });
-      if (n >= 3) { const k = [a.q.name, b.q.name].sort().join('|'); out[k] = Math.max(out[k] || 0, deep); }
+      if (n >= 3) { const k = [name ? name(a.i) : a.q.name, name ? name(b.i) : b.q.name].sort().join('|'); out[k] = Math.max(out[k] || 0, deep); }
     });
   });
   return out;
@@ -526,7 +545,8 @@ function helpAct(a, id, el) {
   return false;
 }
 document.addEventListener('keydown', e => {
-  if (e.key !== 'h' && e.key !== 'H' || e.ctrlKey || e.metaKey || e.altKey) return;
+  // A picked hinged cabinet takes H for Rehinge (mainui.js runs first and calls preventDefault).
+  if (e.key !== 'h' && e.key !== 'H' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
   const t = e.target; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
   if (typeof ui === 'undefined' || ui.tab !== 'room' || ui.quick || ui.walk) return;
   helpSetOn(!helperOn());

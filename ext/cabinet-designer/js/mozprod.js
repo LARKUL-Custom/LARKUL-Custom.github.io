@@ -76,6 +76,26 @@ function mozParseProduct(text, lib) {
   };
 }
 
+// 0.64.713 (buildable audit 2026-12-27: Mantel Hor Grain's right fold line had its end saved as 1828.8 and 1676.4 while
+// every other point had a formula, so at any other depth the V-groove ran on a slant): the points of a tool path, pocket
+// or part shape saved as a plain number (not 0) where another point of that path, at the same place, has a formula.
+// Such a point stays where it was at the size the product was saved at. One line each, for the import to list.
+function mozPlainPts(d) {
+  const out = [], f = v => Array.isArray(v), plain = v => !f(v) && Math.abs(+v) > 0.01;
+  (d.parts || []).forEach(p => {
+    const look = (pts, what) => {
+      if (!pts || pts.length < 2 || !pts.some(s => f(s.x) || f(s.y))) return;
+      // A plain number is only a slip when another point of the path on the same line has a formula (it was meant to
+      // move with that one); a plain number on its own, or beside a point at PartL / PartW, follows the part's nearer edge
+      // when the part is resized (mozBuild), as it should.
+      pts.forEach((s, k) => { const ax = ['x', 'y'].filter(a => plain(s[a]) && pts.some(t => f(t[a]) && Math.abs(t[a][0] - s[a]) < 0.01 && !/^\s*(-?[\d.]+|part[lw]|length|width)\s*$/i.test(t[a][1]))); if (ax.length) out.push(`${d.n} · ${p.n || p.t}: ${what} point ${k + 1} has ${ax.map(a => `${a.toUpperCase()} ${s[a]}`).join(', ')} saved as a number (no formula), so it won't follow the size.`); });
+    };
+    if (p.sh && p.sh.t !== 1) look(p.sh.p, 'outline');
+    (p.ops || []).forEach((o, i) => { if (o.pts) look(o.pts, `${o.t === 'pocket' ? 'pocket' : 'tool path'} ${i + 1}`); });
+  });
+  return out;
+}
+
 /* ----- Mozaik formulas ----- */
 // "base | If cond Then Name= value | If ...": the base value, then each If that holds replaces it, in order.
 // Numbers are mm; TOMM is 25.4. Angles in SQRT/COS/ATAN/ASIN are degrees, like Mozaik's.
@@ -176,6 +196,38 @@ function mozVal0(v, env, fb, bad) {
 // The thickness a Mozaik part type is cut from in Ayden's Mozaik materials (mm); the program uses its own
 // materials when it builds the parts (mozThick in the cabinet code).
 const MOZ_TYPE_THICK = { UBACK: 19.05, FBACK: 19.05, METAL: 1.5875, DOORPANEL: 19.05 };
+// 0.64.713 (buildable audit 2026-12-27): a formula can read the thickness of a part type the product has no part of
+// (Delta's kerf depth is (KerfDepth/100)*ToeSkin.th/TOMM, and Delta has no toe skin). Mozaik used the thickness of that
+// type in its own materials (1/4" toe skin), the program fell back to 3/4", and the kerfs came out 46.7 mm deep in a 19 mm
+// skin. The thickness Mozaik used is worked out once per product from the values it saved with those formulas: each one
+// is a straight line in the thickness, so two builds at the product's own size give it. It is used only when at least 3
+// formulas agree on it and it is a different stock from the 3/4" fallback (over 1 mm off): a few tenths of a mm is the
+// saved material's rounding, not a different part, and leaves the product as it was.
+const mozThSeen = new WeakMap();
+function mozSavedTh(def, libPrm) {
+  let out = mozThSeen.get(def); if (out) return out;
+  out = {}; mozThSeen.set(def, out);
+  const has = new Set(def.parts.map(p => p.t)), want = new Set();
+  JSON.stringify(def.parts).replace(/\b([A-Za-z_]\w*)\.th\b/g, (m, t) => { const T = t.toUpperCase(); if (!has.has(T) && !(def.th && def.th[T])) want.add(T); return m; });
+  if (!want.size) return out;
+  const tr = mozTrace, where = mozWhere;
+  try {
+    want.forEach(X => {
+      const re = new RegExp('\\b' + X + '\\.th\\b', 'i'), at = t => {
+        const got = []; mozTrace = (v, r) => { if (re.test(v[1])) got.push([v[0], r]); };
+        mozBuild(def, { W: def.W, H: def.H, D: def.D }, { libPrm, thick: k => k === X ? t : (def.th && def.th[k]) || 19.05 });
+        mozTrace = null; return got;
+      };
+      const a = at(10), b = at(20), n = {};
+      if (a.length !== b.length) return;
+      a.forEach(([saved, ra], i) => { const s = (b[i][1] - ra) / 10; if (Math.abs(s) < 1e-6) return; const t = Math.round((10 + (saved - ra) / s) * 1000) / 1000; n[t] = (n[t] || 0) + 1; });
+      const [t, k] = Object.entries(n).sort((x, y) => y[1] - x[1])[0] || [];
+      const all = Object.values(n).reduce((s, v) => s + v, 0);
+      if (k >= 3 && k >= all * 0.8 && +t > 0.5 && +t < 40 && Math.abs(+t - 19.05) > 1) out[X] = +t;
+    });
+  } finally { mozTrace = tr; mozWhere = where; }
+  return out;
+}
 const mozGroup = t => /^(UBACK|FBACK)$/.test(t) ? 'back' : /^(DOOR|DOORFRAME|DOORPANEL|FRAME|PANELIZEDEND|FINSKIN|FINEXTERIOR|FININTERIOR|FEND|MOLDING|TOESKIN|FRAMELESSRAIL|DRAWERFRAME|DRAWERPANEL)$/.test(t) ? 'show' : t === 'METAL' ? 'metal' : 'box';
 
 /* mozBuild(def, { W, H, D }, opts) → { parts: [...], warn: [...] }, all mm.
@@ -230,7 +282,13 @@ function mozBuild(def, size, opts = {}) {
     const X = v => mozVal(v, env, v0 => anchor(v0, l0, L), bad), Y = v => mozVal(v, env, v0 => anchor(v0, w0, Wd), bad);
     const pts = p.sh.t === 1 || p.sh.p.length < 3 ? [{ x: 0, y: 0 }, { x: L, y: 0 }, { x: L, y: Wd }, { x: 0, y: Wd }]
       : p.sh.p.map((s0, j) => { const s = fixPt(p, s0, j, l0, w0); return { x: X(s.x), y: Y(s.y), k: s.k, d: mozVal(s.d, env, null, bad) }; });
-    const outline = mozOutline(pts, true);
+    let outline = mozOutline(pts, true);
+    // 0.64.713 (buildable audit 2026-12-27): an arc whose end lies past the edge that comes after it (Compound Curve
+    // Step's Angled Rib: the bulged front edge ends 82 mm past the top cleat's notch, 10 mm under the rib's bottom edge)
+    // crosses that edge, and the CNC path crossed itself. Where an arc crosses another edge of the outline, the arc stops
+    // where it meets that edge: the small loop past the crossing is cut off. Crossings between straight edges are left
+    // as they are (they are the library's to fix; the build check names them).
+    if (pts.some(s => s.k === 2)) outline = mozArcLoops(outline, mozOutline(pts.map(s => s.k === 2 ? { ...s, k: 0 } : s), true));
     const ops = [];
     p.ops.forEach((o, oi) => {
       mozWhere = name + ' op' + oi + ' ' + o.t;
@@ -270,6 +328,22 @@ function mozBuild(def, size, opts = {}) {
 // the line to the next point into an arc that rises Data off the straight line (+ to the right of travel).
 function mozOutline(pts, closed) {
   const n = pts.length, R = v => Math.round(v * 1e4) / 1e4;
+  // 0.64.713 (buildable audit 2026-12-27): how far each rounded corner reaches back along its two edges. Two rounded
+  // corners on one short edge used to reach past each other (New Sloped's Upper Gusset: its two Uend.th corners on a
+  // 45 mm edge), so the outline ran 8 mm past the next corner's start and came back, and the CNC path crossed itself.
+  // Where the two reaches add up to more than the edge, both are cut back in proportion so they meet on it.
+  const reach = pts.map((P, i) => {
+    const A = pts[(i - 1 + n) % n], B = pts[(i + 1) % n];
+    if (P.k !== 1 || !(P.d > 0) || (!closed && (i === 0 || i === n - 1))) return 0;
+    const la = Math.hypot(A.x - P.x, A.y - P.y), lb = Math.hypot(B.x - P.x, B.y - P.y); if (!la || !lb) return 0;
+    const phi = Math.acos(Math.max(-1, Math.min(1, ((A.x - P.x) * (B.x - P.x) + (A.y - P.y) * (B.y - P.y)) / la / lb)));
+    return phi < 0.01 || phi > Math.PI - 0.01 ? 0 : P.d / Math.tan(phi / 2);
+  });
+  const cut = reach.map(() => 1);
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n, P = pts[i], Q = pts[j], l = Math.hypot(Q.x - P.x, Q.y - P.y), s = reach[i] + reach[j];
+    if (reach[i] > 0 && reach[j] > 0 && s > l && l > 0) { cut[i] = Math.min(cut[i], l / s); cut[j] = Math.min(cut[j], l / s); }
+  }
   const corner = [];
   for (let i = 0; i < n; i++) {
     const P = pts[i], A = pts[(i - 1 + n) % n], B = pts[(i + 1) % n];
@@ -280,7 +354,7 @@ function mozOutline(pts, closed) {
     const v1 = { x: (A.x - P.x) / la, y: (A.y - P.y) / la }, v2 = { x: (B.x - P.x) / lb, y: (B.y - P.y) / lb };
     const phi = Math.acos(Math.max(-1, Math.min(1, v1.x * v2.x + v1.y * v2.y)));
     if (phi < 0.01 || phi > Math.PI - 0.01) { corner.push([{ x: P.x, y: P.y }]); continue; }
-    let dd = P.d / Math.tan(phi / 2); dd = Math.min(dd, la, lb); const r = dd * Math.tan(phi / 2);
+    let dd = P.d / Math.tan(phi / 2) * cut[i]; dd = Math.min(dd, la, lb); const r = dd * Math.tan(phi / 2);
     const t1 = { x: P.x + v1.x * dd, y: P.y + v1.y * dd }, t2 = { x: P.x + v2.x * dd, y: P.y + v2.y * dd };
     const bx = v1.x + v2.x, by = v1.y + v2.y, bl = Math.hypot(bx, by) || 1, h = r / Math.sin(phi / 2);
     const C = { x: P.x + bx / bl * h, y: P.y + by / bl * h };
@@ -437,6 +511,23 @@ function mozCrossAt(P) {
   }
   return null;
 }
+// The outline with each loop an arc makes past the edge it runs into cut off at the crossing. flat: the same outline
+// with straight edges in place of its arcs; a point not in it is one of an arc's.
+function mozArcLoops(P, flat) {
+  const key = p => Math.round(p.x * 100) + ',' + Math.round(p.y * 100), plain = new Set(flat.map(key)), arc = p => !plain.has(key(p));
+  const area = Q => Math.abs(Q.reduce((s, p, k) => { const n = Q[(k + 1) % Q.length]; return s + p.x * n.y - n.x * p.y; }, 0)) / 2;
+  for (let guard = 0; guard < 10; guard++) {
+    const X = mozCrossAt(P); if (!X) break;
+    const n = P.length; if (![P[X.i], P[(X.i + 1) % n], P[X.j], P[(X.j + 1) % n]].some(arc)) break;
+    const A = [X.x, ...P.slice(X.i + 1, X.j + 1)], B = [...P.slice(0, X.i + 1), X.x, ...P.slice(X.j + 1)];
+    const [big, small] = area(A) >= area(B) ? [A, B] : [B, A];
+    // Only a small loop (an arc's end running past the next edge). A big one is a rib whose arc no longer fits at this
+    // size at all: cutting it off would leave the rib short of the parts it holds, so it is left for the build check.
+    if (area(small) > area(big) * 0.02) break;
+    P = big;
+  }
+  return P;
+}
 // The outline untangled where it folds over itself. First try leaving out one corner of the two crossing edges (Delta's
 // rib: its inside corner, so the inside line runs straight down to the rib's foot and the front edge the skin bends over
 // keeps its whole length); the one that leaves the most rib wins. Else the folded loop is cut off at the crossing.
@@ -465,9 +556,10 @@ function mozRun(c) {
   // The rod slots go where that bracket's rods are, unless the cabinet sets them itself.
   const rods = bk && SHEPPARD_RODS[bk.now];
   if (rods) [['edgebracket', rods[0]], ['bracketspace', rods[1]]].forEach(([n, v]) => { const k = mozPrmKey(def, n); if (k && !(k in prm)) prm[k] = v * 25.4; });
+  const libPrm = MOZ_LIB.libs[def.lib] || {}, savedTh = mozSavedTh(def, libPrm);
   r = mozBuild(def, { W: c.w * 25.4, H: c.h * 25.4, D: c.d * 25.4 }, {
-    libPrm: MOZ_LIB.libs[def.lib] || {}, prm,
-    thick: t => thByType[t] || (def.th && def.th[t]) || 19.05,
+    libPrm, prm,
+    thick: t => thByType[t] || (def.th && def.th[t]) || savedTh[t] || 19.05,
     thickPart: q => { const m = mats[def.parts.indexOf(q)]; return m ? m.thick * 25.4 : q.mt; },
   });
   r.mats = mats; r.def = def;
@@ -518,6 +610,13 @@ function mozMirrorL(q) {
   q.outline = q.outline.map(fx).reverse();
   q.ops = q.ops.map(o => o.type === 'bore' ? { ...o, x: L - o.x } : o.type === 'groove' ? { ...o, x1: L - o.x1, x2: L - o.x2 } : o.type === 'path' ? { ...o, pts: o.pts.map(fx).reverse() } : o);
 }
+// A library part turned to an angle that isn't square, with that angle and a place (not 0) saved as plain numbers in
+// formulas, so neither follows the product's size.
+function mozFixedAngled(p) {
+  const lit = v => Array.isArray(v) && /^\s*-?[\d.]+\s*$/.test(v[1]), num = v => Array.isArray(v) ? +v[0] : +v;
+  const odd = p.a.some(a => { const x = ((num(a) % 90) + 90) % 90; return x > 0.5 && x < 89.5 && (lit(a) || !Array.isArray(a)); });
+  return odd && ['x', 'y', 'z'].some(k => lit(p[k]) && Math.abs(num(p[k])) > 0.5);
+}
 // Cut list parts: outline and every operation from Mozaik, in inches. The drawing's y runs up; operations measure
 // y down from the top edge (L1), as the rest of the program does.
 function mozBuildParts(c) {
@@ -539,8 +638,23 @@ function mozBuildParts(c) {
     if (rod) { const k = rodBomName(rod, I(q.L)); bom[k] = (bom[k] || 0) + q.qty; return; }
     if (q.group === 'metal') { const k = `${q.name} (metal, ${fmtLen(I(q.L))} × ${fmtLen(I(q.W))})`; bom[k] = (bom[k] || 0) + q.qty; return; }
     const m = r.mats[i] || S.materials[0], kind = mozKind(q.type), L = I(q.L), W = I(q.W), T = m.thick;
-    // A part whose size works out to nothing (a 0 wide trim band) is not cut in Mozaik either.
-    if (!(L > 0.001 && W > 0.001)) return;
+    // A part whose size works out to nothing (a 0 wide trim band) is not cut in Mozaik either. 0.64.713 (buildable audit
+    // 2026-12-27): but one that has a size at the product's own library size and is squeezed out at this one (Nelson's
+    // and Nielson's lower legs, H-48", at 48" tall or less) is a part the hood needs, so the build says so instead of dropping it unseen.
+    if (!(L > 0.001 && W > 0.001)) {
+      const dp = !q.lam && r.def.parts[i], sv = v => Array.isArray(v) ? +v[0] : +v;
+      if (dp && dp.n === q.name && sv(dp.l) > 0.5 && sv(dp.w) > 0.5) warn.push(`${r.def.n} · ${q.name}: works out to ${fmtLen(L)} × ${fmtLen(W)} at this size, so it is left out (it is ${fmtLen(I(sv(dp.l)))} × ${fmtLen(I(sv(dp.w)))} at the product's own ${fmtLen(I(r.def.W))} × ${fmtLen(I(r.def.H))} × ${fmtLen(I(r.def.D))}). Make the product bigger, or check the hood can be built without it.`);
+      return;
+    }
+    // 0.64.713: a part turned to an odd angle at a fixed spot (as Microwave full angle's front panels were saved: 277° at
+    // y 98.425, z 844.55, before hoodrebuild.js gave them formulas) stays where Mozaik drew it for the product's own size,
+    // so at another size it can float free of the parts around it. A job's own Mozaik products can still have them.
+    const dp0 = !q.lam && r.def.parts[i];
+    if (dp0 && dp0.n === q.name && mozFixedAngled(dp0) && ['W', 'H', 'D'].some(k => Math.abs(r.def[k] - [c.w, c.h, c.d][['W', 'H', 'D'].indexOf(k)] * 25.4) > 0.5))
+      warn.push(`${r.def.n} · ${q.name}: Mozaik places it at a fixed spot and angle, drawn for the product's own ${fmtLen(I(r.def.W))} × ${fmtLen(I(r.def.H))} × ${fmtLen(I(r.def.D))}. At this size check that it still meets the parts around it.`);
+    // 0.64.713: a groove deeper than its part can't be cut as drawn; it is cut half way through (as before), and said.
+    const deep = q.ops.filter(o => o.type === 'groove' && I(o.depth) > T + 0.0005);
+    if (deep.length) warn.push(`${r.def.n} · ${q.name}: ${deep.length} groove${deep.length > 1 ? 's are' : ' is'} ${fmtLen(I(Math.max(...deep.map(o => o.depth))))} deep in a ${fmtLen(T)} part; cut ${fmtLen(r3(T / 2))} deep (half way) instead. Check the library's depth.`);
     const outline = q.outline.map(p => ({ x: I(p.x), y: I(p.y) }));
     const rect = outline.length === 4 && outline.every(p => (Math.abs(p.x) < 0.01 || Math.abs(p.x - L) < 0.01) && (Math.abs(p.y) < 0.01 || Math.abs(p.y - W) < 0.01));
     // Edge banding from Mozaik's banded edges: first edge along the bottom (L2), then the right end, top, left end.
@@ -1271,4 +1385,4 @@ function ensureMozLib(s) {
   s.mozLibKeys = [...had];
   return s;
 }
-if (typeof module !== 'undefined') module.exports = { setTrace: f => { mozTrace = f; }, setLtr: v => { mozLtr = v; mozExprCache.clear(); }, mozXml, mozParseParams, mozParseProduct, mozBuild, mozVal, mozCompile, mozOutline, mozRot };
+if (typeof module !== 'undefined') module.exports = { setTrace: f => { mozTrace = f; }, setLtr: v => { mozLtr = v; mozExprCache.clear(); }, mozXml, mozParseParams, mozParseProduct, mozPlainPts, mozBuild, mozVal, mozCompile, mozOutline, mozRot };

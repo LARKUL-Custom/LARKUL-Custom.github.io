@@ -114,23 +114,45 @@ function bakeCharts(o) {
   return { o, wp, chart, charts, T, vi };
 }
 // Lays every piece into pages of P x P texels (rows of pieces, tallest first) at s texels an inch.
+// 0.64.710 (Ayden 2026-12-25, Argyle Best performance walk file: white streaks on the ceiling, pale blocks and spots on
+// the doors): a part reads ONE page (its light picture, bakeAtlasGeo bakePage = its first piece's page), but the pieces
+// were packed across pages one by one, so a big part (a joined wall or ceiling, many boards in one) could have pieces
+// on the next page and read them from the wrong one: somebody else's light. Only a job big enough to fill more than one
+// page showed it. Now every part's pieces go on one page together: a part that doesn't fit what's left of a page starts
+// the next one.
 function bakePack(list, s, P, maxPages) {
-  const pages = [], cs = [];
   // A narrow piece (the edge of a board) is stretched across, to at least BAKE_MIN texels, so its light is read from
   // texels it really covers (a piece thinner than a texel would cover none and read the dark gap round it).
-  list.forEach(m => m.charts.forEach(ch => {
-    ch.su = ch.w > 1e-4 ? Math.max(s, BAKE_MIN / ch.w) : s; ch.sv = ch.h > 1e-4 ? Math.max(s, BAKE_MIN / ch.h) : s;
-    ch.tw = Math.ceil(ch.w * ch.su) + 2 + 2 * BAKE_PAD; ch.th = Math.ceil(ch.h * ch.sv) + 2 + 2 * BAKE_PAD; cs.push(ch);
-  }));
-  if (cs.some(ch => ch.tw > P || ch.th > P)) return null;
-  cs.sort((a, b) => b.th - a.th || b.tw - a.tw);
-  let pg = -1, x = 0, y = 0, rowH = 0;
-  for (const ch of cs) {
-    if (pg < 0 || x + ch.tw > P) { y += rowH; x = 0; rowH = 0; }
-    if (pg < 0 || y + ch.th > P) { pg++; if (pg >= maxPages) return null; x = 0; y = 0; rowH = 0; }
-    ch.page = pg; ch.x = x; ch.y = y; x += ch.tw; rowH = Math.max(rowH, ch.th);
+  const parts = list.map(m => {
+    m.charts.forEach(ch => {
+      ch.su = ch.w > 1e-4 ? Math.max(s, BAKE_MIN / ch.w) : s; ch.sv = ch.h > 1e-4 ? Math.max(s, BAKE_MIN / ch.h) : s;
+      ch.tw = Math.ceil(ch.w * ch.su) + 2 + 2 * BAKE_PAD; ch.th = Math.ceil(ch.h * ch.sv) + 2 + 2 * BAKE_PAD;
+    });
+    const cs = m.charts.slice().sort((a, b) => b.th - a.th || b.tw - a.tw);
+    return { cs, h: cs.length ? cs[0].th : 0, n: cs.reduce((a, c) => a + c.tw * c.th, 0) };
+  });
+  if (parts.some(q => q.cs.some(ch => ch.tw > P || ch.th > P))) return null;
+  parts.sort((a, b) => b.h - a.h || b.n - a.n);
+  // Shelf packing on one page from where it stands (st); false (nothing kept) if the part runs off the page.
+  const place = (cs, st, pg) => {
+    let { x, y, rowH } = st; const at = [];
+    for (const ch of cs) {
+      if (x + ch.tw > P) { y += rowH; x = 0; rowH = 0; }
+      if (y + ch.th > P) return false;
+      at.push([ch, x, y]); x += ch.tw; rowH = Math.max(rowH, ch.th);
+    }
+    at.forEach(([ch, cx, cy]) => { ch.page = pg; ch.x = cx; ch.y = cy; });
+    st.x = x; st.y = y; st.rowH = rowH; return true;
+  };
+  let pg = 0, st = { x: 0, y: 0, rowH: 0 };
+  for (const q of parts) {
+    if (!q.cs.length) continue;
+    if (place(q.cs, st, pg)) continue;
+    pg++; if (pg >= maxPages) return null; st = { x: 0, y: 0, rowH: 0 };
+    // A part bigger than a whole page: smaller (the caller packs again at fewer texels an inch).
+    if (!place(q.cs, st, pg)) return null;
   }
-  return pg + 1;
+  return parts.some(q => q.cs.length) ? pg + 1 : 0;
 }
 // The part's own copy of its shape with its light picture place (uv2) on every corner; corners on two pieces split.
 function bakeAtlasGeo(m, s, P, pageBase) {

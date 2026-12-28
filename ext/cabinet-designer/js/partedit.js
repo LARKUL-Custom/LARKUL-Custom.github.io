@@ -183,6 +183,32 @@ function applyPartEdits(c, parts, warn, ptT) {
   return removed;
 }
 
+// Buildable audit 2026-12-27 (Covered Bridge open shelving with its Bottom turned off: the confirmat holes for
+// the bottom stayed drilled in both finished sides). A part left out takes its joint with it: every joint labels the holes
+// it drills in the parts it fastens to "<joint> (<part name, lower case>)" (build.js joinSides, the partition joints), so
+// those holes come off the rest of the cabinet, and the fasteners counted for them come off the hardware. Partitions
+// share one label ("partition" for Partition 1 and 2): their holes come off only when no other one is left to own them.
+function peDropRemovedJoints(c, parts, removed, bom, warn) {
+  const mine = parts.filter(q => q.cabId === c.id), base = n => n.replace(/ \d+$| \((upper|lower)\)$/, '').toLowerCase();
+  removed.forEach(r => {
+    if (r.cabId !== c.id) return;
+    const n = r.name.toLowerCase(), b = base(r.name), tags = [n];
+    if (b !== n) { if (mine.some(q => q !== r && base(q.name) === b)) { warn.push(`${r.name} is left out: the holes for it in the parts it fastens to can't be told from another ${b}'s, so check them.`); return; }
+      tags.push(b); }
+    const sfx = tags.map(x => ` (${x})`), named = w => typeof w === 'string' && sfx.some(z => w.endsWith(z));
+    let hit = 0;
+    mine.forEach(q => { const k = (q.ops || []).length; q.ops = (q.ops || []).filter(o => !named(o.why)); hit += k - q.ops.length; });
+    if (!hit || !bom) return;
+    // Its own end of each fastener: an edge bore (screw or dowel), a lamello slot or a pocket hole for each one counted.
+    (r.ops || []).forEach(o => {
+      const w = o.why || '', dow = / dowel$/.test(w), w0 = dow ? w.replace(/ dowel$/, '') : w;
+      if (!named(w0)) return;
+      const key = dow ? 'Dowel' : o.type === 'edgeslot' ? 'Lamello connector' : o.type === 'pockethole' ? 'Pocket screw' : o.type === 'hbore' ? w0.slice(0, w0.lastIndexOf(' (')) : null;
+      if (key && bom[key] > 0) { bom[key] -= 1; if (!bom[key]) delete bom[key]; }
+    });
+  });
+}
+
 /* ----- Parts added by hand: Add part (a new panel) or Copy part (follows the part it was copied from) ----- */
 function addedParts(c, parts, warn, part, cm) {
   (c.addParts || []).forEach(a => {

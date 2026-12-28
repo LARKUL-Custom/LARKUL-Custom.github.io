@@ -49,13 +49,22 @@ function roomThumb(r) {
 }
 
 /* ---------- Job dashboard ---------- */
+// 2026-12-27 (swarm): the part and operation counts are kept while nothing they come from changes (kept like the job's price,
+// PJ_MEMO in ghostplans.js: the job, prices, shop settings and libraries, every save, and the very same room and cabinet
+// objects). Every visit to the Job tab built every cabinet again just to count them (7th & Main 0.4-0.7 s).
+const JOB_PO = { k: null, refs: null, v: null };
 function renderJob() {
   const j = S.job;
   let parts = 0, ops = 0;
+  const keep = typeof pjKey === 'function' && typeof pjRefs === 'function' && !(typeof pjTrying === 'function' && pjTrying());
+  const refs = keep ? pjRefs() : null, k = keep ? pjKey(null) : null;
+  const was = k && JOB_PO.k === k && JOB_PO.refs.length === refs.length && JOB_PO.refs.every((x, i) => x === refs[i]) ? JOB_PO.v : null;
   const per = S.rooms.map(r => withRoom(r, () => {
-    const n = {}; S.cabinets.forEach(c => { n[c.cat] = (n[c.cat] || 0) + 1; const b = buildParts(c); b.parts.forEach(p => { parts += p.qty * roomN(r); ops += p.ops.length * p.qty * roomN(r); }); });
+    const n = {}; S.cabinets.forEach(c => { n[c.cat] = (n[c.cat] || 0) + 1; if (was) return; const b = buildParts(c); b.parts.forEach(p => { parts += p.qty * roomN(r); ops += p.ops.length * p.qty * roomN(r); }); });
     return n;
   }));
+  if (was) ({ parts, ops } = was);
+  else if (k) { const k2 = pjKey(null); if (k2) { JOB_PO.k = k2; JOB_PO.refs = refs; JOB_PO.v = { parts, ops }; } }
   $('#tab-job').innerHTML = `<div class="pagehead"><div><h2>Job</h2><p>Each room has its own walls, cabinets and settings. Open a room to draw in it, or set what every room uses on the Settings tab.</p></div>
     <div class="row-actions"><button class="btn" data-act="jobs">${icon('folder')}Job manager</button>${inHub() ? `<button class="btn" data-act="jobs-reveal" title="Open this job's folder: Plans & Job, Renderings, Walk Files">${icon('folder')}Job folder</button>` : ''}<button class="btn" data-act="tab" data-id="settings">Job and room settings</button><button class="btn primary" data-act="room-add">Add room</button></div></div>
   <div class="split2">
@@ -450,18 +459,20 @@ function renderDash() {
     return `<div class="setcell${v ? ' own' : ''}">${settingPreview(k, roomSet(k, r))}${ctl('rset:' + r.id, k, v, 'select', { options: [...setOpts(k, sd.list(r)), ...(k === 'drawerWood' ? woodOtherOpt() : typeof qmOpt === 'function' ? qmOpt(k) : [])], label: sd.label + ' for ' + r.name })}</div>`;
   };
   const label = k => TPL_WALL[k] || SETTINGS.find(x => x.k === k).label.replace(' (edgebanding)', '');
+  // Only room-level picks get a column: the Door library tile (doorLib) is whole-job, not a SETTINGS row.
+  const keys = dtKeys(cat[2]).filter(k => TPL_WALL[k] || SETTINGS.some(x => x.k === k));
   return `<div class="card dashcard"><div class="cardhead"><h3>${icon('home')}Rooms in this job</h3><div class="row-actions"><button class="btn" data-act="dash-csv">${icon('download')}Export</button><button class="btn primary" data-act="room-add">${icon('plus')}Add room</button></div></div>
     <div class="subtabs dashcats" role="tablist">${TPL_CATS.map(([id, l]) => `<button role="tab" data-act="dash-cat" data-id="${id}" aria-selected="${cat[0] === id}">${l}</button>`).join('')}</div>
-    <div class="tscroll"><table class="t dashtable"><thead><tr><th></th><th>Room</th><th class="r" title="How many of this room: drawn once, priced and cut this many times">How many</th><th title="Priced on its own, apart from the bid total">Addition</th><th class="r">Cabinets</th>${dtKeys(cat[2]).map(k => `<th>${label(k)}</th>`).join('')}<th></th></tr></thead><tbody>
+    <div class="tscroll"><table class="t dashtable"><thead><tr><th></th><th>Room</th><th class="r" title="How many of this room: drawn once, priced and cut this many times">How many</th><th title="Priced on its own, apart from the bid total">Addition</th><th class="r">Cabinets</th>${keys.map(k => `<th>${label(k)}</th>`).join('')}<th></th></tr></thead><tbody>
     ${S.rooms.map((r, i) => `<tr class="${r.id === S.roomId ? 'on' : ''}"><td class="mv"><button class="btn sm iconbtn" data-act="room-move" data-id="${r.id}:-1" title="Move up" aria-label="Move ${esc(r.name)} up"${i ? '' : ' disabled'}>↑</button><button class="btn sm iconbtn" data-act="room-move" data-id="${r.id}:1" title="Move down" aria-label="Move ${esc(r.name)} down"${i < n - 1 ? '' : ' disabled'}>↓</button></td>
       <td style="min-width:150px">${ctl('room:' + r.id, 'name', r.name, 'text', { label: 'Room name' })}</td><td style="width:70px">${ctl('room:' + r.id, 'count', roomN(r), 'int', { label: 'How many of ' + r.name })}</td><td style="text-align:center">${ctl('room:' + r.id, 'add', !!r.add, 'bool', { label: 'Addition: ' + r.name })}</td><td class="n">${r.cabinets.length}</td>
-      ${dtKeys(cat[2]).map(k => `<td style="min-width:${TPL_WALL[k] ? 100 : 190}px">${cell(r, k)}</td>`).join('')}
+      ${keys.map(k => `<td style="min-width:${TPL_WALL[k] ? 100 : 190}px">${cell(r, k)}</td>`).join('')}
       <td><div class="row-actions nowrap"><button class="btn sm primary" data-act="room-open" data-id="${r.id}">Open</button><button class="btn sm" data-act="room-dup" data-id="${r.id}" title="Duplicate room">${icon('copy')}Copy</button><button class="btn sm danger" data-act="room-del" data-id="${r.id}" title="Delete room" aria-label="Delete room"${n < 2 ? ' disabled' : ''}>${icon('trash')}</button></div></td></tr>`).join('')}
     </tbody></table></div><div class="cardbody"><div class="note">Outlined picks are the room's own. "Job ·" picks follow Templates and hardware.</div></div></div>`;
 }
 // Every room's picks, by name, for a spreadsheet.
 function dashCSV() {
-  const ks = dtKeys(TPL_CATS.flatMap(c => c[2]));
+  const ks = dtKeys(TPL_CATS.flatMap(c => c[2])).filter(k => TPL_WALL[k] || SETTINGS.some(x => x.k === k));
   const name = (k, r) => { if (TPL_WALL[k]) return fmtLen(r[k] ?? S.job[k]); const sd = SETTINGS.find(x => x.k === k), id = roomSet(k, r); return ((sd.list(r).find(o => o.v === id) || {}).l) || (k === 'pull' ? 'From door template' : sd.blank || ''); };
   const rows = [['Room', 'Addition', 'Cabinets', ...ks.map(k => TPL_WALL[k] || SETTINGS.find(x => x.k === k).label)], ...S.rooms.map(r => [r.name, r.add ? 'Yes' : '', r.cabinets.length, ...ks.map(k => name(k, r))])];
   return rows.map(r => r.map(csvq).join(',')).join('\n');

@@ -42,8 +42,11 @@ function vBuildExtras(c, parts, warn, p, x) {
   if (kind === 'butt') return;
   // A melamine box from the drawer material template has its own build (full back, notches), so it stays as it is cut.
   const bt0 = typeof cabDrawerMatT === 'function' && cabDrawerMatT(c);
-  if (bt0 && DRAWER_BOX_TYPES.some(t => t.v && t.v === bt0.box)) { if (mine('Drawer side').length && !warn.some(w => w.startsWith('Melamine drawer boxes'))) warn.push(`Melamine drawer boxes keep their own build; the "${kind === 'dovetail' ? 'Dovetail' : 'No box front'}" drawer box joint is not used for them.`); return; }
-  const sides = mine('Drawer side'), fronts = mine('Drawer box front'), backs = mine('Drawer box back'), bots = mine('Drawer bottom');
+  // A handed pair (build.js drawerSideHanded) is a left and a right part: the left one stands for the pair here, and the
+  // right one is made again from it (x mirrored) once it is cut to its final length.
+  const sideL = () => parts.filter(q => q.cabId === c.id && (q.name === 'Drawer side' || q.name === 'Drawer side (L)'));
+  if (bt0 && DRAWER_BOX_TYPES.some(t => t.v && t.v === bt0.box)) { if (sideL().length && !warn.some(w => w.startsWith('Melamine drawer boxes'))) warn.push(`Melamine drawer boxes keep their own build; the "${kind === 'dovetail' ? 'Dovetail' : 'No box front'}" drawer box joint is not used for them.`); return; }
+  const sides = sideL(), fronts = mine('Drawer box front'), backs = mine('Drawer box back'), bots = mine('Drawer bottom');
   sides.forEach((sd, i) => {
     const st = sd.T, fr = fronts[i], bk = backs[i], bt = bots[i];
     if (kind === 'dovetail') {
@@ -52,6 +55,8 @@ function vBuildExtras(c, parts, warn, p, x) {
       // A plumbing drawer's back pieces (plumbNotch) dovetail into one side each; the inner parts butt.
       [fr, bk].forEach(q => { if (!q) return; q.L = r3(q.L + (q.uEnd ? 1 : 2) * st); q.ops.forEach(o => { if (o.type === 'groove') { o.x2 = q.L; } }); q.note = 'Dovetailed'; });
       sd.note = pin >= st - 1e-6 ? 'Through dovetailed' : `Dovetailed, ${fmtLen(pin, 1)} pins`;
+      const sR = sd.name === 'Drawer side (L)' && parts[parts.indexOf(sd) + 1];
+      if (sR && sR.name === 'Drawer side (R)') Object.assign(sR, { L: sd.L, note: sd.note, ops: mirrorOpsX(sd.ops, sd.L) });
     } else if (kind === 'nofront' && fr) {
       parts.splice(parts.indexOf(fr), 1);
       if (bt) { bt.L = r3(bt.L + st); bt.note = 'Runs to the drawer face'; }
@@ -610,20 +615,7 @@ function vCountCard(ps) {
     <label class="checkrow">${ctl('psh:' + ps.id, 'hideZero', !!ps.hideZero, 'bool', { label: 'Hide lines that come to $0' })} Hide lines that come to $0 on the quote</label></div></div>`;
 }
 // 0.64.98: the count charges are rows of Edit prices › Shelves, drawers and parts now (priceEditor), not a card after it.
-if (typeof priceJob === 'function') {
-  const pjBase = priceJob;
-  priceJob = function (ps) {
-    ps = typeof jobSheet === 'function' ? jobSheet(ps) : ps;
-    const q = pjBase(ps);
-    // Count charges go into each room, then the totals are worked out again.
-    let added = 0;
-    q.rooms.forEach(R => { const ls = withRoom(R.r, () => vCountLines(ps, R.cabs)); ls.forEach(l => { l.mk = 'labor'; R.lines.push(l); R.total += l.amount; added += l.amount; }); if (ps.hideZero) R.lines = R.lines.filter(l => Math.abs(l.amount) > 0.004); });
-    if (ps.hideZero) q.jobLines = q.jobLines.filter(l => Math.abs(l.amount) > 0.004);
-    // 0.64.571: charges by count are the shop's labor: the Markup goes on them only where Shop labor charges takes it (markOn).
-    if (added) { q.sub += added; if (typeof markAll !== 'function' || markAll(ps)) q.markup = q.sub * (+ps.markup || 0) / 100; else { if (q.markBy) q.markBy.labor = (q.markBy.labor || 0) + added; if (markOn(ps, 'labor')) { q.markOnAmt += added; q.markup = q.markOnAmt * (+ps.markup || 0) / 100; } } q.tax = 0; q.total = q.sub + q.markup + (q.topsTotal || 0); q.payments.forEach(x => { x.amount = q.total * x.pct / 100; }); }
-    return q;
-  };
-}
+// 0.64.718: they are priced inside each room (roomPart, pricing.js), no longer added after priceJob.
 
 /* ----- V11: QR codes on labels and cabinet sheets ----- */
 function qrSVG(text, size) {

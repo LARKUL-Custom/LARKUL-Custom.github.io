@@ -314,6 +314,25 @@ function frontExtend(c, fs) {
   Object.keys(fs).forEach(k => { if (!/^\d+$/.test(k)) out[k] = fs[k]; });   // overfull, rowZ, ff ride on the list
   return out;
 }
+// Buildable audit 2026-12-27 ("Door Extend has no limits"): what an extended front runs into, as notes for the
+// build's warnings. Sizes are left as set (an extend is a choice): a front below the floor, up into the countertop over a
+// base, past the box's end (over the next cabinet's front, or hanging in the open), or any outward extend on an inset
+// cabinet (an inset front bigger than its opening can't close).
+function frontExtendNotes(c, p, fronts) {
+  const out = [], ext = (fronts || []).filter(f => f && f.ext && !f.face); if (!ext.length) return out;
+  const nm = f => (f.type === 'drawer' ? 'drawer front' : f.type === 'false' ? 'false front' : 'door') + ` at ${fmtLen(f.ext.z0, 1)}`;
+  const say = m => { if (!out.includes(m)) out.push(m); }, el = +c.elev || 0, tol = 1 / 16, inset = typeof insetT === 'function' && insetT(c) > 0;
+  const topped = c.cat === 'Base' && !c.noTop && !(c.h > 60);
+  ext.forEach(f => {
+    const e = f.ext;
+    if (f.z0 < e.z0 - 1e-3 && el + f.z0 < -1e-3) say(`Extended ${nm(f)} runs ${fmtLen(-(el + f.z0), 1)} below the floor. Shorten its bottom extend.`);
+    if (topped && f.z1 > e.z1 + 1e-3 && f.z1 > c.h + 1e-3) say(`Extended ${nm(f)} runs ${fmtLen(f.z1 - c.h, 1)} above the box top, into the countertop. Shorten its top extend.`);
+    if (f.x0 < e.x0 - 1e-3 && f.x0 < -tol) say(`Extended ${nm(f)} runs ${fmtLen(-f.x0, 1)} past the box's left end: it covers the next cabinet's front or hangs in the open.`);
+    if (f.x1 > e.x1 + 1e-3 && f.x1 > c.w + tol) say(`Extended ${nm(f)} runs ${fmtLen(f.x1 - c.w, 1)} past the box's right end: it covers the next cabinet's front or hangs in the open.`);
+    if (inset && (f.x0 < e.x0 - 1e-3 || f.x1 > e.x1 + 1e-3 || f.z0 < e.z0 - 1e-3 || f.z1 > e.z1 + 1e-3)) say(`Extended ${nm(f)} on an inset cabinet is bigger than its opening, so it can't close. Inset fronts can only be extended in (less than 0).`);
+  });
+  return out;
+}
 // 0.64.480 (Ayden 2026-12-16, Covered Bridge bay banquette: "the dwr fronts clip through eachother at the end", "change all
 // the fronts"): where two cabinets meet at an angle with their faces turning toward each other (a bay, an angled run, an
 // inside corner, a cabinet butted into the face of the one beside it) the fronts stand 7/8" in front of the boxes, so an end
@@ -1409,6 +1428,16 @@ function hingeHeights(p, fh, hg) {
   for (let i = 0; i < n; i++) out.push(a + (b - a) * i / (n - 1));
   return out;
 }
+// Buildable audit 2026-12-27: the hinges of one front, measured from its bottom (a lift-up door's from its left
+// edge). A front extended past its opening (Extend, frontExtend) keeps its hinges where they were on the opening it covers,
+// so the plates stay on the box side: an extend below the box put the bottom plate below the floor. Used by the cut list,
+// the 3D hinges and the assembly check alike.
+function frontHinges(p, f, hg, lift) {
+  const e = f.ext, a = lift ? 'x0' : 'z0', b = lift ? 'x1' : 'z1';
+  const lo = e ? Math.max(f[a], e[a]) : f[a], hi = e ? Math.min(f[b], e[b]) : f[b];
+  if (!e || !(hi - lo > 2)) return hingeHeights(p, f[b] - f[a], hg);
+  return hingeHeights(p, hi - lo, hg).map(h => r3(h + lo - f[a]));
+}
 // 0.64.35 (Ayden 2026-11-27, Johnson kitchen: "random handle in the corner cab, not connected to any door", on the
 // filler at the corner): a door that runs into a corner behind the filler or cabinet on the other wall has its pull
 // spot buried behind that piece, so in 3D its pull poked out of the filler's face. A pull whose spot is inside another
@@ -1868,6 +1897,25 @@ const SHOE_FENCE_UP = 2.5, SHOE_FENCE_IN = 1, SHOE_FENCE_ROD = 0.375;
 // no edge banding, whatever its kind's rule says. One test for every part the box makes (build.js and made products).
 const EB_MIN_T = 0.375;
 const bandsFor = (tpl, kind, m) => (+(m && m.thick) || 0) < EB_MIN_T - 1e-6 ? { L1: '', L2: '', W1: '', W2: '' } : partBands(tpl, kind);
+// A part's ops seen from its other end (x -> L - x): bores, edge bores and straight grooves.
+function mirrorOpsX(ops, L) {
+  const r = v => Math.round(v * 1e6) / 1e6;
+  return ops.map(o => { const q = { ...o };
+    if (q.x !== undefined) q.x = r(L - q.x);
+    if (q.x1 !== undefined) { q.x1 = r(L - o.x1); q.x2 = r(L - o.x2); }
+    return q; });
+}
+// Whether a pair of drawer sides needs a left and a right: its face bores are not the same mirrored end for end.
+// (Edge bores in an end, as on Blum's rear hooks, stay one part cut twice: each side is bored at its own rear end, and the
+// CNC file already sends such a pair as a left and a right, cncHanded.)
+function drawerSideHanded(ops, L) {
+  const key = o => [o.face, Math.round(o.x * 1000) / 1000, Math.round(o.y * 1000) / 1000, o.dia].join('|');
+  const b = ops.filter(o => o.type === 'bore' && o.x !== undefined);
+  if (!b.length) return false;
+  const A = new Set(b.map(key));
+  return !mirrorOpsX(b, L).every(o => A.has(key(o)));
+}
+
 function partBands(tpl, kind) {
   const r = (tpl && tpl.rules && tpl.rules[kind]) || {}, out = {};
   EDGE_KEYS.forEach(k => { out[k] = r[k] && edgeband(r[k]) ? r[k] : ''; });
@@ -1949,6 +1997,10 @@ function caseRails(c, p, fronts, t) {
       if (c.cat === 'Base') out.stretchers.push({ row: i, door: true, z }); else out.shelves.push({ row: i, auto: true, door: true, z, ...(ac ? { corner: true } : {}) });
     }
   });
+  // Buildable audit 2026-12-27 (argil-2 master closet sinks): a sink base's apron (sinkApronH) stands down from
+  // the top behind the false front; a stretcher that would run into it is left out (the apron is the stop there).
+  const apH = out.stretchers.length ? sinkApronH(c, p) : 0;
+  if (apH > 0) out.stretchers = out.stretchers.filter(q => q.z + t / 2 <= c.h - apH + 1e-3);
   return out;
 }
 // A split between two front rows that needs a door stop: a door on one side, a door, drawer or open opening on the other
@@ -2059,6 +2111,10 @@ function drawerSpan(c, p, f, z0, z1, t, rails) {
   // apron (apronStretcherZ), so the drawer box under it stops under that stretcher. It ran up into it before.
   const az = apronStretcherZ(c, p, t);
   if (az !== null && az > (f.z0 + f.z1) / 2) z1 = Math.min(z1, az - t / 2);
+  // Buildable audit 2026-12-27: a sink base's apron (sinkApronH, at most half the cabinet) stands where the stretcher over the top drawer was
+  // (caseRails leaves that one out), so the drawer box stops under the apron.
+  const apH = z1 > c.h / 2 ? sinkApronH(c, p) : 0;
+  if (apH > 0) z1 = Math.min(z1, c.h - apH);
   return [z0, z1];
 }
 // Partitions between side-by-side drawers (Mozaik's Partition): one between each pair, the carcass thickness, as deep as the
@@ -2209,6 +2265,7 @@ function buildParts(c) {
   const fronts = computeFronts(c, p), rails = caseRails(c, p, fronts, t);
   const dParts = drawerPartitions(c, p, fronts, t, rails).map(q => ({ ...q, ops: [] })), bpC = blindPart(c, p, t);
   if (fronts.overfull) warn.push('Front rows are taller than the cabinet. Reduce a fixed row height.');
+  warn.push(...frontExtendNotes(c, p, fronts));
   // Pocket doors (pocket.js): their hinges go on the pocket system, not on the cabinet side.
   const pk = typeof pocketInfo === 'function' ? pocketInfo(c, p, fronts, t, zIn0, zIn1) : null;
 
@@ -2222,7 +2279,17 @@ function buildParts(c) {
     // edge), its plates on the cabinet's top panel, and it takes a lift-up stay to hold it open (one per door).
     const lift = isDoor && f.hinge === 'T';
     if (isDoor && hg) {
-      hinges.push(...hingeHeights(p, lift ? fw : fh, hg)); const n = hinges.length;
+      hinges.push(...frontHinges(p, f, hg, lift)); const n = hinges.length;
+      // Buildable audit 2026-12-27: warnings, nothing resized. A single door wider than the shop's limit (24",
+      // p.maxDoorW) sags and swings far into the room; hinges are capped at 4, so a very tall door ends up with them more
+      // than 36" apart; and a door too short for two hinge cups (a 12" base's 1 5/8" door) has its cups run into each other.
+      const say = m => { if (!warn.includes(m)) warn.push(m); }, span = lift ? fw : fh;
+      const maxW = +p.maxDoorW > 0 ? +p.maxDoorW : 24;
+      if (!lift && !f.face && fw > maxW + 1e-3) say(`${lbl}: a ${fmtLen(fw, 1)} wide single door is wider than ${fmtLen(maxW, 1)}: it sags and swings far out into the room. Make it a pair of doors.`);
+      const gap = Math.max(0, ...hinges.slice(1).map((h, i) => h - hinges[i]));
+      if (gap > 36 + 1e-3) say(`${lbl}: its ${fmtLen(span, 1)} door has ${n} hinges ${fmtLen(gap, 1)} apart (at most 4 are placed); more than 36" apart the door can bow. Add a hinge by hand.`);
+      const cupR = Math.max(hg.cupDiaMM / 2, ...(hg.cupExtra || []).map(e => Math.abs(+e.dx || 0) + (+e.dia || 0) / 2)) * MM;
+      if (n > 1 && (hinges[1] - hinges[0] < 2 * cupR + 0.125 || hinges[0] < cupR || span - hinges[n - 1] < cupR)) say(`${lbl}: a ${fmtLen(span, 1)} door is too short for its hinge cups (with the hinges set in ${fmtLen(p.hingeInsetB ?? p.hingeInset, 1)} and ${fmtLen(p.hingeInset, 1)} from its ends it needs at least ${fmtLen(r3((p.hingeInsetB ?? p.hingeInset) + p.hingeInset + 2 * cupR + 0.125), 1)}). Make it a false front or change the rows.`);
       if (lift) { addB(LIFT_STAY, 1); const lm = `${lbl} has a lift-up door: screw its hinge plates to the cabinet top and fit the lift-up stay by the maker's template (not drilled by the CNC).`; if (!warn.includes(lm)) warn.push(lm); }
       const hk = cornerHinge(c, f, hg);
       // On a face frame the plates screw to the frame's stile, so the box sides get no plate holes.
@@ -2284,6 +2351,25 @@ function buildParts(c) {
     const glassBom = fl => addB(`${(INLAYS[fl.pt] || INLAYS.glass).bom}${fl.out ? ', ' + cutShapeName(ds, fl).toLowerCase() : ''} ${fmtLen(fl.x1 - fl.x0 + 2 * (ds.tenon || 0.375) - 0.125, 1)} × ${fmtLen(fl.z1 - fl.z0 + 2 * (ds.tenon || 0.375) - 0.125, 1)}`, 1);
     // A shaped opening as the bit's path in the part (part x = front z, part y = front x), turned so 'right' keeps the bit inside.
     const shapePath = (fl, o) => { const pts = fl.out.map(([x, z]) => ({ x: r3(z), y: r3(x) })).reverse(); return { type: 'path', pts, closed: true, pocket: false, ...o }; };
+    // Buildable audit 2026-12-27 (#5BS picture frame: a 3/4" border over a 1/4" recess left 1/2" of wood under
+    // the cup): a one-piece framed front (routed, two-piece, glass) has its hinge cups and dowels in the border. A hole
+    // that reaches the recess, opening or its rabbet and goes deeper than the wood left there breaks through the face.
+    if (framed && ds.type !== 'fivepiece' && cupOps.length) {
+      // Each cut as a rectangle in the part (x up, y across) and the wood it leaves: a pocket T less its depth, an opening
+      // none, and the rabbet round a glass or panel opening (on the back) T less the rabbet's depth.
+      const T = dm.thick, rect = (fl, g, left) => ({ x0: fl.z0 - g, x1: fl.z1 + g, y0: fl.x0 - g, y1: fl.x1 + g, left, g });
+      const cut = lay.fields.flatMap(fl => { const ins = fl.pt === 'insert' || twoPt(ds, fl.pt) === 'insert';
+        if (!seeThruPt(fl.pt) && !ins) return [rect(fl, 0, T - (+ds.pocketDepth || 0))];
+        const two = ds.type === 'twopiece', rw = isInlay(fl.pt) || ins ? (two && ins ? +ds.recessW || 0.375 : 0.375) : 0, rd = two && ins ? +ds.recessD || 0.375 : 0.375;
+        return [rect(fl, 0, 0), ...(rw ? [rect(fl, rw, T - rd)] : [])]; });
+      const hits = (o, k) => o.depth > k.left - 1 / 32 && o.x + o.dia / 2 > k.x0 && o.x - o.dia / 2 < k.x1 && o.y + o.dia / 2 > k.y0 && o.y - o.dia / 2 < k.y1;
+      const bad = cupOps.filter(o => cut.some(k => hits(o, k))), open = cupOps.some(o => cut.some(k => !k.left && hits(o, k)));
+      if (bad.length) {
+        const need = r3(Math.max(...cupOps.map(o => (lift ? fh - o.x : Math.abs(o.y - edgeY)) + o.dia / 2)) + Math.max(0, ...cut.map(k => k.g)) + 1 / 16);
+        const m = `${lbl}: the hinge cups${bad.some(o => o.why === 'hinge dowel') ? ' and dowels' : ''} on the ${label.toLowerCase()} reach into its ${open ? 'opening' : 'recess'}, where the wood is too thin, so they would break through the face. Its hinge-side border needs to be at least ${fmtLen(need, 1)} wide (or use another door style).`;
+        if (!warn.includes(m)) warn.push(m);
+      }
+    }
     if (ds.type === 'fivepiece' && framed) {
       const pm = mat(ds.panelMat) || bm, tn = ds.tenon, insideOp = ds.insideProfile !== 'square' ? [{ type: 'edge', profile: ds.insideProfile, face: 'front', why: 'inside edge (sticking)' }] : [];
       // Stile ops measured from the stile's outer edge.
@@ -2436,7 +2522,14 @@ function buildParts(c) {
       if (+sl.sideThickMM > 0 && (bx.type === 'slide12' ? runSide - sl.sideThickMM * MM > 0.03 : Math.abs(st - sl.sideThickMM * MM) > 0.03) && !warn.some(w => w.startsWith('Drawer box material')))
         warn.push(bx.type === 'slide12' ? `Drawer box material is ${fmtLen(st, 1)}; trimmed to ${fmtLen(runSide, 1)} it is still thicker than the ${fmtLen(sl.sideThickMM * MM, 1)} sides ${sl.name} expects. Trim more in the drawer material template.`
           : `Drawer box material is ${fmtLen(st, 1)} but ${sl.name} expects ${fmtLen(sl.sideThickMM * MM, 1)} sides.`);
-      part('Drawer side', dm, nominal, bh, { qty: 2, kind: 'drawerBox', ops: sideOps });
+      // Buildable audit 2026-12-27: a side whose face holes are not the same turned end for end (the HR MAX
+      // 303FU side mount's one bore 37 mm from the front) can't be one part cut twice: the right side is the left one
+      // turned end for end, so its hole landed at the back. Such sides are cut as a left and a right, the right one's
+      // x mirrored (drawn from its rear end, the way it is turned round to go on the right).
+      if (drawerSideHanded(sideOps, nominal)) {
+        part('Drawer side (L)', dm, nominal, bh, { kind: 'drawerBox', ops: sideOps });
+        part('Drawer side (R)', dm, nominal, bh, { kind: 'drawerBox', ops: mirrorOpsX(sideOps, nominal) });
+      } else part('Drawer side', dm, nominal, bh, { qty: 2, kind: 'drawerBox', ops: sideOps });
       part('Drawer box front', dm, ow - 2 * st, bh, { kind: 'drawerBox', ops: [groove(ow - 2 * st)] });
       const u = plumbNotch(c, f, ow, nominal, st);
       if (!u) {
@@ -2698,7 +2791,7 @@ function buildParts(c) {
   }
   // Face frame parts stay off the cut list for now (Ayden, 2026-11-03); ffParts in faceframe.js builds them when wanted.
   // A front, side or top shape cuts the box panels to it.
-  if (hasCabShape(c)) applyCabShape(c, parts, { p, t, bt, tk, sh, D, dd: Math.max(0, p.dadoDepth - Math.max(0, +(p.grooveClear ?? 0.03125) || 0)), warn });
+  const shBox = hasCabShape(c) ? applyCabShape(c, parts, { p, t, bt, tk, sh, D, dd: Math.max(0, p.dadoDepth - Math.max(0, +(p.grooveClear ?? 0.03125) || 0)), warn }) : null;
   if ((cabTopShape(c) || {}).edges && typeof edgeParts === 'function') edgeParts(c, parts, { t, bt, sh, warn }, part, cm);
   if (isCorner(c)) cornerParts(c, parts, { p, t, bt, tk, feet: onFeet(c, p), part, cm, sm, warn, addB, ptT });
   // Legs press into holes on the underside of the bottom (the flip side on the CNC), laid out from the leg's insets.
@@ -2747,18 +2840,21 @@ function buildParts(c) {
   });
   // Joins a panel into both sides. Horizontal panels (fx = height of their center) run front to back from a to b;
   // vertical ones (zr = [z0, z1]) sit at the back, in front of the back panel.
-  const joinSides = (type, pt, fx, zr, a = 0, b = backY, only) => ['L', 'R'].filter(e => !only || e === only).forEach(end => {
+  const joinSides = (type, pt, fx, zr0, a0 = 0, b0 = backY, only) => ['L', 'R'].filter(e => !only || e === only).forEach(end => {
     // A blind corner's fixed shelf stops at the inside panel, so its blind end is fastened into that (flush at the front).
-    const bq = type === 'shelf' && !zr && bpC && end === bpC.side ? bpPieces.find(q => q.pt && fx > q.z0 && fx < q.z1) : null;
+    const bq = type === 'shelf' && !zr0 && bpC && end === bpC.side ? bpPieces.find(q => q.pt && fx > q.z0 && fx < q.z1) : null;
     const J = jFor(end), sp = bq ? bq.pt : sideP[end]; if (!J || !sp || !pt) return;
+    // A shaped cabinet (and a 45° or 90° corner) joins only where the panel and the side really meet (cabShapeMeet).
+    const sm = shBox && !bq ? cabShapeMeet(shBox, pt, sp, end, fx, zr0, a0, b0, pt.jy ?? backY - t / 2) : null; if (shBox && !bq && !sm) return;
+    const a = sm ? sm.a : a0, b = sm ? sm.b : b0, zr = sm ? sm.zr : zr0, m0 = sm ? sm.m0 : a0;
     // A side that is not the full depth (the open end of a 45° or 90° corner) starts that much further back:
     // its holes are measured from its own front edge, the panel's from the cabinet front.
-    const off = bq || sp.outline ? 0 : Math.max(0, r3(D - sp.W));
+    const off = sm ? sm.off : bq || sp.outline ? 0 : Math.max(0, r3(D - sp.W));
     const fem = [], label = `${J.name} (${pt.name.toLowerCase()})`;
     let pairs;
-    if (zr) pairs = jtSpots(J, type, zr[0], zr[1], spots, t).map(z => ({ x: z, y: r3((pt.jy ?? backY - t / 2) - off), m: r3(zr[1] - z) }));
+    if (zr) pairs = jtSpots(J, type, zr[0], zr[1], spots, t).map(z => ({ x: z, y: r3((pt.jy ?? backY - t / 2) - off), m: r3(zr0[1] - z) }));
     // m runs along the panel's own edge, from its front (a rear stretcher starts well back of the cabinet front).
-    else pairs = jtSpots(J, type, Math.max(a, off), b, spots, t).map(y => ({ x: fx, y: r3(y - off), m: r3(y - a) }));
+    else pairs = jtSpots(J, type, Math.max(a, off), b, spots, t).map(y => ({ x: fx, y: r3(y - off), m: r3(y - m0) }));
     jx.a = zr ? undefined : a; jx.b = zr ? undefined : b; jx.zr = zr || undefined; jx.type = type; jx.side = sp; jx.off = off; jx.zs = bq ? [bq.z0, bq.z1] : [sh, H];
     jtFasten(J, fem, pt, end === 'L' ? 0 : r3(pt.L), end === 'L' ? 'W1' : 'W2', pairs, label, jx);
     sp.ops.push(...fem.map(bq ? o => { const q = { ...o, face: bpC.side === 'L' ? 'right' : 'left' }; ['x', 'x1', 'x2'].forEach(k => { if (typeof q[k] === 'number') q[k] = r3(q[k] - bq.z0); }); return q; } : down));
@@ -2802,9 +2898,12 @@ function buildParts(c) {
     }
     [...below, ...above].forEach(h => fasten(h));
   });
-  jtNailers(c, p, part, { cm, inW, zIn0, zIn1, t, bt, D, backY }).forEach(q => joinSides('nailer', q, null, q.jz));
+  { const ns = jtNailers(c, p, part, { cm, inW, zIn0, zIn1, t, bt, D, backY }); ns.forEach(q => joinSides('nailer', q, null, q.jz));
+    // Buildable audit 2026-12-27 (an 8" wall cabinet): nailers that overlap are drilled in the same spots.
+    const ov = ns.filter((a, i) => ns.some((b, j) => j !== i && a.jz[0] < b.jz[1] - 1e-3 && b.jz[0] < a.jz[1] - 1e-3));
+    if (ov.length) warn.push(`${ov.map(q => q.name).join(' and ')} overlap in this ${fmtLen(H, 1)} tall cabinet, so their holes are drilled in the same spots. Use one nailer (Nailers: top or bottom) or narrower nailers.`); }
   // A shaped cabinet's end panels (the open end of a corner's return) join to the bottom, top and the side they butt against.
-  if (hasCabShape(c) && typeof edgeJoin === 'function') edgeJoin(c, parts, { t, sh, zIn0, zIn1, H, W, spots, jx, jFor });
+  if (hasCabShape(c) && typeof edgeJoin === 'function') edgeJoin(c, parts, { t, sh, zIn0, zIn1, H, W, spots, jx, jFor, box: shBox });
   if (edgePlateAt.length && typeof edgePlates === 'function') edgePlates(c, parts, edgePlateAt, hg, t, sh, warn);
   if (lay.divX !== null) {
     const J = hw(cabSet(c, 'jointU')), dv = parts.find(q => q.cabId === c.id && q.name === 'Vertical divider');
@@ -2885,12 +2984,18 @@ function buildParts(c) {
   if (inB) innerJoints(c, inB, { parts, J: hw(cabSet(c, 'jointU')), jx, spots, joinSides, rails, t, zIn0, zIn1, backY, sw: p.stretcherWidth });
   if (typeof jtLate === 'function') jtLate(c, parts, jtLateCtx);
   if (typeof jtTabSlot === 'function') jtTabSlot(c, parts, jx);
+  // A shaped cabinet: what the shape cut away is left off, and what runs past it is named (cabshape.js).
+  if (shBox) cabShapeTidy(c, parts, shBox, warn, fronts);
   if (+p.miniTabs > 0 && typeof dollTabSlot === 'function') dollTabSlot(c, parts, { p, t, tk, sh, D, H, backY, zIn0, zIn1, inW });
   if (p.onePieceFront && typeof dollPockets === 'function') dollPockets(c, parts);
   if (typeof vBuildExtras === 'function') vBuildExtras(c, parts, warn, p, { t, inD, zIn0, zIn1, addB, pin });
   if (typeof bidBuildExtras === 'function') bidBuildExtras(c, parts, warn, part, { p, cm, addB, legs: onLegs(c, p) });
   if (c.addParts && c.addParts.length && typeof addedParts === 'function') addedParts(c, parts, warn, part, cm);
   const removed = (c.partEdits && typeof applyPartEdits === 'function') ? applyPartEdits(c, parts, warn, ptT) : [];
+  if (removed.length && typeof peDropRemovedJoints === 'function') peDropRemovedJoints(c, parts, removed, bom, warn);
+  // Buildable audit 2026-12-27: an adjustable shelf on pins only at its ends sags past about 36" (p.maxShelfSpan).
+  { const ms = +p.maxShelfSpan > 0 ? +p.maxShelfSpan : 36, long = parts.filter(q => q.cabId === c.id && q.adj && !q.outline && q.L > ms + 1e-3);
+    if (long.length) warn.push(`${long.map(q => q.name).filter((v, i, a) => a.indexOf(v) === i).join(', ')}: ${fmtLen(Math.max(...long.map(q => q.L)), 1)} long, with nothing under it between the sides (over ${fmtLen(ms, 1)} a shelf sags). Add a partition or split the opening.`); }
   // A Finished product (editor › Materials and hardware): the box parts you can see are cut from the finish material, when it is the same thickness.
   // An angled corner or shaped cabinet can't make up for a sheet of another thickness, so it only swaps to the same thickness.
   // Tab and slot parts (outlines with tabs sized from the sheet) can't either.
@@ -3988,3 +4093,34 @@ function mwCab(c) {
 }
 function finBack(c) { return !!(c && c.finInt) && !mwCab(c); }
 
+
+// Speed (swarm 2026-12-27): opening Pricing built every cabinet about 3 times (the Quote check's style list, its price
+// check, the job price), and Print, the Job tab and the cut list the same. Inside one neighbour window (nearWindow: the job
+// does not change while it runs) a cabinet is now built once and asked again from a copy, the way the guard's own build
+// memo (guard/cabinets/snapshot.js guardMemo) has made every guard record since 2026-12-09. The copy keeps a caller that
+// edits what it is given from reaching the next one. Kept by the cabinet itself (its JSON), its number, the room, the
+// ghost options taken out, the job's defaults and the room's settings, and every save of prices or the job (DATA_STAMP,
+// jobRev). Never kept while an option, front, part, top or What if is tried, while ends are worked out (frontEnds, panels
+// beside), for a made product (its 3D look is kept by its part objects) or for a build that can't be copied.
+{
+  const bp0 = buildParts;
+  const busy = () => (typeof gplTry !== 'undefined' && gplTry) || (typeof WI_DEPTH === 'number' && WI_DEPTH > 0)
+    || (typeof frontTry !== 'undefined' && frontTry) || (typeof partTry !== 'undefined' && partTry) || (typeof topTry !== 'undefined' && topTry)
+    || (typeof wiOutTry !== 'undefined' && wiOutTry) || frontEndBusy || panelBesideBusy
+    || (typeof panelDrawing === 'number' && panelDrawing) || (typeof fxPartBusy !== 'undefined' && fxPartBusy);
+  const copy = v => structuredClone(v);
+  buildParts = function (c) {
+    if (arguments.length !== 1 || !nearMemo || !c || typeof c !== 'object' || c.made || typeof structuredClone !== 'function' || busy()) return bp0.apply(this, arguments);
+    const m = nearSlot(c); if (!m) return bp0(c);
+    let k; try {
+      const rm = typeof curRoom === 'function' ? curRoom() : null;
+      k = JSON.stringify([JSON.stringify(c), LBL[c.id] || '', S.roomId, ROOM_STANDIN ? 'T' : '', S.cabinets.length, typeof GPL === 'object' && GPL ? [!!GPL.out, !!GPL.none] : 0,
+        typeof DATA_STAMP !== 'undefined' ? DATA_STAMP : 0, typeof jobRev === 'number' ? jobRev : 0, S.job && S.job.defaults, S.job && S.job.doorSwap,
+        rm && rm.settings, (S.materials || []).length, (S.doorStyles || []).length]);
+    } catch (_) { return bp0(c); }
+    const was = m.get('bp'); if (was && was.k === k && (!was.g || was.g === GPL.out)) return copy(was.v);
+    const v = bp0(c);
+    try { m.set('bp', { k, g: typeof GPL === 'object' && GPL ? GPL.out : null, v: copy(v) }); } catch (_) { m.delete('bp'); }
+    return v;
+  };
+}

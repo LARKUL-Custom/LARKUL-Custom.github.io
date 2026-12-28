@@ -146,6 +146,7 @@ function ensureInteriorLib(s) {
 const intItem = id => (S.interiorLib || []).find(x => x.id === id);
 const intItemOf = it => (it && it.item && intItem(it.item)) || (S.interiorLib || []).find(x => x.kind === (it && it.type));
 const INT_PIC = {
+  empty: '<rect x="6" y="6" width="28" height="28" class="ip-box"/>',
   shelf: '<rect x="6" y="6" width="28" height="28" class="ip-box"/><path d="M8 19h24" class="ip-wood"/><path d="M7 20.8h3.6M29.4 20.8h3.6" class="ip-pin"/>',
   fixed: '<rect x="6" y="6" width="28" height="28" class="ip-box"/><path d="M6 20h28" class="ip-wood thick"/>',
   rollout: '<rect x="6" y="6" width="28" height="28" class="ip-box"/><path d="M9 24h22v6H9z" class="ip-fill"/><path d="M9 14h22v6H9z" class="ip-fill"/>',
@@ -237,7 +238,7 @@ function intContents(c, i) {
     const hf = t.fields.includes('h') ? `<label class="il-h"><span>Box height</span>${fctl('sub:inserts|cab:' + c.id, k + '.h', it.h, 'len', { label: 'Box height' })}</label>` : '';
     lines.push([it.type, label, 'ins:' + k, hf, intItemOf(it)]);
   });
-  return `<div class="il-in"><div class="il-head"><span class="eyebrow">In opening ${i + 1}</span>${intSelBtn()}${lines.length ? `<button class="btn sm" data-act="qe-clear-row" data-id="${i}" title="Take everything out of this opening">${icon('trash')}Clear</button>` : ''}</div>${lines.length ? lines.map(([k, l, ref, extra, x]) => intLine(i, k, l, ref, extra, x)).join('') + `<div class="note">Click lines to pick them, then Delete selected or press Delete.</div>` : '<div class="note show">Empty. Drag something in from the library.</div>'}</div>`;
+  return `<div class="il-in"><div class="il-head"><span class="eyebrow">In opening ${i + 1}</span>${intSelBtn()}${lines.length ? `<button class="btn sm" data-act="qe-clear-row" data-id="${i}" title="Take everything out of this opening">${icon('trash')}Clear</button>` : ''}</div>${lines.length ? lines.map(([k, l, ref, extra, x]) => intLine(i, k, l, ref, extra, x)).join('') + `<div class="note">Click lines to pick them, then Delete selected or press Delete.</div>` : '<div class="note show">Empty. Nothing goes in this opening.</div>'}</div>`;
 }
 // One line of what is inside. Clicking the name picks it (click more to pick several); × takes one out.
 function intSelSet() {
@@ -465,4 +466,84 @@ document.addEventListener('click', e => {
   if (b.dataset.act === 'ilib-pv') { ui.ilibPv = b.dataset.id; renderInserts(); return; }
   if (b.dataset.act === 'ilib-add') { const id = uid('il'), x = S.interiorLib.find(y => y.id === ui.ilibSel); ui.ilibSel = id; foldOpen('ilib/' + ((x && x.folder) || 'Lazy susans')); mutate(() => S.interiorLib.push({ id, name: 'New product', kind: (x && x.kind) || 'lazy', folder: (x && x.folder) || 'Lazy susans', part: '', price: '', minW: '', minH: '', minD: '' })); }
   else if (b.dataset.act === 'ilib-del') mutate(() => { S.interiorLib = S.interiorLib.filter(x => x.id !== b.dataset.id); });
+}, true);
+
+/* ----- 0.64.714 (Ayden 2026-12-28: "theres no way to add inserts in the interior tab like i asked", "i need a way to have
+   nothing in a section for the interior so it doesnt auto load with shelves") -----
+   Root cause: the Interior tab's right panel only offered five built-in kinds (shelf, roll-out, tray dividers, rod,
+   separator); the shop's insert products (waste bins, lazy susans, organizers, Blum, closet...) were only in a library
+   behind an "Inserts" toggle at the very bottom of the tab, below the drawing and off screen, and it refused every split
+   opening. Now the picked opening's panel has an Insert pick of every product in Libraries › Inserts, for a whole
+   opening and for a split one, and an Empty button that leaves the opening with nothing: no shelves, no inserts, and
+   the automatic shelf count no longer fills it (row.shelves 0, split node k 0, side-by-side leaf shelves 0). */
+// Kinds a split opening can hold (build.js interiorLayout places these at the split opening's width and height).
+const INT_LEAF_KINDS = ['rollout', 'rotray', 'roshelf', 'traydiv', 'trash', 'pullout', 'other'];
+// Kinds with their own control elsewhere (a drawer's insert, the whole-cabinet divider, Finished interior).
+const INT_PICK_SKIP = ['drawerins', 'divider', 'finint'];
+// The Insert pick for opening `to`: a row index, or a split opening's key (has '/').
+function intPickSelect(c, to) {
+  ensureInteriorLib(S);
+  const leaf = String(to).includes('/'), i = +String(to).split(/[./]/)[0];
+  const list = (S.interiorLib || []).filter(x => !INT_PICK_SKIP.includes(x.kind) && (!leaf || INT_LEAF_KINDS.includes(x.kind)));
+  if (!list.length) return '';
+  const folders = [...new Set([...INT_FOLDERS, ...list.map(intFolderOf)])].filter(f => list.some(x => intFolderOf(x) === f));
+  const opt = x => { const why = leaf ? '' : intFitWhy(c, i, x); return `<option value="${esc(x.id)}"${why ? ' disabled' : ''}>${esc(x.name)}${why ? ' (' + esc(why) + ')' : ''}</option>`; };
+  return `<label class="fs-row fs-inspick"><span>Insert</span><select data-intpick="${esc(c.id)}|${esc(String(to))}" aria-label="Add an insert from Libraries › Inserts to this opening">
+    <option value="">Pick an insert…</option>${folders.map(f => `<optgroup label="${esc(f)}">${list.filter(x => intFolderOf(x) === f).map(opt).join('')}</optgroup>`).join('')}</select></label>`;
+}
+// Puts library product id into split opening key. Returns a message when it can't.
+function inPutLib(c, key, id) {
+  const x = intItem(id); if (!x) return 'That insert is not in Libraries › Inserts.';
+  if (!INT_LEAF_KINDS.includes(x.kind)) return `A ${intName(x.kind).toLowerCase()} goes in a whole opening, not a split one.`;
+  const T = insertType(x.kind), ri = +String(key).split('/')[0];
+  let note = '';
+  if (SHELF_BLOCKERS.includes(x.kind)) {
+    // It fills the opening: another filling insert there comes out (a bin or pull-out moved here goes back to its fronts).
+    (c.inserts || []).slice().forEach(it => { if (it && String(it.at) === key && SHELF_BLOCKERS.includes(it.type)) { note = (intItemOf(it) || {}).name || intName(it.type).toLowerCase(); if (LINK_INS.includes(it.type)) delete it.at; else c.inserts.splice(c.inserts.indexOf(it), 1); } });
+  }
+  const add = { type: x.kind, ...clone(T.def), ...(T.fields.includes('n') ? { n: 1 } : {}), row: ri, at: key, item: x.id };
+  if (T.fields.includes('name')) add.name = x.name;
+  if (+x.h > 0 && T.fields.includes('h')) add.h = +x.h;
+  (c.inserts = c.inserts || []).push(add);
+  return note ? `Took out the ${note}: the ${x.name} goes there now.` : '';
+}
+// Is opening `to` empty: no shelves and no inserts in it?
+function intIsEmpty(c, to) {
+  const s = String(to), ins = c.inserts || [];
+  if (s.includes('/')) { const p = effParams(c), z = ((interiorLayout(c, p, computeFronts(c, p)).inner || {}).zones || []).find(q => q.key === s); return !!z && !(z.k | 0) && !ins.some(it => it && String(it.at) === s); }
+  if (s.includes('.')) { const p = effParams(c), z = (interiorLayout(c, p, computeFronts(c, p)).colZones || []).find(q => q.cell === s); return !!z && !(z.k | 0); }
+  const i = +s;
+  return !qeRowShelves(c, i) && !ins.some(it => it && it.type !== 'divider' && (it.at === undefined || it.at === '') && it.row !== undefined && it.row !== '' && +it.row === i);
+}
+// Leaves opening `to` with nothing in it, and keeps it that way (the automatic shelf count no longer fills it).
+function intEmpty(c, to) {
+  const s = String(to), ins = c.inserts || [];
+  if (s.includes('/')) {
+    const n = typeof inNode === 'function' && inNode(c, s); if (n) n.k = 0;
+    ins.slice().forEach(it => { if (it && String(it.at) === s) { if (LINK_INS.includes(it.type)) delete it.at; else ins.splice(ins.indexOf(it), 1); } });
+    return;
+  }
+  if (s.includes('.')) { const lf = typeof fsLeaf === 'function' && fsLeaf(c, s); if (lf) lf.shelves = 0; return; }
+  const i = +s, row = (c.rows || [])[i]; if (!row) return;
+  qeFreezeShelves(c); row.shelves = 0;
+  // Its inserts come out (the same as × on each of them).
+  ins.slice().forEach(it => { if (it && it.type !== 'divider' && (it.at === undefined || it.at === '') && it.row !== undefined && it.row !== '' && +it.row === i) ins.splice(ins.indexOf(it), 1); });
+}
+function intEmptyBtn(c, to) {
+  const on = intIsEmpty(c, to);
+  return `<button class="btn sm fs-add${on ? ' on' : ''}" data-act="int-empty" data-id="${esc(String(to))}" aria-pressed="${on}" title="Nothing in this opening: no shelves and no inserts, and the automatic shelves leave it empty">${intPic('empty')}Empty</button>`;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-act="int-empty"]'); if (!b || b.disabled) return;
+  const c = qeCab(); if (!c) return;
+  e.stopPropagation(); e.preventDefault();
+  mutate(() => intEmpty(c, b.dataset.id));
+}, true);
+document.addEventListener('change', e => {
+  const el = e.target; if (!el.matches || !el.matches('select[data-intpick]')) return;
+  const v = el.value; if (!v) return;
+  const s = el.dataset.intpick, j = s.indexOf('|'), c = cab(s.slice(0, j)), to = s.slice(j + 1); if (!c) return;
+  let msg = '';
+  mutate(() => { msg = to.includes('/') ? inPutLib(c, to, v) : intApply(c, +to, v); });
+  if (msg) flash(msg);
 }, true);

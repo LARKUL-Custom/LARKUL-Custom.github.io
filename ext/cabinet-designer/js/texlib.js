@@ -37,6 +37,39 @@ function paintHex(text) {
   [...(/\bbm\b|benjamin/i.test(t) ? [] : sw), ...bm].forEach(x => { const n = ' ' + x[1].toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' '; if (n.trim().includes(' ') && low.includes(n) && (!best || n.length > best[0])) best = [n.length, x]; });
   return best ? hex(best[1]) : '';
 }
+// Swarm 12-27 (designer): paints by name the other way round. paintName('#edeae0') is 'SW 7008 Alabaster' (exact color only,
+// '' when no brand paint has it); paintFind('alabaster') lists up to n paints whose code or name has the words:
+// [hex, 'SW 7008 Alabaster']. Look only: they become texture picks, never the build or price.
+let paintRev = null;
+function paintName(hex) {
+  if (!PAINTS) return '';
+  if (!paintRev) { paintRev = {}; [['fb', 'F&B '], ['bm', 'BM '], ['sw', 'SW ']].forEach(([b, l]) => (PAINTS[b] || []).forEach(x => { if (x && x[2]) paintRev['#' + String(x[2]).toLowerCase()] = l + x[0] + ' ' + x[1]; })); }
+  return paintRev[String(hex || '').toLowerCase()] || '';
+}
+function paintFind(q, n = 60) {
+  const P = PAINTS || {}, out = [], words = String(q || '').toLowerCase().replace(/[^a-z0-9&]+/g, ' ').trim().split(' ').filter(Boolean);
+  if (!words.length) return out;
+  for (const [b, l] of [['sw', 'SW '], ['bm', 'BM '], ['fb', 'F&B ']]) {
+    for (const x of P[b] || []) {
+      if (!x || !x[2]) continue;
+      const name = l + x[0] + ' ' + x[1], hay = (name + ' ' + l.trim() + x[0]).toLowerCase();
+      if (words.every(w => hay.includes(w))) { out.push(['#' + String(x[2]).toLowerCase(), name]); if (out.length >= n) return out; }
+    }
+  }
+  return out;
+}
+// The paint the words name: paintHex first, then a one-word name said alone ("Alabaster", "Lichen"), SW before BM and F&B.
+function paintLookup(text) {
+  const h = paintHex(text); if (h || !PAINTS) return h;
+  const t = String(text || '').toLowerCase().replace(/^(sw|bm|f\s*&\s*b|sherwin[- ]williams|benjamin moore|farrow (?:&|and) ball)\s+/, '').replace(/[^a-z0-9]+/g, ' ').trim(); if (!t) return '';
+  for (const b of ['sw', 'bm', 'fb']) { const x = (PAINTS[b] || []).find(y => y && y[2] && String(y[1]).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() === t); if (x) return '#' + String(x[2]).toLowerCase(); }
+  // A brand named ("BM Chantilly Lace"): its longest color name said as whole words (BM's list has "Chantilly").
+  const br = /^\s*(sw|sherwin)/i.test(text) ? 'sw' : /^\s*(bm|benjamin)/i.test(text) ? 'bm' : /^\s*(f\s*&\s*b|farrow)/i.test(text) ? 'fb' : '';
+  if (!br) return '';
+  let best = null; const low = ' ' + t + ' ';
+  (PAINTS[br] || []).forEach(x => { const n = ' ' + String(x[1]).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' '; if (x[2] && n.trim().length > 3 && low.includes(n) && (!best || n.length > best[0])) best = [n.length, x]; });
+  return best ? '#' + String(best[1][2]).toLowerCase() : '';
+}
 // 0.58.21: sorted by tools/sort-textures.py (wood by species, paint by color family, melamine and metal on their own).
 const TEX_CATS = [['Wood', 'Wood'], ['Paint', 'Paint and colors'], ['Melamine', 'Melamine'], ['Tops', 'Countertops'], ['Backsplash', 'Backsplash'], ['Metal', 'Metal and glass']];
 const TEX_SHOW = 240;
@@ -75,6 +108,13 @@ function renderTexPick() {
   const cur = m && m.texture;
   const tiles = hits.slice(0, TEX_SHOW).map(([t, i]) => `<button class="tx-tile${cur === 'textures/' + t.p ? ' on' : ''}" data-act="tex-pick" data-id="${i}" title="${esc(t.n)}${t.s ? ' · ' + esc(t.s) : ''}">
       <span class="tx-img" style="background-color:${esc(t.col || '#ccc')}"><img loading="lazy" decoding="async" alt="" src="${texLibURL(t.p)}"></span><span class="tx-name">${esc(t.n)}</span></button>`).join('');
+  // Swarm 12-27: for a surface, the search finds SW / BM / F&B paints by name or code too ("alabaster", "SW 7008").
+  let paintRow = '', paintN = 0;
+  if ((tp.surf || tp.quick) && tp.q && tp.q.length >= 3) {
+    if (!PAINTS) loadPaints().then(() => { if (ui.texPick === tp) renderTexPick(); });
+    const ps = paintFind(tp.q, 60); paintN = ps.length;
+    if (ps.length) paintRow = `<div class="tx-paints"><span class="tx-src">Paint colors</span>${ps.map(([h, n]) => `<button class="accsw" data-act="tx-paintpick" data-id="${esc(h)}" title="${esc(n)}" aria-label="${esc(n)}" style="--c:${esc(h)}"></button>`).join('')}${ps.length >= 60 ? '<span class="note">First 60. Type more to narrow it.</span>' : ''}</div>`;
+  }
   const keep = el.querySelector('.tx-grid'), top = keep ? keep.scrollTop : 0;
   const focusQ = document.activeElement && document.activeElement.id === 'texq';
   el.innerHTML = `<div class="qe texlib" role="dialog" aria-modal="true" aria-labelledby="tx-title">
@@ -85,8 +125,8 @@ function renderTexPick() {
       <input id="texq" type="search" placeholder="Find a texture" value="${esc(tp.q)}" aria-label="Find a texture">
     </div>
     ${subs.length && !tp.q ? `<div class="tx-subs"><button data-act="tex-sub" data-id="" aria-pressed="${!tp.sub}">All</button>${subs.map(s => `<button data-act="tex-sub" data-id="${esc(s)}" aria-pressed="${tp.sub === s}">${esc(s)}</button>`).join('')}</div>` : ''}
-    <div class="tx-grid">${tiles || '<div class="tx-empty muted">No textures match.</div>'}</div>
-    <div class="qe-foot"><span class="note">${hits.length > TEX_SHOW ? `Showing ${TEX_SHOW} of ${hits.length}. Search or pick a folder to narrow it.` : `${hits.length} texture${hits.length === 1 ? '' : 's'}`}</span>
+    ${paintRow}<div class="tx-grid">${tiles || (paintRow ? '' : '<div class="tx-empty muted">No textures match.</div>')}</div>
+    <div class="qe-foot"><span class="note">${hits.length > TEX_SHOW ? `Showing ${TEX_SHOW} of ${hits.length}. Search or pick a folder to narrow it.` : `${hits.length} texture${hits.length === 1 ? '' : 's'}${paintN ? ` and ${paintN >= 60 ? '60+' : paintN} paint color${paintN === 1 ? '' : 's'}` : ''}`}</span>
       ${m && m.texture ? `<button class="btn" data-act="tex-clear" data-id="${m.id}">Remove texture</button>` : ''}<button class="btn primary" data-act="tex-close">Done</button></div></div>`;
   const g = el.querySelector('.tx-grid'); if (g) g.scrollTop = top;
   if (focusQ) { const q = $('#texq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }

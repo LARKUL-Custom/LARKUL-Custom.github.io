@@ -102,6 +102,7 @@ function renderLibrary() {
   const sl = String(ui.libSel || '').startsWith('shape:') ? shapeLibItem(ui.libSel.slice(6)) : null;
   const l = sl ? null : libItem(ui.libSel);
   const fake = l ? { ...newCab(S, l, null, 1, 0), id: '_lib' } : null;
+  $('#tab-library').classList.add('fc-lib', 'fc-prod');
   $('#tab-library').innerHTML = `<div class="pagehead"><div><h2>Products${(S.libSet || 'main') !== 'main' ? ` <span class="muted">· ${esc((PRODUCT_LIBS.find(x => x.id === S.libSet) || {}).name || '')}</span>` : ''}</h2></div>
     <div class="row-actions"><button class="btn" data-act="shape-new">${icon('plus')}Draw a new shape</button><button class="btn primary" data-act="designer-new">${icon('plus')}Design a new cabinet</button></div></div>
   <div class="plg">${productGrid()}
@@ -345,6 +346,7 @@ function renderMaterials() {
   const m = mat(ui.matSel), tabs = [['mats', 'Materials', S.materials.length, 'palette'], ['finishes', 'Finishes', finishList().length, 'face'], ['templates', 'Material templates', matSets().length + mc.length, 'stack']];
   const tabRow = `<div class="mlx-tabs" role="tablist">${tabs.map(([k, l, n, ic]) => `<button role="tab" data-act="mat-view" data-id="${k}" aria-selected="${view === k}">${icon(ic)}<span>${l}</span><span class="ct">${n}</span></button>`).join('')}</div>`;
   const totals = `<span class="mlx-sum"><b>${totalSheets}</b> sheets<i></i><b>$${totalCost.toLocaleString()}</b> material<i></i><b>${allCabs().length}</b> cabinets</span>`;
+  $('#tab-materials').classList.add('fc-lib', 'fc-mat');
   $('#tab-materials').innerHTML = `<div class="pagehead"><div><h2>Materials</h2><p>Pick a material on the left to see and change it. Click the big swatch to upload your own texture photo. Finishes say what finished parts are cut from; templates bundle materials so a cabinet picks one template instead of five materials.</p></div><div class="row-actions">${totals}${view === 'mats' ? `<button class="btn" data-act="tex-lib" data-id="">From texture library</button><button class="btn primary" data-act="mat-add">${icon('plus')}Add material</button>` : ''}</div></div>
   ${saveNote ? `<div class="warnbox">${esc(saveNote)}</div>` : ''}${tabRow}
   ${view === 'mats' ? `<div class="plx mlx"><div class="card plx-list">${matListHTML(use, sheetsOf)}</div>${m ? matDetailHTML(m, use[m.id] || { area: 0, count: 0, edge: 0 }, sheetsOf(m), kinds) : '<div class="card cardbody note">No materials yet.</div>'}</div>` : ''}
@@ -352,16 +354,39 @@ function renderMaterials() {
       <div class="tplhead">${swatch(mat(f.front), 22)}${ctl('fin:' + f.id, 'name', f.name, 'text', { label: 'Finish name' })}${ctl('fin:' + f.id, 'group', f.group || '', 'text', { label: 'Finish group', ph: o.g, list: 'fin-groups' })}<span class="note">${nCab(n)}</span>${delBtn('fin-del', f.id, finishList().length < 2, '×')}</div>
       <div class="autogrid">${FINISH_ROLES.map(([k, l]) => fld(l, 'fin:' + f.id, k, f[k] || '', 'select', { options: k === 'solid' || k === 'front' ? azOpts(S.materials, m => (m.kind || 'sheet') !== 'top') : matOpts('sheet') })).join('')}</div></div>`; }).join('')}<datalist id="fin-groups">${[...new Set([...FIN_WOODS.map(w => w[0]), ...FIN_LAST, ...finOpts().map(o => o.g)])].map(g => `<option value="${esc(g)}">`).join('')}</datalist></div></div>
 ` : ''}
-  ${view === 'templates' ? `<div class="card">${cardHead('Material templates', '<span class="note">Doors, finish, cabinet and drawers in one pick (drawer boxes have their own page, Libraries › Drawer boxes). Swap the whole job under Settings › Room settings.</span><button class="btn sm" data-act="mset-add">Add</button>')}<div class="cardbody">${matSets().map(t => { const on = MAT_SET_KEYS.every(k => t[k] === S.job.defaults[k]); return `<div class="tplrow msrow">
-      <div class="tplhead">${swatch(mat(doorStyle(doorTpl(t.doorT).door).mat), 22)}${ctl('mset:' + t.id, 'name', t.name, 'text', { label: 'Material template name' })}${on ? '<span class="chip cab">This job</span>' : ''}${delBtn('mset-del', t.id, false, '×')}</div>
-      <div class="autogrid">${fld('Doors', 'mset:' + t.id, 'doorT', t.doorT, 'select', { options: doorTplOpts(t.doorT) })}${fld('Finish', 'mset:' + t.id, 'finish', t.finish || '', 'select', { options: finOpts() })}${fld('Cabinet', 'mset:' + t.id, 'cabMatT', t.cabMatT, 'select', { options: opts(mc) })}${fld('Drawers', 'mset:' + t.id, 'drawerMatT', t.drawerMatT, 'select', { options: opts(md) })}</div></div>`; }).join('') || '<div class="note">No material templates yet.</div>'}</div></div>
-  <div class="cards">
-    <div class="card">${cardHead('Cabinet material templates', '<button class="btn sm" data-act="mtc-add">Add</button>')}<div class="cardbody">${mc.map(t => `<div class="tplrow" data-drag="cabMatT:${t.id}">
-      <div class="tplhead">${swatch(mat(t.carcass), 22)}${ctl('mtc:' + t.id, 'name', t.name, 'text', { label: 'Template name' })}<span class="note">${nCab(usedBy(c => cabSet(c, 'cabMatT') === t.id))}</span>${delBtn('mtc-del', t.id, mc.length < 2, '×')}</div>
-      <div class="autogrid">${fld('Cabinet (sides, top, bottom)', 'mtc:' + t.id, 'carcass', t.carcass, 'select', { options: matOpts('sheet') })}${fld('Back', 'mtc:' + t.id, 'back', t.back, 'select', { options: matOpts('sheet') })}${fld('Shelves', 'mtc:' + t.id, 'shelf', t.shelf, 'select', { options: matOpts('sheet') })}${fld('Toe kick', 'mtc:' + t.id, 'toeKick', t.toeKick, 'select', { options: matOpts('sheet') })}</div></div>`).join('')}</div></div>
-  </div>
-` : ''}
+  ${view === 'templates' ? matTemplatesView(mc, md) : ''}
 `;
+}
+
+/* Libraries › Materials › Material templates as two schedules (Ayden 2026-12-28: "the material templates its still ugly").
+   One row per template: a swatch of its look, its name, then each pick as plain text with its own swatch. The picks are the
+   same bound selects as before (ctl, same refs and fields), drawn borderless so they read as text until hovered. */
+function matTemplatesView(mc, md) {
+  const fin = id => finishList().find(f => f.id === id), cabT = id => mc.find(x => x.id === id), drwT = id => md.find(x => x.id === id);
+  const sw = m => m ? swatch(m, 14) : '<span class="sw mtx-none"></span>';
+  const cell = (inner, pic) => `<td><label class="mtx-v">${pic}${inner}</label></td>`;
+  const pick = (ref, k, v, options, label) => ctl(ref, k, v, 'select', { options, label });
+  const lead = (a, b) => `<span class="mtx-sw">${a ? swatch(a, 34) : '<span class="sw"></span>'}${b ? swatch(b, 34) : ''}</span>`;
+  const name = (ref, v, label, extra = '') => `<td class="mtx-nm"><div>${ctl(ref, 'name', v, 'text', { label })}${extra}</div></td>`;
+  const count = n => `<td class="mtx-n${n ? '' : ' z'}"><b>${n}</b></td>`;
+  const head = cols => `<thead><tr><th class="mtx-swc"></th><th>Name</th>${cols.map(c => `<th>${c}</th>`).join('')}<th class="mtx-n">Cabinets</th><th class="mtx-x"></th></tr></thead>`;
+  const sets = matSets();
+  const setRows = sets.map(t => {
+    const on = MAT_SET_KEYS.every(k => t[k] === S.job.defaults[k]), f = fin(t.finish), ct = cabT(t.cabMatT), dt = drwT(t.drawerMatT), ref = 'mset:' + t.id;
+    const n = usedBy(c => MAT_SET_KEYS.every(k => cabSet(c, k) === t[k]));
+    return `<tr${on ? ' class="on"' : ''}><td class="mtx-swc">${lead(f && mat(f.front), ct && mat(ct.carcass))}</td>${name(ref, t.name, 'Material template name', on ? '<span class="mtx-job">This job</span>' : '')}
+      ${cell(pick(ref, 'doorT', t.doorT, doorTplOpts(t.doorT), 'Doors'), `<span class="mtx-ic">${icon('door')}</span>`)}${cell(pick(ref, 'finish', t.finish || '', finOpts(), 'Finish'), sw(f && mat(f.front)))}${cell(pick(ref, 'cabMatT', t.cabMatT, opts(mc), 'Cabinet'), sw(ct && mat(ct.carcass)))}${cell(pick(ref, 'drawerMatT', t.drawerMatT, opts(md), 'Drawers'), sw(dt && mat(dt.sides)))}
+      ${count(n)}<td class="mtx-x">${delBtn('mset-del', t.id, false, '×')}</td></tr>`;
+  }).join('');
+  const cabRows = mc.map(t => {
+    const ref = 'mtc:' + t.id, mo = matOpts('sheet'), c = (k, l) => cell(pick(ref, k, t[k], mo, l), sw(mat(t[k])));
+    return `<tr data-drag="cabMatT:${t.id}"><td class="mtx-swc">${lead(mat(t.carcass), mat(t.back))}</td>${name(ref, t.name, 'Template name')}
+      ${c('carcass', 'Cabinet (sides, top, bottom)')}${c('back', 'Back')}${c('shelf', 'Shelves')}${c('toeKick', 'Toe kick')}
+      ${count(usedBy(x => cabSet(x, 'cabMatT') === t.id))}<td class="mtx-x">${delBtn('mtc-del', t.id, mc.length < 2, '×')}</td></tr>`;
+  }).join('');
+  const cols = '<colgroup><col style="width:58px"><col style="width:19%"><col><col><col><col><col style="width:84px"><col style="width:40px"></colgroup>';
+  return `<div class="card mtx-card">${cardHead('Material templates', `<span class="note">Doors, finish, cabinet and drawers in one pick. Swap the whole job under Settings › Room settings; drawer boxes have their own page.</span><button class="btn sm" data-act="mset-add">${icon('plus')}Add</button>`)}<div class="cardbody">${sets.length ? `<table class="mtx">${cols}${head(['Doors', 'Finish', 'Cabinet', 'Drawers'])}<tbody>${setRows}</tbody></table>` : '<div class="note mtx-empty">No material templates yet.</div>'}</div></div>
+  <div class="card mtx-card mtx-cab">${cardHead('Cabinet material templates', `<span class="note">What the box is cut from. A cabinet or room picks one of these.</span><button class="btn sm" data-act="mtc-add">${icon('plus')}Add</button>`)}<div class="cardbody"><table class="mtx">${cols}${head(['Cabinet <i>sides, top, bottom</i>', 'Back', 'Shelves', 'Toe kick'])}<tbody>${cabRows}</tbody></table></div></div>`;
 }
 
 /* ---------- Doors ---------- */
@@ -373,6 +398,7 @@ function renderDoors() {
   const view = ['templates', 'gaps'].includes(ui.doorView) ? ui.doorView : 'styles';
   const tabRow = `<div class="mlx-tabs" role="tablist">${[['styles', 'Door styles', S.doorStyles.filter(inJobDoorLib).length, 'door'], ['templates', 'Door templates', S.doorTemplates.filter(inJobDoorLib).length, 'stack'], ['gaps', 'Gaps', fmtLen(jobGaps().frontGap), 'ruler']].map(([k, l, n, ic]) => `<button role="tab" data-act="door-view" data-id="${k}" aria-selected="${view === k}">${icon(ic)}<span>${l}</span><span class="ct">${n}</span></button>`).join('')}</div>`;
   const acts = view === 'gaps' ? '' : view === 'styles' ? `<label class="dpreset"><span>Start from</span><select id="doorpreset" aria-label="Start from">${DOOR_PRESETS.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label><button class="btn primary" data-act="door-add">${icon('plus')}New door style</button>` : `<button class="btn primary" data-act="dtpl-add">${icon('plus')}Add door template</button>`;
+  $('#tab-doors').classList.add('fc-lib', 'fc-door');
   $('#tab-doors').innerHTML = `<div class="pagehead"><div><h2>Doors</h2><p>Door styles are shapes only; the material comes from the finish. A door template picks the styles and pulls for doors, drawer fronts and false fronts in one go.</p></div><div class="row-actions">${acts}</div></div>
   ${tabRow}${view === 'gaps' ? '' : doorLibBar()}${view === 'gaps' ? doorGapsView() : view === 'styles' ? doorDesigner() : `
   ${doorTplView(styleOpts, pullOpts)}`}`;
@@ -893,7 +919,7 @@ function renderHardware() {
     const R = 'hw:' + h.id; let inner = '', prev = ''; const figs = [];
     if (k === 'slide') {
       const c = sampleCab({ slide: h.id, rows: [{ type: 'drawer', h: '*', count: 1 }, { type: 'drawer', h: '*', count: 1 }, { type: 'drawer', h: '*', count: 1 }], libParams: { shelfCount: 0 }, w: 18 });
-      const b = buildParts(c), side = b.parts.find(p => p.name === 'Left side'), ds = b.parts.find(p => p.name === 'Drawer side');
+      const b = buildParts(c), side = b.parts.find(p => p.name === 'Left side'), ds = b.parts.find(p => /^Drawer side( \(L\))?$/.test(p.name));
       inner = `${fld('Notes', R, 'notes', h.notes, 'text', { wide: true })}${fld('Nominal lengths (in)', R, 'lengths', h.lengths, 'list', { wide: true })}
         <div class="autogrid">${num(R, 'sideThickMM', 'Drawer side thickness', 'mm', h.sideThickMM)}${num(R, 'widthDeductMM', 'Box width deduction', 'mm', h.widthDeductMM)}${num(R, 'bottomRecessMM', 'Bottom recess', 'mm', h.bottomRecessMM)}${num(R, 'bottomClearMM', 'Box above opening bottom', 'mm', h.bottomClearMM)}${num(R, 'topClearMM', 'Clearance above box', 'mm', h.topClearMM)}${num(R, 'rearClearMM', 'Extra depth needed', 'mm', h.rearClearMM)}</div>
         ${fld('Also add to hardware list', R, 'bomExtra', h.bomExtra, 'text', { wide: true })}
@@ -1201,7 +1227,7 @@ function renderCountertops() {
   const acts = `<div class="prx-acts">${auto ? b('tops-auto', 'check', 'Rebuild tops', ' primary') + b('tops-auto-off', 'close', 'Turn off auto tops') : b('tops-auto', 'check', 'Auto build countertops', ' primary')}
     ${b('tops-print', 'print', 'Print tops layout')}${b('gtop-add', 'plus', 'Add a top by hand')}${b('tab', 'home', 'Show in the room', '', 'room')}
     <span class="edx-sep"></span><div class="prx-acth">Styles</div>${b('top-add', 'plus', 'New style')}${b('lp-copy', 'copy', 'Copy this style', '', 'top')}${S.countertops.length > 1 ? b('top-del', 'trash', 'Delete this style', ' danger', t.id) : ''}</div>`;
-  $('#tab-countertops').innerHTML = `<div class="prx ctx"><aside class="prx-side">${side}</aside>
+  $('#tab-countertops').innerHTML = `<div class="prx ctx fc fc-tops"><aside class="prx-side">${side}</aside>
     <section class="prx-main"><div class="prx-top"><h2>Countertops</h2>${tabs}</div><div class="prx-body">${view === 'styles' ? stylesBody : view === 'ceiling' ? ceilBody : runsBody}</div></section>${acts}</div>`;
 }
 
@@ -1255,7 +1281,7 @@ function genMoldsCard() {
 function autoMoldBox(runs) {
   return `<div class="qm-box"><div class="quick">
       <label class="f wide"><span>Molding</span><select class="qm-mold">${S.moldings.map(m => `<option value="${m.id}"${m.id === roomSet('molding') ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
-      ${typeof mgTsHTML === 'function' ? `<div class="f wide mg-tiers"><span>Tiers on it in ${esc(curRoom().name)} (the same list as Settings › Tops and molding)</span>${mgTsHTML('room:' + curRoom().id)}</div>` : ''}
+      ${typeof mgTsHTML === 'function' ? `<div class="f wide mg-tiers"><span title="Tiers on it in ${esc(curRoom().name)}: the same list as Settings › Tops and molding">Tiers stacked on it</span>${mgTsHTML('room:' + curRoom().id)}</div>` : ''}
       <label class="f"><span>Within this much of the ceiling (blank = every upper)</span><input type="text" class="num qm-gap" value="${esc(ui.qmGap === '' ? '' : fmtLen(ui.qmGap ?? 12))}"></label>
       <label class="checkrow"><input type="checkbox" class="qm-tall"${ui.qmTall !== false ? ' checked' : ''}> Include tall cabinets</label>
       <div class="row-actions"><button class="btn primary" data-act="mold-quick">Auto build molding</button><button class="btn" data-act="mold-clear">Remove from cabinets</button></div>
@@ -1353,7 +1379,7 @@ function renderMoldings() {
   const ceilBody = `<div class="mdx-ceil">${typeof soffitBox === 'function' ? soffitBox() : ''}${typeof beamBox === 'function' ? beamBox() : ''}</div>`;
   const acts = `<div class="prx-acts">${b('gmold-draw', 'wall', 'Draw molding runs')}${b('gmold-add', 'plus', 'Add a run by hand')}${b('tab', 'home', 'Show in the room', '', 'room')}
     <span class="edx-sep"></span><div class="prx-acth">Moldings</div>${b('mold-add', 'plus', 'New molding')}${b('mold-add-shape', 'ruler', 'Draw a new profile')}${b('lp-copy', 'copy', 'Copy this molding', '', 'mold')}${S.moldings.length > 1 ? b('mold-del', 'trash', 'Delete this molding', ' danger', m.id) : ''}</div>`;
-  $('#tab-moldings').innerHTML = `<div class="prx ctx mdx"><aside class="prx-side">${side}</aside>
+  $('#tab-moldings').innerHTML = `<div class="prx ctx mdx fc fc-mold"><aside class="prx-side">${side}</aside>
     <section class="prx-main"><div class="prx-top"><h2>Molding</h2>${tabs}</div><div class="prx-body">${view === 'styles' ? stylesBody : view === 'ceiling' ? ceilBody : runsBody}</div></section>${acts}</div>`;
 }
 
@@ -1560,7 +1586,7 @@ function renderCutlist() {
   const acts = `<div class="prx-acts">${inHub() ? b('cnc-save', 'check', 'Save CNC parts to Files', ' primary') : b('cnc-download', 'download', 'Download parts file', ' primary')}
     ${b('labels', 'print', 'Print labels')}${b('sv-open', 'list', 'Shop view', '', cutOneCab())}${b('tab', 'stack', 'Other exports', '', 'export')}
     ${sel && view === 'parts' ? `<span class="edx-sep"></span><div class="prx-acth">Picked part</div>${sel.cabId && cab(sel.cabId) ? b('cut-edit-part', 'edit', 'Edit part', '', sel.cabId + '|' + peKeyOf(sel)) : ''}${b('rc-add', 'plus', 'Add to recut list', '', sel.key)}` : ''}</div>`;
-  $('#tab-cutlist').innerHTML = `<div class="prx clx"><aside class="prx-side">${side}</aside>
+  $('#tab-cutlist').innerHTML = `<div class="prx clx fc fc-cut"><aside class="prx-side">${side}</aside>
     <section class="prx-main"><div class="prx-top"><h2>Cut list</h2>${tabs}</div><div class="prx-body">${cutPickCard(sc.rooms)}${typeof recutCard === 'function' ? recutCard() : ''}${typeof dxfCard === 'function' ? dxfCard() : ''}${body}</div></section>${acts}</div>`;
   $('#cutroom').addEventListener('change', e => { ui.cutRoom = e.target.value; ui.partSel = null; renderCutlist(); });
   $('#cutcab').addEventListener('change', e => { ui.cutCab = e.target.value; ui.partSel = null; renderCutlist(); });

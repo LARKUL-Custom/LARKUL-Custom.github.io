@@ -511,6 +511,13 @@ function hwLibCost(k) {
     // 0.64.493: ", 4\" rods" on the line picks that rod's price list (h.rodPrices[rod]), else h.prices.
     if (h.kind !== 'slide' && h.prices && Array.isArray(h.sizes) && k.startsWith(h.name + ' ')) { const L = parseFloat(k.slice(h.name.length + 1)), rod = (k.match(/, ([\d.]+)" rods$/) || [])[1], P = (rod && h.rodPrices && h.rodPrices[rod]) || h.prices; if (+P[L] > 0) return +P[L]; }
     if (h.kind === 'rod' && +h.perFt > 0) { const L = rodBomLen(h, k); if (L) return Math.round(+h.perFt * L / 12 * 100) / 100; }   // 0.64.395: a closet rod by the foot
+    // 0.64.718 (pricing check: lines no library item named came to $0): a hinge's plate lines (its plateCost; face frame plates
+    // the Blum center-mount plate unless the hinge has its own ffPlateCost), a slide's locking devices (extraCost), and a
+    // pair of a piece sold one at a time ("<name> (pair)", the closet rod flanges) at twice its cost.
+    if (h.kind === 'hinge' && k === h.name + ' mounting plate' && +h.plateCost > 0) return +h.plateCost;
+    if (h.kind === 'hinge' && k === h.name + ' face frame mounting plate') { const fp = (S.hardware || []).find(x => x.id === 'hw-blum-ffplate'), v = +h.ffPlateCost > 0 ? +h.ffPlateCost : fp ? +fp.cost : 0; if (v > 0) return v; }
+    if (h.kind === 'slide' && h.bomExtra === k && +h.extraCost > 0) return +h.extraCost;
+    if (k === h.name + ' (pair)' && +h.cost > 0) return Math.round(+h.cost * 2 * 100) / 100;
   }
   return 0;
 }
@@ -589,8 +596,12 @@ async function loadPrices() {
   if (changed) savePrices();
 }
 let priceTimer = null;
+// Speed (swarm 2026-12-27): ensureLibPrices saves the sheets after each of its one-time moves (up to 26 in one go); while it
+// runs DATA_STAMP goes up once at the end, not once per save, so what is kept by it (the build kept for the drawing window)
+// isn't thrown away 26 times over. The sheets are saved the same.
+let PX_HOLD = null;
 function savePrices() {
-  if (typeof DATA_STAMP !== 'undefined') DATA_STAMP++;
+  if (typeof DATA_STAMP !== 'undefined') { if (PX_HOLD) PX_HOLD.n++; else DATA_STAMP++; }
   clearTimeout(priceTimer);
   priceTimer = setTimeout(() => {
     try { localStorage.setItem(KEY + '.prices', JSON.stringify(PRICES)); localStorage.setItem(KEY + '.installers', JSON.stringify(INSTALLERS)); } catch (_) {}
@@ -1150,6 +1161,15 @@ function doorWoodKey(m) {
   const n = `${m.wood || ''} ${m.name || ''}`.toLowerCase();
   // Melamine and laminates with a wood name ("Battle Creek Oak TFM") are not that wood.
   if (/\b(mdf|hdf|hdm|melamine|laminate|thermofoil|tfm|tfl|lpl|hpl|plam|thermo-?fused)\b/.test(n) || /melamine|laminate/i.test(m.group || '')) return '';
+  // 0.64.718 (Ayden 2026-12-28 "yes": Covered Bridge's "Ash Veneer 3/4 (W2 vanity, stained walnut on ash)" was priced as walnut):
+  // a stain's name is a colour, not the wood ("stained walnut", "walnut stain"), so it is taken out first; ash has no door
+  // maker list, so an ash front keeps its style's own price.
+  // "stained walnut on ash" = ash; "walnut stain" = a colour; "stained maple" stays maple.
+  const w = n.replace(/\bstain(?:ed)?\s+[a-z ]+?\s+on\s+([a-z]+)/g, ' $1').replace(/\b[a-z]+\s+stain\b/g, ' ');
+  if (/\bash\b/.test(w)) return '';
+  return doorWoodOf(w);
+}
+function doorWoodOf(n) {
   if (/walnut/.test(n)) return 'walnut';
   if (/cherry/.test(n)) return 'cherry';
   if (/hickory/.test(n)) return 'hickory';
@@ -1599,6 +1619,11 @@ function pxMigrate1214(ps) {
   if (!ps || !ps.adders || ps.px1214) return; if (+ps.adders.perFiller === 35) ps.adders.perFiller = 15; const pa = ps.panelAdd || (ps.panelAdd = {}); ['Base', 'Wall', 'Tall'].forEach(k => { if (+pa[k] === 25) pa[k] = k === 'Tall' ? 35 : 10; }); if (pa.Island === undefined) pa.Island = +pa.Base || 0; ps.px1214 = 1; if (typeof savePrices === 'function') savePrices();
 }
 function ensureLibPrices(ps) {
+  if (PX_HOLD) return ensureLibPricesNow(ps);
+  PX_HOLD = { n: 0 };
+  try { return ensureLibPricesNow(ps); } finally { const n = PX_HOLD.n; PX_HOLD = null; if (n && typeof DATA_STAMP !== 'undefined') DATA_STAMP++; }
+}
+function ensureLibPricesNow(ps) {
   if (!S) return;
   ps = ps || priceSheet(); const old = ps || {}, od = old.doors || {}, om = old.materials || {}, oa = old.adders || {};
   let moved = false;
@@ -1614,6 +1639,12 @@ function ensureLibPrices(ps) {
     if (om.sheets) S.materials.forEach(m => { const v = om.sheets[m.id]; if (v != null && isFinite(+v)) m.cost = +v; });
     moved = true;
   }
+  // 0.64.718: a price list missing some insert types (a job opened with the shop library's list, which has no drawer inserts)
+  // priced those types at $0. Each missing type gets the same start price a new job's list has.
+  if (S.insertPrices) { const ro = oa.perRollout ?? 85, other = oa.perOtherInsert ?? 60; INSERT_TYPES.forEach(t => { if (!S.insertPrices[t.id]) { S.insertPrices[t.id] = { each: /^(rollout|rotray|roshelf)$/.test(t.id) ? ro : other, per: 0 }; moved = true; } }); }
+  // 0.64.718 (Ayden 2026-12-28 "yes" to dropping the $60): a Closet rod insert is its rod by the foot and its flanges (hardware
+  // lines), no insert price on top. Once per job; a price typed for this job (Edit prices) still counts.
+  if (S.insertPrices && !S.rodPx1228) { const t = S.insertPrices.rod || (S.insertPrices.rod = { each: 0, per: 0 }); t.each = 0; S.rodPx1228 = 1; moved = true; }
   // 0.64.387 (Ayden 2026-12-14: "wood tray dividers we like using either 1/4 or 1/2 and charge material cost plus like $5"):
   // tray dividers are their wood (the cut parts, in Materials) plus $5 a divider, not the $60 Accessory price. Once per job;
   // a per-divider price already typed stays.
@@ -1836,7 +1867,11 @@ function roomPart(r, ps, only = null, wide = true) {
     const rails = wide && typeof railPrices === 'function' ? railPrices() : { lines: [], hw: {} };
     // 0.64.381: bought corbels, mantels, legs and appliques (decor.js) at their supplier price, like the rails.
     const decs = wide && typeof decorPrices === 'function' ? decorPrices(ps) : { lines: [], hw: {} };
-    const lines = lineTyped(r.id + (only ? '|add' : ''), [...pre, ...kd(rails.lines, 'hardware'), ...kd(decs.lines, 'hardware'), ...kd(dns.lines, 'hardware'), ...inst, ...kd(xs, 'other')]);
+    // 0.64.718: Charges by count (vCountLines, vmore.js) are the room's own lines, so they are in the room before the
+    // percent charges, the markup, a repeated room's count and the price lock (they were added after priceJob: a locked job
+    // moved by them, repeated rooms and additions missed them, fuel/marketing/commission were not taken on them).
+    const cnt = typeof vCountLines === 'function' ? vCountLines(ps, cabs).map(l => ({ ...l, mk: 'labor' })) : [];
+    const lines = lineTyped(r.id + (only ? '|add' : ''), [...pre, ...kd(rails.lines, 'hardware'), ...kd(decs.lines, 'hardware'), ...kd(dns.lines, 'hardware'), ...inst, ...kd(xs, 'other'), ...cnt]).filter(l => !ps.hideZero || Math.abs(l.amount) > 0.004);
     const hw = {}; cabs.forEach(k => Object.entries(k.bom || {}).forEach(([n, x]) => { hw[n] = (hw[n] || 0) + x; }));
     Object.entries(rails.hw).forEach(([n, x]) => { hw[n] = r3((hw[n] || 0) + x); });
     Object.entries(decs.hw).forEach(([n, x]) => { hw[n] = (hw[n] || 0) + x; });
@@ -1902,11 +1937,18 @@ function priceJob(ps) {
   // 0.64.615: a locked job shows exactly its locked total (lockHoldAdj).
   const lockAdj = lockHoldAdj(sub + markup + topsTotal + tax); sub += lockAdj;
   const total = sub + markup + topsTotal + tax, payments = (ps.payments || []).map((x, pi) => ({ x, pi })).filter(({ x }) => +x.pct).map(({ x, pi }) => ({ name: x.name, pct: +x.pct, amount: total * x.pct / 100, pi }));
+  // 0.64.718: the payments in whole cents adding up to exactly their share of the total (each row rounded alone missed by 1¢).
+  if (payments.length) { const pS = payments.reduce((a, x) => a + x.pct, 0); spreadCents(payments.map(x => x.pct), total * pS / 100).forEach((v, i) => { payments[i].amount = v; }); }
   // Additions: each with the bid's percent charges and markup on it, rounded to the cent and spread into its price.
   const pctAll = ps.extras.filter(x => x.per === 'pct' && +x.amount).reduce((a, x) => a + +x.amount, 0) / 100, mk = (+ps.markup || 0) / 100;
-  const adds = addR.map(A => { const aOn = markAll(ps) ? A.total * (1 + pctAll) : markBase(ps, A.cabs, A.lines).on, price = Math.round((A.total * (1 + pctAll) + aOn * mk) * 100) / 100, topsT = Math.round((A.topsTotal || 0) * 100) / 100;
+  // 0.64.718: an addition's installation takes the same Install scheduling % as the bid's (it had none: moving a room into
+  // an addition took its scheduling off).
+  const addSched = A => { const ia = schP > 0 ? A.lines.filter(l => l.inst).reduce((a, l) => a + l.amount, 0) : 0; if (Math.abs(ia) < 0.005) return A;
+    const l = { name: `Install scheduling (${+schP}% of ${money(ia)} installation)`, amount: ia * schP / 100, inst: true, sched: true, mk: 'install' }; return { ...A, lines: [...A.lines, l], total: A.total + l.amount }; };
+  const adds = addR.map(addSched).map(A => { const aOn = markAll(ps) ? A.total * (1 + pctAll) : markBase(ps, A.cabs, A.lines).on, price = Math.round((A.total * (1 + pctAll) + aOn * mk) * 100) / 100, topsT = Math.round((A.topsTotal || 0) * 100) / 100;
     return { ...A, add: true, price, share: price - A.total, factor: markAll(ps) || !(Math.abs(A.total) > 1e-9) ? (1 + pctAll) * (1 + mk) : price / A.total, grand: price + topsT }; });
   const addsTotal = adds.reduce((a, A) => a + A.grand, 0);
+  if (ps.hideZero) for (let i = jobLines.length - 1; i >= 0; i--) if (!(Math.abs(jobLines[i].amount) > 0.004)) jobLines.splice(i, 1);
   return { rooms, jobLines, sub, markup, markOnAmt: mkB.on, markBy: mkB.by, topsTotal, tax, total, lockAdj, payments, sq: addSq(rooms.map(R => R.sq)), perFt, spec, adds, addsTotal, withAdds: total + addsTotal };
 }
 function quoteCSV(ps) {
@@ -2060,7 +2102,7 @@ function jobSummary(ps, q) {
     const r = by.get(n) || [n, 0, []]; r[1] += v; r[2].push([cabWhat(k), cabWhere(k), v]); by.set(n, r); }); return [...Object.values(PANEL_ROW)].map(n => by.get(n)).filter(Boolean); };
   const flRows = () => FILLER_CATS.map(([cat, l]) => row(l + 's', k => k.fillCat === cat ? +k.fill || 0 : 0));
   const rows = {
-    box: [kRow('Cabinet charge', 'box', perFtOf), kRow('Materials and banding', 'materials'), row('Paint inside cabinets', k => (+k.paint || 0) - pK(k, fFr) - pK(k, fPn)), kRow('Prefinished edgebanding', 'banding'), ...lineRows('box'), row('Cabinet price boxes and upcharges', k => (+k.custom || 0) + (+k.upcharge || 0))],
+    box: [kRow('Cabinet charge', 'box', perFtOf), kRow('Materials and banding', 'materials'), row('Paint inside cabinets', k => (+k.paint || 0) - pK(k, fFr) - pK(k, fPn) - pK(k, fFl)), kRow('Prefinished edgebanding', 'banding'), ...lineRows('box'), row('Cabinet price boxes and upcharges', k => (+k.custom || 0) + (+k.upcharge || 0))],
     dd: [kRow('Doors and drawer fronts', 'doors'), row('Paint, doors and drawer fronts', k => pK(k, fFr)), xbRow('Drawer boxes', 'boxes'), xbRow('Charge per drawer', 'drawers')],
     hw: [...hwRows, xbRow('Pull and knob drilling', 'pulls'), ...lineRows('hw')],
     decor: lineRows('decor'),
@@ -2156,22 +2198,25 @@ function priceTotals(ps, q) {
   // 0.64.473: the job by what it is (cabinets, specialty, tops, molding, installation, other), not the Job summary's ten
   // groups again (they are on the Quote). Same dollars: every group lands in one line here.
   const sm = jobSummary(ps, q), gt = ids => sm.groups.filter(g => ids.includes(g.id)).reduce((a, g) => a + g.total, 0);
-  const CATS = [['Cabinets', ['box', 'dd', 'hw', 'decor', 'ins', 'panels'], 'Boxes, doors and drawers, hardware, shelves and inserts, panels and fillers'], ['Specialty', ['own'], 'Hoods, floating and bracket shelves, mantels and other specialty pieces, each at its own price'], ['Wood tops we make', ['wtops']], ['Countertop lines', topRow ? [] : ['tops']], ['Molding', ['mold']], ['Installation', ['inst']], ['Other charges', ['other']]];
+  const CATS = [['Cabinets', ['box', 'dd', 'hw', 'decor', 'ins', 'panels', 'fill'], 'Boxes, doors and drawers, hardware, shelves and inserts, panels and fillers'], ['Specialty', ['own'], 'Hoods, floating and bracket shelves, mantels and other specialty pieces, each at its own price'], ['Wood tops we make', ['wtops']], ['Countertop lines', topRow ? [] : ['tops']], ['Molding', ['mold']], ['Installation', ['inst']], ['Other charges', ['other']]];
   const instOn = anyInstaller(ps);
   // 0.64.616: the volume discount on its own line under Cabinets (Cabinets shown before it), same dollars.
   const vol = q.jobLines.find(l => l.vol), volAmt = vol ? vol.amount : 0;
   const subs = CATS.map(([n, ids, tip]) => { const v = gt(ids) - (n === 'Cabinets' ? volAmt : 0), inst = n === 'Installation'; if (Math.abs(v) < 0.005 && !inst) return '';
     if (n === 'Cabinets' && vol) return `<tr class="sub"><td${tip ? ` title="${tip}"` : ''}>${n}</td><td class="n">${money(v)}</td></tr><tr class="sub prx-vol"><td title="${esc(vol.name + '. Change the steps in Edit prices › Markup and charges › Volume discount.')}">Volume discount <span class="prx-pct">${NF0.format(vol.vol.n)} cabinets, ${volPctTxt(vol.vol.pct)}%</span></td><td class="n">${money(vol.amount)}</td></tr>`;
     return `<tr class="sub${inst && !instOn ? ' off' : ''}"><td${tip ? ` title="${tip}"` : ''}>${n}${inst ? ` <button class="linkbtn prx-instx" data-act="${instOn ? 'quote-inst-off' : 'quote-inst-on'}">${instOn ? 'Remove' : 'Add'}</button>` : ''}</td><td class="n">${inst && !instOn ? 'None' : money(v)}</td></tr>`; }).join('');
-  const tot = `<table class="prx-tot"><tbody>${subs}<tr class="subt"><td>Before charges</td><td class="n">${money(sm.before)}</td></tr>${pcts}
-    <tr><td>Subtotal</td><td class="n">${money(q.sub)}</td></tr><tr><td title="${esc(markOnSay(ps, q))}">Markup ${pin(R, 'markup', ps.markup, 'Markup percent')}${q.markBy ? `<div class="note">on ${money(q.markOnAmt)}</div>` : ''}</td><td class="n">${money(q.markup)}</td></tr>${topRow}
+  // 0.64.7xx (Ayden 2026-12-28, the bottom bar's face on Pricing): the same rows in three labelled cards (what it is for,
+  // the charges, the total and payments) so each part reads on its own. Same rows, same numbers; screen only.
+  const card = (cls, lab) => `</tbody></table></div><div class="prx-lcard ${cls}"><div class="prx-lcap">${lab}</div><table class="prx-tot"><tbody>`;
+  const tot = `<div class="prx-lcard for"><div class="prx-lcap">What it is for</div><table class="prx-tot"><tbody>${subs}<tr class="subt"><td>Before charges</td><td class="n">${money(sm.before)}</td></tr>${card('chg', 'Charges and markup')}${pcts}
+    <tr><td>Subtotal</td><td class="n">${money(q.sub)}</td></tr><tr><td title="${esc(markOnSay(ps, q))}">Markup ${pin(R, 'markup', ps.markup, 'Markup percent')}${q.markBy ? `<div class="note">on ${money(q.markOnAmt)}</div>` : ''}</td><td class="n">${money(q.markup)}</td></tr>${topRow}${card('pay', 'Total and payments')}
     <tr class="grand"><td>${q.adds.length ? 'Bid total' : 'Total'}</td><td class="n">${money(q.total)}</td></tr>${(ps.payments || []).map((x, i) => { const p = q.payments.find(y => y.pi === i);
-      return `<tr class="pay"><td>${esc(x.name)} ${pin(`pshp:${ps.id}:payments.${i}`, 'pct', x.pct, x.name + ' percent')}</td><td class="n">${money(p ? p.amount : 0)}</td></tr>`; }).join('')}${q.adds.length ? `<tr class="addt"><td>Additions (${q.adds.length})</td><td class="n">${money(q.addsTotal)}</td></tr><tr class="addt b"><td>With additions</td><td class="n">${money(q.withAdds)}</td></tr>` : ''}</tbody></table>`;
+      return `<tr class="pay"><td>${esc(x.name)} ${pin(`pshp:${ps.id}:payments.${i}`, 'pct', x.pct, x.name + ' percent')}</td><td class="n">${money(p ? p.amount : 0)}</td></tr>`; }).join('')}${q.adds.length ? `<tr class="addt"><td>Additions (${q.adds.length})</td><td class="n">${money(q.addsTotal)}</td></tr><tr class="addt b"><td>With additions</td><td class="n">${money(q.withAdds)}</td></tr>` : ''}</tbody></table></div>`;
   // 0.64.545 (Ayden 2026-12-17, Pricing "messy and hard to see and adjust", "hard to see every room"): the left column is the
   // job total, then every part of the quote as one list (Whole job, each room with its price, additions, job lines,
   // countertops, hardware and paint): a click shows that part alone. Then the job's totals and charges. The per-foot tiles
   // moved to Whole job.
-  return `<div class="prx-toth">Charges and adjustments</div>${tot}`;
+  return tot;
 }
 // 0.64.660: the key the open lines of Pricing › Quote are kept under, one per job.
 const PRX_SEC_KEY = () => KEY + '.prxsec:' + (S.job.id || S.job.name || '');
@@ -2621,7 +2666,7 @@ function xworkRows(cx) {
     + pqRow(cx, 'xwork', 'rate', 'Extra work, charged per shop hour', x.rate, '$ per hour', `Blank = the Profit tab's shop rate, $${r0}.`, { blank: true, ph: String(r0), lvText: `$${r0}` });
 }
 const pqGo = (tab, label) => `<button class="linkbtn pq-go" data-act="ps-go" data-id="${tab}">${label} ${icon('chevr')}</button>`;
-const pqSec = (id, ic, title, tone, body, head = '', tot = null) => `<section class="pq-sec" id="ps-${id}" data-cat="${id}"><div class="pq-sech">${icon(ic)}<h3>${title}</h3>${head ? `<div class="pq-secr">${head}</div>` : ''}${tot != null ? `<b class="pq-tot" title="What the rows below add to this job">${money(tot)}</b>` : ''}</div><div class="pq-body">${body}</div></section>`;
+const pqSec = (id, ic, title, tone, body, head = '', tot = null) => `<section class="pq-sec" id="ps-${id}" data-cat="${id}" data-tone="${tone || ''}"><div class="pq-sech">${icon(ic)}<h3>${title}</h3>${head ? `<div class="pq-secr">${head}</div>` : ''}${tot != null ? `<b class="pq-tot" title="What the rows below add to this job">${money(tot)}</b>` : ''}</div><div class="pq-body">${body}</div></section>`;
 // A switch that belongs to the price level (Added to cabinets): shown, not changed, on a job.
 const pqSwitch = (cx, act, on) => cx.job ? `<span class="pq-shop">${on ? 'Added to cabinets' : 'Not added'} (${esc(cx.ps.name)} setting)</span>` : toggleBtn(act, on, on ? 'Added to cabinets' : 'Not added');
 // Hardware lines by kind, like the hardware library.

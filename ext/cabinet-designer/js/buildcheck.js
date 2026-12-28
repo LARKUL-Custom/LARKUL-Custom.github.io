@@ -139,6 +139,10 @@
       else if (/^Drawer stretcher/.test(nm)) { const k = rails.stretchers.find(s => s.pt === q) || rails.stretchers[(+(nm.match(/\d+$/) || [1])[0]) - 1] || rails.stretchers[0]; if (k) put(P(q, [between(q), iT, k.z - q.T / 2], X, Y, Z, ['bottom', 'inside'], 'top')); }
       else if (nm === 'Sink apron') put(P(q, [between(q), iT, H], X, nZ, Y, 'front', 'back'));
       else if (/^Fixed shelf \d+$/.test(nm) && q.jx !== undefined) put(P(q, [bp ? bp.o0 : between(q), iT, q.jx - q.T / 2], X, Y, Z, 'bottom', 'top'));
+      // 0.64.713 (other.md C): the partitions and fixed shelves of an opening split inside (intsplit.js) say where they are,
+      // as ops3d.js places them (covered-bridge-1216: their holes read as having no part behind them).
+      else if (q.inq && q.inq.x !== undefined) put(P(q, [q.inq.x, iT, q.inq.z0], Z, Y, X, 'left', 'right'));
+      else if (q.inq) put(P(q, [q.inq.x0, iT, q.inq.z], X, Y, Z, 'bottom', 'top'));
       else if (/nailer$/.test(nm) && q.jz) { const y0 = q.jy - t / 2; put(P(q, [between(q), y0, q.jz[1]], X, nZ, Y, 'front', 'back')); }
       else if (nm === 'Back' && !angledCorner(c)) put(P(q, [lt + (iW - q.W) / 2, backY, backFullHeight(c, p) ? H - grooveClear(p) - q.L : zIn0 + dBot - (q.L - (zIn1 - zIn0 - dBot - dRear)) / 2], Z, X, Y, 'inside', 'outside'));
       else if (/^Blind corner inside panel/.test(nm) && bp) { const pcs = blindPieces(c, p, t, rails), d = /\(upper\)$/.test(nm) ? pcs[pcs.length - 1] : pcs[0]; if (d) put(P(q, [d.x, iT, midZ(d.z0, d.z1, q.L)], Z, Y, X, 'left', 'right')); }
@@ -150,14 +154,18 @@
     let fi = 0, k = 0;
     const boxes = [], buyHinge = [];
     for (; fi < frontsOrd.length; fi++) {
-      const f = frontsOrd[fi]; if (f.face) { info('angled corner fronts not placed'); continue; } const lbl = f.type === 'door' ? 'Door' : f.type === 'false' ? 'False front' : 'Drawer front';
+      const f = frontsOrd[fi]; if (f.face) { info('angled corner fronts not placed'); continue; }
+      // 0.64.713 (fronts.md 4): named as buildParts names the front's part. A false front riding on a linked drawer or door is
+      // cut as a "Drawer front" or "Door"; looking for "False front" ran past every part after it (11 parts unplaced).
+      const lbl = f.type === 'door' ? 'Door' : f.type === 'false' ? (f.fill === 'rail' ? 'Sink rail' : f.fill === 'stile' ? 'Sink stile' : f.ride !== undefined && f.was === 'drawer' ? 'Drawer front' : f.ride !== undefined && f.was === 'door' ? 'Door' : 'False front') : f.was === 'false' ? 'False front' : 'Drawer front';
       // 0.64.202: a bought drawer front isn't cut, but its drawer box is (Covered Bridge vanity: every runner hole read
       // as having no drawer).
       const { ds } = frontStyle(c, f), buy = ds.source === 'buyout';
-      if (buy) { info('buyout fronts (not cut)'); if (f.type === 'door') { const hg = cabHinge(c); if (hg) hingeHeights(p, f.z1 - f.z0, hg).forEach(h => buyHinge.push(f.z0 + h, f.z0 + h + sh)); } if (f.type !== 'drawer') continue; }
+      if (buy) { info('buyout fronts (not cut)'); if (f.type === 'door') { const hg = cabHinge(c); if (hg) frontHinges(p, f, hg).forEach(h => buyHinge.push(f.z0 + h, f.z0 + h + sh)); } if (f.type !== 'drawer') continue; }
       if (!buy) {
+      const k0 = k;
       while (k < fq.length && !(fq[k].name.startsWith(lbl) && ['door', 'drawerFront', 'frame'].includes(fq[k].kind))) k++;
-      if (k >= fq.length) break;
+      if (k >= fq.length) { k = k0; continue; } // no part for this front: the fronts after it still have theirs
       // This front's parts: one slab (and the insert panels after it), or a stile (left) and everything up to the next one.
       const isF = q => q && q.name.startsWith(lbl) && ['door', 'drawerFront', 'frame'].includes(q.kind);
       const first = fq[k];
@@ -176,13 +184,16 @@
       }
       if (f.type === 'drawer' && !f.face && sl) {
         const bx = drawerBoxAt(c, p, f); if (!bx) continue;
-        const names = ['Drawer side', 'Drawer box front', 'Drawer box back', 'Drawer bottom'], got = {};
+        const names = ['Drawer side', 'Drawer side (L)', 'Drawer side (R)', 'Drawer box front', 'Drawer box back', 'Drawer bottom'], got = {};
         for (const n of names) { const i = fq.findIndex((q, j) => j >= k && q.name === n && !used.has(q)); if (i >= 0) got[n] = fq[i]; }
-        if (!got['Drawer side']) continue;
-        const sd = got['Drawer side'], st = sd.T, y0 = 0, z = bx.z, ow = bx.x1 - bx.x0;
+        // A handed pair (build.js drawerSideHanded) is a left and a right part, the right one drawn from its rear end.
+        const sdR = got['Drawer side'] ? null : got['Drawer side (R)'];
+        if (!got['Drawer side'] && !got['Drawer side (L)']) continue;
+        const sd = got['Drawer side'] || got['Drawer side (L)'], st = sd.T, y0 = 0, z = bx.z, ow = bx.x1 - bx.x0;
         const box = { f, bx, pl: [] };
         box.pl.push(put(P(sd, [bx.x0, y0, z], Y, Z, X, 'outside', 'inside', { box })));
-        box.pl.push(P(sd, [bx.x1, y0 + sd.L, z], nY, Z, nX, 'outside', 'inside', { box, mirror: P(sd, [bx.x1, y0, z], Y, Z, nX, 'outside', 'inside') })); pls.push(box.pl[1]);
+        if (sdR) box.pl.push(put(P(sdR, [bx.x1, y0 + sdR.L, z], nY, Z, nX, 'outside', 'inside', { box, handed: 1 })));
+        else { box.pl.push(P(sd, [bx.x1, y0 + sd.L, z], nY, Z, nX, 'outside', 'inside', { box, mirror: P(sd, [bx.x1, y0, z], Y, Z, nX, 'outside', 'inside') })); pls.push(box.pl[1]); }
         const fr = got['Drawer box front'], bk = got['Drawer box back'], bo = got['Drawer bottom'];
         // Dovetail boxes (vmore.js V4): front and back run the full box width, interlocking with the sides at the corners.
         const dove = (p.drawerBox || 'butt') === 'dovetail' && !bx.full && !DRAWER_BOX_TYPES.some(t2 => t2.v && t2.v === drawerMatT(cabSet(c, 'drawerMatT')).box), fx0 = dove ? bx.x0 : bx.x0 + st;
@@ -308,6 +319,9 @@
     // A pocket door's hinges go on the pocket system (pocket.js), not on the cabinet side.
     const pocketed = !!(c.pocket && c.pocket !== 'off');
     if (!ffr && !pocketed) cups.forEach(cu => {
+      // 0.64.713 (other.md C): a lift-up door hinged at the top (or bottom) has its plates on the cabinet top by the maker's
+      // template (build.js warns so); they are not drilled, so there is nothing to meet here.
+      if (cu.pl.front && /^[TB]$/.test(cu.pl.front.hinge || '')) return;
       const z = cu.E[2], near = plates.filter(h => Math.abs(h.E[2] - z) < 30 / IN);
       if (!near.length) { prob(`${cu.pl.pt.name}: hinge cup at height ${f3(z)} has no mounting plate holes beside it`); return; }
       const xs = [...new Set(near.map(h => h.pl))];
@@ -324,7 +338,8 @@
       if (Math.abs((cu.E[0] - edgeX) * (hinR ? -1 : 1) - (hg.cupEdgeMM + hg.cupDiaMM / 2) / IN) > 0.3 / IN) prob(`${cu.pl.pt.name}: cup is ${mm(Math.abs(cu.E[0] - edgeX))} from the hinge edge`);
     });
     // Every plate hole has a cup in front of it.
-    if (!ffr) plates.forEach(h => { if (!cups.some(cu => Math.abs(cu.E[2] - h.E[2]) < 30 / IN) && !buyHinge.some(z => Math.abs(z - h.E[2]) < 30 / IN)) prob(`${h.pl.pt.name}: hinge plate hole at height ${f3(h.E[2])} with no door hinge there`); });
+    // A corner is placed as a square box with its angled fronts left out, so its plates have no cup to meet here.
+    if (!ffr && !corner) plates.forEach(h => { if (!cups.some(cu => Math.abs(cu.E[2] - h.E[2]) < 30 / IN) && !buyHinge.some(z => Math.abs(z - h.E[2]) < 30 / IN)) prob(`${h.pl.pt.name}: hinge plate hole at height ${f3(h.E[2])} with no door hinge there`); });
 
     // ---- 4. Runners: each drawer box has its runner holes on both sides, at the same spots ----
     boxes.forEach(({ f, bx }) => {
@@ -339,7 +354,8 @@
       const zs = (sl.cabHoles || []).map(hh => bx.z + hh.z / IN);
       left.forEach(h => { if (!zs.some(z => Math.abs(z - h.E[2]) < 0.2 / IN)) prob(`Drawer at ${f3(f.z0)}: runner hole at ${f3(h.E[2])}, box bottom ${f3(bx.z)} wants ${zs.map(f3).join('/')}`); if (h.E[1] > backY - h.r) prob(`Drawer at ${f3(f.z0)}: runner hole ${f3(h.E[1])} from the front is behind the back`); });
       // The box clears the opening and the slide fits the depth.
-      const [z0, z1] = drawerSpan(c, p, f, Math.max(f.z0, zIn0), Math.min(f.z1, zIn1), t, rails);
+      // 0.64.713: the opening behind the front as buildParts sizes the box (a linked drawer's box runs behind its riders, boxZ0..boxZ1).
+      const [z0, z1] = drawerSpan(c, p, f, Math.max(isFinite(f.boxZ0) ? f.boxZ0 : f.z0, zIn0), Math.min(isFinite(f.boxZ1) ? f.boxZ1 : f.z1, zIn1), t, rails);
       if (bx.z + bx.h > z1 - sl.topClearMM / IN + 0.01) prob(`Drawer box at ${f3(f.z0)} is ${f3(bx.z + bx.h - z1)}" too tall for its opening`);
       if (bx.d * 1 + (sl.rearClearMM || 0) / IN > inD + 0.01 && !(sl.minDepthMM && sl.minDepthMM[bx.d] && sl.minDepthMM[bx.d] / IN <= inD + 0.01)) prob(`Drawer slide ${bx.d}" doesn't fit ${f3(inD)}" inside depth`);
     });
@@ -355,7 +371,7 @@
     if (pins.length) {
       const sideL = pins.filter(h => h.pl.pt.name.startsWith('Left side')), sideR = pins.filter(h => h.pl.pt.name.startsWith('Right side'));
       const key = h => f3(h.E[1]) + '/' + f3(h.E[2]);
-      if (sideL.length && sideR.length && !bp) { const a = new Set(sideL.map(key)), q = new Set(sideR.map(key)); const miss = [...a].filter(k => !q.has(k)).concat([...q].filter(k => !a.has(k))); if (miss.length) prob(`Shelf pins: ${miss.length} pin spots on one side with no pin on the other (${miss.slice(0, 4).join(', ')})`); }
+      if (sideL.length && sideR.length && !bp && !corner) { const a = new Set(sideL.map(key)), q = new Set(sideR.map(key)); const miss = [...a].filter(k => !q.has(k)).concat([...q].filter(k => !a.has(k))); if (miss.length) prob(`Shelf pins: ${miss.length} pin spots on one side with no pin on the other (${miss.slice(0, 4).join(', ')})`); }
       const sh = parts.find(q => /^Adjustable shelf/.test(q.name));
       if (sh) {
         const y0 = inD - sh.W, y1 = inD;
@@ -363,7 +379,7 @@
         if (!bp && lay.divX === null && (sh.L > iW - 0.03 || sh.L < iW - 0.2)) prob(`Adjustable shelf ${f3(sh.L)} for ${f3(iW)} inside (${f3(iW - sh.L)}" play)`);
         // Pins in reach of each shelf level: 4 at the same height.
         const lv = {}; pins.forEach(h => { const k = f3(h.E[2]); lv[k] = (lv[k] || 0) + 1; });
-        const full = Object.values(lv).filter(n => n >= 4).length; if (full < sh.qty && !bp && lay.divX === null) prob(`Only ${full} shelf heights have 4 pins, for ${sh.qty} shelves`);
+        const full = Object.values(lv).filter(n => n >= 4).length; if (full < sh.qty && !bp && lay.divX === null && !corner) prob(`Only ${full} shelf heights have 4 pins, for ${sh.qty} shelves`);
       }
     }
 
@@ -372,7 +388,7 @@
     const step = 1 / 32, e = 0.003, hits = [], solidBox = solids.map(aabb), solidIn = solids.map(pl => solidTest(pl, e)); // 0.64.569: once per part, not once per pair or point
     for (let i = 0; i < solids.length; i++) for (let j = i + 1; j < solids.length; j++) {
       const a = solids[i], q = solids[j], A = solidBox[i], B = solidBox[j];
-      if (a.box && a.box === q.box && a.box.dove && [a, q].some(z => z.pt.name === 'Drawer side') && [a, q].some(z => /^Drawer box (front|back)$/.test(z.pt.name))) continue;
+      if (a.box && a.box === q.box && a.box.dove && [a, q].some(z => /^Drawer side( \((L|R)\))?$/.test(z.pt.name)) && [a, q].some(z => /^Drawer box (front|back)$/.test(z.pt.name))) continue;
       const r = [0, 1, 2].map(k => [Math.max(A[k][0], B[k][0]), Math.min(A[k][1], B[k][1])]);
       if (r.some(([lo, hi]) => hi - lo <= e * 2)) continue;
       // A bottom or top cut from a thicker finish sheet takes that much out of the inside height (Ayden: 32nds don't matter).
@@ -395,11 +411,13 @@
       if (cnt) { const vol = cnt * (r[0][1] - r[0][0]) / n[0] * (r[1][1] - r[1][0]) / n[1] * (r[2][1] - r[2][0]) / n[2]; hits.push(`${a.pt.name} and ${q.pt.name} overlap ${f3(vol)} cu in near ${fp(first)}`); }
     }
     hits.forEach(prob);
+    // ---- 6b. Face holes over a recess, an opening or a rabbet cut in the same part (asmHolesOverCuts, below) ----
+    [...new Set(pls.map(pl => pl.pt))].forEach(q => asmHolesOverCuts(q).forEach(prob));
 
     // ---- 7. CNC mirror: the file is flipped exactly when the part's drawing is seen from the face that isn't up ----
     if (opts.cnc !== false && !opts.cncFile) {
       pls.forEach(pl => {
-        const q = pl.pt; if (pl.box && pl === pl.box.pl[1]) return; // second drawer side: same cut part as the first
+        const q = pl.pt; if (pl.box && pl === pl.box.pl[1] && !pl.handed) return; // second drawer side: same cut part as the first
         const cuttable = q.ops.filter(o => o.type === 'bore' || o.type === 'groove' || o.type === 'path');
         const cnt = {}; cuttable.forEach(o => { if (o.face && !o.leg) cnt[o.face] = (cnt[o.face] || 0) + 1; });
         const legFace = (cuttable.find(o => o.leg && o.face) || {}).face;
@@ -426,7 +444,7 @@
       const key = w => w.map(v => f3(Math.round(v * 64) / 64)).join(',');
       pls.forEach(pl0 => {
         let pl = pl0; const q = pl.pt; if (!q.ops.some(o => o.type === 'bore' && o.face)) return;
-        const isR = pl.box && pl === pl.box.pl[1];
+        const isR = pl.box && pl === pl.box.pl[1] && !pl.handed;
         let cp = mine.filter(z => z.name === q.name + (isR ? ' (right)' : ' (left)'));
         // A right drawer side cut as its own (mirror) part is drawn like the left one, seen from its inside.
         if (cp.length && isR) { const pm = pl.mirror; pl = { ...pm, box: pl.box }; H2.filter(h => h.pl.pt === q && h.pl.box === pl.box && h.pl !== pl.box.pl[0]).forEach(h => { const s0 = faceSide(pm, h.o.face); h.plM = pl; h.EM = at(pm, h.o.x, h.o.y, s0 ? pm.T : 0); }); }
@@ -449,3 +467,41 @@
     return out;
   };
 })();
+
+// Buildable audit 2026-12-27 (a #5BS picture frame door's hinge cups sat over its 1/4" recess and broke
+// through the face; a routed glass door's cup sat half in the glass hole). A face hole on one part checked against the
+// part's own pockets, openings (cutouts and through paths) and rabbets: where it reaches one, the wood left there is the
+// thickness less that cut's depth on the other face (none in an opening), and a hole deeper than that breaks through.
+// A hole drilled from the face a cut is on, inside an opening, drills air. Returns the problems as text.
+function asmHolesOverCuts(q) {
+  const ops = q.ops || [], T = q.T, out = [], f3 = v => (Math.round(v * 1000) / 1000).toString();
+  const holes = ops.filter(o => o.type === 'bore' && o.face && !o.through && isFinite(o.x) && isFinite(o.y) && o.dia > 0);
+  if (!holes.length) return out;
+  const segD = (x, y, a, b) => { const dx = b.x - a.x, dy = b.y - a.y, k = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(x - a.x - dx * k, y - a.y - dy * k); };
+  const inPoly = (x, y, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if ((P[i].y > y) !== (P[j].y > y) && x < (P[j].x - P[i].x) * (y - P[i].y) / (P[j].y - P[i].y) + P[i].x) c = !c; return c; };
+  const rectD = (x, y, x0, y0, x1, y1) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1));
+  // Each cut: whether a circle (x, y, r) reaches it, its depth (Infinity through) and face.
+  const cuts = [];
+  ops.forEach(o => {
+    if (o.type === 'pocket' && isFinite(o.w)) cuts.push({ o, depth: o.through ? Infinity : +o.depth || 0, reach: (x, y, r) => rectD(x, y, o.x, o.y, o.x + o.w, o.y + o.h) < r });
+    else if (o.type === 'cutout' && isFinite(o.w)) cuts.push({ o, depth: Infinity, reach: (x, y, r) => rectD(x, y, o.x, o.y, o.x + o.w, o.y + o.h) < r });
+    else if (o.type === 'rabbet' && isFinite(o.w)) { const g = +o.width || 0; cuts.push({ o, depth: +o.depth || 0, reach: (x, y, r) => rectD(x, y, o.x - g, o.y - g, o.x + o.w + g, o.y + o.h + g) < r }); }
+    else if (o.type === 'path' && Array.isArray(o.pts) && o.pts.length > 1 && !o.cleanout) {
+      const P = o.pts, closed = o.closed !== false, dia = +o.dia > 0 ? +o.dia : 0.25, band = o.side === 'center' || !o.side ? dia / 2 : dia;
+      const near = (x, y, r) => P.some((a, i) => (i < P.length - 1 || closed) && segD(x, y, a, P[(i + 1) % P.length]) < r + band);
+      cuts.push({ o, depth: o.through ? Infinity : +o.depth || 0, reach: (x, y, r) => near(x, y, r) || ((o.through || o.pocket) && closed && P.length > 2 && inPoly(x, y, P)) });
+    }
+  });
+  const seen = new Set();
+  holes.forEach(h => cuts.forEach(({ o, depth, reach }) => {
+    if (!(depth > 0) || !reach(h.x, h.y, h.dia / 2)) return;
+    const same = o.face === h.face, left = depth === Infinity ? 0 : Math.max(0, T - depth);
+    let m = null;
+    if (depth === Infinity) m = same ? 'is drilled where the part is cut away' : 'breaks out into the opening';
+    else if (!same && h.depth > left - 1 / 32) m = `is ${f3(h.depth)}" deep where only ${f3(left)}" of wood is left, so it breaks through the face`;
+    if (!m) return;
+    const k = `${h.why || 'hole'}|${o.why || o.type}`; if (seen.has(k)) return; seen.add(k);
+    out.push(`${q.name}: ${h.why || 'hole'} at (${f3(h.x)}, ${f3(h.y)}) over the ${o.why || o.type} ${m}`);
+  }));
+  return out;
+}

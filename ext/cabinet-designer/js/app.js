@@ -427,7 +427,10 @@ function renderPropsBody(el = $('#props')) {
   <div class="psec how">${secHead('hint', 'How to', 'blue')}
     <p><b>Walls:</b> press <kbd>W</kbd> or Draw walls, click each corner, click the first corner to close the room.</p>
     <p><b>Cabinets:</b> drag one from the left onto a wall, or click it in the list and click a wall.</p>
-    <p><b>Keys:</b> <kbd>O</kbd> open or close, <kbd>Del</kbd> remove, <kbd>Ctrl Z</kbd> undo, <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> plan, elevation, 3D. Lengths take 30 1/2, 30.5, 2' 6 1/2", 775mm or 77.5 cm, typed or from a digital tape (Site measure).</p></div>`;
+    <p><b>Keys:</b> <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> plan, elevation, 3D · <kbd>W</kbd> draw walls · <kbd>F</kbd> full screen 3D · <kbd>D</kbd> measure · <kbd>Shift</kbd>-click keeps placing the same cabinet.</p>
+    <p><b>Picked cabinet:</b> <kbd>Enter</kbd> editor · <kbd>O</kbd> open or close · <kbd>H</kbd> rehinge (no hinged cabinet picked: helper on or off) · <kbd>M</kbd> move by a distance · arrows nudge along the wall (plan) · <kbd>Del</kbd> remove.</p>
+    <p><b>Ctrl</b> (Cmd): <kbd>Z</kbd> undo · <kbd>C</kbd> <kbd>X</kbd> <kbd>V</kbd> copy, cut, paste · <kbd>D</kbd> duplicate · <kbd>A</kbd> pick every cabinet.</p>
+    <p>Lengths take 30 1/2, 30.5, 2' 6 1/2", 775mm or 77.5 cm, typed or from a digital tape (Site measure).</p></div>`;
 }
 function wallProps(w) {
   const g = wg(w), cs = S.cabinets.filter(c => c.wall === w.id);
@@ -894,12 +897,16 @@ function shapeAtPt(e) {
     return q.x >= x0 - 0.5 && q.x <= x0 + b.w + 0.5 && -q.y >= (s.elev || 0) - 0.5 && -q.y <= (s.elev || 0) + h + 0.5; });
   return s ? s.id : null;
 }
-// 0.64.598: "More…" in a right-click menu opens the rest of it in place (and keeps the menu on screen).
+// 0.64.598: "More…" in a right-click menu opens the rest of it. 2026-12-27: as a column beside the menu (left of it at the
+// screen's right edge), so the menu itself stays put and nothing in the list is cut off. Tap or click; tap again shuts it.
 document.addEventListener('click', e => {
   const b = e.target.closest && e.target.closest('#ctxmenu .ctxmore-btn'); if (!b) return;
   e.stopPropagation(); const m = $('#ctxmenu'), box = m.querySelector('.ctxmore'); if (!box) return;
-  box.hidden = false; b.remove();
-  const r = m.getBoundingClientRect(); m.style.top = Math.max(8, Math.min(r.top, innerHeight - r.height - 8)) + 'px';
+  if (!box.hidden) { box.hidden = true; b.setAttribute('aria-expanded', 'false'); b.focus({ preventScroll: true }); return; }
+  box.hidden = false; b.setAttribute('aria-expanded', 'true');
+  const r = m.getBoundingClientRect(), br = b.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
+  box.style.left = (r.right + 4 + w <= innerWidth - 8 ? r.right + 4 : Math.max(8, r.left - w - 4)) + 'px';
+  box.style.top = Math.max(8, Math.min(br.top - 4, innerHeight - h - 8)) + 'px';
   const f = box.querySelector('[role=menuitem]'); if (f) f.focus({ preventScroll: true });
 }, true);
 function hideCtx() { const m = $('#ctxmenu'); if (m && !m.hidden) { m.hidden = true; m.classList.remove('splmenu'); } }
@@ -914,17 +921,19 @@ function showCtx(id, x, y) {
   // 0.64.598 (Ayden 2026-12-19: "so many options way too many"): the menu shows only what's used most (editor, open,
   // the top that was clicked, copy/cut/paste/duplicate, delete). Everything else sits under "More", which opens in place.
   const topHere = ui.ctxTop && typeof ctjSideName === 'function' ? (() => { const [k, p] = ui.ctxTop.split('|'), r = countertopRuns().find(q => q.key === k); return r ? `<button role="menuitem" data-act="tsel-pick" data-id="${esc(k)}">Move or size the countertop</button>` + `<button role="menuitem" data-act="ctj-side" data-id="${esc(ui.ctxTop)}">Countertop: ${ctjSideName(r, p).toLowerCase()}</button>` : ''; })() : '';
-  const more = item('light-draw-one', cabStrips(id).some(x => x.where === stripWhereFor(c)) ? 'Remove LED strip' : 'Add LED strip', ` data-kb="${esc((STRIP_SPOTS.find(x => x.v === stripWhereFor(c)) || {}).l || '')}"`) + (cabStrips(id).length ? item('light-copy', 'Copy its lights') : '') + (lightClip && lightClip.length ? item('light-paste', `Paste lights (${lightClip.length})`) : '')
-    + (hasFace(c) ? item('multi-faces', 'Faces…') + item('multi-doors', 'Door style…') + item('multi-panels', 'Door panels (glass…)…') + (typeof showDinsMenu === 'function' ? item('multi-dins', 'Door grills…') : '') : '')
-    + (typeof splitTargets === 'function' && splitTargets(c, null).some(t => t.info) ? item('spl-open', 'Split vertical or horizontal…') : '')
-    + (toeSkinable(c) ? item('toe-toggle', toeSkinIsOn(c) ? 'Toe skin off' : 'Add toe skin') : '')
-    + item('te-start', 'Edit top shape here')
-    + item('q-copyset', 'Copy settings') + (typeof setClip !== 'undefined' && setClip ? item('q-pasteset', 'Paste settings') : '')
-    + (curRoom().add ? '' : item('add-toggle', c.add ? 'Put back in the bid' : 'Mark as addition'))
-    + item('noprice-toggle', c.noPrice ? 'Put back in the price' : 'Not in the price (drawn only)')
-    + (typeof gplCtxItems === 'function' ? gplCtxItems([id]) : '')
-    + (typeof cgCtxItems === 'function' ? cgCtxItems(id) : '')
-    + item('cab-zoom3d', 'Zoom to it in 3D') + item('cab-to-designer', 'Open in Designer');
+  // 2026-12-27: More's items in small groups, so a long list reads at a glance (a group with nothing in it is left out).
+  const grp = (h, html) => html ? `<div class="ctxgrp">${h}</div>${html}` : '';
+  const more = grp('Fronts', (hasFace(c) ? item('multi-faces', 'Faces…') + item('multi-doors', 'Door style…') + item('multi-panels', 'Door panels (glass…)…') + (typeof showDinsMenu === 'function' ? item('multi-dins', 'Door grills…') : '') : '')
+      + (typeof splitTargets === 'function' && splitTargets(c, null).some(t => t.info) ? item('spl-open', 'Split vertical or horizontal…') : ''))
+    + grp('Lights', item('light-draw-one', cabStrips(id).some(x => x.where === stripWhereFor(c)) ? 'Remove LED strip' : 'Add LED strip', ` data-kb="${esc((STRIP_SPOTS.find(x => x.v === stripWhereFor(c)) || {}).l || '')}"`) + (cabStrips(id).length ? item('light-copy', 'Copy its lights') : '') + (lightClip && lightClip.length ? item('light-paste', `Paste lights (${lightClip.length})`) : ''))
+    + grp('Bid and price', (curRoom().add ? '' : item('add-toggle', c.add ? 'Put back in the bid' : 'Mark as addition'))
+      + item('noprice-toggle', c.noPrice ? 'Put back in the price' : 'Not in the price (drawn only)')
+      + (typeof gplCtxItems === 'function' ? gplCtxItems([id]) : ''))
+    + grp('Pick, copy, go to', (toeSkinable(c) ? item('toe-toggle', toeSkinIsOn(c) ? 'Toe skin off' : 'Add toe skin') : '')
+      + item('te-start', 'Edit top shape here')
+      + item('q-copyset', 'Copy settings') + (typeof setClip !== 'undefined' && setClip ? item('q-pasteset', 'Paste settings') : '')
+      + (typeof cgCtxItems === 'function' ? cgCtxItems(id) : '')
+      + item('cab-zoom3d', 'Zoom to it in 3D') + item('cab-to-designer', 'Open in Designer'));
   m.innerHTML = `<div class="ctxhead">${esc(LBL[id] || '')} · ${esc(c.name)}</div>`
     + item('ed-open', 'Cabinet editor', ' data-kb="Double-click"') + (typeof isHood === 'function' && isHood(c) ? item('hood-open', 'Hood maker…') : '')
     + (openable(c) && ui.ctxHit && ui.ctxHit.id === id && ui.ctxHit.keys ? item('open-front', ui.open[id] && frontPartOn(id, ui.ctxHit.keys[0]) ? 'Close this front' : 'Open this front', ` data-keys="${esc(ui.ctxHit.keys.join(' '))}" data-all="${esc((ui.ctxHit.all || []).join(' '))}"`) : '')
@@ -1241,7 +1250,7 @@ document.addEventListener('click', e => {
     // Phone the light one.
     case 'walkexp': {
       const m = $('#ctxmenu'), b = $('[data-act=walkexp]'), r = b ? b.getBoundingClientRect() : { left: 200, bottom: 120 };
-      m.innerHTML = `<div class="ctxhead">Walk file for…</div><button role="menuitem" data-act="walkexp-pc" title="Full detail: Blum hinges, guides and locks, the outside view, shadows and soft shading">${icon('monitor')}Computer (full detail)</button><button role="menuitem" data-act="walkexp-phone" title="Light: simple hardware, no outside view, made for a phone's smaller graphics. On an iPhone or iPad they save it to Files and open it in Safari at ${esc(VIEWER_URL)} (Mail and Files only preview it; the file's preview says how)">${icon('phone')}Phone (light)</button><button role="menuitem" data-act="walkexp-fast" title="Best performance: the quickest file, for phones, iPads and slow computers. Light like the phone file with smaller pictures, and it opens with baked light (lamps worked out once, no lamp shadows drawn while walking or opening doors), one pixel per screen pixel, no soft shading or mirror reflections. The Walk bar's Baked light button still turns live light back on.">${icon('sparkle')}Best performance (fastest)</button>`
+      m.innerHTML = `<div class="ctxhead">Walk file for…</div><button role="menuitem" data-act="walkexp-pc" title="Best detail, needs a good computer">${icon('monitor')}Computer (full detail)</button><button role="menuitem" data-act="walkexp-phone" title="For phones and tablets">${icon('phone')}Phone (light)</button><button role="menuitem" data-act="walkexp-fast" title="Fastest: any phone, iPad or slow computer">${icon('sparkle')}Best performance (fastest)</button>`
         // 0.64.500 (Ayden 2026-12-16): the file for interior designers. View only: look around, walk, lights, time of day,
         // Photo render and Blender, in LARKUL Viewer (the web link or the Windows app). No prices, parts or settings.
         + `<div class="ctxhead">Interior designer</div><button role="menuitem" data-act="walkexp-designer" title="A .cdview file they open in LARKUL Viewer (${esc(VIEWER_URL)} or the Windows app): look around, walk, lights, time of day, Photo render and Blender. View only: no prices, parts or settings go in.">${icon('user')}Send to designer (view only)</button><button role="menuitem" data-act="dk-notes-in" title="Bring in the .cdnotes file a designer sent back from their designer file: their notes and color picks, each to show, accept or reject (Room tab › Designer)">${icon('upload')}Designer notes in…</button>`
@@ -1631,7 +1640,7 @@ document.addEventListener('click', e => {
     case 'door-split': { const [dir, ri, ci] = id.split(':'), d = S.doorStyles.find(x => x.id === ui.doorSel); if (!d) break; mutate(() => doorSplit(d, dir, +ri, +ci)); ui.doorPick = { k: 'mid' + dir, i: dir === 'rail' ? +ri : +ci }; renderDoors(); break; }
     case 'door-join': { const [dir, i] = id.split(':'), d = S.doorStyles.find(x => x.id === ui.doorSel); if (!d) break; mutate(() => doorJoin(d, dir, +i)); ui.doorPick = null; renderDoors(); break; }
     case 'door-prev': ui.doorPrev = id; if (id === 'custom' && !ui.doorCW) { ui.doorCW = 15; ui.doorCH = 30; } renderDoors(); break;
-    case 'param-fold': ui.paramFold = { ...(ui.paramFold || {}), [id]: !(ui.paramFold || {})[id] }; try { localStorage.setItem(KEY + '.paramFold', JSON.stringify(ui.paramFold)); } catch (_) {} render(); if (ui.quick) renderQuick(); break;
+    case 'param-fold': ui.paramFold = { ...(ui.paramFold || {}), [id]: el.getAttribute('aria-expanded') === 'true' }; try { localStorage.setItem(KEY + '.paramFold', JSON.stringify(ui.paramFold)); } catch (_) {} render(); if (ui.quick) renderQuick(); break;
     case 'door-fold': ui.doorFold = { ...(ui.doorFold || {}), [id]: !doorSecShut(id) }; try { localStorage.setItem(KEY + '.doorFold', JSON.stringify(ui.doorFold)); } catch (_) {} renderDoors(); break;
     case 'door-cat': ui.doorShut = { ...(ui.doorShut || {}), [id]: !(ui.doorShut || {})[id] }; renderDoors(); break;
     case 'door-3d': ui.door3d = !ui.door3d; renderDoors(); break;

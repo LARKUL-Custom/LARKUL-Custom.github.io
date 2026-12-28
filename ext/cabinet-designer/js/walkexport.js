@@ -390,7 +390,8 @@ function wxPlayerCode(lib) {
   const dz = lib.photo ? [lib.photo, lib.ex3, wallPt.toString(), `const WXD_PT = ${JSON.stringify(lib.pt)};\nconst BLEND_ADDON = ${JSON.stringify(lib.addon || '')};\n${WXD_SHIM}`, ...(typeof wxdKit === 'function' ? [dkLab, dkPalette, dkNear, dkRoles, wxdKit].map(f => f.toString()) : [])] : [];
   const fns = [Viewer3D, progExt3, progPrep3, progReady3, progGate3, texWarm3, shadowKeep3, hwCull3, lightRig3, lightRigOff3, keepLooks3, sunTurn, landSun, pocketMove, wg, roomViewDir, hwLinkSet, hwFollow, softMove].map(f => f.toString()).join('\n');
   const consts = `const BEVEL3 = ${JSON.stringify(BEVEL3)};\nconst surfLate3 = new WeakMap(), surfOf3 = ${surfOf3.toString()};\nconst ease = ${ease.toString()};\nconst CASE = ${JSON.stringify(CASE)};\nconst fixtInner = ${fixtInner.toString()};\n${doorType.toString()}\n${doorHasLeaf.toString()}\nconst fixtList = () => S.fixtures || [];\nconst fixtById = id => fixtList().find(f => f.id === id);\n`;
-  return [lib.three, lib.orbit, lib.icons, WX_SHIM, lib.real, consts, fns, lib.walk, ...dz, wxPlayer.toString(), 'wxPlayer(WXDATA);'].join('\n;\n');
+  // 0.64.711: the code ends by telling the file's opener (WX_BOOT) it is ready; WX_BOOT starts it once the rooms are unpacked.
+  return [lib.three, lib.orbit, lib.icons, WX_SHIM, lib.real, consts, fns, lib.walk, ...dz, wxPlayer.toString(), 'window.WXGO = function () { wxPlayer(WXDATA); }; if (window.WXREADY) window.WXREADY();'].join('\n;\n');
 }
 async function wxFile(rooms, scenes, ctx) {
   const [three, orbit, icons, walk, real, logo, bake] = await Promise.all([wxText('vendor/three.min.js'), wxText('vendor/OrbitControls.js'), wxText('js/icons.js'), wxText('js/walk3d.js'), wxText('js/real3d.js'), wxDataUrl('img/logo.png'), wxText('js/walkbake.js')]);
@@ -405,9 +406,14 @@ async function wxFile(rooms, scenes, ctx) {
     rooms,
     scene: { metadata: { version: 4.5, type: 'Object', generator: 'Cabinet Designer walk file' }, geometries: vals(meta.geometries), materials: vals(meta.materials), textures: vals(meta.textures), images: vals(meta.images), object: { uuid: THREE.MathUtils.generateUUID(), type: 'Group', matrix: new THREE.Matrix4().toArray(), children: scenes } },
   };
-  const enc = new TextEncoder(), code = enc.encode(wxPlayerCode({ three, orbit, icons, walk: walk + '\n;\n' + bake, real, ...(dz ? { photo: dz[0], ex3: dz[1], pt: dz[2], addon: dz[3] } : {}) })), json = enc.encode(JSON.stringify(data));
-  const head = new Uint32Array([code.length, json.length]), pad = new Uint8Array((4 - (8 + code.length + json.length) % 4) % 4);
-  const gz = await wxGzip([head, code, json, pad, ...ctx.chunks]);
+  const enc = new TextEncoder(), code = wxScriptSafe(wxPlayerCode({ three, orbit, icons, walk: walk + '\n;\n' + bake, real, ...(dz ? { photo: dz[0], ex3: dz[1], pt: dz[2], addon: dz[3] } : {}) })), json = enc.encode(JSON.stringify(data));
+  // 0.64.711 (Ayden 2026-12-26: "it's telling everybody it's a virus ... I want a file they can download that doesn't look
+  // like a virus"): the code used to ride gzipped in the packed block and was unpacked into a new script when opened.
+  // Hidden code that unpacks itself and runs is how virus emails sneak past scanners ("HTML smuggling"), so mail, Drive
+  // and antivirus flagged the file. The code now sits in the file as plain script anyone can read (id wxc, after
+  // WX_BOOT); the packed block holds only the rooms (data, never run). Its head keeps the code length, now 0.
+  const head = new Uint32Array([0, json.length]), pad = new Uint8Array((4 - (8 + json.length) % 4) % 4);
+  const gz = await wxGzip([head, json, pad, ...ctx.chunks]);
   const b64 = await new Promise(res => { const f = new FileReader(); f.onload = () => res(String(f.result).split(',')[1]); f.readAsDataURL(gz); });
   const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   // 0.64.355 (Ayden 2026-12-11: "can it detect when its opened without downloading it and just tell them they need to
@@ -430,8 +436,11 @@ async function wxFile(rooms, scenes, ctx) {
 <script>${WX_EARLY}</script>
 <img id="wxlogo" src="${logo}" alt="" hidden>
 <script id="wxd" type="application/octet-stream">${b64}</script>
-<script>${WX_BOOT}</script></body></html>`;
+<script>${WX_BOOT}</script>
+<script id="wxc">${code}</script></body></html>`;
 }
+// 0.64.711: the player code goes in the page as a plain script, so nothing in it may end the script tag early.
+function wxScriptSafe(code) { return code.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '\\x3C!--'); }
 // 0.64.607 (Ayden 2026-12-19: "a tiny loading screen with my logo on the front ... so they know their walkthrough is
 // loading"): runs as soon as the browser reaches it, before it reads the packed block (megabytes, seconds on a phone),
 // so a downloaded file shows the logo card saying it is opening from the first moment instead of "Please download this
@@ -476,10 +485,12 @@ const WX_BOOT = `(async function () {
     t = null; msg('Unpacking the rooms…');
     var buf = await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
     msg('Building the 3D…'); await new Promise(function (r) { requestAnimationFrame(function () { setTimeout(r, 0); }); });
-    var head = new Uint32Array(buf, 0, 2), dec = new TextDecoder(), code = dec.decode(new Uint8Array(buf, 8, head[0]));
+    var head = new Uint32Array(buf, 0, 2), dec = new TextDecoder();
     var json = JSON.parse(dec.decode(new Uint8Array(buf, 8 + head[0], head[1]))), at = 8 + head[0] + head[1]; at += (4 - at % 4) % 4;
     window.WXDATA = { data: json, bin: buf.slice(at) };
-    var el = document.createElement('script'); el.textContent = code; document.body.appendChild(el);
+    // 0.64.711: the player is the plain script after this one (id wxc); it may still be loading on a slow phone.
+    if (!window.WXGO) await new Promise(function (r) { window.WXREADY = r; });
+    window.WXGO();
   } catch (e) { fail(e && e.message || e, e); }
 })();`;
 
@@ -541,7 +552,7 @@ function wxShrinkTex(t, max) {
 // day, and the app's own Photo render and Blender export (js/photo.js and js/export3d.js, carried whole). These answer
 // the names those two use from the app.
 const WXD_SHIM = `
-S.job = { name: (WXDATA.data && WXDATA.data.name) || 'Job' };
+S.job = { get name() { return (window.WXDATA && WXDATA.data && WXDATA.data.name) || 'Job'; } };
 function inHub() { return false; }
 function lightsOffNow() { return typeof WALK === 'object' && !!WALK.dark; }
 function noDayNow() { return !!WXP.noDay; }
@@ -633,6 +644,7 @@ function wxPlayer(W) {
   // something changes; no lamp shadows. Pictures at most 1024 px. Add ?safe=1 to the link to try it on a computer,
   // ?safe=0 to turn it off on a phone.
   const qs = new URLSearchParams(location.search), force = qs.get('safe');
+  WXP.debug = qs.get('debug') === '1';
   WXP.phone = force === '1' ? true : force === '0' ? false : !!D.phone || matchMedia('(pointer: coarse)').matches || Math.min(screen.width, screen.height) < 600;
   // 0.64.641: the Best performance file runs this mode on every device (?safe=0 still turns it off).
   if (D.fast && force !== '0') WXP.phone = true;
@@ -654,6 +666,8 @@ function wxPlayer(W) {
   // and a smaller picture stretched to the screen; about 8 times quicker there. ?lite=1 forces it, ?lite=0 never.
   const soft = (() => { try { const gl = v.renderer.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info'); const n = String(x ? gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)); return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(n) ? n : ''; } catch (_) { return ''; } })();
   WXP.soft = soft;
+  // 0.64.710: ?debug=1 shows what draws the 3D (the graphics card's name, or that the browser draws without it).
+  if (WXP.debug) { let n = soft; try { const gl = v.renderer.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info'); n = n || String(x ? gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)); } catch (_) { } wxLog('Drawing with: ' + n + (soft ? ' (no graphics card: hardware acceleration is off or refused)' : '')); }
   const liteQ = qs.get('lite'), mats = new Map();
   const plain = m => {
     if (!m || !(m.isMeshStandardMaterial)) return m;
@@ -697,23 +711,27 @@ function wxPlayer(W) {
     if (phone) { AO.on = false; r.shadowMap.autoUpdate = false; return; }
     const now = performance.now(), moving = now - movedAt() < 200, anim = typeof openAnim !== 'undefined' && !!openAnim;
     const w = v.host.clientWidth, h = v.host.clientHeight; if (!w || !h) return;
-    const lv = moveQ3(D2.q, moving, now, soft ? MOVE_Q.length - 1 : 4);
-    // No graphics card: the moving picture starts at about 640 px wide, as before.
-    const pr = moving ? Math.min(D2.full, soft ? 640 / w : D2.full) * MOVE_Q[lv].s : D2.full;
+    // 0.64.710 (Ayden 2026-12-25, Chrome on his home PC: "the full detail one gets so blurry when moving is actually
+    // sickening"): the picture never gets smaller or softer while moving, on any computer; the same picture moving and
+    // still. A browser drawing without its graphics card (soft) leaves out the soft shade all the time instead, so its
+    // look doesn't change when you stop.
+    const pr = D2.full;
     if (Math.abs(r.getPixelRatio() - pr) > 0.001) { r.setPixelRatio(pr); r.setSize(w, h, false); }
-    v.aoMove = moving ? moveAO3(lv, soft) : '';
+    v.aoMove = soft ? 'off' : '';
     r.shadowMap.autoUpdate = false;
     // 0.64.454: a door or drawer moving redraws the shadows a light or two a frame (walkShadowsSoon), not all every frame.
-    if (anim) walkShadowsSoon(v); else if (v.shDirty !== false) r.shadowMap.needsUpdate = true;
-    v.shDirty = false;
-    // The full picture a moment after the last move.
-    if (moving) { clearTimeout(D2.t); D2.t = setTimeout(() => v.requestRender(true), 230); }
+    // 0.64.712: and the frame after it stops too (walking: the kept shadows, walkShCacheStep, finish it), not every light's
+    // shadow at once (that frame drew the house once per light: the hitch at the end of every opening).
+    if (anim || (D2.anim && v.walk)) walkShadowsSoon(v); else if (v.shDirty !== false) r.shadowMap.needsUpdate = true;
+    v.shDirty = false; D2.anim = anim;
+    // 0.64.712: no full picture a moment after the last move: since 0.64.710 it is the same picture moving and still.
   };
   // A picture that takes over 1.5 s to draw is noted on screen (what the phone was doing helps find what froze it).
   const draw0 = v.draw.bind(v);
   v.draw = function () {
     const t0 = performance.now(); draw0(); const dt = performance.now() - t0;
-    if (dt > 1500 && WXP.shownOnce && (phone || now0() - movedAt() < 200)) wxLog(`A picture took ${(dt / 1000).toFixed(1)} s to draw (${WALK.on ? 'walking' : 'looking around'}${typeof openAnim !== 'undefined' && openAnim ? ', opening' : ''}).`);
+    // 0.64.710: noted for us only (?debug=1 on the link); a client never sees a red bar about a slow picture.
+    if (dt > 1500 && WXP.debug && WXP.shownOnce && (phone || now0() - movedAt() < 200)) wxLog(`A picture took ${(dt / 1000).toFixed(1)} s to draw (${WALK.on ? 'walking' : 'looking around'}${typeof openAnim !== 'undefined' && openAnim ? ', opening' : ''}).`);
   };
   const now0 = () => performance.now();
   if (liteQ === '1') wxLite('asked');
@@ -754,7 +772,12 @@ function wxPlayer(W) {
   const say = t => { const m = document.getElementById('wxmsg'); if (m) m.textContent = t; };
   new THREE.ObjectLoader().parseAsync(D.scene).then(all => {
     // 0.64.450: the pieces that never move joined into one per look (walkBatch, walk3d.js), before the rooms are listed.
+    // 0.64.712: a room on its own is packed without a room group (its parts straight in the look's group): the look's
+    // group stands in for it while joining, so the still parts along each wall join too (walkBatchWide), as in a house.
+    const solo = all.children.filter(g => !g.children.some(c => c.userData.room));
+    solo.forEach(g => { g.userData.room = 'wx:' + g.userData.scene; });
     try { WXP.batch = walkBatch(all); } catch (e) { wxLog('Could not join pieces: ' + (e && e.message || e)); }
+    finally { solo.forEach(g => { g.children.forEach(c => { if (c.userData.wide) delete c.userData.room; }); delete g.userData.room; }); }
     all.children.forEach(g => { WXP.scenes[g.userData.scene] = g.children.slice(); });
     // 0.64.57: spot lights aimed where they were in the app.
     all.traverse(x => { const t = x.userData.tgt; if (x.isSpotLight && t && x.parent) { x.target.position.fromArray(t); x.parent.add(x.target); } });
@@ -808,7 +831,7 @@ function wxPlayer(W) {
   // Doors and drawers open with the same moves as Cabinet Designer, using the swing each one was given there.
   window.wxAnimateOpen = () => {
     if (openAnim) return;
-    let last = performance.now();
+    let last = performance.now(), first = true;
     const step = now => {
       const dt = Math.min(0.05, (now - last) / 1000); last = now; let moving = false;
       new Set([...Object.keys(openT), ...Object.keys(ui.open)]).forEach(id => {
@@ -828,11 +851,13 @@ function wxPlayer(W) {
         else o.position.z = ease(t) * op.travel;
         hwFollow(o);
       });
-      v.requestRender();
+      // 0.64.712: after the first frame, a move only (as the app's animateOpen): no look or light check each frame.
+      v.requestRender(first ? undefined : 'move'); first = false;
       moving = moving || frontShownT.moving;
       openAnim = moving ? requestAnimationFrame(step) : 0;
-      // Safe mode draws shadows only on a change: once the door or drawer stops.
-      if (!moving) v.renderer.shadowMap.needsUpdate = true;
+      // Safe mode draws shadows only on a change: once the door or drawer stops. Full look while walking: the shadows
+      // still due finish a light or two a frame (beforeDraw, walkShadowsSoon).
+      if (!moving) { if (phone || !v.walk) v.renderer.shadowMap.needsUpdate = true; else walkShadowsSoon(v); }
     };
     openAnim = requestAnimationFrame(step);
   };

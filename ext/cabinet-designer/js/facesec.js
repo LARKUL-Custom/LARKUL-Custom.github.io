@@ -478,9 +478,11 @@ function fsPanel(c, s) {
       ${mw ? '' : `<label><input type="checkbox" data-act-change="fs-lock" data-id="${key}:h"${hLocked ? ' checked' : ''}> Lock height</label>`}</div></fieldset>`;
   // 0.64.596 (Ayden 2026-12-19: "adjustment options to extend the door size in directions"): move each edge of the
   // section's fronts out (or in, less than 0) past the layout; frontExtend in build.js applies it everywhere.
-  const ext = lf.type === 'open' || fsApFront(c) ? '' : `<fieldset class="fs-size fs-ext"><legend>Extend ${lf.type === 'drawer' ? 'drawer front' : lf.type === 'false' ? 'false front' : n > 1 ? 'doors' : 'door'}</legend>
+  // Folded shut while every edge is 0 (almost always), so the panel stays short; the summary names the moved edges.
+  const extOn = FRONT_EXT.filter(([k]) => +lf[k]), extWhat = lf.type === 'drawer' ? 'drawer front' : lf.type === 'false' ? 'false front' : n > 1 ? 'doors' : 'door';
+  const ext = lf.type === 'open' || fsApFront(c) ? '' : `<details class="fs-size fs-ext"${extOn.length ? ' open' : ''}><summary>Extend ${extWhat}: <span class="muted">${extOn.length ? extOn.map(([k, l]) => `${l} ${fmtLen(+lf[k], 1)}`).join(', ') : 'none'}</span></summary>
       <div class="fs-extg">${FRONT_EXT.map(([k, l]) => `<label><span>${l}</span>${fctl(REF, k, +lf[k] || 0, 'len', { label: `Extend ${l.toLowerCase()}` })}</label>`).join('')}</div>
-      ${f0 && f0.ext ? `<div class="note show">Front ${fmtLen(f0.x1 - f0.x0, 1)} × ${fmtLen(f0.z1 - f0.z0, 1)}${n > 1 ? ' (first)' : ''}. Less than 0 pulls the edge in.</div>` : '<div class="note show">How far each edge goes past the layout. Less than 0 pulls it in.</div>'}</fieldset>`;
+      ${f0 && f0.ext ? `<div class="note show">Front ${fmtLen(f0.x1 - f0.x0, 1)} × ${fmtLen(f0.z1 - f0.z0, 1)}${n > 1 ? ' (first)' : ''}. Less than 0 pulls the edge in.</div>` : '<div class="note show">How far each edge goes past the layout. Less than 0 pulls it in.</div>'}</details>`;
   const split = `<div class="fs-split"><span>Split</span>
       <button class="btn sm icon-only" data-act="fs-split" data-id="${key}:h" title="Split section ${s.letter} top and bottom">${icon('hsplit')}</button>
       <button class="btn sm icon-only" data-act="fs-split" data-id="${key}:v" title="Split section ${s.letter} side by side">${icon('vsplit')}</button>
@@ -568,7 +570,7 @@ function fsInteriorTab(c) {
   return `<div class="fs-tab">
     <div class="fs-work">${draw}${panel}</div>${lib}
     ${bottom}
-    <div class="fs-status">${isPhone() ? 'Tap' : 'Click'} an opening to pick it. Drag a shelf or partition to move it. Click Inserts to add roll-outs, bins and more.</div></div>`;
+    <div class="fs-status">${isPhone() ? 'Tap' : 'Click'} an opening to pick it, then add shelves or an insert on the right, or make it Empty. Drag a shelf or partition to move it.</div></div>`;
 }
 // The panel right of the inside drawing for the picked opening.
 function fsIntPanel(c, key, z, L) {
@@ -580,12 +582,14 @@ function fsIntPanel(c, key, z, L) {
     const lf = fsLeaf(c, key), k = z.k | 0;
     return `<aside class="fs-panel">${head}
       <div class="fs-row"><span>Adjustable shelves</span><div class="fs-step"><button class="btn sm icon-only" data-act="fs-shelf" data-id="${key}:-1" aria-label="One shelf less"${k ? '' : ' disabled'}>−</button><b>${k}</b><button class="btn sm icon-only" data-act="fs-shelf" data-id="${key}:1" aria-label="One shelf more">+</button></div></div>
+      ${typeof intEmptyBtn === 'function' ? `<div class="fs-adds">${intEmptyBtn(c, key)}</div>` : ''}
       ${lf && lf.shelves !== undefined && lf.shelves !== '' ? `<button class="btn sm" data-act="fs-shelf" data-id="${key}:auto" title="Let the shelf count follow the opening's height">Auto count</button>` : '<div class="note show">Shelf count follows the opening height. + or − sets it.</div>'}
       <div class="note show">This opening is beside another one, with a partition between them. Roll-outs and other inserts go in full-width openings.</div></aside>`;
   }
   const i = +key, add = (k, label) => `<button class="btn sm fs-add" data-act="int-add" data-id="${k}" title="Add ${label.toLowerCase()} to opening ${esc(L[key] || '')}">${intPic(k)}${label}</button>`;
   return `<aside class="fs-panel">${head}${typeof inSplitBox === 'function' ? inSplitBox(c, key) + inSizeBox(c, key, w, h) : ''}
-    <div class="fs-adds"><span class="eyebrow">Add</span>${add('shelf', 'Adjustable shelf')}${i < c.rows.length - 1 ? add('fixed', 'Fixed shelf') : ''}${add('rollout', 'Roll-out')}${add('traydiv', 'Tray dividers')}${add('rod', 'Closet rod')}${add('separator', 'Separator')}</div>
+    <div class="fs-adds"><span class="eyebrow">Add</span>${typeof intEmptyBtn === 'function' ? intEmptyBtn(c, i) : ''}${add('shelf', 'Adjustable shelf')}${i < c.rows.length - 1 ? add('fixed', 'Fixed shelf') : ''}${add('rollout', 'Roll-out')}${add('traydiv', 'Tray dividers')}${add('rod', 'Closet rod')}${add('separator', 'Separator')}</div>
+    ${typeof intPickSelect === 'function' ? intPickSelect(c, i) : ''}
     ${intContents(c, i)}${intWhole(c)}</aside>`;
 }
 

@@ -124,11 +124,13 @@ function ops3dPlace(c) {
     }
     if (f.type === 'drawer' && sl && typeof drawerBoxAt === 'function') {
       const bx = drawerBoxAt(c, p, f); if (!bx) continue;
-      const got = {}; ['Drawer side', 'Drawer box front', 'Drawer box back', 'Drawer bottom'].forEach(n => { const i = fq.findIndex((q, j) => j >= k && q.name === n && !used.has(q)); if (i >= 0) got[n] = fq[i]; });
-      const sd = got['Drawer side']; if (!sd) continue;
+      const got = {}; ['Drawer side', 'Drawer side (L)', 'Drawer side (R)', 'Drawer box front', 'Drawer box back', 'Drawer bottom'].forEach(n => { const i = fq.findIndex((q, j) => j >= k && q.name === n && !used.has(q)); if (i >= 0) got[n] = fq[i]; });
+      // A handed pair (build.js drawerSideHanded): the right one is its own part, drawn from its rear end.
+      const sd = got['Drawer side'] || got['Drawer side (L)'], sdR = got['Drawer side'] ? sd : got['Drawer side (R)'] || sd; if (!sd) continue;
       const st = sd.T, z = bx.z, ow = bx.x1 - bx.x0, y0 = D - bx.front;  // the box's front edge, back from the sides' front
       put(P(sd, [bx.x0, y0, z], Y, Z, X, 'outside', 'inside', { front: f, box: 1 }));
-      pls.push(P(sd, [bx.x1, y0 + sd.L, z], nY, Z, nX, 'outside', 'inside', { front: f, box: 1 }));
+      if (sdR !== sd) put(P(sdR, [bx.x1, y0 + sdR.L, z], nY, Z, nX, 'outside', 'inside', { front: f, box: 1 }));
+      else pls.push(P(sd, [bx.x1, y0 + sd.L, z], nY, Z, nX, 'outside', 'inside', { front: f, box: 1 }));
       const fr = got['Drawer box front'], bk = got['Drawer box back'], bo = got['Drawer bottom'];
       const dove = (p.drawerBox || 'butt') === 'dovetail' && !bx.full && !DRAWER_BOX_TYPES.some(t2 => t2.v && t2.v === drawerMatT(cabSet(c, 'drawerMatT')).box), fx0 = dove ? bx.x0 : bx.x0 + st;
       if (fr) put(P(fr, [fx0, y0, z], X, Z, Y, 'front', 'inside', { front: f, box: 1 }));

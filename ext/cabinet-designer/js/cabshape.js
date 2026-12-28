@@ -86,11 +86,16 @@ function cabShapedBox(c, p, t, bt, tk, sideBottom, dd = 0) {
     // Front stretcher sits at the front of what is left at the top (behind a farm sink apron), and pieces under 3" are left out; the rear one stays at the back, full width.
     const zs = longest(polySpans(so, 'y', H - t / 2));
     if (zs) {
+      // 2026-12-27 (shaped audit #3): the rear stretcher sits where the plain box puts it. When it runs out to the back
+      // edge with the back in a groove in it (rearStretcherAt), it was still put in front of the back, so its groove
+      // fell off it and the back ran into it.
+      const ra = rearStretcherAt(p, D, D - p.backInset - bt, bt), rb = p.backInset + bt, rz = ra ? [0, sw] : [rb, rb + sw];
+      // The front one never runs over the rear one (a sloped top left both on the same 1 1/2" at the back).
       const before = out.stretchers.length;
-      flat(H - t / 2, out.stretchers, [Math.max(zs[0], zs[1] - sw), zs[1]]);
+      flat(H - t / 2, out.stretchers, [Math.max(zs[0], zs[1] - sw, rz[1]), zs[1]]);
       out.stretchers.slice(before).forEach(s => { s.name = 'Front stretcher'; });
-      const rb = p.backInset + bt, n0 = out.stretchers.length;
-      flat(H - t / 2, out.stretchers, [rb, rb + sw], true);
+      const n0 = out.stretchers.length;
+      flat(H - t / 2, out.stretchers, rz, true);
       out.stretchers.slice(n0).forEach(s => { s.name = 'Rear stretcher'; });
     }
   } else flat(H - t / 2, out.top);
@@ -141,7 +146,8 @@ function edgeJoin(c, parts, k) {
     const plain = { ...J, fastener: ['tabslot', 'ledge', 'route'].includes(J.fastener) ? 'holes' : J.fastener }, fem = [], sp = edgePanelSpan(c, e, t);
     const keep = { a: jx.a, b: jx.b, type: jx.type, side: jx.side, off: jx.off };
     [['Bottom', 'bottom', zIn0 - t / 2], ['Top', 'top', zIn1 + t / 2]].forEach(([name, type, z]) => {
-      if (!parts.some(q => mine(q) && (q.name === name || q.name.startsWith(name + ' ')))) return;
+      // (a Top nailer is not a top: 2026-12-27, a stretcher base's end panel got dowels for a top it doesn't have)
+      if (!parts.some(q => mine(q) && (q.name === name || new RegExp(`^${name} \\d+$`).test(q.name)))) return;
       jx.a = 0; jx.b = sp.L; jx.type = type; jx.side = null; jx.off = 0; jx.zr = undefined;
       jtFasten(plain, fem, null, 0, 'W1', jtSpots(plain, type, 0, sp.L, spots, t).map(y => ({ x: r3(z - sh), y: r3(y), m: y })), `${J.name} (${name.toLowerCase()})`, jx);
     });
@@ -157,8 +163,13 @@ function edgeJoin(c, parts, k) {
       // how much shorter the side is, which only holds for a side cut short at the front: on 45° and 90° corners the side is
       // short at the BACK (the 6" angled back), so the return end's 6 dowel holes were drilled 5 1/4" off the side.
       const ff = typeof faceFrame === 'function' ? faceFrame(c) : null, boxFront = c.d - (ff ? ff.thick : 0);
-      const front = q ? Math.min(boxFront, Math.max(q.a.y, q.b.y)) : boxFront;
-      const inY = r3((front - (e.a.y + e.b.y) / 2) + t / 2);
+      // 2026-12-27 (shaped audit #4): the side's front is where the shaped side really ends (cabShapedBox cuts it square at
+      // its middle, so on an angled end it is past the corner of the top shape), and the dowels go in the middle of where
+      // the panel's end and the side are both solid. The panel there runs from the edge line (s, where its span ends) in by
+      // its thickness measured along the side (more on an angled edge). The middle of the edge only holds for a square
+      // return; on the angled end of a clipped cabinet the 6 dowels went 5 5/8" in front of the side.
+      const sp0 = k.box && k.box.of.get(side), front = Math.min(boxFront, sp0 ? polyBox(sp0.poly).x1 : q ? Math.max(q.a.y, q.b.y) : boxFront);
+      const ny = Math.max(0.1, Math.abs(e.n.y)), lo = s.y - t / ny, hi = Math.min(s.y, front), inY = r3(front - (hi > lo ? (lo + hi) / 2 : s.y - t / 2 / ny));
       jx.a = undefined; jx.b = undefined; jx.type = 'divider'; jx.side = null; jx.off = 0; jx.zr = undefined;
       jtFasten(Jp, f2, null, 0, 'W1', jtSpots(Jp, 'divider', zIn0, zIn1, spots, t).map(z => ({ x: r3(z - sh), y: inY, m: z })), `${Js.name} (${pt.name.toLowerCase()})`, jx);
       side.ops.push(...f2);
@@ -246,15 +257,21 @@ document.addEventListener('change', e => {
 // Replace the plain box panels with shaped ones: the sides, bottom, top or stretchers and back follow the outlines.
 function applyCabShape(c, parts, k) {
   const { p, t, bt, tk, sh, D, dd, warn } = k, box = cabShapedBox(c, p, t, bt, tk, sh, dd), mine = q => q.cabId === c.id;
+  // Each shaped part and the piece of the shaped box it was cut from, for the joints made after (cabShapeMeet, cabShapeTidy).
+  box.of = new Map(); box.lost = []; box.backY = D - p.backInset - bt; box.bt = bt; box.t = t; box.D = D; box.W = c.w; box.sh = sh;
   warn.push(...box.warn);
   const take = name => { const i = parts.findIndex(q => mine(q) && q.name === name); return i < 0 ? null : parts.splice(i, 1)[0]; };
   const insert = (q, at) => parts.splice(at, 0, q);
   // A flat panel (bottom, top, stretcher) from its outline in (x across, z from the back); its ops are measured from the front edge.
+  // The plain part's machining is measured from its own front edge: the cabinet front, except for a rear stretcher, which
+  // starts back where the plain box puts it (2026-12-27: its back groove was moved by the whole depth and fell off).
+  const backY = D - p.backInset - bt, rsa = rearStretcherAt(p, D, backY, bt), srcFront = name => name === 'Rear stretcher' ? (rsa ? rsa.y0 : backY - p.stretcherWidth) : 0;
   const flatPart = (src, pc, name) => {
-    const b = polyBox(pc.poly), L = r3(b.x1 - b.x0), W = r3(b.y1 - b.y0), dy = D - b.y1, dx = b.x0 - t;
+    const b = polyBox(pc.poly), L = r3(b.x1 - b.x0), W = r3(b.y1 - b.y0), dy = D - b.y1 - srcFront(src.name), dx = b.x0 - t;
     const ops = src.ops.map(o => ({ ...o, ...(o.x1 !== undefined ? { x1: 0, x2: L } : {}), ...(o.y1 !== undefined ? { y1: r3(o.y1 - dy), y2: r3(o.y2 - dy) } : {}), ...(o.x !== undefined ? { x: r3(o.x - dx) } : {}), ...(o.y !== undefined && o.y1 === undefined ? { y: r3(o.y - dy) } : {}) }))
       .filter(o => (o.y1 === undefined || (o.y1 > 0 && o.y1 < W)) && (o.y === undefined || (o.y > 0 && o.y < W && o.x > 0 && o.x < L)));
-    return { ...src, name, L, W, ops, outline: isRect(pc.poly, b) ? undefined : pc.poly.map(q => ({ x: r3(q.x - b.x0), y: r3(q.y - b.y0) })) };
+    const q = { ...src, name, L, W, ops, outline: isRect(pc.poly, b) ? undefined : pc.poly.map(q => ({ x: r3(q.x - b.x0), y: r3(q.y - b.y0) })) };
+    box.of.set(q, pc); return q;
   };
   // Sides: outline in (z from the back, y up); part length runs up from the bottom of the side, width across the depth.
   ['Left side', 'Right side'].forEach((name, i) => {
@@ -268,8 +285,12 @@ function applyCabShape(c, parts, k) {
     // (shelf pins, hinge plates, runners) that far from its own front edge; the ones from the back move with the back.
     const fromFront = o => !shaped && dy > 0.01 && o.type === 'bore' && o.y !== undefined && o.y <= D / 2;
     const ops = src.ops.filter(o => !(shaped && o.type === 'notch')).map(o => ({ ...o, ...(o.x !== undefined ? { x: r3(o.x - dx) } : {}), ...(o.y !== undefined ? { y: fromFront(o) ? o.y : r3(o.y - dy) } : {}), ...(o.x1 !== undefined ? { x1: r3(Math.max(0, o.x1 - dx)), x2: r3(Math.min(L, o.x2 - dx)) } : {}), ...(o.y1 !== undefined ? { y1: r3(o.y1 - dy), y2: r3(o.y2 - dy) } : {}) }))
-      .filter(o => o.x === undefined || o.y === undefined || inside(o.x, o.y));
-    insert({ ...src, L, W, ops, outline: shaped ? pc.poly.map(q => ({ x: r3(q.y - b.y0), y: r3(q.x - b.x0) })) : undefined }, at);
+      .filter(o => o.x === undefined || o.y === undefined || inside(o.x, o.y))
+      // The back's dado on a side that stops short of the back (a corner's side behind its angled back, or a clipped back
+      // corner) is left off: no back goes there (2026-12-27: it was kept, 35" back on a 30 3/8" side).
+      .filter(o => !(o.type === 'groove' && o.why === 'back dado' && (o.y1 < 0 || o.y1 > W)));
+    const q = { ...src, L, W, ops, outline: shaped ? pc.poly.map(q => ({ x: r3(q.y - b.y0), y: r3(q.x - b.x0) })) : undefined };
+    box.of.set(q, pc); insert(q, at);
   });
   // Bottom, top and stretchers: one part per piece the shape leaves.
   const flats = (names, list) => names.forEach(name => {
@@ -284,6 +305,139 @@ function applyCabShape(c, parts, k) {
     const b = polyBox(box.back);
     insert({ ...src, L: r3(b.y1 - b.y0), W: r3(b.x1 - b.x0), outline: isRect(box.back, b) ? undefined : box.back.map(q => ({ x: r3(q.y - b.y0), y: r3(q.x - b.x0) })) }, at);
   }
+  return box;
+}
+// 2026-12-27 (shaped audit #2): where a panel really meets a box side on a shaped cabinet. The joints were laid out for
+// the plain box after the shape had cut the parts, so a stretcher on an angled end was doweled 5 5/8" in front of a side
+// that stops 12" back, and a wall's top into a sloped side above where the side ends. This gives joinSides the part of
+// the joint where the panel's end (its own outline there) and the side (its outline at that height) are both solid:
+// a and b from the box front, the side's own front (off) and the panel's own front (m0, where its edge holes count from),
+// or a shorter zr for a panel standing up (a nailer). null: they don't meet, so that end gets no joint (cabShapeTidy says so).
+// Everything is in z out from the wall, the frame cabShapedBox cuts in.
+function cabShapeMeet(box, pt, sp, end, fx, zr, a, b, jy) {
+  const { t, D, W } = box, side = box.of.get(sp), sideName = end === 'L' ? 'left' : 'right';
+  if (!side) return { a, b, zr, m0: a, off: sp.outline ? 0 : Math.max(0, r3(D - sp.W)) };
+  const sb = polyBox(side.poly), off = r3(D - sb.x1), lost = () => { box.lost.push(`${pt.name}: its ${sideName} end meets no side (or too little of one to fasten into), so it has no joint there`); return null; };
+  // Of a list of spans, the one that overlaps lo..hi the most, cut to it.
+  const best = (spans, lo, hi) => spans.map(([u, v]) => [Math.max(u, lo), Math.min(v, hi)]).reduce((m, s) => !m || s[1] - s[0] > m[1] - m[0] ? s : m, null);
+  if (zr) {
+    const z = D - jy, hs = best(polySpans(side.poly, 'x', z), zr[0], zr[1]);
+    if (!hs || hs[1] - hs[0] < 0.5) return lost();
+    return { a, b, off, m0: a, zr: Math.abs(hs[0] - zr[0]) < 1e-6 && Math.abs(hs[1] - zr[1]) < 1e-6 ? zr : [r3(hs[0]), r3(hs[1])] };
+  }
+  let z0 = D - b, z1 = D - a, m0 = a;
+  const pc = box.of.get(pt);
+  if (pc) {
+    // A shaped flat panel: its own outline at this end (it may stop short of the side, at an angled face).
+    const pb = polyBox(pc.poly), xe = end === 'L' ? pb.x0 : pb.x1; if (Math.abs(xe - (end === 'L' ? t : W - t)) > 0.02) return lost();
+    const zs = longest(polySpans(pc.poly, 'x', end === 'L' ? xe + 0.01 : xe - 0.01)); if (!zs) return lost();
+    // It runs where its piece runs (a front stretcher behind a farm sink notch has moved back), never into the back's groove.
+    z0 = Math.max(D - box.backY, zs[0]); z1 = zs[1]; m0 = r3(D - pb.y1);
+  }
+  const zs = best(polySpans(side.poly, 'y', fx), z0, z1);
+  if (!zs || zs[1] - zs[0] < 0.5) return lost();
+  return { a: r3(D - zs[1]), b: r3(D - zs[0]), off, m0, zr };
+}
+// 2026-12-27 (shaped audit #2): the last word on a shaped cabinet's machining. A hole, edge hole or groove made for the
+// plain box that the shape has cut away is left off (a groove is cut back to the part), and the build says how many and
+// what they were for, so nothing is drilled in the air or routed into the next part on the sheet. The parts checked are
+// the ones the shape cut (box.of) and any part with its own outline.
+function cabShapeTidy(c, parts, box, warn, fronts) {
+  cabShapeFits(c, parts, box, warn, fronts);
+  const near = (poly, x, y, e) => { for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy, u = l2 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l2)) : 0; if (Math.hypot(x - a.x - dx * u, y - a.y - dy * u) < e) return true; } return false; };
+  const typed = cabTopEdges(c).some(e => e.type === 'fin' || e.type === 'unfin');
+  [...new Set(box.lost)].forEach(s => warn.push(`${s}. Fasten it by hand${typed ? '' : ' or give that face a panel (Shape tab › Edges)'}.`));
+  parts.forEach(q => {
+    if (q.cabId !== c.id || !(box.of.has(q) || (q.outline && q.outline.length >= 3))) return;
+    // The outline is drawn with y up from the back edge; machining counts y from the front edge.
+    const poly = q.outline && q.outline.length >= 3 ? q.outline : [{ x: 0, y: 0 }, { x: q.L, y: 0 }, { x: q.L, y: q.W }, { x: 0, y: q.W }];
+    const on = (x, y, e) => inPoly({ x, y: q.W - y }, poly) || near(poly, x, q.W - y, e);
+    const gone = {}; let nH = 0, nG = 0;
+    q.ops = q.ops.filter(o => {
+      let keep = true;
+      if (o.type === 'bore' && typeof o.x === 'number' && typeof o.y === 'number') keep = on(o.x, o.y, 0.01) && !(o.dia > 0.03 && near(poly, o.x, q.W - o.y, o.dia / 2 - 0.01));
+      else if (o.type === 'hbore' && typeof o.x === 'number' && typeof o.y === 'number') keep = near(poly, o.x, q.W - o.y, 0.02);
+      else if (o.type === 'groove' && typeof o.x1 === 'number' && typeof o.y1 === 'number') {
+        // Cut back to the longest stretch of it on the part; left off when none is.
+        const n = 64, ins = []; for (let i = 0; i <= n; i++) { const u = i / n; ins.push(on(o.x1 + (o.x2 - o.x1) * u, o.y1 + (o.y2 - o.y1) * u, 0.001)); }
+        if (ins.every(Boolean)) return true;
+        let bs = null; for (let i = 0; i <= n;) { if (!ins[i]) { i++; continue; } let j = i; while (j < n && ins[j + 1]) j++; if (!bs || j - i > bs[1] - bs[0]) bs = [i, j]; i = j + 1; }
+        keep = !!bs && bs[1] > bs[0];
+        if (keep) {
+          // Run each cut end out to the outline (the groove runs out of the part there, like it did out of the rectangle).
+          const L0 = Math.hypot(o.x2 - o.x1, o.y2 - o.y1) || 1, edge = (i, dir) => { let lo = i / n, hi = (i + dir) / n; for (let k = 0; k < 30; k++) { const m = (lo + hi) / 2; if (on(o.x1 + (o.x2 - o.x1) * m, o.y1 + (o.y2 - o.y1) * m, 0.0005)) lo = m; else hi = m; } return lo; };
+          const u0 = bs[0] === 0 ? 0 : edge(bs[0], -1), u1 = bs[1] === n ? 1 : edge(bs[1], 1), x1 = o.x1, y1 = o.y1, dx = o.x2 - x1, dy = o.y2 - y1;
+          if ((u1 - u0) * L0 < 0.25) keep = false;
+          else Object.assign(o, { x1: r3(x1 + dx * u0), y1: r3(y1 + dy * u0), x2: r3(x1 + dx * u1), y2: r3(y1 + dy * u1) });
+        }
+      }
+      if (!keep) { const k = (o.why || o.type).replace(/ dowel$/, ''); gone[k] = (gone[k] || 0) + 1; nG += o.type === 'groove'; nH += o.type !== 'groove'; }
+      return keep;
+    });
+    const pl = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    if (nH + nG) warn.push(`${[nH ? pl(nH, 'hole') : '', nG ? pl(nG, 'groove') : ''].filter(Boolean).join(' and ')} fell off the shaped ${q.name} (${Object.entries(gone).map(([k, v]) => `${k} ×${v}`).join(', ')}): the shape cut away where they go. Check how it fastens there and drill by hand.`);
+  });
+}
+// 2026-12-27 (shaped audit #1): what the shape leaves of the box, for the parts the shape does not cut (fronts, shelves,
+// drawer boxes). The three outlines in cabinet inches: front (x across, y up), side (x out from the wall, y up), top
+// (x across, y out from the wall). The fronts sit on the plane just inside the cabinet's front (zf).
+function cabShapeEnvelope(c) {
+  const fo = cabOutline(c, 'front'), so = cabOutline(c, 'side'), to = cabOutline(c, 'top'), zf = c.d - 0.25;
+  // How much of a..b lies outside the spans.
+  const outside = (spans, a, b) => Math.max(0, (b - a) - spans.reduce((s, [u, v]) => s + Math.max(0, Math.min(v, b) - Math.max(u, a)), 0));
+  return {
+    fo, so, to, zf,
+    // Of a front x0..x1 (across) by z0..z1 (up): how wide it hangs past the box's front (top shape), and how tall it runs
+    // past the front shape or past the side shape at the front.
+    front(x0, x1, z0, z1) {
+      const e = 0.05, across = outside(polySpans(to, 'y', zf), x0 + e, x1 - e);
+      let up = 0; for (let i = 0; i <= 24; i++) { const x = x0 + e + (x1 - x0 - 2 * e) * i / 24; up = Math.max(up, outside(polySpans(fo, 'x', x), z0 + e, z1 - e)); }
+      return { across, up, side: outside(polySpans(so, 'x', zf), z0 + e, z1 - e) };
+    },
+    // Is the box solid at (x across, h up, z out from the wall)?
+    solid: (x, h, z) => inPoly({ x, y: h }, fo) && inPoly({ x: z, y: h }, so) && inPoly({ x, y: z }, to),
+  };
+}
+// 2026-12-27 (shaped audit #1, #5): the parts the shape does not cut, checked against it. Each front that runs past the
+// shape, each drawer box that runs through it and each face of the top shape left open gets a build warning; an
+// adjustable shelf is cut to the top shape (like a corner's). Fronts are not reshaped: they are the designer's to change.
+function cabShapeFits(c, parts, box, warn, fronts) {
+  if (angledCorner(c)) return; // a 45° or 90° corner's fronts, shelves and faces follow its own layout (corner.js)
+  const env = cabShapeEnvelope(c), { t } = box, W = c.w, mine = q => q.cabId === c.id, F = v => fmtLen(r3(v), 1);
+  const kinds = { door: 'Door', drawer: 'Drawer front', false: 'False front' }, seen = {};
+  const named = (fronts || []).map(f => { const k = kinds[f.type] || 'Front'; seen[k] = (seen[k] || 0) + 1; return { f, k, i: seen[k] }; });
+  named.forEach(({ f, k, i }) => {
+    if (f.face || !(f.x1 > f.x0) || !(f.z1 > f.z0)) return;
+    const nm = seen[k] > 1 ? `${k} ${i}` : k, m = env.front(f.x0, f.x1, f.z0, f.z1), bits = [];
+    if (m.across > 0.06) bits.push(`hangs ${F(m.across)} past the box's front (the top shape cuts it back there)`);
+    if (m.up > 0.06) bits.push(`runs ${F(m.up)} past the front shape`);
+    if (m.side > 0.06) bits.push(`runs ${F(m.side)} past the side shape at the front`);
+    if (bits.length) warn.push(`${nm} ${bits.join(' and ')}: it is cut square, not to the shape. Resize it or change the shape.`);
+    // The drawer box behind it: as deep as its sides, low in the opening.
+    if (f.type === 'drawer') {
+      const ds = parts.find(q => mine(q) && /^Drawer side/.test(q.name)); if (!ds) return;
+      const dep = ds.L, z1 = env.zf - 0.75, z0 = z1 - dep, h0 = f.z0 + 0.75, h1 = Math.min(f.z1 - 0.5, f.z0 + 4);
+      let bad = false;
+      for (let a = 0; a <= 8 && !bad; a++) for (let b = 0; b <= 8 && !bad; b++) for (const h of [h0, h1]) {
+        const x = t + 0.6 + (W - 2 * t - 1.2) * a / 8, z = z0 + (z1 - z0) * b / 8; if (!env.solid(x, h, z)) { bad = true; break; } }
+      if (bad) warn.push(`The drawer box behind ${nm} (${F(dep)} deep) runs through where the shape cuts the box away. Make it shallower or narrower by hand.`);
+    }
+  });
+  // Adjustable shelves: cut to the inside of the top shape.
+  const to = cabShapePts(c, 'top') ? cabTopInside(c, t, box.bt) : null;
+  if (to) parts.forEach(q => {
+    if (!mine(q) || !/^Adjustable shelf/.test(q.name) || q.outline) return;
+    const x0 = (W - q.L) / 2, zb = box.D - box.backY, poly = clipPoly(to, x0, x0 + q.L, zb, zb + q.W); if (poly.length < 3) return;
+    const b = polyBox(poly); if (isRect(poly, b) && Math.abs(b.x1 - b.x0 - q.L) < 1e-3 && Math.abs(b.y1 - b.y0 - q.W) < 1e-3) return;
+    q.L = r3(b.x1 - b.x0); q.W = r3(b.y1 - b.y0); if (!isRect(poly, b)) q.outline = poly.map(p => ({ x: r3(p.x - b.x0), y: r3(p.y - b.y0) }));
+  });
+  // Faces of the top shape off the box's own lines that nothing closes (not the front, where the fronts go).
+  const E = cabTopEdges(c);
+  E.forEach(e => {
+    const id = `Edge ${e.i + 1}→${(e.i + 1) % E.length + 1}`;
+    if (!e.type && !onBoxLine(c, e) && !(e.n.y > 0.9)) warn.push(`${id} of the top shape (${F(e.L)}) is open: nothing closes it. Give it a panel, a door or a back (Shape tab › Edges), or set it to Open if it is meant to be.`);
+    if (e.type === 'door') warn.push(`The applied door on ${id} gets no hinge holes: it hangs at an angle to the box, where no side takes its mounting plates. Fit it with angle hinges by hand.`);
+  });
 }
 // The shaped box in 3D: each outline pushed out to its panel's thickness.
 function cabShape3d(c, p, t, bt, tk, sh, cmM, bmM, add) {

@@ -450,8 +450,8 @@ function inLeafIns(c, key) {
   const mov = ins.map((it, k) => [it, k]).filter(([it]) => it && LINK_INS.includes(it.type) && String(it.at) !== key);
   return `<div class="in-leafins"><span class="eyebrow">In this opening</span>
     ${here.length ? here.map(([it, k]) => `<div class="fs-row"><span>${esc(nm(it))}</span><button class="btn sm" data-act="isp-unput" data-id="${k}" aria-label="Take ${esc(nm(it))} out of this opening">×</button></div>`).join('') : '<div class="note show">Nothing yet.</div>'}
-    <div class="fs-adds">${IN_PUT.map(([t, l]) => `<button class="btn sm fs-add" data-act="isp-put" data-id="${esc(key)}|${t}" title="Add a ${l.toLowerCase()} to this opening">${typeof intPic === 'function' ? intPic(t) : ''}${l}</button>`).join('')}
-    ${mov.map(([it, k]) => `<button class="btn sm fs-add" data-act="isp-put" data-id="${esc(key)}|ins:${k}" title="Move it into this opening; it keeps opening with its fronts">Put ${esc(nm(it))} here</button>`).join('')}</div></div>`;
+    <div class="fs-adds">${typeof intEmptyBtn === 'function' ? intEmptyBtn(c, key) : ''}${IN_PUT.map(([t, l]) => `<button class="btn sm fs-add" data-act="isp-put" data-id="${esc(key)}|${t}" title="Add a ${l.toLowerCase()} to this opening">${typeof intPic === 'function' ? intPic(t) : ''}${l}</button>`).join('')}
+    ${mov.map(([it, k]) => `<button class="btn sm fs-add" data-act="isp-put" data-id="${esc(key)}|ins:${k}" title="Move it into this opening; it keeps opening with its fronts">Put ${esc(nm(it))} here</button>`).join('')}</div>${typeof intPickSelect === 'function' ? intPickSelect(c, key) : ''}</div>`;
 }
 function inPut(c, key, what) {
   const ri = +String(key).split(IN_SEP)[0];

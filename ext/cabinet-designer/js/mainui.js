@@ -386,15 +386,19 @@ function wallsHeight() {
   return hs.length === 1 ? hs[0] : hs.length ? '' : (curRoom() || {}).wallHeight || 96;
 }
 // 0.63.48 (Ayden 2026-11-25): the room's floor and what's outside the walls, look only (landscape.js).
-function roomLookFields(rm) {
+// which: 'floor' (just the floor), 'site' (outside, sun, north, time of year, latitude, site) or both when left out.
+function roomLookFields(rm, which) {
   if (typeof FLOORS === 'undefined') return '';
   const fp = ((rm || {}).tex || {}).floor || '', job = (S.job.tex || {}).floor || '';
   const jn = job ? texName(job) : 'Oak planks';
   const fo = [{ v: '', l: `Default · ${jn}` }, ...FLOORS.map(f => ({ v: 'fl:' + f.k, l: f.n, g: f.g }))];
   if (fp && !fp.startsWith('fl:')) fo.push({ v: fp, l: texName(fp) + ' (Textures)', last: true });
-  return fld('Floor', 'rfloor', 'f', fp, 'select', { options: fo }) + fld('Outside', 'room', 'land', landOf(rm), 'select', { options: LAND_KINDS, title: 'Realistic 3D and Walk' })
+  const floor = fld('Floor', 'rfloor', 'f', fp, 'select', { options: fo });
+  if (which === 'floor') return floor;
+  const site = fld('Outside', 'room', 'land', landOf(rm), 'select', { options: LAND_KINDS, title: 'Realistic 3D and Walk' })
     + (typeof SUN_FACES === 'object' ? fld('Sun', 'room', 'sun', (rm || {}).sun || '', 'select', { options: sunFaceOpts(), title: 'Where the sun comes from in this room (Realistic 3D, Walk, walk files, Photo render, Blender). Follow the house: from the real sky, by the house\'s North. Through the windows: it always shines in through the biggest window. Or set which way the top of this plan faces.' }) : '')
     + (typeof compassFields === 'function' ? compassFields() : '') + (typeof siteFields === 'function' ? siteFields() : '');
+  return which === 'site' ? site : floor + site;
 }
 // Bottom panel Room tab: the ceiling (height, slope, gap above the cabinets) and the walls.
 function roomDockBody() {
@@ -405,7 +409,9 @@ function roomDockBody() {
 // Room tab, docksecs.js).
 function roomWallsBox() {
   const rm = curRoom(), ws = S.walls;
-  return `<div class="psec box">${secHead('wall', 'Walls', 'teal')}<div class="autogrid">${fld('Wall height', 'rwalls', 'h', wallsHeight(), 'len', { blank: true, ph: 'Mixed' })}${roomLookFields(rm)}</div><div class="note show">Wall height sets every wall in this room. Change the room's corners and wall lengths point by point.</div><div class="row-actions"><button class="btn sm" data-act="walls-shape"${ws.length ? '' : ' disabled'}>${icon('edit')}Edit walls in the shape editor</button></div></div>`;
+  // 2026-12-27: walls and floor on the left; the sun and the house's place (look only) in their own column with a heading.
+  const site = roomLookFields(rm, 'site');
+  return `<div class="psec box rwalls">${secHead('wall', 'Walls & site', 'teal')}<div class="rwalls-cols"><div class="rwalls-col"><div class="autogrid">${fld('Wall height', 'rwalls', 'h', wallsHeight(), 'len', { blank: true, ph: 'Mixed' })}${roomLookFields(rm, 'floor')}</div><div class="note show">Wall height sets every wall in this room. Change the room's corners and wall lengths point by point.</div><div class="row-actions"><button class="btn sm" data-act="walls-shape"${ws.length ? '' : ' disabled'}>${icon('edit')}Edit walls in the shape editor</button></div></div>${site ? `<i class="rw-break" aria-hidden="true"></i><div class="rwalls-col"><div class="rw-sub">Sun and site</div><div class="autogrid">${site}</div></div>` : ''}</div></div>`;
 }
 
 /* ----- Edit the room's walls in the shape editor: each point is a corner, each edge a wall. ----- */

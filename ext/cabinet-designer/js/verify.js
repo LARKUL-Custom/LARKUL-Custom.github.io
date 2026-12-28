@@ -83,7 +83,13 @@ function verifyProduct(c) {
     const sz = `${label} (${fmtLen(w, 1)} × ${fmtLen(h, 1)} × ${fmtLen(d, 1)})`; out.sizes.push(sz);
     const r = vfyBuild(c, w, h, d);
     if (r.err) { flag(`It doesn't build: ${r.err}`, sz); return; }
-    const byI = new Map(r.parts.filter(Boolean).map(p => [p.i, p]));
+    // Parts pair up by their place in the product. A laminate fold (mozLamBox) makes a different number of pieces at another
+    // size; then they pair up by name, so a piece that drops out isn't read as the next one changing (other.md).
+    let byI = new Map(r.parts.filter(Boolean).map(p => [p.i, p]));
+    if (r.parts.length !== base.parts.length) {
+      const pool = r.parts.filter(Boolean); byI = new Map();
+      base.parts.filter(Boolean).forEach(p0 => { const k = pool.findIndex(p => p.name === p0.name); if (k >= 0) byI.set(p0.i, pool.splice(k, 1)[0]); });
+    }
     r.parts.forEach(p => { if (p && p.bad) flag(`${p.name} works out to no size (a formula gives no number)`, sz); });
     const box = [r.W, r.D, r.H], box0 = [base.W, base.D, base.H], fr = f3(f);
     live.forEach(p0 => {
@@ -114,6 +120,8 @@ function verifyProduct(c) {
   return out;
 }
 
+// The sizes a problem shows at, each once (two parts with one name flag the same line at the same size).
+const vfySizes = s => { const u = [...new Set(s)]; return u.length >= VERIFY_SIZES.length ? 'every other size' : esc(u.map(x => x.replace(/ \(.*/, '').toLowerCase()).join(', ')); };
 // The card (Hood tab, Shape tab): a button and the last result for this product at these settings.
 const vfyKey = c => [c.moz, c.w, c.h, c.d, JSON.stringify(c.mozPrm || {}), JSON.stringify(c.shape || null)].join('|');
 function verifyCard(c) {
@@ -124,7 +132,7 @@ function verifyCard(c) {
   if (cur) {
     const n = cur.problems.length;
     body += n
-      ? `<div class="note warn"><b>${n} thing${n > 1 ? 's' : ''} don't scale</b> (${cur.parts} parts, ${cur.pairs} joints checked):</div><ul class="vfy-list">${cur.problems.map(p => typeof p === 'string' ? `<li>${esc(p)}</li>` : `<li>${esc(p.t)}: <span class="note">${p.s.length === 8 ? 'every other size' : esc(p.s.map(s => s.replace(/ \(.*/, '').toLowerCase()).join(', '))}</span></li>`).join('')}</ul>`
+      ? `<div class="note warn"><b>${n} thing${n > 1 ? 's' : ''} don't scale</b> (${cur.parts} parts, ${cur.pairs} joints checked):</div><ul class="vfy-list">${cur.problems.map(p => typeof p === 'string' ? `<li>${esc(p)}</li>` : `<li>${esc(p.t)}: <span class="note">${vfySizes(p.s)}</span></li>`).join('')}</ul>`
       : `<div class="note ok"><b>It scales every way.</b> All ${cur.parts} parts follow at all 8 sizes and its ${cur.pairs} joints stay closed.</div>`;
     if (cur.angles.length) body += `<details class="vfy-ang"><summary>Angled parts (${cur.angles.length}): tilt/turn at its size, then each other size</summary><ul class="vfy-list">${cur.angles.map(a => `<li>${esc(a.name)}: ${esc(a.at.join(', '))}${a.fixed ? ' <span class="note">(same at every size)</span>' : ''}</li>`).join('')}</ul></details>`;
   }

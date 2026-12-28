@@ -143,7 +143,7 @@ function dkLookWords(L) {
 function dkPickName(p) {
   if (!p) return '';
   if (p[0] === '#') {
-    const h = p.toLowerCase(), list = [...(typeof TEX_PAINTS !== 'undefined' ? TEX_PAINTS : []), ...(typeof WALL_PAINTS !== 'undefined' ? WALL_PAINTS : [])];
+    const h = p.toLowerCase(), list = [...(typeof TEX_PAINTS !== 'undefined' ? TEX_PAINTS : []), ...(typeof WALL_PAINTS !== 'undefined' ? WALL_PAINTS : []), ...dkMetals()];
     const own = list.find(x => x[0].toLowerCase() === h); if (own) return own[1];
     const P = typeof PAINTS !== 'undefined' && PAINTS ? PAINTS : {};
     for (const [b, l] of [['sw', 'SW '], ['bm', 'BM '], ['fb', 'F&B ']]) { const x = (P[b] || []).find(y => '#' + String(y[2]).toLowerCase() === h); if (x) return l + x[0] + ' ' + x[1]; }
@@ -284,7 +284,9 @@ function dkRoles(pal) {
   if (left.length) out.floor = take(byL().pop()); else out.floor = out.fronts;
   return out;
 }
-const DK_ROLES = [['fronts', 'Cabinets'], ['tops', 'Countertops'], ['walls', 'Walls'], ['floor', 'Floor']];
+const DK_ROLES = [['fronts', 'Cabinets'], ['pulls', 'Hardware'], ['tops', 'Countertops'], ['walls', 'Walls'], ['floor', 'Floor']];
+// Metal finishes for pulls (the wall lights' and faucets' list): [pick, name, hex]. Realistic draws a pull's color as metal.
+const dkMetals = () => (typeof LIGHT_METALS !== 'undefined' ? LIGHT_METALS.filter(m => m.v).map(m => [m.v, m.l, m.v]) : []);
 
 // What a photo's colors can match, by part: [pick, name, hex]. Paints by brand code, woods and melamines, tops, floors.
 async function dkCands() {
@@ -299,10 +301,22 @@ async function dkCands() {
     walls: [...own(typeof WALL_PAINTS !== 'undefined' ? WALL_PAINTS : []), ...brand],
     tops: tex(['Tops']),
     floor: (typeof FLOORS !== 'undefined' ? FLOORS : []).filter(f => f.col).map(f => ['fl:' + f.k, f.n, f.col]),
+    pulls: dkMetals(),
   };
 }
 // The tex keys a part's pick goes on.
-const dkRoleTex = role => (role === 'fronts' ? texWithKinds(TEX_ALL) : [role]);
+// Swarm 12-27: a finish schedule can name the bases and uppers apart (two-tone), and pulls cover the Bases / Uppers / Talls pulls too.
+const dkRoleTex = role => (role === 'fronts' ? texWithKinds(TEX_ALL) : role === 'base' ? texTileKeys('kind:Base') : role === 'upper' ? texTileKeys('kind:Wall') : role === 'pulls' ? texWithKinds(['pulls']) : [role]);
+// One part's row on the photo and finish-schedule screens: its name, what it was matched from (lead), and the picks to choose from.
+const dkRoleRow = (k, l, lead, near, cur) => `<div class="dk-irole"><b>${esc(l)}</b>${lead}<span class="dk-imatch">${near.map(x => `<button class="dk-sw${cur && cur[0] === x[0] ? ' on' : ''}" data-im="${esc(k)}" data-v="${esc(x[0])}" title="${esc(x[1])}"><i style="background:${esc(x[2])}"></i>${esc(x[1])}</button>`).join('')}</span></div>`;
+// Saves the picked parts ({ role: [pick, name, hex] }, in roles' order) as a look on the whole job.
+function dkPicksSave(name, pick, roles) {
+  const at = dkJobNow();
+  roles.forEach(([k]) => { const p = pick[k]; if (p && p[0]) dkAtPut(at, dkRoleTex(k), p[0]); });
+  const L = dkLookSave(name, at, '');
+  dkModalClose(); flash(`Saved look ${L.name}. Use it or see it side by side in Room tab › Designer.`);
+  return L;
+}
 
 /* ===== 4. Designer notes (brought in from a designer file) ===== */
 const dkNotes = () => (S.job && Array.isArray(S.job.dnotes) ? S.job.dnotes : []);
@@ -441,10 +455,12 @@ function dkInspoOpen() {
 async function dkInspoShow(res, im) {
   const pal = dkPalette(im), C = await dkCands(); if (!pal.length) { res.innerHTML = '<div class="note">No colors found in that picture.</div>'; return; }
   const roles = dkRoles(pal), pick = {};
+  // Hardware starts on the photo color closest to a metal finish.
+  { const M = (C.pulls || []).map(x => dkLab(x[2])); let b = 0, bd = Infinity; pal.forEach((p, i) => { const q = dkLab(p.hex); M.forEach(m => { const d = Math.hypot(m[0] - q[0], m[1] - q[1], m[2] - q[2]); if (d < bd) { bd = d; b = i; } }); }); roles.pulls = b; }
   const draw = () => {
     res.innerHTML = `<div class="dk-irow"><img class="dk-iphoto" src="${esc(im.src)}" alt=""><div class="dk-ipal">${pal.map(p => `<i style="background:${p.hex};flex:${Math.max(0.4, p.w * 10)}" title="${p.hex}"></i>`).join('')}</div></div>
-      ${DK_ROLES.map(([k, l]) => { const near = dkNear(pal[roles[k]].hex, C[k] || [], 5); if (!pick[k] || !near.some(x => x[0] === pick[k][0])) pick[k] = near[0]; return `<div class="dk-irole"><b>${l}</b><span class="dk-ichips">${pal.map((p, i) => `<button class="dk-chip${i === roles[k] ? ' on' : ''}" style="background:${p.hex}" data-ir="${k}:${i}" title="Match ${l.toLowerCase()} to this color"></button>`).join('')}</span><span class="dk-imatch">${near.map(x => `<button class="dk-sw${pick[k] && pick[k][0] === x[0] ? ' on' : ''}" data-im="${k}" data-v="${esc(x[0])}" title="${esc(x[1])}"><i style="background:${esc(x[2])}"></i>${esc(x[1])}</button>`).join('')}</span></div>`; }).join('')}
-      <div class="row-actions"><input class="dk-iname" value="${esc(dkLookName())}" aria-label="Look name"><button class="btn primary" data-act="dk-inspo-save">${icon('plus')}Save as a look</button><span class="muted">Starts from the job's look, with these colors on the cabinets, tops, walls and floor of every room.</span></div>`;
+      ${DK_ROLES.map(([k, l]) => { const near = dkNear(pal[roles[k]].hex, C[k] || [], 5); if (!pick[k] || !near.some(x => x[0] === pick[k][0])) pick[k] = near[0]; return dkRoleRow(k, l, `<span class="dk-ichips">${pal.map((p, i) => `<button class="dk-chip${i === roles[k] ? ' on' : ''}" style="background:${p.hex}" data-ir="${k}:${i}" title="Match ${l.toLowerCase()} to this color"></button>`).join('')}</span>`, near, pick[k]); }).join('')}
+      <div class="row-actions"><input class="dk-iname" value="${esc(dkLookName())}" aria-label="Look name"><button class="btn primary" data-act="dk-inspo-save">${icon('plus')}Save as a look</button><span class="muted">Starts from the job's look, with these colors on the cabinets, pulls, tops, walls and floor of every room.</span></div>`;
   };
   draw();
   res.onclick = e => {
@@ -452,12 +468,89 @@ async function dkInspoShow(res, im) {
     const m = e.target.closest('[data-im]'); if (m) { pick[m.dataset.im] = (C[m.dataset.im] || []).find(x => x[0] === m.dataset.v) || pick[m.dataset.im]; draw(); return; }
     if (e.target.closest('[data-act=dk-inspo-save]')) {
       e.stopPropagation();
-      const at = dkJobNow();
-      Object.entries(pick).forEach(([k, p]) => { if (p) dkAtPut(at, dkRoleTex(k), p[0]); });
-      const L = dkLookSave((res.querySelector('.dk-iname') || {}).value, at, '');
-      dkModalClose(); flash(`Saved look ${L.name}. Use it or see it side by side in Room tab › Designer.`);
+      dkPicksSave((res.querySelector('.dk-iname') || {}).value, pick, DK_ROLES);
     }
   };
+}
+
+/* Swarm 12-27 (designer): a finish schedule in, a look out. Each line ("Perimeter: SW 7008 Alabaster", "Hardware: Champagne
+   bronze", "Countertop: Calacatta quartz") goes to a part by its words and is matched to a paint (SW / BM / F&B), a wood or
+   melamine photo, a top, a metal finish or a floor, with close alternatives to pick from. Look only, like the photo screen. */
+const DK_SCHED = [['fronts', 'Cabinets'], ['base', 'Base cabinets'], ['upper', 'Upper cabinets'], ['pulls', 'Hardware'], ['tops', 'Countertops'], ['walls', 'Walls'], ['ceiling', 'Ceiling'], ['floor', 'Floor']];
+// The part a schedule line is about ('' = none we can show: islands, backsplash, appliances...).
+function dkSchedRole(label) {
+  const t = ' ' + String(label || '').toLowerCase() + ' ';
+  if (/island|backsplash|splash|appliance|plumbing|faucet|sink|light|tile/.test(t)) return '';
+  if (/pull|hardware|knob|handle/.test(t)) return 'pulls';
+  if (/counter|\btops?\b|worktop/.test(t)) return 'tops';
+  if (/ceiling/.test(t)) return 'ceiling';
+  if (/floor/.test(t)) return 'floor';
+  if (/upper|wall cab/.test(t)) return 'upper';
+  if (/\bbase|lower/.test(t)) return 'base';
+  if (/\bwalls?\b|paint color/.test(t)) return 'walls';
+  if (/perimeter|cabinet|casework|millwork|\bfinish|door|vanit/.test(t)) return 'fronts';
+  return '';
+}
+// The candidates [pick, name, hex] whose names hold the words of text, best first: more words, the whole phrase, a real scan.
+function dkWordMatch(text, list) {
+  const t = String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(), ws = t.split(' ').filter(w => w.length > 2 && !['the', 'and', 'with', 'finish', 'stain', 'stained', 'paint', 'painted'].includes(w));
+  if (!ws.length) return [];
+  return list.map(x => {
+    const n = String(x[1]).toLowerCase(), nw = n.replace(/[^a-z0-9]+/g, ' ').trim(), hit = ws.filter(w => n.includes(w)).length;
+    return [x, hit ? hit + hit / Math.max(1, nw.split(' ').length) + ((' ' + nw + ' ').includes(' ' + t + ' ') ? 1 : 0) + (/real scan/.test(n) ? 0.5 : 0) : 0];
+  }).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).map(x => x[0]);
+}
+// A line's value matched for part k: [best, ...alternatives] (each [pick, name, hex]).
+function dkSchedMatch(k, v, C) {
+  const pool = k === 'base' || k === 'upper' ? C.fronts : k === 'ceiling' ? C.walls : C[k] || [], out = [];
+  const add = x => { if (x && x[0] && !out.some(y => y[0] === x[0])) out.push(x); };
+  const ph = k === 'pulls' || k === 'tops' || k === 'floor' ? '' : (typeof paintLookup === 'function' ? paintLookup(v) : paintHex(v));
+  // "White oak" on cabinets is the wood, not a paint called that (a paint code still wins).
+  const wood = /\b(oak|maple|walnut|cherry|alder|hickory|birch|ash|pine|teak|veneer|melamine|laminate)\b/i.test(v) && !/\b(sw|bm|f\s*&\s*b)\b|\d{3,4}|\b[a-z]{2,3}-\d/i.test(v), wm = dkWordMatch(v, pool).slice(0, 5);
+  if (wood) wm.forEach(add);
+  if (ph) add([ph, (typeof paintName === 'function' && paintName(ph)) || dkPickName(ph), ph]);
+  wm.forEach(add);
+  if (!out.length && k !== 'pulls' && k !== 'tops' && k !== 'floor' && typeof bidFinishPick === 'function') { const b = bidFinishPick(v); if (b) { const x = pool.find(y => y[0] === b); add(x || [b, dkPickName(b), pickColor(b) || '#ccc']); } }
+  if (out.length) dkNear(out[0][2], pool, 6).forEach(add);
+  return out.slice(0, 6);
+}
+function dkSchedOpen() {
+  const box = dkModal('Start from a finish schedule', `<div class="dk-sched"><textarea class="dk-stext" rows="7" spellcheck="false" aria-label="Finish schedule" placeholder="Paste the designer's finish schedule, one finish a line:
+Perimeter: SW 7008 Alabaster
+Hardware: Champagne bronze
+Countertop: Calacatta quartz
+Walls: BM Chantilly Lace
+Floor: white oak"></textarea><div class="dk-sres"></div></div>`, true);
+  const ta = box.querySelector('textarea'), res = box.querySelector('.dk-sres'); let C = null, pick = {}, rows = [], name = dkLookName();
+  const draw = () => {
+    if (!rows.length) { res.innerHTML = ta.value.trim() ? '<div class="note">No line names cabinets, hardware, tops, walls, ceiling or floor yet. Start a line with what it is for: "Perimeter: …", "Hardware: …".</div>' : ''; return; }
+    const by = {}; rows.forEach(r => { by[r.k] = r; });
+    const R = DK_SCHED.filter(([k]) => by[k]);
+    res.innerHTML = R.map(([k, l]) => { const r = by[k]; if (!pick[k] || !r.m.some(x => x[0] === pick[k][0])) pick[k] = r.m[0] || null;
+      return dkRoleRow(k, l, `<span class="dk-sline muted" title="${esc(r.line)}">${esc(r.v)}</span>`, r.m, pick[k]); }).join('')
+      + (rows.skip ? `<div class="note">Not used: ${esc(rows.skip.join(' · '))}</div>` : '')
+      + `<div class="row-actions"><input class="dk-iname" value="${esc(name)}" aria-label="Look name"><button class="btn primary" data-act="dk-sched-save">${icon('plus')}Save as a look</button><span class="muted">Starts from the job's look, with these on every room. Look only: the build and price don't change.</span></div>`;
+  };
+  const read = async () => {
+    C = C || await dkCands();
+    rows = []; const skip = [];
+    ta.value.split(/\r?\n/).forEach(line => {
+      const s = line.replace(/^[\s\-•*\d.)]+/, '').trim(); if (!s) return;
+      const at = s.search(/[:\t]|\s[-–—]\s/), lab = at > 0 ? s.slice(0, at) : s, v = (at > 0 ? s.slice(at).replace(/^[:\t\s\-–—]+/, '') : s).trim();
+      const k = dkSchedRole(lab); if (!k || !v) { skip.push(s); return; }
+      const m = dkSchedMatch(k, v, C); if (!m.length) { skip.push(s); return; }
+      rows = rows.filter(r => r.k !== k); rows.push({ k, v, line: s, m });
+    });
+    if (skip.length) rows.skip = skip;
+    draw();
+  };
+  let tm = 0; ta.addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(read, 250); });
+  res.addEventListener('input', e => { if (e.target.matches('.dk-iname')) name = e.target.value; });
+  res.onclick = e => {
+    const m = e.target.closest('[data-im]'); if (m) { const r = rows.find(x => x.k === m.dataset.im); pick[m.dataset.im] = (r && r.m.find(x => x[0] === m.dataset.v)) || pick[m.dataset.im]; draw(); return; }
+    if (e.target.closest('[data-act=dk-sched-save]')) { e.stopPropagation(); dkPicksSave(name, pick, DK_SCHED); }
+  };
+  ta.focus();
 }
 
 /* ----- Room tab › Designer ----- */
@@ -467,7 +560,7 @@ function dkBox() {
     <span class="row-actions"><button class="btn sm primary" data-act="dk-look-use" data-id="${esc(L.id)}" title="Put this look on ${L.room ? 'its room' : 'every room'} (undo takes it back)">Use</button><button class="btn sm" data-act="dk-sbs" data-id="${esc(L.id)}" title="This look beside the job as drawn now, same view, with prices">Side by side</button><button class="btn sm" data-act="dk-look-upd" data-id="${esc(L.id)}" title="Save the job's look as it shows now into this look">Update</button><button class="btn sm${L.file !== false ? ' on' : ''}" data-act="dk-look-file" data-id="${esc(L.id)}" aria-pressed="${L.file !== false}" title="Goes in the designer file so the designer can swap to it (each look adds to the file's size)">In designer file</button><button class="btn sm" data-act="dk-look-del" data-id="${esc(L.id)}" title="Delete this look" aria-label="Delete">${icon('trash')}</button></span></div>`).join('');
   return `<div class="psec box dk-box">${secHead('palette', 'Designer', 'teal')}
     <div class="dk-h">Looks</div>${rows || '<div class="note show">Save the look this room has now (cabinet color, finish, door style, pulls, tops, walls, floor, light color), change it, and save another. Swap between them in one click or see two side by side.</div>'}
-    <div class="row-actions"><button class="btn sm" data-act="dk-look-save" data-id="">${icon('plus')}Save this look${many ? ' (whole job)' : ''}</button>${many ? `<button class="btn sm" data-act="dk-look-save" data-id="${esc(r ? r.id : '')}">${icon('plus')}For this room only</button>` : ''}<button class="btn sm" data-act="dk-inspo">${icon('camera')}From a photo…</button>${looks.length ? `<button class="btn sm" data-act="dk-sbs" data-id="">${icon('vsplit')}Side by side</button>` : ''}</div>
+    <div class="row-actions"><button class="btn sm" data-act="dk-look-save" data-id="">${icon('plus')}Save this look${many ? ' (whole job)' : ''}</button>${many ? `<button class="btn sm" data-act="dk-look-save" data-id="${esc(r ? r.id : '')}">${icon('plus')}For this room only</button>` : ''}<button class="btn sm" data-act="dk-inspo">${icon('camera')}From a photo…</button><button class="btn sm" data-act="dk-sched" title="Paste a designer's finish schedule (Perimeter: SW 7008 Alabaster, Hardware: Champagne bronze…) and save it as a look">${icon('edit')}From a finish schedule…</button>${looks.length ? `<button class="btn sm" data-act="dk-sbs" data-id="">${icon('vsplit')}Side by side</button>` : ''}</div>
     <div class="dk-h">Material board</div><div class="row-actions"><button class="btn sm" data-act="dk-board">${icon('stack')}See this room's board</button><span class="muted">Print: tick Material board.</span></div>
     <div class="dk-h">Designer notes</div><div class="row-actions"><button class="btn sm${open ? ' primary' : ''}" data-act="dk-notes">${icon('edit')}${notes.length ? `${open} open of ${notes.length}` : 'Notes'}</button><button class="btn sm" data-act="dk-notes-in">${icon('upload')}Bring in a notes file</button></div>
     <div class="note show">Walk file › Send to designer carries the looks${looks.length ? ' ticked In designer file' : ''}, each room's material board and inspiration matching; the designer leaves notes and color picks and sends back a .cdnotes file.</div></div>`;
@@ -481,6 +574,7 @@ function dkAct(a, id) {
     case 'dk-look-file': { const L = dkLook(id); if (L) mutate(() => { L.file = L.file === false; }); return true; }
     case 'dk-sbs': dkSideBySide('', id || undefined); return true;
     case 'dk-inspo': dkInspoOpen(); return true;
+    case 'dk-sched': dkSchedOpen(); return true;
     case 'dk-board': { const r = curRoom(); if (r) dkModal('Material board · ' + r.name, dkBoardHTML(r), true); return true; }
     case 'dk-notes': dkNotesOpen(); return true;
     case 'dk-notes-in': dkNotesPick(); return true;

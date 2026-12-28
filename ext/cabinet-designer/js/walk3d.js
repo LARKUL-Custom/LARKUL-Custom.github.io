@@ -25,7 +25,7 @@ function walkCrouch(on) {
 }
 // 0.64.125 (Ayden 2026-12-01: "add keybinds for all of the walk tools with a tiny key below the word so they know what
 // to press"): each Walk bar button's word with its key in small letters under it (not on touch screens).
-const WALK_KEYS = { help: 'H', prev: 'P', next: 'N', full: 'F', lights: 'L', crouch: 'C', stop: 'Esc', sun: '[ ]' };
+const WALK_KEYS = { help: 'H', prev: 'P', next: 'N', full: 'F', lights: 'L', crouch: 'C', stop: 'Esc', sun: '[ ]', home: 'R' };
 function wkLabel(text, k) {
   const key = WALK_KEYS[k]; if (!key || matchMedia('(pointer: coarse)').matches) return text;
   return `<span class="wkl">${text}<kbd class="wkk">${key}</kbd></span>`;
@@ -596,15 +596,43 @@ function walkJumpRoom(id) {
       if (ui.viewMode === '3d' && S.roomId === id) {
         buildRoom3D(); walkRooms(v); walkSolids(v); WALK.door = {}; WALK.fy = WALK.fyS = 0;
         walkLights(v);
-        walkPlace(v); WALK.vx = WALK.vz = 0; walkCam(v); v.requestRender();
+        walkPlace(v); if (WALK.homeGo && WALK.home && WALK.home.id === id) walkHomeSet(); else walkHomeKeep();
+        WALK.vx = WALK.vz = 0; walkCam(v); v.requestRender();
       }
-      walkRoomSel(); walkNote(to.name || 'Room'); ok = true;
+      walkRoomSel(); walkNote(WALK.homeGo ? 'Back to the start' : to.name || 'Room'); ok = true;
     } finally {
+      WALK.homeGo = false;
       if (ok && WALK.on) walkReady(v, () => { WALK.going = false; scr.off(); }, scr);
       else { WALK.going = false; scr.off(); }
     }
   }));
 }
+/* 0.64.712: Back to the start (R, or the How to walk card's button on a phone): where this walk started (or where the
+   room picked from the Walk bar starts), facing the same way. Open doors and drawers stay open. */
+function walkHomeKeep() { WALK.home = { id: S.roomId, frame: WALK.frame, x: WALK.x, z: WALK.z, yaw: WALK.yaw, pitch: WALK.pitch, fy: WALK.fy || 0 }; }
+function walkHomeSet() {
+  const h = WALK.home; if (!h) return;
+  WALK.x = h.x; WALK.z = h.z; WALK.yaw = h.yaw; WALK.pitch = h.pitch; WALK.fy = WALK.fyS = h.fy;
+  WALK.vx = WALK.vz = WALK.turnV = 0; WALK.goal = null; WALK.veer = 0;
+}
+function walkHome() {
+  const v = WALK.v, h = WALK.home; if (!WALK.on || WALK.going || !v || !h || !roomById(h.id)) return;
+  if (S.roomId !== h.id) {
+    // Another room of the same drawn house (a joined doorway, the stairs): only the open room changes, as walking back.
+    if (WALK.frame === h.frame) {
+      if (typeof roomQuiet === 'function') roomQuiet(h.id); else switchRoom(h.id);
+      WALK.door = {}; walkSetHome(v); walkRooms(v); walkSolids(v); walkLgRoom(v); walkRoomSel();
+      if (typeof houseLand3 === 'function') houseLand3(v);
+      walkNote('Back to the start'); return;
+    }
+    // A room drawn on its own (an unjoined doorway): drawn again, then the start (a walk file: that room's start).
+    if (typeof wxGoRoom === 'function') { wxGoRoom(h.id); walkRoomSel(); walkNote('Back to the start'); return; }
+    WALK.homeGo = true; walkJumpRoom(h.id); if (!WALK.going) WALK.homeGo = false; return;
+  }
+  WALK.door = {}; walkSetHome(v);
+  walkNote('Back to the start');
+}
+function walkSetHome(v) { walkHomeSet(); walkCam(v); v.requestRender(); walkLoop(); }
 
 function walkToggle() { if (WALK.on) walkStop(); else walkStart(); }
 
@@ -625,7 +653,8 @@ function walkStart() {
   } finally { WALK.pending = false; }
   WALK.v = v; WALK.saved = v.getView(); WALK.fov = v.persp.fov; WALK.room0 = S.roomId; WALK.door = {};
   v.cam = v.persp; v.controls.object = v.persp; v.controls.enabled = false;
-  v.persp.fov = 62; v.persp.updateProjectionMatrix();
+  // 0.64.712: a phone held upright sees as much across as one held sideways (walkFov).
+  if (!v.walkFovHook) { const r0 = v.resize; v.walkFovHook = true; v.resize = function () { r0.apply(this, arguments); if (this.walk && WALK.on && WALK.v === this) walkFov(this); }; }
   // 0.64.7 (Ayden 2026-11-26: "its still very choppy"): while walking only the camera moves, so the shadows (the sun's
   // and the ceiling lights') are drawn once and kept, and drawn again only when something moves (a door or drawer, a
   // rebuilt room, the sun). Before, every light's shadow was drawn again every frame, the biggest cost in a frame.
@@ -634,12 +663,13 @@ function walkStart() {
   WALK.prW = v.renderer.getPixelRatio(); WALK.resOn = 0; WALK.q = null;
   v.renderer.shadowMap.autoUpdate = false; v.renderer.shadowMap.needsUpdate = true;
   WALK.on = true; v.walk = true; WALK.keys = {}; WALK.stick = null; WALK.solids = null; WALK.vx = WALK.vz = WALK.turnV = 0;
+  walkFov(v);
   WALK.crouch = false; WALK.eyeY = WALK.eye; WALK.fy = WALK.fyS = 0;
   // 0.64.191: the walk starts with the room's lights as the 3D view's Light pick has them (Lights off/on is for the walk).
   if (typeof lightsOffNow === 'function') WALK.dark = lightsOffNow();
   walkBatchView(v); walkRooms(v);
   walkLights(v);
-  walkPlace(v);
+  walkPlace(v); walkHomeKeep();
   walkUI(v, true);
   walkCam(v); v.requestRender(); walkLoop();
   renderRoomWalkBtn();
@@ -707,6 +737,36 @@ function walkPlace(v) {
       if (!walkHits(x, z)) { WALK.x = x; WALK.z = z; break outer; }
     }
   }
+  walkPlaceClear();
+}
+// 0.64.712 (Covered Bridge: the walk started facing the island, 3" from it, so W did nothing): with less than 3' clear
+// ahead, step back (up to 8') and/or turn (45 or 90 degrees) to the spot and way with the longest clear walk ahead; the
+// way the 3D view looked is kept when stepping back gives room enough.
+function walkClearAhead(x, z, yaw, max) {
+  const fx = -Math.sin(yaw), fz = -Math.cos(yaw); let d = 0;
+  while (d < max && !walkHits(x + fx * (d + 6), z + fz * (d + 6))) d += 6;
+  return d;
+}
+function walkPlaceClear() {
+  if (walkHits(WALK.x, WALK.z)) return;
+  const MAX = 120, x0 = WALK.x, z0 = WALK.z, y0 = WALK.yaw;
+  if (walkClearAhead(x0, z0, y0, MAX) >= 36) return;
+  const bx = Math.sin(y0), bz = Math.cos(y0), spots = [[x0, z0]];
+  for (let k = 6; k <= 96; k += 6) { const x = x0 + bx * k, z = z0 + bz * k; if (walkHits(x, z)) break; if (k % 12 === 0) spots.push([x, z]); }
+  let best = null;
+  for (const dy of [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2]) for (const [x, z] of spots) {
+    const d = walkClearAhead(x, z, y0 + dy, MAX);
+    if (!best || d > best.d) best = { d, x, z, yaw: y0 + dy };
+    if (d >= MAX) break;
+  }
+  // Only for a real gain (a foot or more): a small room with little clear anywhere keeps the start as it was.
+  if (best && best.d >= walkClearAhead(x0, z0, y0, MAX) + 12) { WALK.x = best.x; WALK.z = best.z; WALK.yaw = best.yaw; }
+}
+// 0.64.712: a phone held upright: the view is as wide across as about 70 degrees (the sideways view's 62 tall), so the
+// room isn't seen through a slot; sideways and on a computer, 62 as before.
+function walkFov(v) {
+  const a = v.persp.aspect || 1, f = a < 1 ? Math.max(62, Math.min(95, 2 * Math.atan(Math.tan(35 * Math.PI / 180) / a) * 180 / Math.PI)) : 62;
+  if (Math.abs(v.persp.fov - f) > 0.01) { v.persp.fov = f; v.persp.updateProjectionMatrix(); }
 }
 
 function walkCam(v) {
@@ -718,6 +778,8 @@ function walkCam(v) {
 // 0.64.6: moving draws the shade at half size (realAO); once still for a moment, one sharp frame (camera only: 0.64.426).
 function walkMoved() {
   WALK.movedAt = performance.now(); clearTimeout(WALK.sharpT);
+  // 0.64.712: a walk file draws the same picture moving and still (walkexport.js, 0.64.710): no frame again after a stop.
+  if (typeof WXP === 'object') return;
   WALK.sharpT = setTimeout(() => { if (WALK.on && WALK.v) WALK.v.requestRender(true); }, 300);
 }
 
@@ -929,6 +991,7 @@ function walkLoop() {
     WALK.eyeY = ducking ? eyeY + (eyeTo - eyeY) * (1 - Math.exp(-dt * 11)) : eyeTo;
     // Walking into a shut door opens it, so you can go on through.
     if (want) walkBumpDoor(tx, tz);
+    const px0 = WALK.x, pz0 = WALK.z;
     if (moving) {
       // 0.64.107: on stairs a long frame's move goes in short steps, each on the floor under it, so a slow frame never
       // jumps a step and runs into the one after.
@@ -941,6 +1004,9 @@ function walkLoop() {
     // 0.64.107: up and down stairs: you stand on what is under you, the eye follows smoothly; at the top (or bottom)
     // the room up (or down) the stairs becomes the open room.
     if (moving) { WALK.fy = walkFloorAt(WALK.x, WALK.z); walkLevels(v); }
+    // 0.64.712: holding forward half a second without getting anywhere: once, a note on how to get round it.
+    if (fwd > 0 && !WALK.going && Math.hypot(WALK.x - px0, WALK.z - pz0) < 0.01) { WALK.blockT = (WALK.blockT || 0) + dt; if (WALK.blockT > 0.5 && !walkLoop.said) { walkLoop.said = true; walkNote("Something's in the way: turn with the mouse or \u2190 \u2192 to walk around it."); } }
+    else WALK.blockT = 0;
     const climb = Math.abs((WALK.fy || 0) - (WALK.fyS || 0)) > 0.05;
     WALK.fyS = climb ? WALK.fyS + (WALK.fy - WALK.fyS) * (1 - Math.exp(-dt * 12)) : WALK.fy || 0;
     if (moving && walkDoorways(v)) { if (!WALK.on) return; }
@@ -1417,6 +1483,8 @@ window.addEventListener('keydown', e => {
   }
   if (e.code === 'KeyF' && !e.repeat) { walkFull(!walkIsFull()); return; }
   if (e.code === 'KeyC') { if (!e.repeat) walkCrouch(); return; }
+  // 0.64.712: R, back to the start (Reset lighting's R went in 0.64.707).
+  if (e.code === 'KeyR') { if (!e.repeat) { if (walkHelpOpen()) walkHelp(false); walkHome(); } return; }
   // 0.64.125: the rest of the Walk bar's buttons by key (the same as clicking them); [ and ] move the time of day.
   if ((e.code === 'KeyN' || e.code === 'KeyP') && !e.repeat && walkRoomList().length > 1) { walkStepRoom(e.code === 'KeyN' ? 1 : -1); return; }
   if (/^Digit[1-9]$/.test(e.code) && !e.repeat) { const b = WALK.ui && WALK.ui.querySelectorAll('[data-lg],[data-gh]')[+e.code.slice(5) - 1]; if (b) b.click(); return; }
@@ -1566,10 +1634,12 @@ function walkHelpHTML() {
   const move = coarse ? [
     ['walk', 'Walk', 'Push the stick, or tap the floor.'],
     ['expand', 'Look around', 'Drag one finger.'],
+    ['home', 'Back to the start', 'Tap Back to the start below.'],
     walkNoLight() ? ['door', 'Doors and drawers', 'Tap to open.'] : ['door', 'Doors, drawers, lights', 'Tap to open or switch.'],
   ] : [
-    ['walk', 'Walk', `${kb('W')}${kb('A')}${kb('S')}${kb('D')} or arrows, ${kb('Shift')} faster`],
+    ['walk', 'Walk', `${kb('W')}${kb('A')}${kb('S')}${kb('D')} or arrows, or click the floor. ${kb('Shift')} faster`],
     ['expand', 'Look around', 'Drag with the mouse.'],
+    ['home', 'Back to the start', `${kb('R')}`],
     walkNoLight() ? ['door', 'Doors and drawers', 'Click to open.'] : ['door', 'Doors, drawers, lights', 'Click to open or switch.'],
   ];
   const rows = walkHelpRows(coarse);
@@ -1578,7 +1648,7 @@ function walkHelpHTML() {
     + move.map(([ic, t, d]) => `<div class="walkhelp-row">${icon(ic)}<b>${e(t)}</b><span>${d.replace(/<(?!\/?kbd>)/g, '&lt;')}</span></div>`).join('')
     + `<div class="walkhelp-sec">The buttons at the top</div>`
     + rows.map(r => `<div class="walkhelp-row">${icon(r.ic)}<b>${e(r.name)}${kb(r.k)}</b><span>${e(r.what)}</span></div>`).join('')
-    + `<div class="walkhelp-foot"><button class="btn primary" data-wh="go">${icon('walk')}Got it, start walking</button></div></div>`;
+    + `<div class="walkhelp-foot" style="gap:8px;flex-wrap:wrap"><button class="btn" data-wh="home" title="Back to where the walk started${coarse ? '' : ' (R)'}">${icon('home')}Back to the start</button><button class="btn primary" data-wh="go">${icon('walk')}Got it, start walking</button></div></div>`;
 }
 function walkHelpOpen() { return !!(WALK.ui && WALK.ui.querySelector('.walkhelp')); }
 function walkHelp(on) {
@@ -1591,7 +1661,7 @@ function walkHelp(on) {
   if (WALK.v && document.pointerLockElement === WALK.v.renderer.domElement) try { document.exitPointerLock(); } catch (_) {}
   const el = document.createElement('div'); el.className = 'walkhelp'; el.innerHTML = walkHelpHTML();
   ['pointerdown', 'wheel', 'touchstart'].forEach(k => el.addEventListener(k, ev => ev.stopPropagation(), { passive: true }));
-  el.addEventListener('click', ev => { ev.stopPropagation(); if (ev.target.closest('[data-wh]')) walkHelp(false); });
+  el.addEventListener('click', ev => { ev.stopPropagation(); const b = ev.target.closest('[data-wh]'); if (!b) return; walkHelp(false); if (b.dataset.wh === 'home') walkHome(); });
   box.appendChild(el);
   // Under the Walk bar, however many rows it has.
   const bar = box.querySelector('.walkbar');
@@ -1626,7 +1696,7 @@ function walkUI(v, on) {
   // 0.64.26: on a phone or tablet that allows it (Android, iPad), Full screen hides the browser's own bars; 0.64.636: one
   // that doesn't (iPhone) fills the whole browser window instead, so every device gets the button.
   const fullOk = true;
-  box.innerHTML = `<div class="walkbar"><span class="walkhint">${coarse ? 'Stick or tap the floor to walk · drag to look · tap a cabinet to open it · tap the i button for help' : 'W A S D or arrows to walk · drag to look · click a cabinet to open it · H for help'}</span>`
+  box.innerHTML = `<div class="walkbar"><span class="walkhint">${coarse ? 'Stick or tap the floor to walk · drag to look · tap a cabinet to open it · tap the i button for help' : 'W A S D, arrows or click the floor to walk · drag to look · click a cabinet to open it · R back to the start · H for help'}</span>`
     // 0.64.652: How to walk (H): how to move and what every button here does.
     + `<button class="btn sm" data-walk="help" aria-pressed="false" title="How to walk: moving, and what each button does (H)">${icon('hint')}${wkLabel('Help', 'help')}</button>`
     + (fullOk ? `<button class="btn sm" data-walk="full" title="${coarse ? 'Fill the screen' : 'Fill the screen and look by moving the mouse (F). Esc comes back.'}">${icon('expand')}${wkLabel('Full screen', 'full')}</button>` : '')
@@ -1706,7 +1776,7 @@ function walkUI(v, on) {
     const d = drags.get(e.pointerId); if (!d) return; drags.delete(e.pointerId);
     if (drags.size < 2) WALK.pinchD = 0;
     // A finger lifted after a pinch is no tap; a finger that moved less than a fidget is (touch screens wobble more).
-    if (!d.multi && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < (d.touch ? 10 : 6) && performance.now() - d.t < 500 && e.button === 0) walkTap(v, e.clientX, e.clientY, d.touch);
+    if (!d.multi && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < (d.touch ? 10 : 6) && performance.now() - d.t < 500 && e.button === 0) walkTap(v, e.clientX, e.clientY, d.touch, true);
   };
   const cancel = e => { drags.delete(e.pointerId); if (drags.size < 2) WALK.pinchD = 0; };
   el.addEventListener('pointerdown', down); el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', cancel);
@@ -2130,7 +2200,8 @@ function frontShownT(o, id, t, dt) {
 }
 
 // Opens or closes the cabinet under the pointer when it is within reach of the room (12').
-function walkTap(v, cx, cy, touch) {
+// floor: a tap or click (mouse not locked, not a drag) on the floor walks there.
+function walkTap(v, cx, cy, touch, floor) {
   const r = v.renderer.domElement.getBoundingClientRect();
   const rc = new THREE.Raycaster(); rc.setFromCamera(new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), v.cam);
   rc.far = 144;
@@ -2165,7 +2236,8 @@ function walkTap(v, cx, cy, touch) {
   const hr = hit && hit.object.userData.room, id = hit && (!hr || hr === S.roomId) && hit.object.userData.cabId, c = id && cab(id);
   if (c && openable(c)) { setOpen([c.id]); walkLoop(); return; }
   // 0.64.26: on a touch screen a tap on the floor walks there (stops short of whatever is in the way).
-  if (touch) {
+  // 0.64.712: a click on the floor does too (not with the mouse locked in full screen: that click is the dot's).
+  if (touch || floor) {
     const fl = rc.intersectObjects(v.root.children, true).find(h => h.object.isMesh && h.object.visible && !h.object.isSprite);
     if (fl && fl.point.y < (WALK.fy || 0) + 2 && fl.distance > 12) { WALK.goal = { x: fl.point.x, z: fl.point.z, stuck: 0 }; walkLoop(); }
     else if (!hit || hit.point.y < (WALK.fy || 0) + 2) { rc.far = 600; const far = rc.intersectObjects(v.root.children, true).find(h => h.object.isMesh && h.object.visible && h.point.y < (WALK.fy || 0) + 2); if (far) { WALK.goal = { x: far.point.x, z: far.point.z, stuck: 0 }; walkLoop(); } }

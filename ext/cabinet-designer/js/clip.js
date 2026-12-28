@@ -237,5 +237,7 @@ document.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (k === 'c' || k === 'x') { if (clipCopy(k === 'x')) e.preventDefault(); }
   else if (k === 'v') { e.preventDefault(); clipPaste(clipAtClient(clipPtr)); }
+  // Ctrl+A (Cmd+A) picks every cabinet in the room, like Pick all in the Pick sets (cabgroups.js), not the page's text.
+  else if (k === 'a' && !e.target.isContentEditable && typeof cgPickSet === 'function') { e.preventDefault(); cgPickSet('all'); }
   else if (k === 'd' && ui.sel && (ui.sel.type === 'cab' || ui.sel.type === 'shape')) { e.preventDefault(); const keep = clip; clip = { type: ui.sel.type, data: clone(ui.sel.type === 'cab' ? cab(ui.sel.id) : shapeById(ui.sel.id)) }; clipPaste(null); clip = keep; }
 });
