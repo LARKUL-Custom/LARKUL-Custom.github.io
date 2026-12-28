@@ -243,7 +243,14 @@ const MADE = {
     },
   },
 };
-const madeDef = c => (c && c.made && MADE[c.made]) || null;
+// 0.64.723 (Ayden 2026-12-28, Dayde's DXF units opened in an older Cabinet Designer as plain boxes with 16 box parts on
+// the cut list): a piece whose kind this copy doesn't know (made in a newer Cabinet Designer) is never built as a plain
+// cabinet. It cuts nothing, draws nothing and says to update.
+const MADE_UNKNOWN = {
+  name: 'Piece from a newer Cabinet Designer', cat: 'Base', w: 24, h: 34.5, d: 24, elev: 0, noLib: true, mp: {}, price: { base: 0, perFt: 0 }, fields: [],
+  build(c, mp, x) { x.warn.push(`${c.name || 'This piece'} is a kind of piece ("${c.made}") this Cabinet Designer doesn't know: it was made in a newer version. Update Cabinet Designer to see it, cut it and price it. Nothing is drawn or cut for it here.`); },
+};
+const madeDef = c => (c && c.made && (Object.prototype.hasOwnProperty.call(MADE, c.made) ? MADE[c.made] : typeof c.made === 'string' ? MADE_UNKNOWN : null)) || null;
 const madeMp = c => ({ ...(MADE[c.made] || {}).mp, ...(c.mp || {}) });
 // What is at each end of a piece: another cabinet, a wall, or nothing. ends: 'auto' or the panel pick.
 function madeEnds(c, pick) {

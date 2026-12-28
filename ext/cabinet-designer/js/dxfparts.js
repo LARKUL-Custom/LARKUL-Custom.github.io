@@ -8,6 +8,7 @@
      - the units are stated (the file's $INSUNITS, or _in_ / _mm_ in its name);
      - the picked material is as thick as the part was drawn.
    A part that fails a check is held back (listed in the CNC file's skipped list) and says why; it is never adjusted.
+   0.64.723: except for thickness when it is placed in a DXF unit (dxfunit.js): then it is made for its material's thickness.
    Layers: OUTSIDE_PROFILE (or OUTLINE / PROFILE / BORDER) is the outline; THRU... cuts through; POCKET_0.166in_DEEP (or
    D0.166, _mm_ for millimetres) is a pocket or a blind hole that deep; GROOVE_W0.25 an open groove; DRILL / HOLE / BORE holes.
    The parts go into the CNC Cutlist parts file with the cabinets (cncPartFile, js/cnc.js), in mm to 0.001 mm.
@@ -248,11 +249,15 @@ const fmtIn4 = v => `${(+v).toFixed(4).replace(/0+$/, '').replace(/\.$/, '')}"`;
 const dxfList = () => (S.job && S.job.dxfParts) || [];
 // Problems that hold a part back, with the job's material: everything from the file plus the material checks.
 function dxfCheck(rec) {
-  const p = dxfPart(rec), problems = p.problems.slice(), notes = p.notes.slice(), m = mat(rec.mat);
+  // 0.64.723: a part in a DXF unit is cut for its material's thickness (dxfunit.js), not held for it.
+  const ad = typeof dxfAdaptedFor === 'function' ? dxfAdaptedFor(rec) : null;
+  const p = ad && ad.p ? ad.p : dxfPart(rec), problems = p.problems.slice(), notes = p.notes.slice(), m = mat(rec.mat);
+  if (ad && ad.problem) problems.push(ad.problem);
+  if (ad && ad.p) notes.unshift(ad.p.adapted.said);
   const T = p.info.T;
   if (!m) problems.push('Pick a material.');
   else if ((m.kind || 'sheet') !== 'sheet') problems.push(`${m.name} is not a sheet material.`);
-  else if (T > 0 && Math.abs(m.thick - T) > 0.002) problems.push(`Drawn for ${fmtIn4(T)} stock, but ${m.name} is ${fmtIn4(m.thick)}. The slots and tabs were sized for ${fmtIn4(T)}: measure the sheets, then set the material's thickness (or ask for files drawn for it).`);
+  else if (T > 0 && Math.abs(m.thick - T) > 0.002 && !(ad && (ad.p || ad.problem))) problems.push(`Drawn for ${fmtIn4(T)} stock, but ${m.name} is ${fmtIn4(m.thick)}. The slots and tabs were sized for ${fmtIn4(T)}: measure the sheets, then set the material's thickness (or ask for files drawn for it).`);
   // A sharp inside corner in a pocket or cut-out: a round bit can't make it, so it's said, not hidden.
   const B = typeof cncBits === 'function' ? cncBits() : [], small = B.length ? B[B.length - 1][1] / 25.4 : 0;
   const sharp = (p.feats || []).filter(f => f.loop && f.loop.closed && dxfInsideRadius(f.loop, true).sharp);
@@ -405,7 +410,7 @@ function dxfCard() {
       // Tight curves on the outline are said once above the table; a sharp inside corner (no dog bone) is said on its part.
       const corner = p.oIn && p.oIn.sharp ? 'The outline has sharp inside corners (no dog bones): a round bit leaves them rounded.' : '';
       return `<tr class="${c.ok ? '' : 'dxf-bad'}"><td><b>${esc(p.info.name)}</b><div class="muted sm">${esc(r.file)}</div></td>
-        <td class="n">${p.L ? `${fmtIn4(p.L)} × ${fmtIn4(p.W)}` : '—'}${p.info.T ? `<div class="muted sm">drawn ${fmtIn4(p.info.T)} thick</div>` : ''}</td>
+        <td class="n">${p.L ? `${fmtIn4(p.L)} × ${fmtIn4(p.W)}` : '—'}${p.adapted ? `<div class="muted sm">made for ${fmtIn4(p.adapted.to)} (drawn ${fmtIn4(p.adapted.from)})</div>` : p.info.T ? `<div class="muted sm">drawn ${fmtIn4(p.info.T)} thick</div>` : ''}</td>
         <td style="width:60px"><input type="text" class="dxf-qty num" data-id="${esc(r.id)}" value="${r.qty || 1}" aria-label="Quantity"></td>
         <td>${matSel('dxf-mat', r.id, r.mat)}</td><td class="muted">${esc(what || 'outline only')}</td>
         <td>${c.ok ? `<span class="ok">✓ Checked</span>` : `<b class="bad">Held back</b>`}${[...c.problems, ...(corner ? [corner] : []), ...c.notes].map(t => `<div class="sm${c.problems.includes(t) || t === corner ? ' bad' : ' muted'}">${esc(t)}</div>`).join('')}</td>
@@ -416,8 +421,8 @@ function dxfCard() {
   const smallest = Math.min(...L.map(r => { const p = dxfPart(r); return p.oIn ? p.oIn.r : Infinity; }));
   const bitNote = cutR && smallest < cutR - 1e-4 ? `<div class="note bad">These outlines have ${fmtIn4(smallest)} inside curves (drawn for a ${fmtIn4(smallest * 2)} bit). CNC Cutlist cuts outlines with its cutout bit (${esc(cutBit.id)}, ${fmtIn4(cutR * 2)}), which leaves those corners rounded and the joints won't close. Cut these sheets with a ${fmtIn4(smallest * 2)} cutout bit.</div>` : '';
   return `<div class="card dxfparts">${cardHead(`DXF parts (${L.length})`, pick)}${bitNote}
-    <div class="tscroll"><table class="t"><thead><tr><th>Part</th><th class="r">Size (drawn)</th><th>Qty</th><th>Material</th><th>Cuts</th><th>Check</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
-    <div class="note">Sizes come straight from each drawing. They go to the CNC with the cabinets (Save CNC parts); a part held back is left off and listed there.</div></div>`;
+    <div class="tscroll"><table class="t"><thead><tr><th>Part</th><th class="r">Size</th><th>Qty</th><th>Material</th><th>Cuts</th><th>Check</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="note">Sizes come straight from each drawing (a part placed in a DXF unit is made for its material's thickness, and says what changed). They go to the CNC with the cabinets (Save CNC parts); a part held back is left off and listed there.</div></div>`;
 }
 function dxfAct(a, id) {
   switch (a) {

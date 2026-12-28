@@ -1579,6 +1579,7 @@ document.addEventListener('click', e => {
     case 'list-add': { const o = resolve(ref), p = el.dataset.prop; if (o) mutate(() => { (o[p] = o[p] || []).push({ ...LIST_DEFAULTS[p] }); }); break; }
     case 'list-del': { const o = resolve(ref), p = el.dataset.prop; if (o) mutate(() => o[p].splice(+el.dataset.i, 1)); break; }
     case 'show-parts': cutPickOnly([id]); break;
+    case 'dxfunit-cutlist': closeQuick(); goTab('cutlist'); break;
     case 'part': { const now = Date.now(), dbl = ui.cutClick && ui.cutClick.i === id && now - ui.cutClick.t < 450; ui.cutClick = { i: id, t: now }; ui.partSel = id; renderCutlist(); if (dbl) { const p = cutScope().parts.find((q, i) => q.cabId + '#' + i === id); if (p && cab(p.cabId)) openPartEdit(p.cabId, peKeyOf(p)); } break; }
     case 'cut-edit-part': { const [cid, ...k] = id.split('|'); openPartEdit(cid, k.join('|')); break; }
     case 'lib-sel': ui.libSel = id; renderLibrary(); break;
