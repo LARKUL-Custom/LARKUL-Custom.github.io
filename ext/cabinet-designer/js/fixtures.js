@@ -1024,7 +1024,7 @@ function fixtWallHoles(w, g, only = fixtHole) {
 }
 
 // The wall cut into pieces around its doors and windows (local x runs along the wall, centered on its middle).
-function fixtWall3(w, g, wm, edges, only = fixtHole) {
+function fixtWall3(w, g, wm, edges, only = fixtHole, opt = {}) {
   const L = g.L, H = w.height, t = w.thick;
   const holes = fixtWallHoles(w, g, only);
   // 0.63.53: where a joined room drawn earlier already has its wall on this line, that stretch is left to it (house.js).
@@ -1068,6 +1068,21 @@ function fixtWall3(w, g, wm, edges, only = fixtHole) {
     const hf = halves.find(o => (a0 + a1) / 2 > o.a0 && (a0 + a1) / 2 < o.a1 && (z0 + z1) / 2 < o.z1);
     rects.push({ a0, a1, z0, z1, zl: hf && hf.keep > 0 ? 0 : -t / 2, zh: hf && hf.keep < 0 ? 0 : t / 2 });
   }
+  // 0.64.731 (Ayden 2026-12-28, Tracy Argyle: "texture overlapping and color difference"): the top of a doorway that is as
+  // high as the ceiling on one side of its wall (the kitchen's 9' walkway in the great room's 19' wall) is one flat piece
+  // with that ceiling. It was drawn as the underside of the wall over the doorway, in the wall paint and turned down, so
+  // a darker brownish strip ran across the ceiling there, and the ceiling (which runs to the middle of the wall) lay in
+  // the same plane over half of it, so the two flickered in stripes. Now such a head wears the ceiling's own look
+  // (opt.ceil, the room's ceiling material) and sits a hair (HEAD_UP) over the ceiling, so where they overlap the ceiling
+  // shows, and past it the head carries the same paint on: one clean piece. Every wall, every room, Walk and walk files.
+  const HEAD_UP = 0.03, cAt = typeof ceilAt === 'function' ? ceilAt : null;
+  const headAt = (z0, a0, a1) => {
+    if (!opt.ceil || !cAt || !(z0 > 0.01) || z0 > H - 0.01) return false;
+    const am = (a0 + a1) / 2 - L / 2, mx = (w.x1 + w.x2) / 2 + g.u.x * am, my = (w.y1 + w.y2) / 2 + g.u.y * am, d = t / 2 + 1;
+    return [1, -1].some(s => Math.abs(cAt(mx + g.n.x * d * s, my + g.n.y * d * s) - z0) < 0.5);
+  };
+  const HP = [], HN = [], HU = [];
+  const quadH = (p, n, uv) => [0, 1, 2, 0, 2, 3].forEach(i => { HP.push(p[i][0], p[i][1] + HEAD_UP, p[i][2]); HN.push(...n); HU.push(...uv[i]); });
   const P = [], N = [], U = [], mesh = ({ a0, a1, z0, z1, zl, zh }) => {
     // A face against the next piece isn't drawn: at the shared corner it would show through as a bright line.
     const by = (fn) => rects.some(r => r.zl <= zl + 0.001 && r.zh >= zh - 0.001 && fn(r)), ov = (p0, p1, q0, q1) => Math.min(p1, q1) - Math.max(p0, q0) > 0.001, eq = (p, q) => Math.abs(p - q) < 0.001;
@@ -1079,7 +1094,8 @@ function fixtWall3(w, g, wm, edges, only = fixtHole) {
     quad([[X0, z0, Z], [X1, z0, Z], [X1, z1, Z], [X0, z1, Z]], [0, 0, 1], [fu(X0, z0, 1), fu(X1, z0, 1), fu(X1, z1, 1), fu(X0, z1, 1)]);
     quad([[X1, z0, -Zb], [X0, z0, -Zb], [X0, z1, -Zb], [X1, z1, -Zb]], [0, 0, -1], [fu(X1, z0, -1), fu(X0, z0, -1), fu(X0, z1, -1), fu(X1, z1, -1)]);
     if (!by(r => eq(r.z0, z1) && ov(r.a0, r.a1, a0, a1))) quad([[X0, z1, Z], [X1, z1, Z], [X1, z1, -Zb], [X0, z1, -Zb]], [0, 1, 0], [[X0 / k, Z / k], [X1 / k, Z / k], [X1 / k, -Zb / k], [X0 / k, -Zb / k]]);
-    if (!by(r => eq(r.z1, z0) && ov(r.a0, r.a1, a0, a1))) quad([[X0, z0, -Zb], [X1, z0, -Zb], [X1, z0, Z], [X0, z0, Z]], [0, -1, 0], [[X0 / k, -Zb / k], [X1 / k, -Zb / k], [X1 / k, Z / k], [X0 / k, Z / k]]);
+    // 0.64.731: the head of an opening flush with a ceiling beside it is drawn as part of that ceiling (wallHead3).
+    if (!by(r => eq(r.z1, z0) && ov(r.a0, r.a1, a0, a1))) (headAt(z0, a0, a1) ? quadH : quad)([[X0, z0, -Zb], [X1, z0, -Zb], [X1, z0, Z], [X0, z0, Z]], [0, -1, 0], [[X0 / k, -Zb / k], [X1 / k, -Zb / k], [X1 / k, Z / k], [X0 / k, Z / k]]);
     if (!(stE && eq(a1, A1)) && !by(r => eq(r.a0, a1) && ov(r.z0, r.z1, z0, z1))) quad([[X1, z0, Z], [X1, z0, -Zb], [X1, z1, -Zb], [X1, z1, Z]], [1, 0, 0], [[Z / k, z0 / k], [-Zb / k, z0 / k], [-Zb / k, z1 / k], [Z / k, z1 / k]]);
     if (!(stS && eq(a0, A0)) && !by(r => eq(r.a1, a0) && ov(r.z0, r.z1, z0, z1))) quad([[X0, z0, -Zb], [X0, z0, Z], [X0, z1, Z], [X0, z1, -Zb]], [-1, 0, 0], [[-Zb / k, z0 / k], [Z / k, z0 / k], [Z / k, z1 / k], [-Zb / k, z1 / k]]);
     // 0.64.360: the wall's two ends take their miters: each face stops where wallEndCut says, the end face turns to match.
@@ -1105,6 +1121,13 @@ function fixtWall3(w, g, wm, edges, only = fixtHole) {
     // for the whole wall made its box fill every doorway. Walk takes the wall's own cells instead (walkSolids).
     m.userData.walkBoxes = rects.map(r => [r.a0 - L / 2, r.z0, r.zl, r.a1 - L / 2, r.z1, r.zh]);
     if (edges && !R3) m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat3()));
+    out.push(m);
+  }
+  if (HP.length) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(HP, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(HN, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(HU, 2));
+    geo.computeBoundingBox(); geo.computeBoundingSphere();
+    const m = new THREE.Mesh(geo, opt.ceil); m.userData.noBounds = true; m.userData.wallHead = true; m.receiveShadow = true;
     out.push(m);
   }
   // 0.63.30: an arched opening fills the wall back in above its curve.

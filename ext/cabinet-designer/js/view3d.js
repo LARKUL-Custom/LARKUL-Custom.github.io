@@ -1896,7 +1896,7 @@ function roomSceneBase3(v, o) {
     grp.position.set(mx, 0, my);
     grp.rotation.y = Math.atan2(-g.u.y, g.u.x);
     const wm = wallShadow3(wallLook3(op, R3 ? realWall3(op) : flat3(cssVar('--wall3d'), op)));
-    fixtWall3(w, g, wm, wallMode !== 'faded').forEach(m => grp.add(m));
+    fixtWall3(w, g, wm, wallMode !== 'faded', undefined, { ceil: wallMode === 'solid' && L.ceiling ? ceilLook3(R3 ? realCeil3() : flat3(cssVar('--wall3d'))) : null }).forEach(m => grp.add(m));
     // The room side of a wall is the side its cabinets are on (elevSide), else the side facing the middle of the room.
     const inward = wallRoomSide3(w, g);
     const cut = { x: mx, z: my, nx: g.n.x * inward, nz: g.n.y * inward, ux: g.u.x, uz: g.u.y, half: g.L / 2 + (w.thick || 4), thick: w.thick || 4 };
