@@ -1,6 +1,8 @@
 // Line icons used across the app. icon(name) returns an inline SVG that takes the text color.
 'use strict';
 const ICON_PATHS = {
+  move: '<path d="M10 2.5v15M2.5 10h15M10 2.5 7.8 4.7M10 2.5l2.2 2.2M10 17.5l-2.2-2.2M10 17.5l2.2-2.2M2.5 10l2.2-2.2M2.5 10l2.2 2.2M17.5 10l-2.2-2.2M17.5 10l-2.2 2.2"/>',
+  window: '<rect x="3.5" y="2.5" width="13" height="11" rx="0.5"/><path d="M10 2.5v11M3.5 8h13M6 17.5h8M10 13.5v4"/>',
   monitor: '<rect x="2.5" y="3.5" width="15" height="10" rx="1"/><path d="M7 16.5h6M10 13.5v3"/>',
   phone: '<rect x="6" y="2.5" width="8" height="15" rx="1.5"/><path d="M9 15h2"/>',
   folder: '<path d="M2.5 5.5a1 1 0 0 1 1-1h4l1.6 1.8h7.4a1 1 0 0 1 1 1v8.2a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z"/>',

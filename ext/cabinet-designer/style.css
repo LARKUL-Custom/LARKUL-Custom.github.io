@@ -245,6 +245,7 @@ svg text{font-family:var(--f-label)}
 .house-lbl:hover{fill:var(--accent);text-decoration:underline}
 .wallhid{stroke:var(--wall);fill:none}.wallhid.sel{stroke:var(--sel)}
 .handle{fill:var(--panel);stroke:var(--sel);stroke-width:2;cursor:move}
+.islgrip{cursor:move;color:var(--sel)}.islgrip .handle{fill:var(--panel);fill-opacity:.92}
 .c-base{fill:var(--wood);stroke:var(--wood-edge)}
 .c-tall{fill:var(--tall);stroke:var(--wood-edge)}
 /* 0.63.67: in the top-down plan only, each kind its own color (Ayden: "only in top down"). */
@@ -6813,3 +6814,12 @@ details.fs-ext[open]>summary{margin-bottom:6px}
   body:not(.x) .fc-mat .mtx-x .btn:disabled{opacity:.3}
   body:not(.x) .fc-mat .mtx-empty{padding:14px}
 }
+
+/* 0.64.721: the inserts library as a column left of the Interior tab's drawing (shown from the start). */
+.fs-work.has-lib{grid-template-columns:250px minmax(0,1fr) 300px}
+.fs-work.has-lib .fs-lib{border-right:1px solid var(--line);padding:0 10px 0 0;min-width:0;overflow:hidden}
+.fs-work.has-lib .fs-lib .intlib{border:0;padding:0;margin:0;box-shadow:none}
+.fs-work.has-lib .fs-lib .il-head{flex-wrap:wrap}
+.fs-work.has-lib .il-tree{max-height:max(320px,calc(100vh - 470px))}
+@media (max-width:1100px){.fs-work.has-lib{grid-template-columns:minmax(0,1fr) 240px}.fs-work.has-lib .fs-lib{grid-column:1 / -1;order:3;border-right:0}}
+@media (max-width:760px){.fs-work.has-lib{grid-template-columns:1fr}}

@@ -382,7 +382,9 @@ function inDimKey(c, key, dim) {
 // with partitions). '' or a message.
 function inSplitAs(c, key, dir, n, sep) {
   const msg = inSplit(c, key, dir, n); if (msg) return msg;
-  const sp = inNode(c, key).inner; if (sep === 'adj' && sp.dir === 'h') sp.types = sp.parts.slice(1).map(() => 'adj');
+  // 0.64.721 (Ayden 2026-12-28, his dad: "when split opening add tray, between them allow a nothing option"): a stacked
+  // split can have roll-out trays, or nothing (just the opening line, no part), between its openings too.
+  const sp = inNode(c, key).inner; if (['adj', 'tray', 'open'].includes(sep) && sp.dir === 'h') sp.types = sp.parts.slice(1).map(() => sep);
   return '';
 }
 // Applies the open Section split box to its opening. Picking again first takes back the box's last split (the undo step it
@@ -397,6 +399,8 @@ function inSplitLive() {
   if (msg) { flash(msg); ui.inSplit = null; renderQuick(); return; }
   ui.fsSel = o.key + IN_SEP + '0'; ui.fsSelCab = c.id; ui.inSel = []; renderQuick();
 }
+// What can go between the openings of a stacked split (row.inner.types: '' fixed, 'adj', 'tray', 'open').
+const IN_SEPS = [['fixed', 'Fixed shelf'], ['adj', 'Adjustable shelf'], ['tray', 'Roll-out tray'], ['open', 'Nothing (just the opening line)']];
 // Can opening key be split here (a plain door or open row, or an inside opening not split yet)?
 function inCanSplit(c, key) {
   const row = (c.rows || [])[+String(key).split(IN_SEP)[0]];
@@ -414,7 +418,7 @@ function inSplitBox(c, key) {
     <div class="fs-dlgh">Section split<button class="btn sm icon-only fs-dlgx" data-act="isp-box-close" data-id="" title="Close the split box (Undo takes the split back)">${icon('close')}</button></div>
     <div class="seg" role="group">${[['h', 'hsplit', 'Stacked'], ['v', 'vsplit', 'Side by side']].map(([d, ic, l]) => `<button data-act="isp-boxset" data-id="dir:${d}" aria-pressed="${o.dir === d}">${icon(ic)}${l}</button>`).join('')}</div>
     <label class="fs-row"><span># Equal sections</span><input type="number" min="2" max="8" step="1" value="${o.n}" data-inspl="n" aria-label="Number of equal sections"></label>
-    ${o.dir === 'h' ? `<label class="fs-row"><span>Between them</span><select data-inspl="sep" aria-label="What goes between the openings"><option value="fixed"${o.sep !== 'adj' ? ' selected' : ''}>Fixed shelf</option><option value="adj"${o.sep === 'adj' ? ' selected' : ''}>Adjustable shelf</option></select></label>` : ''}</div>`;
+    ${o.dir === 'h' ? `<label class="fs-row"><span>Between them</span><select data-inspl="sep" aria-label="What goes between the openings">${IN_SEPS.map(([v, l]) => `<option value="${v}"${(IN_SEPS.some(q => q[0] === o.sep) ? o.sep : 'fixed') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}</div>`;
 }
 // The Opening size box: Width × Height of an opening, each typed where something inside sets it, and Lock opening (the
 // sizes stay as typed when the cabinet or the openings beside it change; unlocked, the opening shares what is left).

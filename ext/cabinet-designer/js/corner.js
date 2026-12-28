@@ -140,7 +140,11 @@ function cornerHinge(c, f, hg) {
   // hinges"): the folding door hangs on the other door on 110° hinges, no plates on the cabinet.
   // 0.63.77 (Ayden 2026-11-25: "make that 90 corner cabinet have a 185 degree hinge thats on the cabinet side door"):
   // the door on the cabinet hangs on 185° hinges (one from the hardware list with 185 in its name, else by name).
-  if (cornerMainDoor(c, f)) { const h185 = (typeof hwOf === 'function' ? hwOf('hinge') : []).find(h => /185/.test(h.name || '')); return { name: h185 ? h185.name : blum ? 'Blum CLIP top 185°' : '185° hinge', plate: true }; }
+  // 0.64.720 (Ayden 2026-12-28, picked "Yes, use the 170°": Blum makes no 185° CLIP top): that door hangs on the widest
+  // hinge the job has (a 185° one if the job has its own, else the 170°), with the hinge's soft-close add-on (h.addOn) listed too.
+  if (cornerMainDoor(c, f)) { const hs = typeof hwOf === 'function' ? hwOf('hinge') : [], hW = hs.find(h => /185/.test(h.name || '')) || hs.find(h => /170/.test(h.name || ''));
+    const ad = hW && hW.addOn && typeof hw === 'function' ? hw(hW.addOn) : null;
+    return { name: hW ? hW.name : blum ? 'Blum CLIP top 170°, screw-on' : '170° hinge', plate: true, addOn: ad ? ad.name : '' }; }
   const h110 = /110/.test(hg.name || '') ? hg : (typeof hwOf === 'function' ? hwOf('hinge') : []).find(h => /110/.test(h.name || '') && !/diagonal|45°/i.test(h.name || ''));
   return { name: h110 ? h110.name : blum ? 'Blum CLIP top 110°' : `${hg.name} (bi-fold)`, plate: false };
 }

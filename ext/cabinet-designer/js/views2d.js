@@ -34,6 +34,8 @@ function renderPlan(pr) {
   if (tMode && typeof ctjPlanSVG === 'function' && !ui.drawWalls && !ui.placing && !ui.printing) s += ctjPlanSVG(px);
   // 0.64.203: the picked top's edge handles, side tags and split line (topgrips.js).
   if (typeof topGripsSVG === 'function') s += topGripsSVG(px);
+  // 0.64.721: the picked island's move handle (islandmove.js).
+  if (!pr && typeof islGripSVG === 'function') s += islGripSVG(px);
   if (ui.drawWalls) s += wallDrawSVG(fs, px);
   if (ui.drawMold && ui.mouse) {
     const to = moldSnap(ui.mouse);
@@ -1049,6 +1051,9 @@ function initPlan() {
     if (hr) { switchRoom(hr.dataset.hroom); return; }
     const cj = e.button === 0 && !ui.topEdit && e.target.closest && e.target.closest('[data-ctj]');
     if (cj) { ctjShowCtx(cj.dataset.ctj, e.clientX, e.clientY); return; }
+    // 0.64.721: the picked island's move handle takes the whole island anywhere (islandmove.js).
+    const ig = e.button === 0 && !ui.topEdit && typeof islPicked === 'function' && e.target.closest && e.target.closest('[data-islgrip]');
+    if (ig) { const isl = islPicked(); if (isl) { ui.drag = islDragStart(isl, p); return; } }
     const teEl = ui.topEdit && e.target.closest && e.target.closest('[data-te]');
     if (teEl && topEditDown(teEl.dataset.te, e, p)) return;
     if (e.button === 1 || e.button === 2) { ui.drag = { mode: 'pan', vx: ui.view.x, vy: ui.view.y }; return; }
@@ -1132,6 +1137,8 @@ function initPlan() {
     if (!hits.length && (e.shiftKey || e.ctrlKey || e.metaKey)) { const wh = hitWall(p); if (wh) { toggleMultiW(wh); return; } }
     if (!hits.length && (e.shiftKey || e.ctrlKey || e.metaKey) && e.pointerType !== 'touch') { ui.drag = { mode: 'box', p0: p, add: e.ctrlKey || e.metaKey || multiIds().length > 0 }; return; }
     if (hits.length && dbl) { openQuick(ui.sel && hits.includes(ui.sel.id) ? ui.sel.id : hits[0]); return; }
+    // 0.64.721: Alt-drag on a cabinet of an island moves the whole island.
+    if (hits.length && e.altKey && typeof islandOfCab === 'function') { const c = cab(hits[0]), isl = islandOfCab(c); if (isl) { select({ type: 'cab', id: c.id }); ui.drag = islDragStart(isl, p); return; } }
     if (hits.length) {
       const was = ui.sel && ui.sel.type === 'cab' && hits.includes(ui.sel.id);
       const id = was ? ui.sel.id : hits[0], c = cab(id);
@@ -1148,7 +1155,12 @@ function initPlan() {
     const wh = hitWall(p);
     // 0.64.362: where on the wall it was clicked, so Add window/door from the wall's panel lands there.
     if (wh) { const rr = segDist(p, wall(wh)); ui.wallPickAt = { wid: wh, a: r3(Math.max(0, Math.min(rr.g.L, rr.t))) }; }
-    if (wh) { select({ type: 'wall', id: wh }); ui.elevWall = wh; renderRoom(); ui.drag = { mode: 'wall', w: wall(wh), p0: p, snap: JSON.stringify(S), st: wallSnapState(), live: false }; return; }
+    if (wh) {
+      select({ type: 'wall', id: wh }); ui.elevWall = wh; renderRoom();
+      // 0.64.721: an island line drags the whole island anywhere, not only straight out from itself.
+      const isl = typeof islandOf === 'function' && islandOf(wall(wh));
+      ui.drag = isl ? islDragStart(isl, p) : { mode: 'wall', w: wall(wh), p0: p, snap: JSON.stringify(S), st: wallSnapState(), live: false }; return;
+    }
     // 0.64.429 (Ayden 2026-12-15: "i want a lasso or select box to be on hold left click and drag so i can easily group
     // cabinets"): a mouse press on empty floor draws a pick box (a click without dragging still picks nothing). The middle
     // or right button pans, as does a finger on a touch screen.
@@ -1233,6 +1245,10 @@ function initPlan() {
       renderPlan(); renderElev(); return;
     }
     if (d && d.mode === 'box') { d.p1 = p; renderPlan(); return; }
+    if (d && d.mode === 'isl') {
+      if (!d.live && !moved()) return;
+      d.live = true; islDragTo(d, p, e.shiftKey); renderPlan(); renderElev(); return;
+    }
     if (d && d.mode === 'beam') {
       if (!d.live && !moved()) return;
       d.live = true; beamDragTo(d, p); renderPlan(); renderElev(); return;
@@ -1302,7 +1318,7 @@ function initPlan() {
     }
     if (d.mode === 'cab' && d.live) { const c = cab(d.id); if (c) moveSet(c).forEach(k => { ['L', 'R'].forEach(e => { if (k['fill' + e] === 'on') k['fill' + e] = ''; }); fillerSettle(k); }); }
     if (d.mode === 'cab' && d.grp && !d.live) { select({ type: 'cab', id: d.id }); return; }
-    if ((d.mode === 'cab' || d.mode === 'handle' || d.mode === 'wall' || d.mode === 'shape' || d.mode === 'fixt') && d.live) { undoStack.push(d.snap); redoStack = []; save(); render(); }
+    if ((d.mode === 'cab' || d.mode === 'handle' || d.mode === 'wall' || d.mode === 'shape' || d.mode === 'fixt' || d.mode === 'isl') && d.live) { undoStack.push(d.snap); redoStack = []; save(); render(); }
     else if (d.mode === 'cab' && d.was && d.hits.length > 1 && !(d.fxBelow && d.hits.indexOf(d.id) === d.hits.length - 1)) { const i = d.hits.indexOf(d.id); select({ type: 'cab', id: d.hits[(i + 1) % d.hits.length] }); }
     else if (d.mode === 'cab' && d.was && d.fxBelow && d.fxBelow.length) { const f = fixtById(d.fxBelow[0]); select({ type: 'fixt', id: f.id }); ui.elevWall = f.wall; renderRoom(); }
   };

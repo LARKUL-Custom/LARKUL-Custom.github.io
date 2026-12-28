@@ -2293,7 +2293,7 @@ function buildParts(c) {
       if (lift) { addB(LIFT_STAY, 1); const lm = `${lbl} has a lift-up door: screw its hinge plates to the cabinet top and fit the lift-up stay by the maker's template (not drilled by the CNC).`; if (!warn.includes(lm)) warn.push(lm); }
       const hk = cornerHinge(c, f, hg);
       // On a face frame the plates screw to the frame's stile, so the box sides get no plate holes.
-      addB(hk.name, n); if (hk.plate) addB(hk.name + (ffr ? ' face frame mounting plate' : ' mounting plate'), n);
+      addB(hk.name, n); if (hk.plate) addB(hk.name + (ffr ? ' face frame mounting plate' : ' mounting plate'), n); if (hk.addOn) addB(hk.addOn, n);
       // A corner door's plates go on whatever its hinge end meets: a box side, or the end panel on the return leg
       // (drilled once that panel is made, in edgePlates). A bi-fold's second door hangs on the first, so no plates.
       const he = f.face && hk.plate ? cornerHingeEnd(f) : null, atSide = he && (Math.abs(he.x) < 0.05 ? 'L' : Math.abs(he.x - W) < 0.05 ? 'R' : '');

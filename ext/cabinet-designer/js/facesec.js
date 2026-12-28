@@ -544,6 +544,11 @@ function fsSplitInput(el) {
 document.addEventListener('input', e => { const el = e.target; if (el && el.matches && el.matches('[data-fslive]')) fsSplitInput(el); }, true);
 
 /* ---------- Interior tab ---------- */
+// Is the inserts library shown? On until it is hidden (the choice is kept on this computer).
+function fsInsOn() {
+  if (typeof ui.fsIns !== 'boolean') { let v = null; try { v = localStorage.getItem(KEY + '.fsins'); } catch (_) {} ui.fsIns = v !== '0'; }
+  return ui.fsIns;
+}
 function fsInteriorTab(c) {
   const id = c.id;
   if (c.made || (c.moz && typeof isMoz === 'function' && isMoz(c))) return `<div class="psec box"><div class="note show">${fsApFront(c) ? 'An appliance panel front has no inside.' : 'This product has no interior to set here.'}</div></div>`;
@@ -561,14 +566,15 @@ function fsInteriorTab(c) {
       <label class="fs-chk"><input type="checkbox" data-act-change="fs-finint" data-id="${id}"${c.finInt ? ' checked' : ''}> Finished interior</label>
       <label class="fs-chk" title="What the back is cut from. Tongue and groove panel: the shop's 3/4 W1 T&G, bought as 4in boards at $28.03 a linear foot, priced by the boards the back takes, cut, dadoed and drawn as the back.">Back ${ctl('cab:' + id, 'backMat', c.backMat || '', 'select', { label: 'Back', options: [{ v: '', l: 'Cabinet back' }, ...(c.backMat || S.materials.some(m => m.id === TG_BACK_MAT.id) ? [] : [{ v: '__tg', l: 'Tongue and groove panel' }]), ...S.materials.filter(m => m.id === c.backMat || /tongue|groove|t&g|beadboard|shiplap/i.test(m.name || '')).map(m => ({ v: m.id, l: m.name }))] })}</label>${c.backMat ? `<label class="fs-chk" title="The owner supplies this back: no material on the price, only the install-only labor per sq ft (Libraries › Materials).">${ctl('cab:' + id, 'backOwner', !!c.backOwner, 'bool', { label: 'Owner supplies the back' })} Owner supplies it</label><label class="fs-chk" title="A Leave out What if name: the quote shows this back by others (no material, labor or finish) as an option.">Leave out What if ${ctl('cab:' + id, 'wiOutBack', c.wiOutBack || '', 'text', { label: 'Leave out What if for the back', ph: 'None' })}</label>` : ''}
       <span class="fs-gap"></span>
-      <button class="btn sm${ui.fsIns ? ' on' : ''}" data-act="fs-ins" aria-pressed="${!!ui.fsIns}" title="Show the inserts library: roll-outs, waste bins, lazy susans, organizers">Inserts</button>
+      <button class="btn sm${fsInsOn() ? ' on' : ''}" data-act="fs-ins" aria-pressed="${fsInsOn()}" title="Show or hide the inserts library: roll-outs, waste bins, lazy susans, organizers">Inserts library</button>
       ${(c.inserts || []).some(it => it.type === 'divider') ? `<button class="btn sm" data-act="int-del" data-id="-1:ins:${(c.inserts || []).findIndex(it => it.type === 'divider')}" title="Take out the vertical divider">Remove divider</button>` : `<button class="btn sm" data-act="fs-divider" data-id="${id}" title="A full height vertical divider down the middle of the cabinet">Vertical divider</button>`}
       <button class="btn sm" data-act="qe-clear-all" data-id="${id}" title="Take out every shelf and insert. Doors and drawers stay. Undo brings it back.">Clear</button></div>`;
   const draw = `<div class="fs-draw">${fsFaceSVG(c, sel, true)}</div>`;
   const panel = (typeof inSelPanel === 'function' && inSelPanel(c)) || (zn && String(key).includes('/') ? inLeafPanel(c, key, zn.z, L) : fsIntPanel(c, key, zn ? zn.z : null, L));
-  const lib = ui.fsIns && !String(key).includes('.') && !String(key).includes('/') && zn ? `<div class="fs-lib">${intLibrary(c, +key)}</div>` : ui.fsIns ? '<div class="fs-lib"><div class="note show">Pick a full-width door or open opening to add inserts.</div></div>' : '';
+  // 0.64.721: the inserts library shows from the start (fsInsOn), for whole openings and split ones.
+  const insOn = fsInsOn(), lib = insOn && !String(key).includes('.') && zn ? `<div class="fs-lib">${intLibrary(c, String(key).includes('/') ? key : +key)}</div>` : insOn ? '<div class="fs-lib"><div class="note show">Pick a full-width door or open opening, or a part of a split one, to add inserts.</div></div>' : '';
   return `<div class="fs-tab">
-    <div class="fs-work">${draw}${panel}</div>${lib}
+    <div class="fs-work${lib ? ' has-lib' : ''}">${lib}${draw}${panel}</div>
     ${bottom}
     <div class="fs-status">${isPhone() ? 'Tap' : 'Click'} an opening to pick it, then add shelves or an insert on the right, or make it Empty. Drag a shelf or partition to move it.</div></div>`;
 }
@@ -622,7 +628,7 @@ document.addEventListener('click', e => {
   if (a === 'fs-reset') { mutate(() => { fsEnsureRows(c); const lf = fsLeaf(c, id); if (lf) { delete lf.style; delete lf.hinge; delete lf.pnl; delete lf.pshape; delete lf.hwPull; delete lf.pullN; delete lf.pullOn; delete lf.redRail; FRONT_EXT.forEach(([k]) => delete lf[k]); } }); return; }
   if (a === 'fs-equal') { mutate(() => { fsEnsureRows(c); fsEqual(c); }); return; }
   if (a === 'fs-clear') { mutate(() => fsClear(c)); flash('Face cleared to one front. Undo brings the sections back.'); return; }
-  if (a === 'fs-ins') { ui.fsIns = !ui.fsIns; renderQuick(); return; }
+  if (a === 'fs-ins') { ui.fsIns = !fsInsOn(); try { localStorage.setItem(KEY + '.fsins', ui.fsIns ? '1' : '0'); } catch (_) {} renderQuick(); return; }
   if (a === 'fs-divider') { let msg = ''; mutate(() => { msg = intApply(c, ui.qeRow | 0, 'divider'); }); if (msg) flash(msg); return; }
   if (a === 'fs-shelf') {
     const key = id.slice(0, id.lastIndexOf(':')), v = id.slice(id.lastIndexOf(':') + 1);

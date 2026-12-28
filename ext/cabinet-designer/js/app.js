@@ -436,6 +436,7 @@ function wallProps(w) {
   const g = wg(w), cs = S.cabinets.filter(c => c.wall === w.id);
   return `<div class="psec"><div class="pshead"><h2 class="ph2">${icon('wall')}${wallName(w)}</h2><div class="row-actions"><button class="btn danger" data-act="wall-del" data-id="${w.id}">${icon('trash')}Delete wall</button>${ui.drawWalls ? '<button class="btn primary" data-act="walls-stop">Stop drawing</button>' : ''}</div></div>
     <div class="note">${nCab(cs.length)} on this wall${cs.length ? '. Deleting the wall removes them.' : ''}</div>${typeof smOpen === 'function' && !ui.smOn ? `<div class="row-actions"><button class="btn sm" data-act="sm-open" title="Measure the room on site, box by box: ceiling, each wall, each window and door. Takes a Reekon T1 or T1M digital tape in keyboard mode.">${icon('ruler')}Site measure this room</button></div>` : ''}</div>
+  ${typeof islandBox === 'function' ? islandBox(islandOf(w)) : ''}
   ${typeof wallFxBox === 'function' ? wallFxBox(w) : ''}
   ${typeof soffitWallBox === 'function' ? soffitWallBox(w) : ''}
   ${ptabs('wall', [['size', 'Wall settings', 'ruler']])}
@@ -526,6 +527,7 @@ function cabProps(c) {
     <div class="note">${lib ? esc(lib.name) : 'Custom'} · ${wallName(wall(c.wall))}, ${fmtLen(c.off, 1)} from its start</div>
     ${b.warn.map(w => `<div class="warnbox">${esc(w)}</div>`).join('')}${conflicts(c) ? '<div class="warnbox">This cabinet runs into a wall or another cabinet. Drag it, or change its width, to clear it.</div>' : ''}
   </div>
+  ${typeof islandBox === 'function' ? islandBox(islandOfCab(c)) : ''}
   <div class="psec"><div class="note">Size, position, Edit, Open, Duplicate, Flip and Delete are in the panel under the drawing.</div></div>`;
 }
 /* ---------- Quick edit (double-click a cabinet) ---------- */
@@ -1336,7 +1338,7 @@ document.addEventListener('click', e => {
       mutate(() => { [c.rows[a], c.rows[b]] = [c.rows[b], c.rows[a]]; (c.inserts || []).forEach(it => { if (it.row === a) it.row = b; else if (it.row === b) it.row = a; }); });
       ui.qeRow = b; renderQuick(); break;
     }
-    case 'int-add': case 'int-del': case 'int-fav': case 'int-fold': case 'int-sel': case 'int-delsel': intAct(a, id); break;
+    case 'int-add': case 'int-libput': case 'int-del': case 'int-fav': case 'int-fold': case 'int-sel': case 'int-delsel': intAct(a, id); break;
     case 'qe-divider': { const c = cab(id); if (c) mutate(() => { (c.inserts = c.inserts || []).push({ type: 'divider', ...clone(insertType('divider').def) }); }); break; }
     case 'ins-del': { const o = resolve(ref); if (o) mutate(() => o.inserts.splice(+el.dataset.i, 1)); break; }
     case 'des-tab': ui.desTab = id; ui.edPart = null; renderDesigner(); break;
@@ -1510,6 +1512,11 @@ document.addEventListener('click', e => {
       const c = cab(id); if (!c) break; const was = c.off, many = isGroupMove(c);
       mutate(() => { const r = centerSet(c, a === 'cab-center-open'); if (!r.free) shiftSet(moveAll(moveSet(c)), -r.got); });
       flash(Math.abs(c.off - was) > 0.001 ? (a === 'cab-center' ? 'Centered on the wall' : 'Centered in the opening') : `${many ? 'They are' : 'It is'} already there, or there is no room to move ${many ? 'them' : 'it'}`); break;
+    }
+    case 'cab-center-win': {
+      // 0.64.721: a sink cabinet centered on the window over it, with its sink (fixtures.js sinkToWindow).
+      const c = cab(id), s = c && sinksOfCab(c)[0]; if (!s) break; let msg = '';
+      mutate(() => { msg = sinkToWindow(s, true); }); flash(msg || 'Centered on the window'); break;
     }
     case 'cab-autofill': {
       // One click fills the empty space on this wall, at this cabinet's height, with cabinets like it.
@@ -1944,6 +1951,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'f' || e.key === 'F') toggleFull3d();
   else if ((e.key === 'o' || e.key === 'O') && ui.sel && ui.sel.type === 'cab') { const c = cab(ui.sel.id); if (c && openable(c)) setOpen([c.id]); }
   else if ((e.key === 'o' || e.key === 'O') && ui.sel && ui.sel.type === 'fixt') { const f = fixtById(ui.sel.id); if (f && typeof fixtToggle === 'function') fixtToggle(f); }
+  else if (/^Arrow/.test(e.key) && typeof islNudgeKey === 'function' && islNudgeKey(e)) { /* 0.64.721: moved the picked island */ }
   else if (/^Arrow/.test(e.key) && typeof nudgeKey === 'function' && nudgeKey(e)) { /* 0.64.429: moved the picked cabinet or group */ }
   else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && ui.viewMode === 'elev') { e.preventDefault(); stepElev(e.key === 'ArrowLeft' ? -1 : 1); }
   else if (e.key === '1' || e.key === '2' || e.key === '3') setView(['plan', 'elev', '3d'][+e.key - 1]);

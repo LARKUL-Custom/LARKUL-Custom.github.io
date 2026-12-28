@@ -442,7 +442,7 @@ const HINGE_DRILL = () => { const { cupDiaMM, cupDepthMM, cupEdgeMM, cupExtra, p
 const HW_1228 = () => [
   { id: 'hw-blum-diag45', kind: 'hinge', name: 'Blum CLIP top BLUMOTION 110° diagonal 45°', partNo: 'B79B3598', cost: 8.26, plateCost: 1.05, maker: 'Blum', seller: 'Würth Louis', notes: '+45° diagonal corner hinge, soft-close. Plate B175H710.', ...HINGE_DRILL() },
   { id: 'hw-blum-diag45t', kind: 'hinge', name: 'Blum CLIP top diagonal 45°, self-closing', partNo: 'B79T558', cost: 5.10, plateCost: 1.05, maker: 'Blum', seller: 'Würth Louis', notes: '+45° diagonal corner hinge, self-closing. $5.00 for 50+. Plate B175H710.', ...HINGE_DRILL() },
-  { id: 'hw-blum-170', kind: 'hinge', name: 'Blum CLIP top 170°, screw-on', partNo: 'B71T655', cost: 4.34, plateCost: 1.05, maker: 'Blum', seller: 'Würth Louis', notes: '$4.28 for 25+. Soft-close add-on B973A6000 $4.08 (its own line). Plate B175H710.', ...HINGE_DRILL() },
+  { id: 'hw-blum-170', kind: 'hinge', name: 'Blum CLIP top 170°, screw-on', partNo: 'B71T655', cost: 4.34, plateCost: 1.05, addOn: 'hw-blum-170sc', maker: 'Blum', seller: 'Würth Louis', notes: '$4.28 for 25+. Soft-close add-on B973A6000 $4.08 (its own line). Plate B175H710.', ...HINGE_DRILL() },
   { id: 'hw-blum-155', kind: 'hinge', name: 'Blum CLIP top BLUMOTION 155°', partNo: 'B71B755', cost: 8.46, plateCost: 1.05, maker: 'Blum', seller: 'Würth Louis', notes: 'Soft-close built in. Plate B175H710.', ...HINGE_DRILL() },
   { id: 'hw-blum-170sc', kind: 'other', name: 'Blum soft-close add-on for the 170° hinge', partNo: 'B973A6000', cost: 4.08, maker: 'Blum', seller: 'Würth Louis' },
   { id: 'hw-blum-plate0', kind: 'other', name: 'Blum hinge plate, frameless, 0mm', partNo: 'B175H710', cost: 1.05, maker: 'Blum', seller: 'Würth Louis', notes: '$1.02 for 100+.' },
@@ -914,6 +914,8 @@ function ensureHwNames(s) {
     s.hardware.forEach(h => { if (h.id === 'hw-optima' && !(+h.extraCost > 0)) h.extraCost = WURTH_OPTIMA.extraCost; });
     s.hw1228 = 1;
   }
+  // 0.64.720: the 170° hinge lists its soft-close add-on (90° corner doors use it, corner.js cornerHinge).
+  if (!s.hw170sc && Array.isArray(s.hardware)) { const h = s.hardware.find(x => x.id === 'hw-blum-170'); if (h && h.addOn === undefined) h.addOn = 'hw-blum-170sc'; s.hw170sc = 1; }
   return s;
 }
 function migrate(s) {

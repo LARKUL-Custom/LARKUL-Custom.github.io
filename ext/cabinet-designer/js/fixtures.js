@@ -1457,7 +1457,7 @@ function fixtProps(f) {
     ${fixtSink(f) ? fld('Bowls', R, 'bowls', f.bowls || 1, 'selnum', { options: [{ v: 1, l: 'Single bowl' }, { v: 2, l: 'Double bowl' }, { v: 3, l: 'Triple bowl' }] }) : ''}
     ${fixtSink(f) && !f.cooktop ? fld('Sink made of', R, 'sinkFin', f.sinkFin || '', 'select', { options: SINK_FINS.map(({ v, l }) => ({ v, l })) }) : ''}
     ${(fixtSink(f) && !f.cooktop) || fixtDef(f).basin ? fld('Faucet', R, 'faucet', fixtFaucet(f), 'select', { options: FAUCETS.map(([v, l]) => ({ v, l })), wide: true }) + (fixtFaucet(f) !== 'none' ? fld('Faucet finish', R, 'fauColor', f.fauColor || '', 'select', { options: LIGHT_METALS }) + (fixtSink(f) && !FAUCET_WALL(fixtFaucet(f)) ? fld('Faucet back from the sink', R, 'fauBack', f.fauBack ?? '', 'len', { blank: true, ph: 'auto' }) : '') : '') : ''}
-    ${fixtSink(f) ? `<div class="row-actions"><button class="btn sm" data-act="fixt-center" data-id="${id}">${icon('ends')}Center on the cabinet under it</button></div>` : ''}
+    ${fixtSink(f) ? `<div class="row-actions"><button class="btn sm" data-act="fixt-center" data-id="${id}">${icon('ends')}Center on the cabinet under it</button>${!f.cooktop && windowNear(f.wall, f.off + f.w / 2) ? `<button class="btn sm" data-act="fixt-win" data-id="${id}" title="Move the sink's cabinet so it is centered on the window, and the sink in it">${icon('window')}On the window, with its cabinet</button><button class="btn sm" data-act="fixt-winsink" data-id="${id}" title="Center only the sink on the window, inside its cabinet">${icon('window')}On the window, sink only</button>` : ''}</div>` : ''}
     ${fld('Name', R, 'name', f.name || '', 'text', { ph: d.name, wide: true })}</div>${fixtSink(f) ? sinkCutBox(f) : ''}`;
 }
 // The sink's cutout in the countertop: how it mounts and the hole's size, corners and place. The numbers shown are what
@@ -1495,12 +1495,54 @@ function fixtAct(a, id) {
     case 'fixt-cutreset': if (f) mutate(() => { ['mount', 'cutW', 'cutD', 'cutR', 'cutFront', 'cutShape'].forEach(x => { delete f[x]; }); const p = fixtPreset(f.lib); if (p) f.apron = p.apron; else delete f.apron; if (f.apron === undefined) delete f.apron; }); return true;
     case 'fixt-center': {
       if (!f) return true;
-      const c = S.cabinets.filter(k => k.wall === f.wall && k.side === f.side && k.cat !== 'Wall').find(k => f.off + f.w / 2 >= k.off && f.off + f.w / 2 <= k.off + k.w);
+      const c = sinkCabOf(f);
       if (!c) { flash('There is no base cabinet under the sink.'); return true; }
       mutate(() => { f.off = r3(c.off + (c.w - f.w) / 2); }); return true;
     }
+    // 0.64.721: center the sink on the window over it, with its cabinet (fixt-win) or by itself in its cabinet (fixt-winsink).
+    case 'fixt-win': case 'fixt-winsink': { if (!f) return true; let msg = ''; mutate(() => { msg = sinkToWindow(f, a === 'fixt-win'); }); if (msg) flash(msg); return true; }
   }
   return false;
+}
+/* 0.64.721 (Ayden 2026-12-28, his dad: "center in window options on sinks"): a sink, and the cabinet it sits in,
+   centered on the window over it in one click, as a sink run is laid out from the window. Offered on the sink (item
+   bar Window / Sink only, its panel) and on its cabinet (the window button by Center). Off along the wall is the same for
+   a window and a sink, whatever side each is on. */
+// The base cabinet sink f sits in (its middle over the cabinet), or null.
+function sinkCabOf(f) {
+  const m = f.off + f.w / 2;
+  return S.cabinets.find(k => k.wall === f.wall && k.side === f.side && k.cat !== 'Wall' && !k.autoOf && m >= k.off - 0.01 && m <= k.off + k.w + 0.01) || null;
+}
+// The sinks standing in cabinet c.
+const sinksOfCab = c => fixtList().filter(f => fixtSink(f) && !f.cooktop && sinkCabOf(f) === c);
+// The window to center on, for a spot `mid` along wall wid: the one over it, else the nearest within 4' of it, or null.
+function windowNear(wid, mid) {
+  const ws = fixtList().filter(f => f.kind === 'window' && f.wall === wid && f.w > 0); if (!ws.length) return null;
+  const over = ws.find(f => mid >= f.off - 0.01 && mid <= f.off + f.w + 0.01); if (over) return over;
+  const d = f => Math.min(Math.abs(mid - f.off), Math.abs(mid - f.off - f.w)), best = ws.reduce((a, b) => d(b) < d(a) ? b : a);
+  return d(best) <= 48 ? best : null;
+}
+// Centers sink f on its window: with its cabinet (and anything picked with it) or, sinkOnly, the sink alone inside its
+// cabinet (as far as the cabinet lets it go). '' or what to tell.
+function sinkToWindow(f, withCab) {
+  const win = windowNear(f.wall, f.off + f.w / 2); if (!win) return 'There is no window on this wall near the sink.';
+  const mid = win.off + win.w / 2, c = sinkCabOf(f);
+  if (withCab && c) {
+    const sinks = sinksOfCab(c), rel = sinks.map(s => s.off - c.off), was = c.off;
+    // The cabinet's middle goes under the window's (a two-bowl sink is centered in it), then the sink is centered in it.
+    const r = moveSetBy(c, mid - (c.off + c.w / 2)), moved = c.off - was;
+    sinks.forEach((s, i) => { s.off = r3(c.off + rel[i]); });
+    f.off = r3(c.off + (c.w - f.w) / 2);
+    if (Math.abs(c.off + c.w / 2 - mid) > 0.01) {
+      // Blocked part way: the sink goes the rest of the way inside the cabinet, as far as it fits.
+      f.off = r3(Math.max(c.off, Math.min(c.off + c.w - f.w, mid - f.w / 2)));
+      return r.free ? `Another cabinet is in the way: the cabinet moved ${fmtLen(Math.abs(moved), 1)}" and the sink went the rest of the way it could.` : moveNote(c, r);
+    }
+    return '';
+  }
+  const lo = c ? c.off : -Infinity, hi = c ? c.off + c.w - f.w : Infinity, to = r3(Math.max(lo, Math.min(hi, mid - f.w / 2)));
+  f.off = to;
+  return Math.abs(to + f.w / 2 - mid) > 0.01 ? `The sink is as near the window's middle as its cabinet lets it go; use Window to move the cabinet too.` : '';
 }
 // Countertop runs bridge over dishwashers and under-counter fridges.
 const fixtUnderList = () => fixtList().filter(fixtUnder).map(f => ({ id: f.id, wall: f.wall, side: f.side, off: f.off, w: f.w, d: f.d, bridge: true }));

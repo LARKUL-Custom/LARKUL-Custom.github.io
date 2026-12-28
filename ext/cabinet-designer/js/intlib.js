@@ -180,20 +180,25 @@ const intName = k => (INT_KINDS.find(x => x[0] === k) || [k, k])[1];
 const rowInserts = (c, i) => (c.inserts || []).filter(it => it.row !== undefined && it.row !== '' && +it.row === i);
 
 function loadIntFavs() { try { return JSON.parse(localStorage.getItem(KEY + '.intfavs') || '[]'); } catch (_) { return []; } }
-function intLibrary(c, qr) {
+// 0.64.721 (Ayden 2026-12-28, his dad: "add insert library"): the Interior tab shows this library beside the drawing from
+// the start (it was behind an Inserts button at the bottom, shut, and refused split openings). `to` is the picked opening:
+// a row index, or a split opening's key ("0/1"), where the inserts that fit a split opening can go (INT_LEAF_KINDS).
+function intLibrary(c, to) {
   ensureInteriorLib(S);
+  const leaf = String(to).includes('/'), qr = +String(to).split(/[./]/)[0];
   const row = (c.rows || [])[qr], ok = row && (row.type === 'door' || row.type === 'open' || row.type === 'drawer');
   const any = (c.inserts || []).length || c.finInt || qeRowsShelved(c) || (c.rows || []).some(r => r.fixShelf);
   const favs = ui.intFavs || (ui.intFavs = loadIntFavs()), q = (ui.intFind || '').trim().toLowerCase(), fold = ui.intFold || (ui.intFold = Object.fromEntries(INT_FOLDERS.map(f => [f, true])));
-  const fits = x => { const why = intFitWhy(c, qr, x); return !why; };
+  const whyNot = x => leaf ? (INT_LEAF_KINDS.includes(x.kind) ? '' : `A ${intName(x.kind).toLowerCase()} goes in a whole opening, not a split one`) : intFitWhy(c, qr, x);
+  const fits = x => !whyNot(x);
   const hit = x => !q || (x.name + ' ' + (x.part || '') + ' ' + (x.folder || '')).toLowerCase().includes(q);
-  const item = x => `<div class="il-row"><button class="il-item${ok && !fits(x) ? ' nofit' : ''}" draggable="true" data-act="int-add" data-id="${esc(x.id)}" data-intdrag="${esc(x.id)}" title="${esc(x.name)}${x.part ? ' · ' + esc(x.part) : ''}${x.note ? ' · ' + esc(x.note) : ''}${ok && !fits(x) ? ' · ' + esc(intFitWhy(c, qr, x)) : ''}">${intThumb(x)}<span><b>${esc(x.name)}</b>${x.part || x.minW ? `<small>${[x.part, x.minW ? 'needs ' + fmtLen(+x.minW) + ' wide' : ''].filter(Boolean).map(esc).join(' · ')}</small>` : ''}</span></button><button class="favbtn${favs.includes(x.id) ? ' on' : ''}" data-act="int-fav" data-id="${esc(x.id)}" aria-label="Favorite ${esc(x.name)}">★</button></div>`;
+  const item = x => `<div class="il-row"><button class="il-item${ok && !fits(x) ? ' nofit' : ''}" draggable="true" data-act="int-libput" data-id="${esc(String(to))}|${esc(x.id)}" data-intdrag="${esc(x.id)}" title="${esc(x.name)}${x.part ? ' · ' + esc(x.part) : ''}${x.note ? ' · ' + esc(x.note) : ''}${ok && !fits(x) ? ' · ' + esc(whyNot(x)) : ''}">${intThumb(x)}<span><b>${esc(x.name)}</b>${x.part || x.minW ? `<small>${[x.part, x.minW ? 'needs ' + fmtLen(+x.minW) + ' wide' : ''].filter(Boolean).map(esc).join(' · ')}</small>` : ''}</span></button><button class="favbtn${favs.includes(x.id) ? ' on' : ''}" data-act="int-fav" data-id="${esc(x.id)}" aria-label="Favorite ${esc(x.name)}">★</button></div>`;
   const list = (S.interiorLib || []).filter(hit);
   const folders = [...new Set([...INT_FOLDERS, ...list.map(intFolderOf)])].filter(f => list.some(x => intFolderOf(x) === f));
   const head = (k, label, n, shut) => `<button class="lfold-h" data-act="int-fold" data-id="${esc(k)}" aria-expanded="${!shut}"><span class="arr" aria-hidden="true">${shut ? '▸' : '▾'}</span><span>${esc(label)}</span><span class="ct">${n}</span></button>`;
   const fav = list.filter(x => favs.includes(x.id));
   return `<div class="psec box intlib"><div class="il-head">${secHead('shelf', 'Interior library', 'teal')}<button class="btn sm danger" data-act="qe-clear-all" data-id="${c.id}" title="Take out every shelf, insert and divider. Doors, drawers and their boxes stay."${any ? '' : ' disabled'}>${icon('trash')}Clear interior</button></div>
-    <div class="note">${ok ? `Drag onto an opening in the drawing, or click to add to opening ${qr + 1}.` : 'Pick a door or open opening in the drawing first.'}</div>
+    <div class="note show">${ok ? `Drag onto an opening in the drawing, or click to add to opening ${typeof inLabel === 'function' ? esc(inLabel(c, String(to))) : qr + 1}.` : 'Pick a door or open opening in the drawing first.'}</div>
     <input type="search" id="intfind" class="il-find" placeholder="Search…" value="${esc(ui.intFind || '')}" aria-label="Search the interior library">
     <div class="il-tree">${fav.length ? `<div class="lfold">${head('★', '★ Favorites', fav.length, !q && fold['★'])}${!q && fold['★'] ? '' : fav.map(item).join('')}</div>` : ''}
     ${folders.map(f => { const fi = list.filter(x => intFolderOf(x) === f), shut = !q && fold[f]; return `<div class="lfold">${head(f, f, fi.length, shut)}${shut ? '' : fi.map(item).join('')}</div>`; }).join('') || '<div class="note show">Nothing matches.</div>'}</div>
@@ -342,6 +347,8 @@ function intAct(a, id) {
   const c = qeCab(); if (!c) return;
   ui.intSel = [];
   if (a === 'int-add') { let msg = ''; mutate(() => { msg = intApply(c, ui.qeRow | 0, id); }); if (msg) flash(msg); return; }
+  // 0.64.721: a library tile puts its product in the opening it was shown for (a row, or a split opening's key).
+  if (a === 'int-libput') { const j = id.indexOf('|'); let msg = ''; mutate(() => { msg = intPutAt(c, id.slice(0, j), id.slice(j + 1)); }); if (msg) flash(msg); return; }
   const [si, ...rest] = id.split(':'), ref = rest.join(':');
   mutate(() => intRemove(c, +si, ref));
 }
@@ -353,11 +360,21 @@ document.addEventListener('keydown', e => {
 }, true);
 // Drag a tile onto an opening in the drawing.
 document.addEventListener('dragstart', e => { const t = e.target.closest && e.target.closest('[data-intdrag]'); if (t) { e.dataTransfer.setData('text/x-int', t.dataset.intdrag); e.dataTransfer.effectAllowed = 'copy'; } });
-document.addEventListener('dragover', e => { if (e.target.closest && e.target.closest('.qe-hit') && [...e.dataTransfer.types].includes('text/x-int')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+// Library product id into opening `to` (a row index, or a split opening's key). '' or a message.
+function intPutAt(c, to, id) {
+  const s = String(to);
+  if (s.includes('.')) return 'Inserts go in a full-width opening, or in a part of a split opening, not beside another section.';
+  return s.includes('/') ? inPutLib(c, s, id) : intApply(c, +s, id);
+}
+// 0.64.721: the Interior tab's openings (fs-hit) take a drop too, split openings included.
+const intDropHit = e => e.target.closest && (e.target.closest('.qe-hit') || e.target.closest('.fs-sec.in .fs-hit'));
+document.addEventListener('dragover', e => { if (intDropHit(e) && [...e.dataTransfer.types].includes('text/x-int')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
 document.addEventListener('drop', e => {
-  const hit = e.target.closest && e.target.closest('.qe-hit'), k = e.dataTransfer.getData('text/x-int'); if (!hit || !k) return;
+  const hit = intDropHit(e), k = e.dataTransfer.getData('text/x-int'); if (!hit || !k) return;
   e.preventDefault(); const c = qeCab(); if (!c) return;
-  ui.qeRow = +hit.dataset.id; let msg = ''; mutate(() => { msg = intApply(c, ui.qeRow, k); }); if (msg) flash(msg);
+  const to = hit.classList.contains('fs-hit') ? hit.dataset.id : String(+hit.dataset.id);
+  if (typeof fsPick === 'function' && hit.classList.contains('fs-hit')) fsPick(c, to); else ui.qeRow = +to;
+  let msg = ''; mutate(() => { msg = intPutAt(c, to, k); }); if (msg) flash(msg);
 });
 
 document.addEventListener('input', e => {
