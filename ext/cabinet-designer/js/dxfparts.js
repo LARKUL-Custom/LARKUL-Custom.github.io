@@ -374,7 +374,9 @@ function dxfFromTakeoff(list, s) {
     DXF_CACHE.clear();
     const held = s.job.dxfParts.filter(r => !dxfCheck(r).ok).length, sets = [...new Set(s.job.dxfParts.map(r => r.set))];
     return `DXF parts from Bid Reader (Cut list › DXF parts): ${s.job.dxfParts.length} part${s.job.dxfParts.length === 1 ? '' : 's'} in ${sets.join(', ')}, cut exactly as drawn.` +
-      (held ? ` ${held} held back until fixed (most often: pick the material, or its thickness doesn't match the drawing).` : ' All checked.');
+      (held ? ` ${held} held back until fixed (most often: pick the material, or its thickness doesn't match the drawing).` : ' All checked.') +
+      // 0.64.720: a part file says nothing about where the part goes, so nothing is drawn put together from it alone.
+      ' The part files don\'t say where each part goes, so no units are drawn: a DXF unit needs the maker\'s assembly (a STEP file or drawings that show where each part goes).';
   } finally { S = prev; }
 }
 // The sheet material as thick as the part was drawn (within 0.002"), if there is exactly one; else none (the card asks).

@@ -653,7 +653,8 @@ const MADE_PANEL_OLD_D = { 'made-panel': 24, 'made-panel-base': 24.75, 'made-pan
 function madeLibItems() {
   const item = (k, d, o = {}) => ({ id: 'made-' + k, name: d.name, cat: d.cat, w: d.w, h: d.h, d: d.d, elev: d.elev, rows: [], params: {},
     construction: { toeKick: false, top: 'full' }, made: k, mp: clone(d.mp), noTop: true, folder: d.folder, group: 'made', ...o });
-  return [...Object.entries(MADE).map(([k, d]) => item(k, d)), ...MADE_PANEL_SIZES.map(o => item('panel', MADE.panel, o))];
+  // 0.64.720: a piece made for one job (a DXF unit) isn't a library product.
+  return [...Object.entries(MADE).filter(([, d]) => !d.noLib).map(([k, d]) => item(k, d)), ...MADE_PANEL_SIZES.map(o => item('panel', MADE.panel, o))];
 }
 function ensureMadeLib(s, lib) {
   const had = new Set(s.madeLibKeys || []);
@@ -710,6 +711,8 @@ function madeMeshes(c, opts = {}) {
     if (q.front) return;
     // 0.64.439: printed parts (their own print model, or an outline while it is missing) and V-bit grooves (showpieces.js).
     if (typeof madeShow3 === 'function' && madeShow3(c, q, grp, opts)) return;
+    // 0.64.720: a customer's DXF part drawn where it goes in a DXF unit (dxfunit.js).
+    if (q.dxf && typeof dxfShow3 === 'function' && dxfShow3(c, q, grp, opts)) return;
     // 0.64.209: drawn-only pieces can be brass (q.metal), a plain color (q.col: felt, leather, labels) or a sample's look (q.smat).
     const M = q.metal ? (typeof R3 !== 'undefined' && R3 ? metal3 : flat3)(q.metal) : q.col ? flat3(q.col) : q.smat ? mat3(q.smat, opts) : mat3(madeLook(c, q), opts);
     // 0.64.215: flat shapes laid on a face (dovetail end grain): polys [{ face: 'x' | 'z', at, pts: [[along, up]...] }].
@@ -817,6 +820,7 @@ function madeFrontSVG(c, ex, by, opts = {}) {
   [...b.parts, ...(b.show || [])].forEach(q => {
     if (q.front) return;
     if (typeof madeShowSVG === 'function' && madeShowSVG(c, q, ex, by, faces)) return;
+    if (q.dxf && typeof dxfShowSVG === 'function' && dxfShowSVG(c, q, ex, by, faces)) return;
     const m = madeLook(c, q);
     // 0.64.317: a panel standing along its wall in a framed style shows its frame and fields (mid stiles too) face on.
     const lk = q.pos && (q.look3 || MADE_LOOK3.get(q));
