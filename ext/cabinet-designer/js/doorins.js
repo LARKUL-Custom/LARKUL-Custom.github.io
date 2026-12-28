@@ -307,6 +307,15 @@ function dinsSpotIn(q, f, fl) {
 /* ---------- Price ---------- */
 // This room's grills (roomPart): { lines (bought ones at the hardware's cost), inst (install each, in Installation),
 // hw (counts for the hardware list) }. only: additions as roomPart takes them.
+// A grill's install each: the style's, else the hardware's.
+const dinsInstOf = (st, hw) => st && st.inst !== '' && st.inst != null && isFinite(+st.inst) ? +st.inst : +((hw || {}).install) || 0;
+// 0.64.723 (Ayden 2026-12-28, Argyle: "Grill hole cut by hand ... 16 on the job with no cost ... i thought we put it at like $25
+// to cut it"): the shop work a grill needs on a door (the hole cut by hand in a bought door, its edge finished when there is no
+// back door) is paid by the grill's install each, so its hardware-list line says so ("in the $25.00 grill install"), the
+// install line says it covers cutting and installing, and the Quote check does not list that work as hardware with no cost.
+const DINS_PAID = /^Grill hole .*\(in the \$[\d,.]+ grill install\)/;
+const dinsWorkPaid = key => DINS_PAID.test(String(key));
+const dinsPaidTag = (st, hw) => { const i = dinsInstOf(st, hw); return i > 0 ? ` (in the ${money(i)} grill install)` : ''; };
 function dinsPrices(only) {
   const out = { lines: [], inst: [], hw: {} };
   if (!dinsStyles().length) return out;
@@ -318,10 +327,10 @@ function dinsPrices(only) {
   });
   Object.entries(n).forEach(([id, k]) => {
     const st = dinsStyle(id), hw = dinsHw(st.hw), client = !!st.client || !!hw.ownerFurnished, cost = client ? 0 : +hw.cost || 0;
-    const ins = st.inst !== '' && st.inst != null && isFinite(+st.inst) ? +st.inst : +hw.install || 0;
+    const ins = dinsInstOf(st, hw);
     out.hw[`${hw.name}${client ? ' (by the client)' : ''}`] = k;
     if (cost) out.lines.push({ name: `${hw.name} (${k} × ${money(cost)})`, amount: Math.round(k * cost * 100) / 100, cost: Math.round(k * cost * 100) / 100, grp: 'decor', mk: 'hardware' });
-    if (ins) out.inst.push({ name: `Installation, ${hw.name}${client ? ' (client\'s)' : ''}${st.cut !== false ? ', hole cut' : ''} (${k} door${k === 1 ? '' : 's'} × ${money(ins)})`, amount: k * ins, inst: true });
+    if (ins) out.inst.push({ name: `Installation, ${hw.name}${client ? ' (client\'s)' : ''}${st.cut !== false ? ', hole cut and grill installed' : ''} (${k} door${k === 1 ? '' : 's'} × ${money(ins)})`, amount: k * ins, inst: true });
   });
   return out;
 }

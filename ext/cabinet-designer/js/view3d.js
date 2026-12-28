@@ -635,7 +635,7 @@ function cabinetMeshes0(c, opts = {}) {
     rg.userData.open = { kind: 'rollout', out: Math.min(drawerTravel(c), (nom3 || inD - 1.5) * 0.9), ...(dF ? { f: dF, fk: frontAddr(dF) } : { fk: 'ro' + ri + ':0:rollout', own: 1 }) };
     grp.add(rg);
   });
-  lay.trays.forEach(tr => { const ta = tr.x0 !== undefined ? tr.x0 : t, tb = tr.x1 !== undefined ? tr.x1 : W - t; for (let i = 1; i <= tr.n; i++) grp.add(box3(tr.thick || 0.25, tr.z1 - tr.z0 - 1, inD - 1, M(bm), ta + (tb - ta) * i / (tr.n + 1), (tr.z0 + tr.z1) / 2, p.backInset + bt + (inD - 1) / 2)); });
+  lay.trays.forEach(tr => { const ta = tr.x0 !== undefined ? tr.x0 : t, tb = tr.x1 !== undefined ? tr.x1 : W - t; for (let i = 1; i <= tr.n; i++) grp.add(box3(tr.thick || 0.25, tr.z1 - tr.z0 - 1, inD - 1, c.finInt ? I3(bm, 'inside') : M(bm), ta + (tb - ta) * i / (tr.n + 1), (tr.z0 + tr.z1) / 2, p.backInset + bt + (inD - 1) / 2)); });
   // 0.64.341: a bin or pull-out linked to fronts (linkFronts, rideF = the leading front) goes in that front's group after
   // the fronts are built, so it slides out with them as one, on its own frame.
   const rideIns = [], insInto = q => q.rideF !== undefined ? { add: o => rideIns.push([q.rideF, o]) } : grp;

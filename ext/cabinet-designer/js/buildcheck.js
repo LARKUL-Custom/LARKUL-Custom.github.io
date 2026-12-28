@@ -376,7 +376,14 @@
       if (sh) {
         const y0 = inD - sh.W, y1 = inD;
         pins.forEach(h => { if (h.E[1] < y0 + 0.25 || h.E[1] > y1 - 0.25) prob(`Shelf pin at ${f3(h.E[1])} from the front is not under the shelf (${f3(y0)}-${f3(y1)})`); });
-        if (!bp && lay.divX === null && (sh.L > iW - 0.03 || sh.L < iW - 0.2)) prob(`Adjustable shelf ${f3(sh.L)} for ${f3(iW)} inside (${f3(iW - sh.L)}" play)`);
+        // 0.64.729 (Ayden 2026-12-28, Argyle broom closet #218): an opening split inside (intsplit.js) has its adjustable
+        // shelves between a partition and a side, so each is measured against its own part's width, not the whole inside
+        // (a 17 11/16 shelf beside a divider read as 13 13/16" short of the 31 1/2 box).
+        const inn = lay.inner, spans = inn ? [...inn.zones.filter(zn => zn.k > 0), ...inn.shelves.filter(q => q.adj)].map(q => r3(q.x1 - q.x0)) : [];
+        const fits = (L, w) => !(L > w - 0.03 || L < w - 0.2);
+        const own = inn ? parts.filter(q => /^Adjustable shelf \(/.test(q.name) && !fits(q.L, iW)) : [];
+        if (!bp && lay.divX === null && !own.includes(sh) && !fits(sh.L, iW)) prob(`Adjustable shelf ${f3(sh.L)} for ${f3(iW)} inside (${f3(iW - sh.L)}" play)`);
+        if (!bp && lay.divX === null) own.forEach(q => { if (!spans.some(w => fits(q.L, w))) prob(`${q.name} ${f3(q.L)} fits no part of the split opening (${spans.map(f3).join(', ')} inside)`); });
         // Pins in reach of each shelf level: 4 at the same height.
         const lv = {}; pins.forEach(h => { const k = f3(h.E[2]); lv[k] = (lv[k] || 0) + 1; });
         const full = Object.values(lv).filter(n => n >= 4).length; if (full < sh.qty && !bp && lay.divX === null && !corner) prob(`Only ${full} shelf heights have 4 pins, for ${sh.qty} shelves`);

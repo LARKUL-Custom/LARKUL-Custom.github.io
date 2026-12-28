@@ -5822,73 +5822,7 @@ details.fs-ext[open]>summary{margin-bottom:6px}
   body:not(.x) .room .dock .itembar > .ib-size::before{content:"■ Size";color:var(--c-base)}
   body:not(.x) .room .dock .itembar > .ib-ends::before{content:"▮ Ends";color:var(--c-tall)}
   body:not(.x) .room .dock .itembar > .ib-acts::before{content:"● Cabinet";color:var(--fd-acc2)}
-  body:not(.x) .room .dock .itembar.ib-empty > .ib-togs::before{content:"Automatic";color:var(--fd-mut)}
-  body:not(.x) .room .dock .itembar .ib-f > span{font:500 11px/1.3 var(--fd-ui);color:var(--fd-mut)}
-  body:not(.x) .room .dock .itembar .ib-f input{height:36px!important;width:92px!important;padding:0 9px;border:1px solid #cdd3dc;border-radius:6px;background:#fff;color:var(--fd-ink);font:600 17px var(--fd-num)!important;text-align:right;letter-spacing:-.02em}
-  body:not(.x) .ib-f input:hover{border-color:#aab3c0}
-  body:not(.x) .ib-f input:focus{outline:2px solid var(--fd-acc);outline-offset:0;border-color:var(--fd-acc)}
-    body:not(.x) .room .dock .itembar .ib-pos .ib-f input{height:38px!important;font-size:19px!important}
-  body:not(.x) .ib-ctr{width:28px;height:28px;margin-bottom:5px;border-radius:6px;background:var(--fd-accsoft);color:var(--fd-acc2)}
-  body:not(.x) .ib-ctr:not(:disabled):hover{background:var(--fd-acc);color:#fff;filter:none}
-  body:not(.x) .ib-slide{height:16px;accent-color:var(--fd-acc)}
-  body:not(.x) .room .dock .itembar:not(.ib-empty) .ib-size{grid-template-columns:repeat(3,92px)!important;gap:2px 8px!important}
-  body:not(.x) .ib-ends{font-family:var(--fd-ui)}
-  body:not(.x) .ib-ends .seg,body:not(.x) .ib-ends .segbtn{border-radius:6px}
-  body:not(.x) .ib-acts{width:auto;min-width:250px;gap:7px;padding:20px 12px 9px}
-  body:not(.x) .ib-edit{height:40px;border-radius:7px;background:var(--fd-acc);color:#fff;font:600 15px var(--fd-ui);box-shadow:0 1px 0 rgba(0,0,0,.08)}
-  body:not(.x) .ib-edit:hover{background:var(--fd-acc2);filter:none}
-  body:not(.x) .ib-small{gap:4px}
-  body:not(.x) .ib-small button{height:38px;padding:3px 4px;border:1px solid var(--fd-line);border-radius:6px;background:var(--fd-bg);color:var(--fd-ink);font:500 11px/1.1 var(--fd-cond)}
-  body:not(.x) .ib-small button .ic{width:16px;height:16px;color:var(--fd-acc2)}
-  body:not(.x) .ib-small button:hover{border-color:#b8c1cd;background:#fff}
-  body:not(.x) .ib-small button[aria-pressed="true"]{background:var(--fd-accsoft);border-color:var(--fd-acc);color:var(--fd-acc2)}
-  body:not(.x) .ib-small button.danger,body:not(.x) .ib-small button.danger .ic{color:#dc2626}
-  body:not(.x) .ib-hint{font:500 14px/1.4 var(--fd-ui);color:var(--fd-mut);align-self:center}
-  body:not(.x) .ib-hint b{color:var(--fd-ink);font-weight:600}
-  body:not(.x) .itembar.ib-empty{align-items:center;gap:14px}
-  body:not(.x) .ib-empty .ib-togs{flex-direction:row;gap:6px;padding:20px 10px 8px}
-  body:not(.x) .ib-tog{width:auto;height:30px;gap:8px;padding:0 6px 0 10px;border:1px solid var(--fd-line);border-radius:6px;background:var(--fd-bg);color:var(--fd-ink);font:500 12.5px var(--fd-ui)}
-  body:not(.x) .ib-tog input{width:30px;height:18px;background:#c5ccd6}
-  body:not(.x) .ib-tog input::before{top:3px;left:3px;width:12px;height:12px;background:#fff}
-  body:not(.x) .ib-tog input:checked{background:var(--fd-acc)}
-  body:not(.x) .ib-tog input:checked::before{transform:translateX(12px);background:#fff}
-
-}
-
-/* Bottom panel, new face (Ayden 2026-12-28, from the redesign pictures: "the bottom section is better"): tabs along its top
-   edge with coloured icons, the item bar groups as labelled cards (Place on the wall / Size / Ends / Cabinet), bigger
-   readable numbers. Screens only; the rest of the screen is unchanged. */
-@media (min-width: 961px){
-  body:not(.x) .room .dock{--fd-acc:#3b82f6;--fd-acc2:#2563eb;--fd-accsoft:#e6efff;--fd-bg:#f5f6f8;--fd-card:#fff;--fd-line:#dfe3e9;--fd-ink:#1b2129;--fd-mut:#6b7584;
-    --fd-ui:"IBM Plex Sans",system-ui,sans-serif;--fd-cond:"IBM Plex Sans Condensed","IBM Plex Sans",sans-serif;--fd-num:"IBM Plex Mono",ui-monospace,monospace;
-    --c-base:#d97706;--c-wall:#0d9488;--c-tall:#4f46e5;--c-counter:#a16207;--c-hood:#e11d48;--c-mantel:#7c3aed;--c-special:#0891b2}
-  body:not(.x) .room .dock,body:not(.x) .room.props-shut .dock{flex-direction:column;border-top:1px solid #c5ccd6;background:var(--fd-bg)}
-  body:not(.x) .room .dock .dockhead{order:0;width:auto;height:30px;flex:none;flex-direction:row;align-items:stretch;padding:0 8px;border:0;border-bottom:1px solid var(--fd-line);background:var(--fd-card)}
-  body:not(.x) .room .dock .docktabs{display:flex!important;flex-direction:row;align-items:stretch;gap:0;width:100%}
-  body:not(.x) .room .dock .docktabs button{height:30px;padding:0 12px;gap:6px;border-radius:0;color:var(--fd-mut);font:500 12.5px/1 var(--fd-ui)}
-  body:not(.x) .room .dock .docktabs button .ic{width:15px;height:15px}
-  body:not(.x) .room .dock .docktabs button:hover{background:var(--fd-bg);color:var(--fd-ink)}
-  body:not(.x) .room .dock .docktabs button[aria-selected="true"]{background:transparent;color:var(--fd-acc2);box-shadow:inset 0 -2px 0 var(--fd-acc)}
-  body:not(.x) .room .dock .docktabs button[data-id="item"] .ic{color:var(--c-base)}
-  body:not(.x) .room .dock .docktabs button[data-id="tops"] .ic{color:var(--c-counter)}
-  body:not(.x) .room .dock .docktabs button[data-id="molding"] .ic{color:var(--c-hood)}
-  body:not(.x) .room .dock .docktabs button[data-id="tex"] .ic{color:var(--c-mantel)}
-  body:not(.x) .room .dock .docktabs button[data-id="room"] .ic{color:var(--c-wall)}
-  body:not(.x) .room .dock .docktabs button[data-id="lights"] .ic{color:#eab308}
-  body:not(.x) .room .dock .docktabs button[data-id="layout"] .ic{color:var(--c-tall)}
-  body:not(.x) .room .dock .docktabs button[data-id="helper"] .ic{color:var(--c-special)}
-  body:not(.x) .room .dock .docktabs .dm-hide{border-left:1px solid var(--fd-line)}
-  body:not(.x) .room .dock .dockbody{padding:8px 12px}
-  body:not(.x) .room .dock .dockbody.dock-item{padding:8px 12px 6px}
-  body:not(.x) .dockgrip{height:5px}
-  body:not(.x) .itembar{gap:8px;align-items:stretch;font-family:var(--fd-ui)}
-  body:not(.x) .room .dock .itembar > div:not(.ib-hint){position:relative;padding:20px 12px 9px!important;margin:0!important;border:1px solid var(--fd-line);border-radius:9px;background:var(--fd-card)}
-  body:not(.x) .room .dock .itembar > div::before{display:flex!important;position:absolute!important;left:12px;top:6px;display:flex;align-items:center;gap:5px;font:600 10px/1 var(--fd-cond);letter-spacing:.07em;text-transform:uppercase;color:var(--fd-mut)}
-  body:not(.x) .room .dock .itembar > .ib-pos::before{content:"◆ Place on the wall";color:var(--c-wall)}
-  body:not(.x) .room .dock .itembar > .ib-size::before{content:"■ Size";color:var(--c-base)}
-  body:not(.x) .room .dock .itembar > .ib-ends::before{content:"▮ Ends";color:var(--c-tall)}
-  body:not(.x) .room .dock .itembar > .ib-acts::before{content:"● Cabinet";color:var(--fd-acc2)}
-  body:not(.x) .room .dock .itembar.ib-empty > .ib-togs::before{content:"Automatic";color:var(--fd-mut)}
+  body:not(.x) .room .dock .itembar.ib-empty > .ib-togs::before{content:"Automatic";color:var(--fd-mut);top:6px;transform:none}
   body:not(.x) .room .dock .itembar .ib-f > span{font:500 11px/1.3 var(--fd-ui);color:var(--fd-mut)}
   body:not(.x) .room .dock .itembar .ib-f input{height:36px!important;width:92px!important;padding:0 9px;border:1px solid #cdd3dc;border-radius:6px;background:#fff;color:var(--fd-ink);font:600 17px var(--fd-num)!important;text-align:right;letter-spacing:-.02em}
   body:not(.x) .ib-f input:hover{border-color:#aab3c0}
@@ -6083,72 +6017,6 @@ details.fs-ext[open]>summary{margin-bottom:6px}
   body:not(.x) .prx3 .prx-profit .prx-pflh{font:600 11px var(--fd-cond);letter-spacing:.07em;text-transform:uppercase;color:var(--c-green)}
   body:not(.x) .prx3 .prx-profit input{height:26px;min-height:26px;border:1px solid #cdd3dc;border-radius:5px;font:500 13.5px var(--fd-num);text-align:right}
   body:not(.x) .prx3 .prx-profit .prx-pft .grand td{border-top:1.5px solid var(--fd-ink);font:600 14px var(--fd-ui)}
-}
-
-/* Bottom panel, new face (Ayden 2026-12-28, from the redesign pictures: "the bottom section is better"): tabs along its top
-   edge with coloured icons, the item bar groups as labelled cards (Place on the wall / Size / Ends / Cabinet), bigger
-   readable numbers. Screens only; the rest of the screen is unchanged. */
-@media (min-width: 961px){
-  body:not(.x) .room .dock{--fd-acc:#3b82f6;--fd-acc2:#2563eb;--fd-accsoft:#e6efff;--fd-bg:#f5f6f8;--fd-card:#fff;--fd-line:#dfe3e9;--fd-ink:#1b2129;--fd-mut:#6b7584;
-    --fd-ui:"IBM Plex Sans",system-ui,sans-serif;--fd-cond:"IBM Plex Sans Condensed","IBM Plex Sans",sans-serif;--fd-num:"IBM Plex Mono",ui-monospace,monospace;
-    --c-base:#d97706;--c-wall:#0d9488;--c-tall:#4f46e5;--c-counter:#a16207;--c-hood:#e11d48;--c-mantel:#7c3aed;--c-special:#0891b2}
-  body:not(.x) .room .dock,body:not(.x) .room.props-shut .dock{flex-direction:column;border-top:1px solid #c5ccd6;background:var(--fd-bg)}
-  body:not(.x) .room .dock .dockhead{order:0;width:auto;height:30px;flex:none;flex-direction:row;align-items:stretch;padding:0 8px;border:0;border-bottom:1px solid var(--fd-line);background:var(--fd-card)}
-  body:not(.x) .room .dock .docktabs{display:flex!important;flex-direction:row;align-items:stretch;gap:0;width:100%}
-  body:not(.x) .room .dock .docktabs button{height:30px;padding:0 12px;gap:6px;border-radius:0;color:var(--fd-mut);font:500 12.5px/1 var(--fd-ui)}
-  body:not(.x) .room .dock .docktabs button .ic{width:15px;height:15px}
-  body:not(.x) .room .dock .docktabs button:hover{background:var(--fd-bg);color:var(--fd-ink)}
-  body:not(.x) .room .dock .docktabs button[aria-selected="true"]{background:transparent;color:var(--fd-acc2);box-shadow:inset 0 -2px 0 var(--fd-acc)}
-  body:not(.x) .room .dock .docktabs button[data-id="item"] .ic{color:var(--c-base)}
-  body:not(.x) .room .dock .docktabs button[data-id="tops"] .ic{color:var(--c-counter)}
-  body:not(.x) .room .dock .docktabs button[data-id="molding"] .ic{color:var(--c-hood)}
-  body:not(.x) .room .dock .docktabs button[data-id="tex"] .ic{color:var(--c-mantel)}
-  body:not(.x) .room .dock .docktabs button[data-id="room"] .ic{color:var(--c-wall)}
-  body:not(.x) .room .dock .docktabs button[data-id="lights"] .ic{color:#eab308}
-  body:not(.x) .room .dock .docktabs button[data-id="layout"] .ic{color:var(--c-tall)}
-  body:not(.x) .room .dock .docktabs button[data-id="helper"] .ic{color:var(--c-special)}
-  body:not(.x) .room .dock .docktabs .dm-hide{border-left:1px solid var(--fd-line)}
-  body:not(.x) .room .dock .dockbody{padding:8px 12px}
-  body:not(.x) .room .dock .dockbody.dock-item{padding:8px 12px 6px}
-  body:not(.x) .dockgrip{height:5px}
-  body:not(.x) .itembar{gap:8px;align-items:stretch;font-family:var(--fd-ui)}
-  body:not(.x) .room .dock .itembar > div:not(.ib-hint){position:relative;padding:20px 12px 9px!important;margin:0!important;border:1px solid var(--fd-line);border-radius:9px;background:var(--fd-card)}
-  body:not(.x) .room .dock .itembar > div::before{display:flex!important;position:absolute!important;left:12px;top:6px;display:flex;align-items:center;gap:5px;font:600 10px/1 var(--fd-cond);letter-spacing:.07em;text-transform:uppercase;color:var(--fd-mut)}
-  body:not(.x) .room .dock .itembar > .ib-pos::before{content:"◆ Place on the wall";color:var(--c-wall)}
-  body:not(.x) .room .dock .itembar > .ib-size::before{content:"■ Size";color:var(--c-base)}
-  body:not(.x) .room .dock .itembar > .ib-ends::before{content:"▮ Ends";color:var(--c-tall)}
-  body:not(.x) .room .dock .itembar > .ib-acts::before{content:"● Cabinet";color:var(--fd-acc2)}
-  body:not(.x) .room .dock .itembar.ib-empty > .ib-togs::before{content:"Automatic";color:var(--fd-mut)}
-  body:not(.x) .room .dock .itembar .ib-f > span{font:500 11px/1.3 var(--fd-ui);color:var(--fd-mut)}
-  body:not(.x) .room .dock .itembar .ib-f input{height:36px!important;width:92px!important;padding:0 9px;border:1px solid #cdd3dc;border-radius:6px;background:#fff;color:var(--fd-ink);font:600 17px var(--fd-num)!important;text-align:right;letter-spacing:-.02em}
-  body:not(.x) .ib-f input:hover{border-color:#aab3c0}
-  body:not(.x) .ib-f input:focus{outline:2px solid var(--fd-acc);outline-offset:0;border-color:var(--fd-acc)}
-    body:not(.x) .room .dock .itembar .ib-pos .ib-f input{height:38px!important;font-size:19px!important}
-  body:not(.x) .ib-ctr{width:28px;height:28px;margin-bottom:5px;border-radius:6px;background:var(--fd-accsoft);color:var(--fd-acc2)}
-  body:not(.x) .ib-ctr:not(:disabled):hover{background:var(--fd-acc);color:#fff;filter:none}
-  body:not(.x) .ib-slide{height:16px;accent-color:var(--fd-acc)}
-  body:not(.x) .room .dock .itembar:not(.ib-empty) .ib-size{grid-template-columns:repeat(3,92px)!important;gap:2px 8px!important}
-  body:not(.x) .ib-ends{font-family:var(--fd-ui)}
-  body:not(.x) .ib-ends .seg,body:not(.x) .ib-ends .segbtn{border-radius:6px}
-  body:not(.x) .ib-acts{width:auto;min-width:250px;gap:7px;padding:20px 12px 9px}
-  body:not(.x) .ib-edit{height:40px;border-radius:7px;background:var(--fd-acc);color:#fff;font:600 15px var(--fd-ui);box-shadow:0 1px 0 rgba(0,0,0,.08)}
-  body:not(.x) .ib-edit:hover{background:var(--fd-acc2);filter:none}
-  body:not(.x) .ib-small{gap:4px}
-  body:not(.x) .ib-small button{height:38px;padding:3px 4px;border:1px solid var(--fd-line);border-radius:6px;background:var(--fd-bg);color:var(--fd-ink);font:500 11px/1.1 var(--fd-cond)}
-  body:not(.x) .ib-small button .ic{width:16px;height:16px;color:var(--fd-acc2)}
-  body:not(.x) .ib-small button:hover{border-color:#b8c1cd;background:#fff}
-  body:not(.x) .ib-small button[aria-pressed="true"]{background:var(--fd-accsoft);border-color:var(--fd-acc);color:var(--fd-acc2)}
-  body:not(.x) .ib-small button.danger,body:not(.x) .ib-small button.danger .ic{color:#dc2626}
-  body:not(.x) .ib-hint{font:500 14px/1.4 var(--fd-ui);color:var(--fd-mut);align-self:center}
-  body:not(.x) .ib-hint b{color:var(--fd-ink);font-weight:600}
-  body:not(.x) .itembar.ib-empty{align-items:center;gap:14px}
-  body:not(.x) .ib-empty .ib-togs{flex-direction:row;gap:6px;padding:20px 10px 8px}
-  body:not(.x) .ib-tog{width:auto;height:30px;gap:8px;padding:0 6px 0 10px;border:1px solid var(--fd-line);border-radius:6px;background:var(--fd-bg);color:var(--fd-ink);font:500 12.5px var(--fd-ui)}
-  body:not(.x) .ib-tog input{width:30px;height:18px;background:#c5ccd6}
-  body:not(.x) .ib-tog input::before{top:3px;left:3px;width:12px;height:12px;background:#fff}
-  body:not(.x) .ib-tog input:checked{background:var(--fd-acc)}
-  body:not(.x) .ib-tog input:checked::before{transform:translateX(12px);background:#fff}
-
 }
 
 /* Tops, Molding and Cut list pages, new face (2026-12-28): the bottom bar's language brought to these three pages. Same

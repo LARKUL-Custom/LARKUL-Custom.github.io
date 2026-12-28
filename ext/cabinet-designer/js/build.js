@@ -850,15 +850,20 @@ function doorSweep(c, f, v, fr, fold) {
   return out;
 }
 const frontKey3 = (c, f) => c.id + ':' + (f.cell !== undefined ? f.cell : f.row) + ':' + f.idx + ':' + f.type;
-let openCache = null, shutCache = null;
+// 0.64.728 (Ayden 2026-12-28, Argyle Master Closet: "all the drawers in the closet open only this far"): the solve and the
+// room's shut fronts are kept per room (by its cabinet list), not once for the whole job. Walk and walk files work out a
+// joined room's fronts in that room (inRoomOf3, withRoom); with one cache, the room solved first answered for every room,
+// so the closet's drawers were stopped at 1 1/4" by the kitchen's shut fronts, which sit on the same plan spot in the
+// kitchen's own plan. Opening one room's cabinets still clears them all (an edit or open can reach a joined room).
+let openCache = new WeakMap(), shutCache = new WeakMap();
 // 0.64.88 (Ayden 2026-11-30: closing the Argil laundry corner opened the cabinet beside it "and vice versa"): each
 // open front keeps the amount it opened to while other cabinets open and close, so only the cabinet clicked moves.
 // It is let go when its own cabinet opens or closes (forgetOpen, from setOpen). After an edit it can only open less.
 const heldOpen = {};
 function forgetOpen(id) { const pre = id + ':'; Object.keys(heldOpen).forEach(k => { if (k.startsWith(pre)) delete heldOpen[k]; }); }
-function clearDoorLimits() { openCache = null; shutCache = null; }
+function clearDoorLimits() { openCache = new WeakMap(); shutCache = new WeakMap(); }
 // Only which cabinets are open changed (setOpen): the shut fronts of the room are the same, so they are kept.
-function clearOpenSolve() { openCache = null; }
+function clearOpenSolve() { openCache = new WeakMap(); }
 // Every open cabinet's doors and drawers, worked out together so none of them run into each other.
 // First every drawer slides out, then every door goes to 90° at most, bigger fronts first: a front that would hit
 // one already placed opens only as far as it can. Drawers go first (Ayden 2026-11-26: "give drawer cabinet priority"),
@@ -867,14 +872,14 @@ function clearOpenSolve() { openCache = null; }
 // most room to fold back, so a drawer or door beside it gives way only where it would run into the fold.
 // Then doors swing on past 90° where nothing is in the way.
 function openSolve() {
-  if (openCache) return openCache;
+  const key = S.cabinets, had = openCache.get(key); if (had) return had;
   // 0.64.482: a window's curtains are fitted round the cabinets and crown beside it (winCover, fixtures.js), so they are
   // worked out once for the whole solve instead of once per front.
   const memo = typeof winCoverMemo !== 'undefined' && !winCoverMemo; if (memo) winCoverMemo = new Map();
   // 0.64.606 (Ayden 2026-12-19, Covered Bridge banquette: "none of the secret drawers or lift up seats work"): fronts open
   // in the room as it is shown (ghostplans.js gplAsOpen: the options shown in, the job pieces they stand in for out), so
   // a secret drawer is not stopped by the plain panel it replaces, nor by an option that is hidden.
-  const run = () => openCache || (openCache = openSolveRun());
+  const run = () => openCache.get(key) || (() => { const r = openSolveRun(); openCache.set(key, r); return r; })();
   try { return typeof gplAsOpen === 'function' ? gplAsOpen(run) : run(); } finally { if (memo) winCoverMemo = null; }
 }
 function openSolveRun() {
@@ -888,12 +893,12 @@ function openSolveRun() {
   const turn = it => typeof ui.open[it.c.id] === 'number' ? ui.open[it.c.id] : 0;
   items.sort((a, b) => turn(a) - turn(b) || drw(a) - drw(b) || b.area - a.area || a.ci - b.ci || a.f.row - b.f.row || a.f.idx - b.f.idx || (a.f.x0 - b.f.x0));
   // Every front in the room, shut, with its pull: a door or drawer can't swing or slide into one that stays closed.
-  const sig = S.cabinets.length + ':' + S.cabinets.map(c => c.id).join(','), same = shutCache && shutCache.cabs === S.cabinets && shutCache.sig === sig;
-  const shutAll = same ? shutCache.list : [];
+  const sig = S.cabinets.length + ':' + S.cabinets.map(c => c.id).join(','), sc = shutCache.get(S.cabinets), same = sc && sc.sig === sig;
+  const shutAll = same ? sc.list : [];
   if (!same) S.cabinets.forEach(c => { const fr = frontFrame(c); if (!fr) return; computeFronts(c).forEach(f => { if (f.type !== 'door' && f.type !== 'drawer' && f.type !== 'false') return;
     const z0 = (c.elev || 0) + f.z0, z1 = (c.elev || 0) + f.z1;
     shutAll.push({ key: frontKey3(c, f), lead: f.ride !== undefined ? c.id + ':' + f.rideKey : null, z0, z1, poly: f.type === 'door' ? doorPoly(c, f, 0, fr) : drawerPoly(c, f, 0, fr) }); }); });
-  shutCache = { cabs: S.cabinets, sig, list: shutAll };
+  shutCache.set(S.cabinets, { sig, list: shutAll });
   const placed = [], byKey = {}, SQUARE = Math.PI / 2 - 0.02;
   items.forEach(it => {
     const k = frontKey3(it.c, it.f), h = heldOpen[k];
@@ -912,7 +917,7 @@ function openSolveRun() {
   items.forEach(it => { if (it.f.type !== 'door' || typeof cornerFoldOf !== 'function') return; const g = cornerFoldOf(it.c, it.f), m = byKey[frontKey3(it.c, it.f)];
     const gk = g && frontKey3(it.c, g); if (gk && byKey[gk] && m && m.v < 0.02) byKey[gk] = { ...byKey[gk], v: 0 }; });
   Object.values(byKey).forEach(p => { heldOpen[frontKey3(p.c, p.f)] = p.v; });
-  return (openCache = { placed, byKey, shutAll });
+  return { placed, byKey, shutAll };
 }
 // How far one front opens: looked up when its cabinet is open, else worked out as if it opened last (closing animation).
 // A front that is closing keeps the amount it had while open, so it slides or swings back the way it went out
@@ -1996,6 +2001,13 @@ function caseRails(c, p, fronts, t) {
       // uppers and talls").
       if (c.cat === 'Base') out.stretchers.push({ row: i, door: true, z }); else out.shelves.push({ row: i, auto: true, door: true, z, ...(ac ? { corner: true } : {}) });
     }
+    // 0.64.726 (Ayden 2026-12-28, Argyle double oven #302: "missing a fixed shelf"): two open rows one over the other are
+    // two openings only because a fixed shelf stands between them (Mozaik's F.Shelf), whatever the cabinet: the tray
+    // divider opening over the wall oven hung its dividers over the open top of the oven with nothing to stand on.
+    // Every split had a part but this one (door stop, drawer stretcher, shelf over drawers). Centred on the gap.
+    if (b && r.type === 'open' && nx.type === 'open' && !r.mw && !nx.mw && !out.shelves.some(q => q.row === i)) {
+      out.shelves.push({ row: i, auto: true, open: true, z: r3(Math.min(zIn1 - t, Math.max(zIn0 + t, (f.z0 + b.z1) / 2))) });
+    }
   });
   // Buildable audit 2026-12-27 (argil-2 master closet sinks): a sink base's apron (sinkApronH) stands down from
   // the top behind the false front; a stretcher that would run into it is left out (the apron is the stop there).
@@ -2229,6 +2241,16 @@ function trayMat(cm, bm, thick, warn) {
 // bottom's sheet, 1/2 = the 1/2 of the box sides' material, thicker = the box sides'. One pick for the cut part
 // (buildParts) and the 3D (woodIns3d), so they always read as the box they stand in.
 function drawerTrayMat(it, sides, bottom, warn) { return trayMat(sides, bottom, +it.thick > 0.3 ? +it.thick : 0.25, warn); }
+// 0.64.727 (Ayden 2026-12-28, Argyle oven #302: "everything on this wall needs to be rustic white oak, since it all has
+// some kind of finished interior aspects"): tray dividers stand inside the box, so in a cabinet finished inside they are
+// cut from the finish like the sides and back they stand between: 3/4 and 1/2 from the finish's sheet (and its 1/2),
+// 1/4 from the finish's panel sheet (as the finished back). They were cut from the box's own 1/4 back sheet (Pelee
+// Island Pear) whatever the inside was. One pick for the cut part and the 3D look (view3d).
+function trayMats(c, cm, bm) {
+  if (!c || !c.finInt || typeof finishMat !== 'function') return { cm, bm, fin: false };
+  const fm = mat(finishMat(c)), pm = mat(finishRole(c, 'panel')), sheet = m => m && (m.kind || 'sheet') === 'sheet' && !m.doorBuy;
+  return { cm: sheet(fm) ? fm : cm, bm: sheet(pm) && Math.abs(pm.thick - bm.thick) <= 0.07 ? pm : bm, fin: true };
+}
 function buildParts(c) {
   // Mozaik products (fillers, C mold, hoods...) bring their own parts (js/mozprod.js).
   if (c.moz && typeof isMoz === 'function' && isMoz(c)) { const mb = mozBuildParts(c); return typeof shelfExtras === 'function' ? shelfExtras(c, mb) : mb; }
@@ -2336,10 +2358,11 @@ function buildParts(c) {
     if (pp) addB(pp.hw.name, pp.push ? 1 : pullSpots(pp).length);
     // Buyout fronts come from the door maker: hinges and pulls stay on the list, but no parts get cut.
     // 0.64.688: a grill hole in a bought door is cut in the shop once the door is in: on the hardware list, where it goes.
+    // 0.64.723: both grill work lines say when the grill's install pays for them (dinsPaidTag, doorins.js).
     // 0.64.697: a grill left without its back door shows the hole's cut edge inside the door: it gets sanded and finished.
-    if (dinsOps.length) { const q = dinsOnFront(c, f, fronts); if (q && q.D.door && !dinsBackOf(c, q.st)) addB(`Grill hole edge sanded and finished inside the ${label.toLowerCase()} (no back door on the grill)`, 1); }
+    if (dinsOps.length) { const q = dinsOnFront(c, f, fronts); if (q && q.D.door && !dinsBackOf(c, q.st)) addB(`Grill hole edge sanded and finished inside the ${label.toLowerCase()} (no back door on the grill)${dinsPaidTag(q.st, dinsHw(q.st.hw))}`, 1); }
     if (ds.source === 'buyout' && dinsOps.length) { const q = dinsOnFront(c, f, fronts), sp = dinsSpot(q, f, ds, framed), ac = Math.abs(sp.cx - fw / 2) < 0.01 ? 'centered across' : `${fmtLen(sp.cx)}" from its left edge`;
-      addB(`Grill hole cut by hand in the bought ${label.toLowerCase()}: ${fmtLen(q.D.holeW)}" × ${fmtLen(q.D.holeH)}", its middle ${fmtLen(r3(fh - sp.cz))}" down from the top, ${ac}`, 1); }
+      addB(`Grill hole cut by hand in the bought ${label.toLowerCase()}${dinsPaidTag(q.st, dinsHw(q.st.hw))}: ${fmtLen(q.D.holeW)}" × ${fmtLen(q.D.holeH)}", its middle ${fmtLen(r3(fh - sp.cz))}" down from the top, ${ac}`, 1); }
     if (ds.source === 'buyout') return;
     const lay = doorLayout(ds, fw, fh, framed), dName = (PANEL_DESIGNS.find(d => d.v === ds.design) || {}).l || '';
     const edgeOp = ds.edgeProfile !== 'square' ? [{ type: 'edge', profile: ds.edgeProfile, face: 'front', why: 'outside edge' }] : [];
@@ -2614,9 +2637,10 @@ function buildParts(c) {
   const trayCuts = [];
   lay.trays.forEach(tr => {
     if (tr.designed) return;
-    const tm = trayMat(cm, bm, tr.thick, warn), dd = tr.dado && p.dadoDepth > 0 ? p.dadoDepth : 0;
+    const tms = trayMats(c, cm, bm), tm = trayMat(tms.cm, tms.bm, tr.thick, warn), dd = tr.dado && p.dadoDepth > 0 ? p.dadoDepth : 0;
     const atBot = dd > 0 && Math.abs(tr.z0 - lay.zIn0) < 2e-3, atTop = dd > 0 && Math.abs(tr.z1 - lay.zIn1) < 2e-3 && (c.construction || {}).top !== 'stretchers';
-    part('Tray divider', tm, r3(tr.z1 - tr.z0 + (atBot ? dd - gcB : -0.5) + (atTop ? dd - gcB : -0.5)), inD - 1, { qty: tr.n, kind: 'divider' });
+    const tp = part('Tray divider', tm, r3(tr.z1 - tr.z0 + (atBot ? dd - gcB : -0.5) + (atTop ? dd - gcB : -0.5)), inD - 1, { qty: tr.n, kind: 'divider' });
+    if (tms.fin && tm.id !== cm.id && tm.id !== bm.id) tp.fin = true;
     if (atBot || atTop) trayCuts.push({ n: tr.n, w: r3((+tm.thick || tr.thick) + gcB), atBot, atTop });
     else if (tr.dado && dd > 0) warn.push('Tray dividers: no bottom or top at their opening to dado into, so they stand loose.');
   });

@@ -418,16 +418,37 @@ async function closeJob() {
 function showJobs() { jobs.shown = true; jobs.confirm = null; refreshJobs().then(renderJobs); renderJobs(); }
 function hideJobs() { if (jobs.closed) return; jobs.shown = false; $('#jobsheet').hidden = true; }
 // Reads each job once (per save) for its room count and a small plan picture.
-async function jobInfo(j) {
+// 0.64.730 (Ayden 2026-12-28: "constant random stops and freezing", "when entering a new job"): the Job manager drew its
+// table again each time one job's read came back, and each drawing asked again for every job whose read had not come
+// back yet: with 40 jobs that was ~240 whole-job reads, up to ~190 at once, every one a full job file through the hub
+// (in OneDrive) and parsed here. Now a read already on its way is waited for, not asked again, and at most JOBINFO_AT_ONCE
+// jobs are read at a time, so the hub and the page stay free while the table fills in.
+const JOBINFO_AT_ONCE = 3, jobInfoWait = new Map(), jobInfoQueue = [];
+let jobInfoRunning = 0;
+function jobInfoNext() {
+  while (jobInfoRunning < JOBINFO_AT_ONCE && jobInfoQueue.length) {
+    const go = jobInfoQueue.shift(); jobInfoRunning++;
+    go().finally(() => { jobInfoRunning--; jobInfoNext(); });
+  }
+}
+function jobInfo(j) {
   const k = j.path + '|' + j.modified;
-  if (jobs.info[k]) return jobs.info[k];
-  try {
-    const s = j.path === jobs.path && S ? S : await jobStore().read(j.path);
-    const rooms = s.rooms || [], cabs = rooms.reduce((n, r) => n + (r.cabinets || []).length, 0);
-    const jb = s.job || {};
-    jobs.info[k] = { customer: jb.customer || '', status: jobStatusId(jb.status), stageAt: jb.stageAt || '', was: jb.was || '', tag: jb.tag || '', rooms: rooms.length, cabs, thumb: planThumb(rooms[0]) };
-  } catch (_) { jobs.info[k] = { bad: true }; }
-  return jobs.info[k];
+  if (jobs.info[k]) return Promise.resolve(jobs.info[k]);
+  if (jobInfoWait.has(k)) return jobInfoWait.get(k);
+  const p = new Promise(done => {
+    jobInfoQueue.push(async () => {
+      try {
+        const s = j.path === jobs.path && S ? S : await jobStore().read(j.path);
+        const rooms = s.rooms || [], cabs = rooms.reduce((n, r) => n + (r.cabinets || []).length, 0);
+        const jb = s.job || {};
+        jobs.info[k] = { customer: jb.customer || '', status: jobStatusId(jb.status), stageAt: jb.stageAt || '', was: jb.was || '', tag: jb.tag || '', rooms: rooms.length, cabs, thumb: planThumb(rooms[0]) };
+      } catch (_) { jobs.info[k] = { bad: true }; }
+      jobInfoWait.delete(k); done(jobs.info[k]);
+    });
+    jobInfoNext();
+  });
+  jobInfoWait.set(k, p);
+  return p;
 }
 // Small plan drawing of a room from saved data alone (it never touches the open job).
 function planThumb(r) {

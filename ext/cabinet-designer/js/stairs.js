@@ -697,17 +697,28 @@ function stair3(v, f, w, hot) {
   });
   // 0.64.650 (Ayden 2026-12-21: "see the trim follows the stairs"): the stringer carries on round each landing's open
   // sides as a fascia board of the same size and wood.
-  G.lands.forEach(l => l.rails.forEach(([p, q]) => {
-    if (!stairRailFree(f, p, q)) return;
-    const L = Math.hypot(q[0] - p[0], q[1] - p[1]); if (L < 1) return;
-    const U0 = [(q[0] - p[0]) / L, (q[1] - p[1]) / L], N = [-(q[1] - p[1]) / L, (q[0] - p[0]) / L], sg = ((l.a0 + l.a1) / 2 - p[0]) * N[0] + ((l.b0 + l.b1) / 2 - p[1]) * N[1] > 0 ? ti : -ti; // in line with the stringer: one seamless board
-    // Its top is the landing's (Ayden 2026-12-22: "trim needs to raise up to here"), its foot the stringers' where they
-    // meet it (a stringer coming up carries on to meet it, above), the same board height all round.
-    const zt = l.top;
-    const zb = Math.max(0, l.top - st.lH);
-    const o = stairBeam3([p[0] + N[0] * sg, (zt + zb) / 2, p[1] + N[1] * sg], [q[0] + N[0] * sg, (zt + zb) / 2, q[1] + N[1] * sg], st.fT, zt - zb, m.trim); if (o) grp.add(o);
-    if (st.band && zb > st.bandH) { const b = stairBeam3([p[0] + N[0] * sg, zb - st.bandH / 2, p[1] + N[1] * sg], [q[0] + N[0] * sg, zb - st.bandH / 2, q[1] + N[1] * sg], st.bandT, st.bandH, m.band); if (b) grp.add(b); }
-  }));
+  G.lands.forEach(l => {
+    const open = l.rails.filter(([p, q]) => stairRailFree(f, p, q));
+    // 0.64.725 (Ayden 2026-12-28, Tracy Argyle Walk: the landing's corner trim didn't meet): each board is set in from the
+    // landing's edge (ti), so at an outside corner both ran to the corner point, poked past the other's face and left an
+    // open slot at the corner. Now they butt like a real corner: the first board runs to the other's outer face and the
+    // other stops against its back, flush, for the trim and the band under it alike.
+    const cornerAt = (a, me) => open.findIndex(r => r !== me && r.some(e => Math.hypot(e[0] - a[0], e[1] - a[1]) < 0.5));
+    open.forEach((rl, k) => {
+      const [p, q] = rl, L = Math.hypot(q[0] - p[0], q[1] - p[1]); if (L < 1) return;
+      const U = [(q[0] - p[0]) / L, (q[1] - p[1]) / L], N = [-U[1], U[0]], sg = ((l.a0 + l.a1) / 2 - p[0]) * N[0] + ((l.b0 + l.b1) / 2 - p[1]) * N[1] > 0 ? ti : -ti; // in line with the stringer: one seamless board
+      // How far each end stands back from the corner for a board T thick: to the other board's outer face when this one
+      // runs through, to its back when the other one does.
+      const c0 = cornerAt(p, rl), c1 = cornerAt(q, rl), cut = (c, T) => c < 0 ? 0 : c > k ? ti - T / 2 : ti + T / 2;
+      const ends = T => { const i0 = cut(c0, T), i1 = cut(c1, T); return L - i0 - i1 < 0.5 ? null : [[p[0] + U[0] * i0 + N[0] * sg, p[1] + U[1] * i0 + N[1] * sg], [q[0] - U[0] * i1 + N[0] * sg, q[1] - U[1] * i1 + N[1] * sg]]; };
+      // Its top is the landing's (Ayden 2026-12-22: "trim needs to raise up to here"), its foot the stringers' where they
+      // meet it (a stringer coming up carries on to meet it, above), the same board height all round.
+      const zt = l.top;
+      const zb = Math.max(0, l.top - st.lH);
+      const e = ends(st.fT), o = e && stairBeam3([e[0][0], (zt + zb) / 2, e[0][1]], [e[1][0], (zt + zb) / 2, e[1][1]], st.fT, zt - zb, m.trim); if (o) grp.add(o);
+      const eb = st.band && zb > st.bandH && ends(st.bandT), b = eb && stairBeam3([eb[0][0], zb - st.bandH / 2, eb[0][1]], [eb[1][0], zb - st.bandH / 2, eb[1][1]], st.bandT, st.bandH, m.band); if (b) grp.add(b);
+    });
+  });
   // 0.64.669 (Ayden 2026-12-22, Tracy Argyle: a seam in the wall under the bottom landing): every landing, low or high,
   // gets the same closed wall as the flights, in their plane, so the wall under the stairs is one smooth face (a low
   // landing only had its block, whose face stood back of the flight's wall).

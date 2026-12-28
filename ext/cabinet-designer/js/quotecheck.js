@@ -124,11 +124,12 @@ function qcRun(ps) {
       let b = null; try { b = buildParts(c); } catch (_) { }
       if (b && !(k && k.own)) {
         if (ep.materials.on) b.parts.forEach(pt => { const m = mat(pt.mat); if (m && (m.kind || 'sheet') === 'sheet' && (!(+matCost(m) > 0) || m.costGuess) && !(ep.doors.on && (FRONT_KINDS.includes(pt.kind) || pt.kind === 'applied'))) zeroMats.set(m.name, { m, n: ((zeroMats.get(m.name) || {}).n || 0) + (pt.qty || 1) * n }); });
+        // 0.64.723: a door grill's hole cut / edge work paid by the grill's install each (dinsWorkPaid) is not hardware.
         // 0.64.395: an insert's own line (a waste bin, an accessory) is priced as the insert, and a finger notch is cut, not bought.
         const insPriced = new Set((c.inserts || []).filter(it => it && it.name && insertPrice(it) > 0).map(it => it.name));
         if (ep.hardware.on) Object.entries(b.bom || {}).forEach(([key, q]) => {
           const h = (S.hardware || []).find(x => x.name === key);
-          if (q > 0 && !(hwItemCost(ep, key) > 0) && !(typeof hwOwned === 'function' && hwOwned(key)) && !(h && (h.kind === 'joint' || h.notch)) && !insPriced.has(key) && !/\(buyout\)$/.test(key) && !isApplianceName(key) && !(typeof intByName === 'function' && +((intByName(key) || {}).price) > 0)) { const z = zeroHw.get(key) || { q: 0, cabs: [] }; z.q += q * n; z.cabs.push(`${rm.name} ${tag}`); zeroHw.set(key, z); }
+          if (q > 0 && !(hwItemCost(ep, key) > 0) && !(typeof hwOwned === 'function' && hwOwned(key)) && !(h && (h.kind === 'joint' || h.notch)) && !insPriced.has(key) && !(typeof dinsWorkPaid === 'function' && dinsWorkPaid(key)) && !/\(buyout\)$/.test(key) && !isApplianceName(key) && !(typeof intByName === 'function' && +((intByName(key) || {}).price) > 0)) { const z = zeroHw.get(key) || { q: 0, cabs: [] }; z.q += q * n; z.cabs.push(`${rm.name} ${tag}`); zeroHw.set(key, z); }
         });
       }
       // Typed whole prices.
