@@ -2176,7 +2176,26 @@ if (info.standalone) {
     phoneAccessDialog().catch((err) => toast(err.message, 'error'));
   };
 }
+// Hub 0.11.9: what the hub put right by itself (a damaged settings file, job or extension brought back from a good
+// copy after the computer shut off). Shown on every page until OK is pressed, so a repair is never silent.
+async function showRepairs() {
+  const box = $('#repairs');
+  let list = [];
+  try { list = await api('/api/repairs'); } catch { return; }
+  box.hidden = !list.length;
+  if (!list.length) return void (box.innerHTML = '');
+  box.innerHTML = list.map((r) => `<div class="repair ${r.level === 'error' ? 'error' : ''}"><strong>${esc(r.what)}</strong>` +
+    `<span class="muted"> · ${esc(formatDate(r.at))}</span><div>${esc(r.detail)}</div></div>`).join('') +
+    '<button class="btn" id="repairs-ok">OK</button>';
+  $('#repairs-ok').onclick = async () => {
+    await api('/api/repairs/seen', { method: 'POST', json: { ids: list.map((r) => r.id) } }).catch((err) => toast(err.message, 'error'));
+    showRepairs();
+  };
+}
+
 await loadExtensions();
+showRepairs();
+setInterval(showRepairs, 30000);
 await pollGroup();
 if (!location.hash) location.hash = '#/home';
 route();

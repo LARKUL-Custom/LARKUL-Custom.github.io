@@ -109,6 +109,8 @@ export function setupQueue(router, hub, { HERE, blenderExe, cdRoot, exists }) {
     if (Q.cur && Q.cur.stopped) { await fs.rm(py, { force: true }); throw Object.assign(new Error('Stopped for your own Blender render; it goes back in line.'), { requeue: true }); }
     // --factory-startup: none of this PC's Blender settings or add-ons; --disable-autoexec: no scripts inside files.
     const child = spawn(exe, ['-b', '--factory-startup', '--disable-autoexec', '--python', py], { windowsHide: true, stdio: 'ignore' });
+    // 0.64.742: below normal priority, so the shop PC stays usable while a website design renders.
+    try { if (child.pid) os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch (_) {}
     Q.cur.child = child;
     try { os.setPriority(child.pid, dev.device === 'CPU' ? os.constants.priority.PRIORITY_LOW : os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* not allowed: keep going */ }
     const code = await new Promise(res => {

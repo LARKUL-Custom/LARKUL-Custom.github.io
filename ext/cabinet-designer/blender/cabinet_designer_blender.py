@@ -34,7 +34,7 @@ def _gpu_on(scn):
             prefs.get_devices()
             if any(d.type == kind for d in prefs.devices):
                 for d in prefs.devices:
-                    d.use = True
+                    d.use = (d.type == kind)  # the card only: ticking the CPU too made renders slower and loaded the processor (CD 0.64.744)
                 scn.cycles.device = 'GPU'
                 return True
         except Exception:

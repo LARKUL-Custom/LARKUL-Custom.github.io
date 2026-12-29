@@ -55,6 +55,24 @@ const cdFiles = {
   mkdir: async p => { await cdOneRoot(); return Hub.files.mkdir(toLib(p)); },
   reveal: p => Hub.files.reveal(toLib(p)),
   url: p => Hub.files.url(toLib(p)),
+  // 0.64.742 (Ayden 2026-12-29, a power loss blanked files saved a minute before): the hub saves the job safely (on
+  // the disk before it takes the old file's place) and keeps older good copies. False on a hub too old to do this.
+  async save(p, txt) {
+    await cdOneRoot();
+    if (!Hub.baseUrl) return false;
+    let r;
+    try { r = await fetch(`${Hub.baseUrl}/api/files/save?keep=1&path=${encodeURIComponent(toLib(p))}`, { method: 'PUT', body: txt, headers: { 'Content-Type': 'application/octet-stream', ...(Hub.id ? { 'X-Hub-Extension': Hub.id } : {}) } }); } catch (_) { return false; }
+    if (r.status === 404 || r.status === 405) return false;
+    if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || r.statusText);
+    return true;
+  },
+  // Puts the newest good kept copy back in place of a damaged job file: { restored, at, problem } or null.
+  async restore(p) {
+    await cdOneRoot();
+    if (!Hub.baseUrl) return null;
+    const r = await fetch(`${Hub.baseUrl}/api/files/restore-copy`, { method: 'POST', body: JSON.stringify({ path: toLib(p) }), headers: { 'Content-Type': 'application/json', ...(Hub.id ? { 'X-Hub-Extension': Hub.id } : {}) } });
+    return r.ok ? r.json() : null;
+  },
 };
 const hubJobs = {
   async list() {
@@ -74,9 +92,19 @@ const hubJobs = {
     const jobDirs = [...tops, ...subs].filter(x => x.job).map(x => x.f);
     return { files, folders: [...tops, ...subs].filter(x => !x.job).map(x => x.f), jobDirs };
   },
-  read: async path => JSON.parse(await cdFiles.read(path)),
+  // 0.64.742: a job file a power loss left blank or cut short opens from the hub's last good copy, and says so.
+  async read(path) {
+    const txt = await cdFiles.read(path);
+    try { return JSON.parse(txt); } catch (e) {
+      const r = await cdFiles.restore(path).catch(() => null);
+      if (!r || !r.restored) throw e;
+      flash(`${jobNameOf(path)}'s file was ${r.problem} (the computer shut off while saving?). Opened the copy saved ${new Date(r.at).toLocaleString()}.`);
+      return JSON.parse(await cdFiles.read(path));
+    }
+  },
   // Upload beside the file, then swap it in, so a failed save never loses the last good copy.
   async write(path, txt) {
+    if (await cdFiles.save(path, txt)) return;
     const dir = path.slice(0, path.lastIndexOf('/')), [up] = await cdFiles.upload(new File([txt], 'saving.tmp'), dir);
     await cdFiles.delete(path).catch(() => {});
     await cdFiles.rename(up.path, path);

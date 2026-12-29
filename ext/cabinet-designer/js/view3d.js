@@ -1203,6 +1203,10 @@ class Viewer3D {
     // opening still does (the hardware inside shows then).
     else if (camOnly === 'move') { this.shDirty = true; this.mirT = performance.now(); }
     else if (!camOnly) { this.shDirty = true; this.progDirty = true; this.rigDirty = true; this.mirT = performance.now(); }
+    // 0.64.742 (Ayden 2026-12-29: the shop PC went down right after Blender renders): while Blender renders the room on
+    // this PC the 3D view draws nothing new (export3d.js blenderAway), so the graphics card is Blender's alone. What was
+    // asked is drawn once Blender is done, or at once when the view is clicked.
+    if (typeof BLEND === 'object' && BLEND.away) { BLEND.held = true; return; }
     if (this.raf) return; this.raf = this.win().requestAnimationFrame(() => { this.raf = 0; this.draw(true); });
   }
   draw(fromFrame) {

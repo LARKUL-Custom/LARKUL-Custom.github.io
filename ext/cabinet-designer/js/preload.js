@@ -391,6 +391,8 @@ function roomsWarmFree(v) {
   if (performance.now() - RW3.input < 1500 || document.hidden || loadsBusy()) return false;
   if (typeof WALK === 'object' && (WALK.on || WALK.pending || WALK.warming)) return false;
   if ((typeof WX === 'object' && WX.busy)) return false;
+  // 0.64.742: nothing built ahead while Blender renders on this PC (export3d.js BLEND.away).
+  if (typeof BLEND === 'object' && BLEND.away) return false;
   if (v && (v.raf || v.progWait || v.progMore || v.lost)) return false;
   // The room on screen comes first: its own warm-up (warmSoon) is done.
   if (v && ui.viewMode === '3d' && v.real && v.root.children[0] && v.warmed !== v.root.children[0]) return false;

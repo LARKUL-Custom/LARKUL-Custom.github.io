@@ -6,7 +6,46 @@
    script that opens it and sets everything up for a photo: Cycles, a real sky with the sun from the room's time of
    day, soft light levels for the cans, the same picture size as the view, and the camera. Walls and the ceiling
    stay in the file; as in the app the camera sees through their back sides. Look only: nothing in the job changes. */
-const BLEND = { busy: false };
+const BLEND = { busy: false, away: false, held: false, poll: 0 };
+// 0.64.742 (Ayden 2026-12-29: the shop PC went down three times right after a Blender click): while the hub's Blender
+// renders the room, the 3D view waits (Viewer3D.requestRender holds its frames, preload.js builds nothing ahead), so the
+// graphics card and processor are Blender's alone. The hub says when Blender has closed (/blender/busy); a click on the
+// 3D view, or 30 minutes, ends the wait too.
+function blenderAway() {
+  if (typeof Hub !== 'object' || !Hub.api) return;
+  BLEND.away = true; BLEND.held = false; clearInterval(BLEND.poll);
+  const t0 = Date.now();
+  BLEND.poll = setInterval(() => {
+    if (!BLEND.away) return clearInterval(BLEND.poll);
+    if (Date.now() - t0 > 30 * 60e3) return blenderBack();
+    Hub.api('/blender/busy').then(r => { if (!(r && r.busy)) blenderBack(); }).catch(() => blenderBack());
+  }, 4000);
+}
+function blenderBack() {
+  clearInterval(BLEND.poll); if (!BLEND.away) return;
+  BLEND.away = false;
+  if (BLEND.held && typeof viewers !== 'undefined') viewers.forEach(v => v.requestRender());
+  BLEND.held = false;
+}
+document.addEventListener('pointerdown', e => { if (BLEND.away && e.target && e.target.tagName === 'CANVAS') blenderBack(); }, true);
+// 0.64.742: surface pictures (bumps, shine) go into the Blender file at no more than 1024 pixels and as JPEG, like the
+// colour pictures. The stair wood's 2048-pixel bump and shine pictures (0.64.689) went in as exact PNGs, one per use (Argyle
+// Kitchen 40 -> 83 MB, 199 MB on the shop PC). Colour pictures keep their 2048. Each picture is made smaller once.
+const BL_SURF = ['normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'bumpMap', 'displacementMap'], BL_SURF_MAX = 1024;
+function blenderSurfSmall(scene) {
+  const done = new Map(), undo = [];
+  scene.traverse(o => { if (!o.isMesh) return; [].concat(o.material).forEach(m => { if (!m) return; BL_SURF.forEach(k => {
+    const t = m[k], im = t && t.image; if (!im) return;
+    const w = im.naturalWidth || im.width || 0, h = im.naturalHeight || im.height || 0;
+    if (!(w > 0 && h > 0)) return;
+    undo.push([t, t.image, t.userData.mimeType]); t.userData.mimeType = 'image/jpeg';
+    if (Math.max(w, h) <= BL_SURF_MAX) return;
+    let c = done.get(im);
+    if (!c) { const s = BL_SURF_MAX / Math.max(w, h); c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * s)); c.height = Math.max(1, Math.round(h * s)); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); done.set(im, c); }
+    t.image = c;
+  }); }); });
+  return () => undo.forEach(([t, im, mt]) => { t.image = im; if (mt === undefined) delete t.userData.mimeType; else t.userData.mimeType = mt; });
+}
 function blenderName(s) { return String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim(); }
 async function blenderExport(opts = {}) {
   const v = typeof roomViewer !== 'undefined' && roomViewer; if (!v || !v.ok || BLEND.busy) return;
@@ -18,7 +57,9 @@ async function blenderExport(opts = {}) {
     if (typeof siteReady === 'function' && typeof landOf === 'function' && landOf() === 'site' && !SITE.data) { await siteReady(); buildRoom3D(); }
     v.draw();
     // 0.64.549: the website's render queue (queuerender.js) asks for its own picture size.
-    const W = opts.w > 0 ? Math.round(opts.w) : Math.round(Math.min(3840, v.host.clientWidth * 2)), H = opts.h > 0 ? Math.round(opts.h) : Math.round(W * v.host.clientHeight / Math.max(1, v.host.clientWidth));
+    // 0.64.742: the picture is the view's own size (1280 to 1920 wide), not twice it (up to 3840): a quarter of the pixels
+    // to render. Print and the website's queue still ask for their own size.
+    const W = opts.w > 0 ? Math.round(opts.w) : Math.round(Math.max(1280, Math.min(1920, v.host.clientWidth))), H = opts.h > 0 ? Math.round(opts.h) : Math.round(W * v.host.clientHeight / Math.max(1, v.host.clientWidth));
     const glb = await blenderGlbOf(P, v, W, H), { sunDir, skyK } = BLEND.meta;
     const job = blenderName(S.job && S.job.name) || 'Job', room = blenderName((typeof curRoom === 'function' && curRoom() || {}).name) || 'Room';
     // 0.64.199 (Covered Bridge: Blender opened empty): in a job folder the file is named by the room only (the folder
@@ -44,7 +85,7 @@ async function blenderExport(opts = {}) {
       const dir = typeof jobOutDir === 'function' && jobOutDir('files');
       let opened = null;
       if (dir && typeof Hub === 'object' && Hub.api) opened = await Hub.api('/blender/open', { method: 'POST', json: { dir, render: jobOutDir('render') || dir, name: gName } }).catch(e => ({ error: e && e.message || String(e) }));
-      if (opened && opened.ok) flash(`Blender is opening with the room and rendering it; the picture goes to Renderings as “${String(opened.picture || '').split(/[\\/]/).pop()}”.`);
+      if (opened && opened.ok) { blenderAway(); flash(`Blender is opening with the room and rendering it; the picture goes to Renderings as “${String(opened.picture || '').split(/[\\/]/).pop()}”. The 3D view waits until Blender is done (click it to go on).`); }
       else flash(`Blender files saved to ${w}.${opened && opened.error ? ' ' + opened.error : ''} In Blender: File › Import › Cabinet Designer room, pick “${gName}”, then F12.`);
     } else if (typeof window.cdViewerBlender === 'function') {
       // 0.64.500: LARKUL Viewer's Windows app (viewer-app/) saves both files and opens Blender with the room set up.
@@ -99,7 +140,8 @@ function blenderGlbOf(P, v, W, H) {
   scene.traverse(o => { if (!o.isMesh) return; [].concat(o.material).forEach(m => { if (m && m.map && (m.alphaTest > 0 || m.transparent)) cut.add(m.map); }); });
   scene.traverse(o => { if (!o.isMesh) return; [].concat(o.material).forEach(m => { if (m && m.map) m.map.userData.mimeType = cut.has(m.map) ? 'image/png' : 'image/jpeg'; }); });
   BLEND.meta = { sunDir, skyK };
-  return new P.GLTFExporter().parseAsync(scene, { binary: true, onlyVisible: true, maxTextureSize: 2048 });
+  const back = blenderSurfSmall(scene);
+  return new P.GLTFExporter().parseAsync(scene, { binary: true, onlyVisible: true, maxTextureSize: 2048 }).finally(back);
 }
 // How the room is lit in the 3D view, for Blender (0.64.285). box: the room's walls and ceiling in metres (three.js axes,
 // y up) for the light panels; bg: the 3D view's backdrop colour, what the camera sees past the room.
@@ -269,7 +311,7 @@ try:
             prefs.get_devices()
             if any(d.type == kind for d in prefs.devices):
                 for d in prefs.devices:
-                    d.use = True
+                    d.use = (d.type == kind)  # the card only: ticking the CPU too made renders slower and loaded the processor (CD 0.64.744)
                 scn.cycles.device = 'GPU'
                 break
         except Exception:
