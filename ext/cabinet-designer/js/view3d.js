@@ -1775,14 +1775,18 @@ function floorIn3(pts) {
 // other walls an odd number of times on the inside (so L and U shaped rooms come out right); when both sides or neither
 // do (an open room), the side facing the middle of the room (roomSideOf, views2d.js: walls all in one line go by the
 // cabinets' side).
-function wallInSide3(w, g, mx, my, mid) {
-  const cross = sg => S.walls.reduce((n, o) => {
+// 0.64.740: the crossing count on its own (wallSideIn3), shared with the Photo/Blender doorway backs (photo.js).
+// Is the room on the side sg (+1: the wall's g.n side) of wall w at the plan point (mx, my) on it: 1 yes, 0 no.
+function wallSideIn3(w, g, mx, my, sg) {
+  return S.walls.reduce((n, o) => {
     if (o === w || o.hidden) return n;
     const ex = o.x2 - o.x1, ey = o.y2 - o.y1, dx = g.n.x * sg, dy = g.n.y * sg, den = dx * ey - dy * ex; if (Math.abs(den) < 1e-9) return n;
     const ox = o.x1 - mx, oy = o.y1 - my, t = (ox * ey - oy * ex) / den, u = (ox * dy - oy * dx) / den;
     return t > 1 && u >= 0 && u < 1 ? n + 1 : n;
   }, 0) % 2;
-  const a = cross(1), b = cross(-1);
+}
+function wallInSide3(w, g, mx, my, mid) {
+  const a = wallSideIn3(w, g, mx, my, 1), b = wallSideIn3(w, g, mx, my, -1);
   if (a !== b) return a ? 1 : -1;
   return roomSideOf(w);
 }

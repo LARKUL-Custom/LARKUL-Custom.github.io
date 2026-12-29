@@ -188,6 +188,42 @@ function aoTargets(S, w, h) {
   S.bt = new THREE.WebGLRenderTarget(w, h, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
   S.w = w; S.h = h; S.sets[key] = { nt: S.nt, at: S.at, bt: S.bt, w, h };
 }
+// 0.64.741 (Ayden 2026-12-29: "adjust what loads in what priority and in steps"): the shade's own looks (the parts'
+// normal pictures, the shade and its two smoothing passes) are handed to the card ahead, right after the looks on screen
+// (preload.js progNext3), the same way and with the same settings aoRun draws them, so the first Realistic frame has
+// nothing of its own to build on the spot (Covered Bridge: 5 looks). Again only when the lights change. The programs
+// being built, or null.
+function aoPrep3(v) {
+  if (!v.real || v.even || !AO.on || v.walk || !v.scene || !v.cam) return null;
+  const r = v.renderer, key = [v.rig && v.rig.key, r.shadowMap.enabled, r.outputEncoding].join('|');
+  if (v.aoPrepKey === key) return null;
+  v.aoPrepKey = key;
+  const S = aoSetup(v), sz = r.getDrawingBufferSize(new THREE.Vector2());
+  const k = sz.x * sz.y > 5e6 ? 2 : 1; aoTargets(S, Math.max(1, Math.round(sz.x / k)), Math.max(1, Math.round(sz.y / k)));
+  // One part for each normal look aoRun draws (face side and what the part's shape carries), not the cut ones (three.js
+  // can't build those ahead, preload.js progPrep3).
+  const pick = new Map();
+  v.scene.traverse(o => {
+    if (!o.isMesh || !o.visible || !o.layers.test(v.cam.layers) || o.userData.noAO) return;
+    const m = Array.isArray(o.material) ? o.material[0] : o.material;
+    if (!m || m.transparent || m.depthWrite === false || m.colorWrite === false || m.visible === false || (m.clippingPlanes && m.clippingPlanes.length)) return;
+    const g = o.geometry, a = (g && g.attributes) || {}, n = aoNormalOf(S, m);
+    const f = n.id + '|' + o.type + (o.receiveShadow ? 1 : 0) + (a.color ? 1 : 0) + (a.tangent ? 1 : 0) + (a.uv2 ? 1 : 0) + (o.isInstancedMesh ? 1 : 0);
+    if (!pick.has(f)) pick.set(f, [o, n]);
+  });
+  const before = new Set(r.info.programs), keep = { tm: r.toneMapping, rt: r.getRenderTarget(), chk: r.debug.checkShaderErrors };
+  const px = Object.assign(Object.create(v.scene), { background: null, overrideMaterial: null });
+  try {
+    r.debug.checkShaderErrors = false; r.toneMapping = THREE.NoToneMapping;
+    px.traverse = cb => pick.forEach(([o, n]) => { const m0 = o.material; o.material = n; try { cb(o); } finally { o.material = m0; } });
+    r.setRenderTarget(S.nt); r.compile(px, v.cam);
+    r.setRenderTarget(S.at); r.compile(S.shadeScene, S.cam);
+    r.setRenderTarget(S.bt); r.compile(S.blurScene, S.cam);
+    r.setRenderTarget(null); r.compile(S.mixScene, S.cam);
+  } catch (e) { console.warn('aoPrep3', e); }
+  finally { r.toneMapping = keep.tm; r.setRenderTarget(keep.rt); r.debug.checkShaderErrors = keep.chk; }
+  return r.info.programs.filter(p => !before.has(p));
+}
 // Called by Viewer3D.draw() right after the picture is drawn, only in the realistic look.
 function realAO(v) {
   if (v.even) return; // even light, no shade (realStudio)

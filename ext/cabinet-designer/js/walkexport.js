@@ -388,7 +388,7 @@ function wxWalkCss() {
 // (js/export3d.js) whole, the path tracer, and the Blender add-on, with WXD_SHIM answering the names they use.
 function wxPlayerCode(lib) {
   const dz = lib.photo ? [lib.photo, lib.ex3, wallPt.toString(), `const WXD_PT = ${JSON.stringify(lib.pt)};\nconst BLEND_ADDON = ${JSON.stringify(lib.addon || '')};\n${WXD_SHIM}`, ...(typeof wxdKit === 'function' ? [dkLab, dkPalette, dkNear, dkRoles, wxdKit].map(f => f.toString()) : [])] : [];
-  const fns = [Viewer3D, progExt3, progPrep3, progReady3, progGate3, texWarm3, shadowKeep3, hwCull3, lightRig3, lightRigOff3, keepLooks3, sunTurn, landSun, pocketMove, wg, roomViewDir, hwLinkSet, hwFollow, softMove].map(f => f.toString()).join('\n');
+  const fns = [Viewer3D, progExt3, progPrep3, progReady3, progGate3, progNext3, progBg3, texWarm3, shadowKeep3, hwCull3, lightRig3, lightRigOff3, keepLooks3, sunTurn, landSun, pocketMove, wg, roomViewDir, hwLinkSet, hwFollow, softMove].map(f => f.toString()).join('\n');
   const consts = `const BEVEL3 = ${JSON.stringify(BEVEL3)};\nconst surfLate3 = new WeakMap(), surfOf3 = ${surfOf3.toString()};\nconst ease = ${ease.toString()};\nconst CASE = ${JSON.stringify(CASE)};\nconst fixtInner = ${fixtInner.toString()};\n${doorType.toString()}\n${doorHasLeaf.toString()}\nconst fixtList = () => S.fixtures || [];\nconst fixtById = id => fixtList().find(f => f.id === id);\n`;
   // 0.64.711: the code ends by telling the file's opener (WX_BOOT) it is ready; WX_BOOT starts it once the rooms are unpacked.
   return [lib.three, lib.orbit, lib.icons, WX_SHIM, lib.real, consts, fns, lib.walk, ...dz, wxPlayer.toString(), 'window.WXGO = function () { wxPlayer(WXDATA); }; if (window.WXREADY) window.WXREADY();'].join('\n;\n');

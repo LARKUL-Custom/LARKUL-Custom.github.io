@@ -81,8 +81,18 @@ function photoDoorBacks(P, v, root) {
     if (!/^(door|opening)$/.test(f.kind) || black.has(f.id) || (f.leadsTo && drawn.has(f.leadsTo) && f.join !== false)) return;
     const w = wall(f.wall); if (!w) return;
     const g = wg(w), mid = (+f.off || 0) + f.w / 2, half = w.thick / 2;
-    // The side away from the middle of the room.
-    const pm = { x: w.x1 + g.u.x * mid, y: w.y1 + g.u.y * mid }, s = (cx - pm.x) * g.n.x + (cy - pm.y) * g.n.y > 0 ? -1 : 1;
+    const pm = { x: w.x1 + g.u.x * mid, y: w.y1 + g.u.y * mid };
+    // 0.64.740 (Ayden 2026-12-29, Argyle Kitchen in Blender: the left of the picture black, a dark wall along the island):
+    // the side the box goes was "away from the middle of the room's box", wrong in a room that isn't a rectangle. The
+    // Argyle Kitchen is the whole floor (great room, stairs, mudroom nook): the 222" Walkway is inside it with room on
+    // both sides, and the back door's nook lies past the middle, so both boxes stood in the kitchen, one round the
+    // camera. Now the room's side comes from its walls, as the 3D view finds it (wallSideIn3, view3d.js: a line out
+    // from the doorway crosses the room's walls an odd number of times on the inside). Room on both sides: an opening
+    // inside the room, nothing goes behind it (the 3D view shows straight through it too). Neither side (a wall
+    // standing alone): the side away from the middle, as before.
+    const inP = typeof wallSideIn3 === 'function' ? wallSideIn3(w, g, pm.x, pm.y, 1) : 0, inN = typeof wallSideIn3 === 'function' ? wallSideIn3(w, g, pm.x, pm.y, -1) : 0;
+    if (inP && inN) return;
+    const s = inP !== inN ? (inP ? -1 : 1) : (cx - pm.x) * g.n.x + (cy - pm.y) * g.n.y > 0 ? -1 : 1;
     const pad = 6, D = 48, z0 = Math.max(-1, (+f.elev || 0) - 1), z1 = (+f.elev || 0) + f.h + pad;
     const at = (a, d) => wallPt(w, g, s, a, half + d), pts = [];
     const quad = (A, B, C, Dq) => pts.push(A, B, C, A, C, Dq);

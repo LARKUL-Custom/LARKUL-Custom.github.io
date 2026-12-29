@@ -45,6 +45,9 @@ function warmSoon(v) {
   clearTimeout(warmSoon.t);
   warmSoon.t = setTimeout(() => loadsSettled(() => {
     if (!v.ok || !v.real || v.root.children[0] !== first || (typeof WALK === 'object' && (WALK.on || WALK.warming))) return;
+    // 0.64.741: after the room's own looks are all handed over in their steps (progGate3), or this draw builds the rest
+    // on the spot.
+    if (v.progMore || v.progWait) return warmSoon(v);
     const go = () => { if (v.root.children[0] === first && v.real) { warm3d(v); v.warmed = first; v.requestRender(); } };
     // 0.64.407: the pictures of parts not on screen yet go to the card a few per frame first, so the whole-room draw has
     // nothing left to send (the looks are already built, progGate3).
@@ -106,32 +109,63 @@ function progExt3(r) {
   if (r.cdPsc === undefined) { try { r.cdPsc = r.getContext().getExtension('KHR_parallel_shader_compile') || null; } catch (_) { r.cdPsc = null; } }
   return r.cdPsc;
 }
-function progPrep3(v) {
+// 0.64.741 (Ayden 2026-12-29: "adjust what loads in what priority and in steps"): opt.on: only the looks of parts the
+// camera sees now (shown, in the picture); opt.max: about this many new looks handed over in this call. A look left out
+// is not marked as handed over, so the next call picks it up. The list it gives has .more (looks of that kind still to
+// hand over). With no opt: every new look at once, as before (print, Walk's warm-up and the other rooms' warm-up).
+function progPrep3(v, opt) {
   const r = v.renderer, sc = v.scene, cam = v.cam; if (!r || !sc || !cam) return null;
+  const on = !!(opt && opt.on), max = (opt && opt.max) || Infinity;
   // What changes a look besides the material: the lights (how many of each kind, which cast shadows) and the renderer.
   const lit = {};
   sc.traverseVisible(o => { if (o.isLight && o.layers.test(cam.layers)) { const k = o.type + (o.castShadow ? '+' : ''); lit[k] = (lit[k] || 0) + 1; } });
   const sig = [r.shadowMap.enabled, r.shadowMap.type, r.toneMapping, r.outputEncoding, !!sc.environment, !!sc.fog, r.localClippingEnabled, JSON.stringify(lit)].join('|');
   const seen = v.progSeen || (v.progSeen = new Set()); if (seen.size > 50000) seen.clear();
-  const objs = [];
+  // On screen: shown (it and every group it is in), on the camera's layers and in the picture (or never left out).
+  let fr = null;
+  const shows = o => {
+    if (!o.visible || !o.layers.test(cam.layers)) return false;
+    for (let x = o.parent; x && x !== sc; x = x.parent) if (!x.visible) return false;
+    if (o.frustumCulled === false) return true;
+    // Where everything stands now (a scene just built has not been placed yet: three.js does it at the draw).
+    if (!fr) { sc.updateMatrixWorld(); cam.updateMatrixWorld(); fr = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)); }
+    try { return o.isSprite ? fr.intersectsSprite(o) : !o.geometry || fr.intersectsObject(o); } catch (_) { return true; }
+  };
+  // Every part with a look not handed over yet (on screen only, with opt.on), in the scene's order.
+  const cand = [];
   sc.traverse(o => {
     const ms = o.material; if (!ms) return;
     const g = o.geometry, a = (g && g.attributes) || {}, f = o.type + (o.receiveShadow ? 1 : 0) + (a.color ? 1 : 0) + (a.tangent ? 1 : 0) + (a.uv2 ? 1 : 0) + (g && g.morphAttributes && Object.keys(g.morphAttributes).length ? 1 : 0);
-    let add = false;
     // 0.64.506: a look cut by its own planes (rooms cut at their doorways) is left to the draw: three.js's compile() builds
     // it with the cut-plane count of whatever was drawn last (it never sets them up), a wasted shader the draw then builds
     // again with the right count (warm3d draws them ahead in Walk).
-    (Array.isArray(ms) ? ms : [ms]).forEach(m => { if (!m || (r.localClippingEnabled && m.clippingPlanes && m.clippingPlanes.length)) return; const k = m.uuid + m.version + f + sig; if (!seen.has(k)) { seen.add(k); add = true; } });
-    if (add) objs.push(o);
+    const ks = []; (Array.isArray(ms) ? ms : [ms]).forEach(m => { if (!m || (r.localClippingEnabled && m.clippingPlanes && m.clippingPlanes.length)) return; const k = m.uuid + m.version + f + sig; if (!seen.has(k)) ks.push(k); });
+    if (ks.length && (!on || shows(o))) cand.push([o, ks]);
   });
-  if (!objs.length) return null;
-  const before = new Set(r.info.programs);
-  // A stand-in for the scene that lights and surrounds the same way but only lists the parts with a new look.
+  if (!cand.length) return null;
+  // A stand-in for the scene that lights and surrounds the same way but only lists the parts it is given.
   const px = v.progProxy && v.progProxy.cdOf === sc ? v.progProxy : (v.progProxy = Object.assign(Object.create(sc), { cdOf: sc }));
-  px.traverse = cb => objs.forEach(cb);
   const chk = r.debug.checkShaderErrors; r.debug.checkShaderErrors = false;
-  try { r.compile(px, cam); } catch (e) { console.warn('progPrep3', e); } finally { r.debug.checkShaderErrors = chk; }
-  return r.info.programs.filter(p => !before.has(p));
+  const before = new Set(r.info.programs);
+  let list = [], i = 0;
+  try {
+    // Handed over a few parts' looks at a time; many parts share a look the card already has (nothing new to build), so
+    // it goes on until about max new ones are on their way (all of them with no max).
+    while (i < cand.length && list.length < Math.max(1, Math.ceil(max / 2))) {
+      const objs = [], sent = new Set();
+      for (; i < cand.length; i++) {
+        const fresh = cand[i][1].filter(k => !seen.has(k) && !sent.has(k));
+        if (fresh.length && sent.size && sent.size + fresh.length > max) break;
+        fresh.forEach(k => sent.add(k)); objs.push(cand[i][0]);
+      }
+      sent.forEach(k => seen.add(k));
+      px.traverse = cb => objs.forEach(cb);
+      try { r.compile(px, cam); } catch (e) { console.warn('progPrep3', e); }
+      list = r.info.programs.filter(p => !before.has(p));
+    }
+  } finally { r.debug.checkShaderErrors = chk; }
+  list.more = i < cand.length;
+  return list;
 }
 // True once every look handed over is built (or when the card can't tell): then the frame is drawn.
 // 0.64.732: it waited 6 s at most (the spare-moment warm-up 8 s), then drew anyway, and a draw of looks the card is still
@@ -147,8 +181,10 @@ function progReady3(v) {
   const built = ext ? w.list.filter(p => !p.program || gl.getProgramParameter(p.program, ext.COMPLETION_STATUS_KHR)).length : w.list.length;
   if (built !== w.n) { w.n = built; w.tn = now; }
   const done = !ext || built === w.list.length || now - (w.tn || w.t0) > 15000 || now - w.t0 > 90000;
+  // 0.64.741: a background step (progBg3) never holds a frame and shows no note.
+  if (w.bg && !done) return true;
   const el = r.domElement && r.domElement.parentElement, note = el && el.querySelector(':scope > .prog-note');
-  if (done || !el || v.progQuiet) { if (note && !v.progQuiet) note.remove(); }
+  if (done || !el || v.progQuiet || w.bg) { if (note && !v.progQuiet) note.remove(); }
   else if (now - w.t0 > 400) {
     const n = note || el.appendChild(Object.assign(document.createElement('div'), { className: 'prog-note' }));
     if (!note) n.style.cssText = 'position:absolute;left:50%;bottom:14px;transform:translateX(-50%);padding:5px 12px;border-radius:6px;background:rgba(20,22,26,.78);color:#fff;font:500 12px/1.3 system-ui,sans-serif;pointer-events:none;z-index:5';
@@ -161,17 +197,76 @@ function progReady3(v) {
   return true;
 }
 // Called at the top of Viewer3D.draw for a frame: false = keep the picture on screen and try again next frame.
+// 0.64.741 (Ayden 2026-12-29: "Let's fix it a little then and adjust what loads in what priority and in steps"): clicking
+// Realistic on Covered Bridge handed all ~30 of the room's new looks to the card in one go (the parts on screen, the ones
+// behind the camera and the hardware hidden in shut cabinets alike) and the picture waited for the last of them, a burst
+// of work on every core of the PC. Now it goes in steps, in this order:
+//   1. the looks of the parts on screen, 8 at a time, each 8 built before the next 8 go; the picture waits for these only;
+//   2. the shade's own looks (real3d.js aoPrep3), which the first frame used to build on the spot;
+//   2b. the picture is drawn;
+//   3. the rest of the room's looks (off screen, hidden inside cabinets), 4 at a time in the background, a pause between,
+//      while the picture stays live; turning the camera onto a part whose look isn't handed over yet hands it over first;
+//   4. then the room's whole-room draw behind the scenes (warmSoon: pictures, shadows, shade), as before;
+//   5. then other rooms, only while the floor plan or elevation is up (roomsWarm3), as before.
+// The finished picture is the same: only the order and the size of each step changed. A card that can't build looks side
+// by side gets every new look in one go as before (it builds them on the spot either way).
 function progGate3(v) {
-  if (v.progDirty && !v.progWait) {
-    const now = performance.now();
+  const now = performance.now(), w = v.progWait;
+  if (v.progDirty && !(w && !w.bg)) {
     // Door swings and other moving frames ask for this every frame; looking every 200 ms is plenty.
     if (!v.progAt || now - v.progAt > 200 || v.progNow) {
       v.progDirty = false; v.progNow = false; v.progAt = now;
-      const list = progPrep3(v);
-      if (list && list.length && progExt3(v.renderer)) v.progWait = { list, t0: now };
+      if (!progExt3(v.renderer)) { progPrep3(v); v.progMore = false; }
+      else { v.progMore = true; progNext3(v); }
     }
+  } else if (v.progMore && !(w && !w.bg) && (!v.progAt || now - v.progAt > 200)) {
+    // Still looks to hand over in the background: the camera turned onto a part not ready yet goes first.
+    v.progAt = now; progNext3(v, true);
   }
-  return progReady3(v);
+  if (!progReady3(v)) return false;
+  // A step on screen done: the next one at once (the picture waits for it too), or the background ones start.
+  if (v.progMore && !v.progWait) { progNext3(v); if (v.progWait && !v.progWait.bg) return progReady3(v); }
+  return true;
+}
+// The next step: the parts on screen first (the picture waits), else (unless onlyOn) a few of the rest in the background.
+// Kept inside (8 on screen, 4 behind, 150 ms apart): the walk file carries these functions as text.
+function progNext3(v, onlyOn) {
+  const now = performance.now(), w = v.progWait;
+  if (w && !w.bg) return;
+  // progPrep3 gives an empty list only when every look left was already on the card: nothing to wait for.
+  let list = progPrep3(v, { on: true, max: 8 });
+  if (list && list.length) {
+    // A background step still being built is waited for too (its looks may be on screen now).
+    v.progWait = { list: w && w.bg ? w.list.concat(list) : list, t0: now };
+    return;
+  }
+  if (w && w.bg) { if (!v.progBgT) progBg3(v); return; }
+  // Then the shade's own looks (real3d.js aoPrep3): the next frame draws the shade.
+  list = typeof aoPrep3 === 'function' ? aoPrep3(v) : null;
+  if (list && list.length) { v.progWait = { list, t0: now }; return; }
+  if (onlyOn) return;
+  list = progPrep3(v, { max: 4 });
+  if (!list || !list.length) { v.progMore = false; return; }
+  v.progWait = { list, t0: now, bg: true };
+  progBg3(v);
+}
+// The background steps go on by themselves (no frame is drawn for them): each waits for the last to be built.
+function progBg3(v) {
+  clearTimeout(v.progBgT);
+  v.progBgT = setTimeout(() => {
+    v.progBgT = 0;
+    const w = v.progWait;
+    if (!v.ok || !v.scene || v.lost || !w || !w.bg) return;
+    if (v.progDirty) return;   // the next frame looks over the scene again
+    progReady3(v); if (v.progWait === w) return progBg3(v);
+    if (!v.progMore) return;
+    // With the same lights as a frame (lightRig3), or the looks handed over would be for another light count.
+    try { if (typeof lightRig3 === 'function') lightRig3(v); progNext3(v); }
+    catch (e) { console.warn('progBg3', e); v.progMore = false; }
+    finally { if (typeof lightRigOff3 === 'function') lightRigOff3(v); }
+    // A step on screen (or new lights): a frame waits for it and looks again.
+    if ((v.progDirty || (v.progWait && !v.progWait.bg)) && !v.raf) v.raf = v.win().requestAnimationFrame(() => { v.raf = 0; v.draw(true); });
+  }, 150);
 }
 
 // Pictures not on the card yet (parts off screen, hidden parts) sent a few per frame, then done().
@@ -296,7 +391,7 @@ function roomsWarmFree(v) {
   if (performance.now() - RW3.input < 1500 || document.hidden || loadsBusy()) return false;
   if (typeof WALK === 'object' && (WALK.on || WALK.pending || WALK.warming)) return false;
   if ((typeof WX === 'object' && WX.busy)) return false;
-  if (v && (v.raf || v.progWait || v.lost)) return false;
+  if (v && (v.raf || v.progWait || v.progMore || v.lost)) return false;
   // The room on screen comes first: its own warm-up (warmSoon) is done.
   if (v && ui.viewMode === '3d' && v.real && v.root.children[0] && v.warmed !== v.root.children[0]) return false;
   return true;
@@ -375,7 +470,7 @@ function roomsWarmEnd(ok) {
 // copies of looks) is put back as it was.
 function roomStandIn3(v, id, ready, house) {
   const w = Object.create(v);
-  Object.assign(w, { real: false, fitted: true, walk: false, raf: 0, progWait: null, progProxy: null, progDirty: false, houseBuilt: false, houseCut: false, houseCl: new Map(), beforeDraw: null, wallCuts: {}, hwc: null, warmed: null, mirT: 0 });
+  Object.assign(w, { real: false, fitted: true, walk: false, raf: 0, progWait: null, progMore: false, progBgT: 0, progProxy: null, progDirty: false, houseBuilt: false, houseCut: false, houseCl: new Map(), beforeDraw: null, wallCuts: {}, hwc: null, warmed: null, mirT: 0 });
   w.requestRender = () => {}; w.look = () => {};
   // The view's lights as it draws them: the same high-water counts (lightRig3), so the looks match.
   if (!v.rig) v.rig = { grp: new THREE.Group(), pads: {}, hi: [{}, {}], used: {} };
