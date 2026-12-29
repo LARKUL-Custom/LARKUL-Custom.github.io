@@ -141,8 +141,25 @@ function shopSetReset() { shopSetVals = {}; shopSetSave(); if (typeof helpMemoCl
 function jobHasLed(st) {
   const s = st || S; return !!(s && Array.isArray(s.rooms) && s.rooms.some(r => (r.lights || []).some(l => l && l.kind === 'strip')));
 }
-// How far upper end panels drop below the box: the shop's LED drop when the job has LED strips, else 0.
-function upperPanelDrop() { const d = +shopVal('ledDrop') || 0; return d > 0 && jobHasLed() ? d : 0; }
+// 0.64.734 (Ayden 2026-12-28, Covered Bridge kitchen upper #123: "the left panel is taller", "and no led strips"): the
+// drop was the job's, so every upper of a job with one LED strip anywhere (Covered Bridge: two pantry uppers) had its end
+// panels hang 1" below the box. It is the cabinet's own now: an upper drops its end panels only when it has an LED strip
+// under it (Lights tab, where Under). ONE place both the panels and, later, the doors read it from.
+function cabHasLedUnder(c) {
+  if (!c || !c.id || !S || !Array.isArray(S.rooms)) return false;
+  return S.rooms.some(r => (r.lights || []).some(l => l && l.kind === 'strip' && l.cab === c.id && (l.where || 'under') === 'under'));
+}
+// How far this upper's end panels and doors drop below its box: the shop's LED drop when it has an LED strip under it,
+// else 0. 0.64.739: never down into a cabinet standing right under it (its top closer than the drop, and its front out
+// at the box's front, where the doors hang): only to its top. A back panel on the wall under it (Covered Bridge pantry
+// #507, counter to uppers) is behind the doors and doesn't count.
+function upperPanelDrop(c) {
+  const d = +shopVal('ledDrop') || 0; if (!(d > 0) || !c || c.cat !== 'Wall' || !cabHasLedUnder(c)) return 0;
+  const e = +c.elev || 0, sd = k => +k.side || 1, front = (+c.outset || 0) + c.d;
+  const under = (S.cabinets || []).filter(k => k !== c && !k.autoOf && k.wall === c.wall && sd(k) === sd(c) && k.off < c.off + c.w - 0.05 && c.off < k.off + k.w - 0.05 && (+k.outset || 0) + k.d > front - 0.5)
+    .map(k => (+k.elev || 0) + k.h).filter(t => t <= e + 0.01 && t > e - d);
+  return under.length ? Math.max(0, r3(e - Math.max(...under))) : d;
+}
 
 /* ----- The page (Settings › Shop) ----- */
 function shopSetHtml() {

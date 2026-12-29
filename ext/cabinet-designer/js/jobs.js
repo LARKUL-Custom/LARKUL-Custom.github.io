@@ -86,8 +86,11 @@ const hubJobs = {
   mkdir: folder => cdFiles.mkdir(`${JOB_ROOT}/${folder}`),
   // A job's folder with its three folders inside (Plans & Job, Renderings, Walk Files).
   mkJob: path => isJobDirPath(path) ? Promise.all(Object.values(JOB_DIRS).map(d => cdFiles.mkdir(jobDirOf(path) + '/' + d).catch(() => {}))) : Promise.resolve(),
-  // Deleting a job deletes its folder: the job file, renderings and walk files.
-  removeJob: path => cdFiles.delete(isJobDirPath(path) ? jobDirOf(path) : path),
+  // 0.64.735 (Ayden 2026-12-28: "my argyle job is gone"): deleting a job used to erase the folder two levels above its
+  // file for good (no Recycle Bin), whatever else was in it. Now it moves to Files › Cabinet Designer › Deleted jobs,
+  // kept 30 days with Put back in Trash, and it takes the job's folder only when no other job file is in it; else just
+  // its own file. A move that fails stops with a message: it never falls back to erasing.
+  removeJob: path => stashJob(path),
   // Moves or renames a job: its whole folder goes, then the job file inside takes the new name. Resolves to where the
   // job file ended up (the old path when nothing could move, e.g. the folder is open in another program).
   async moveJob(from, to) {
@@ -100,6 +103,8 @@ const hubJobs = {
     if (!isJobDirPath(from)) { await ren(from, to); return to; }
     const a = jobDirOf(from), b = jobDirOf(to);
     await ren(a, b);
+    // 0.64.735: a folder that holds another job's file too is never moved along with this one: only its own file goes.
+    if (await jobDirShared(from)) { await this.mkJob(to); await ren(from, to); return to; }
     const mid = b + from.slice(a.length);
     try { await ren(mid, to); return to; } catch (_) { return mid; }
   },
@@ -111,7 +116,8 @@ const hubJobs = {
   // 0.64.211: job folders Windows or OneDrive would not let go of on Empty trash. Hidden; deleted on a later empty.
   leftovers: () => Hub.storage.get('leftoverJobFolders').then(r => Array.isArray(r) ? r : r && Array.isArray(r.value) ? r.value : []).catch(() => []),
   setLeftovers: v => Hub.storage.set('leftoverJobFolders', v).catch(() => {}),
-  removeFolder: folder => cdFiles.delete(`${JOB_ROOT}/${folder}`),
+  // Only used for job folders left behind by an earlier delete (tidyLeftovers): they go to Deleted jobs as well.
+  removeFolder: folder => stashFolder(`${JOB_ROOT}/${folder}`, folder.split('/').pop(), `${JOB_ROOT}/${folder}`),
   // Deletes a customer folder only when nothing but empty folders is left in it (a file someone put there stays).
   async removeIfBare(folder) {
     const all = await cdFiles.list(`${JOB_ROOT}/${folder}`, { recursive: true }).catch(() => null);
@@ -156,6 +162,98 @@ const localJobs = {
 };
 const jobStore = () => inHub() ? hubJobs : localJobs;
 
+/* ---------- Deleted jobs: kept 30 days, put back from the Trash (0.64.735) ---------- */
+// Files › Cabinet Designer › Deleted jobs/<date time> <job>/ holds the job's folder (or, for a job whose folder isn't its
+// own, its file) and deleted.json saying where it came from. It is outside Jobs, so it never shows as a job.
+const DEL_ROOT = 'Deleted jobs', DEL_NOTE = 'deleted.json', DEL_DAYS = 30;
+const lcp = s => String(s || '').toLowerCase();
+// The job files in the job's folder on disk right now (read fresh, never from a list that may be out of date).
+async function jobFilesIn(dir) {
+  const all = await cdFiles.list(dir, { recursive: true });
+  return all.filter(f => f.type !== 'folder' && lcp(f.path).endsWith(JOB_EXT));
+}
+// True when the job's folder holds any job file but this one (a second job saved, copied or nested inside it).
+async function jobDirShared(path) {
+  if (!isJobDirPath(path)) return true;
+  const files = await jobFilesIn(jobDirOf(path)).catch(() => null);
+  return !files || files.some(f => lcp(f.path) !== lcp(path));
+}
+// The folder a delete may take with the job: Jobs/<customer>[/<folder>]/<job>, holding no other job file. Else null.
+async function ownJobDir(path) {
+  if (!isJobDirPath(path)) return null;
+  const d = jobDirOf(path);
+  if (d.split('/').length < 3 || lcp(d.split('/').pop()) === lcp(JOB_DIRS.plans)) return null;
+  return await jobDirShared(path) ? null : d;
+}
+const delStamp = (d = new Date()) => { const z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}${z(d.getMinutes())}`; };
+async function delFreeDir(name) {
+  const have = new Set(((await cdFiles.list(DEL_ROOT).catch(() => [])) || []).map(f => lcp(f.name)));
+  let n = `${delStamp()} ${safeName(name) || 'Job'}`, base = n, i = 2;
+  while (have.has(lcp(n))) n = `${base} (${i++})`;
+  return `${DEL_ROOT}/${n}`;
+}
+// Moves a folder into Deleted jobs (one rename, so nothing is erased). Throws when it can't move.
+async function stashFolder(dir, name, from, extra = {}) {
+  const to = await delFreeDir(name);
+  await cdFiles.mkdir(DEL_ROOT).catch(() => {});
+  await cdFiles.rename(dir, `${to}/${dir.split('/').pop()}`);
+  await cdFiles.upload(new File([JSON.stringify({ name, from, kind: 'folder', at: new Date().toISOString(), ...extra })], DEL_NOTE), to).catch(() => {});
+  return to;
+}
+async function stashJob(path) {
+  const name = jobNameOf(path), d = await ownJobDir(path);
+  if (d) return stashFolder(d, name, d, { job: path });
+  // The folder isn't the job's alone: only its own file goes.
+  const to = await delFreeDir(name);
+  await cdFiles.mkdir(to);
+  await cdFiles.rename(path, `${to}/${path.split('/').pop()}`);
+  await cdFiles.upload(new File([JSON.stringify({ name, from: path, kind: 'file', job: path, at: new Date().toISOString() })], DEL_NOTE), to).catch(() => {});
+  return to;
+}
+// What is in Deleted jobs, newest first: { dir, name, at, from, kind, job }.
+async function listDeleted() {
+  if (!inHub()) return [];
+  const tops = ((await cdFiles.list(DEL_ROOT).catch(() => [])) || []).filter(f => f.type === 'folder');
+  const out = await Promise.all(tops.map(async f => {
+    const dir = `${DEL_ROOT}/${f.name}`;
+    let n = null; try { n = JSON.parse(await cdFiles.read(`${dir}/${DEL_NOTE}`)); } catch (_) {}
+    const m = f.name.match(/^(\d{4})-(\d\d)-(\d\d) (\d\d)(\d\d) /), at = n && n.at || (m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5]).toISOString() : f.modified || '');
+    return { dir, name: (n && n.name) || f.name.replace(/^\d{4}-\d\d-\d\d \d{4} /, ''), at, from: n && n.from, kind: n && n.kind, job: n && n.job };
+  }));
+  return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+// Deleted jobs older than 30 days are erased, once a session.
+let delPurged = false;
+async function purgeDeleted() {
+  if (delPurged || !inHub()) return; delPurged = true;
+  const old = Date.now() - DEL_DAYS * 864e5;
+  for (const d of await listDeleted()) if (d.at && Date.parse(d.at) < old) await cdFiles.delete(d.dir).catch(() => {});
+}
+// Puts a deleted job back where it was (beside it with a new name when that spot is taken), in the Trash.
+async function putBackDeleted(dir) {
+  const d = (await listDeleted()).find(x => x.dir === dir); if (!d) throw new JobGone('That deleted job is no longer there.');
+  const inside = (await cdFiles.list(dir)).filter(f => f.name !== DEL_NOTE);
+  const files = await jobFilesIn(dir);
+  if (!files.length) throw new Error('There is no job file in it to put back.');
+  await refreshJobs();
+  const taken = p => jobs.list.some(j => lcp(jobDirOf(j.path)) === lcp(p)) || [...jobs.folders, ...(jobs.jobDirs || [])].some(f => lcp(`${JOB_ROOT}/${f}`) === lcp(p));
+  let back;
+  if (d.kind === 'file' || inside.length !== 1 || inside[0].type !== 'folder') {
+    const f = files[0], want = d.from && d.from.startsWith(JOB_ROOT + '/') && !jobs.list.some(j => lcp(j.path) === lcp(d.from)) ? d.from : null;
+    back = want || freePath(want ? jobFolderOf(want) : (d.from ? jobFolderOf(d.from) : NO_CUST), d.name);
+    if (!want) await hubJobs.mkJob(back);
+    await cdFiles.rename(f.path, back);
+  } else {
+    const src = `${dir}/${inside[0].name}`, from = d.from && d.from.startsWith(JOB_ROOT + '/') ? d.from : `${JOB_ROOT}/${NO_CUST}/${inside[0].name}`;
+    let to = from, i = 2; while (taken(to)) to = `${from} (${i++})`;
+    await cdFiles.rename(src, to);
+    const f = files[0]; back = to + f.path.slice(src.length);
+  }
+  await cdFiles.delete(dir).catch(() => {});
+  await refreshJobs();
+  return back;
+}
+
 async function refreshJobs() {
   let r = await jobStore().list();
   if (r.files.some(f => !isJobDirPath(f.path)) && await moveOldJobs(r)) r = await jobStore().list();
@@ -177,17 +275,12 @@ async function unremove(folder) {
   const keep = (jobs.removed || []).filter(r => !inFolder(folder, r));
   if (keep.length !== (jobs.removed || []).length) { jobs.removed = keep; await jobStore().setRemoved(keep); }
 }
-// 0.64.211 (Ayden 2026-12-04: "cant empty trash", EPERM on a job folder in OneDrive). Deletes one job from Trash;
-// when Windows or OneDrive holds on to its folder, the folder is hidden and tried again later, and the empty goes on.
-// Resolves to the error message, or '' when it all went.
+// 0.64.211 (Ayden 2026-12-04: "cant empty trash", EPERM on a job folder in OneDrive). Deletes one job from Trash.
+// 0.64.735: the job moves to Deleted jobs (stashJob). When Windows or OneDrive holds its folder, the job stays in the
+// Trash, untouched, and the message says so: nothing is hidden and erased later any more.
+// Resolves to the error message, or '' when it went.
 async function removeTrashedJob(st, path) {
-  try { await st.removeJob(path); return ''; } catch (e) {
-    if (isJobDirPath(path)) {
-      const d = jobDirOf(path).slice(JOB_ROOT.length + 1);
-      if (!(jobs.leftovers || []).includes(d)) { jobs.leftovers = [...(jobs.leftovers || []), d]; await st.setLeftovers(jobs.leftovers); }
-    }
-    return e.message || String(e);
-  }
+  try { await st.removeJob(path); return ''; } catch (e) { return e.message || String(e); }
 }
 // Leftover job folders: deleted when nothing holds them any more. One whose job came back (restored) is kept.
 async function tidyLeftovers() {
@@ -216,7 +309,9 @@ function freePath(folder, name, except, list = jobs.list, folders = jobs.folders
   // renamed it to "(2)", and the next save back, leaving the Job manager on a path that was gone.
   const lc = s => s.toLowerCase(), ex = except && lc(jobDirOf(except));
   const dirs = new Set(list.map(j => lc(jobDirOf(j.path))).filter(d => d !== ex)), own = new Set([...folders, ...(jobs.jobDirs || [])].map(f => lc(`${JOB_ROOT}/${f}`)).filter(d => d !== ex));
-  const used = p => dirs.has(lc(jobDirOf(p))) || own.has(lc(jobDirOf(p)));
+  // 0.64.735: another job's file is never written over, even one sitting in this job's own folder.
+  const files = new Set(list.filter(j => !except || lc(j.path) !== lc(except)).map(j => lc(j.path)));
+  const used = p => dirs.has(lc(jobDirOf(p))) || own.has(lc(jobDirOf(p))) || files.has(lc(p));
   let p = jobPath(folder, name), i = 2;
   while (used(p)) p = jobPath(folder, `${safeName(name)} (${i++})`);
   return p;
@@ -530,7 +625,7 @@ function renderJobs() {
   // Right: one column of buttons for the picked job, like Mozaik.
   const side = trash ? `<div class="jm-side">
       <button class="btn primary" data-act="jobs-restore" data-id="${sid}"${dis}>Restore</button>
-      <button class="btn danger" data-act="job-del" data-id="${sid}"${dis}>${sel && jobs.confirm === 'del' + sel.path ? 'Click again' : 'Delete forever'}</button>
+      <button class="btn danger" data-act="job-del" data-id="${sid}"${dis}>${sel && jobs.confirm === 'del' + sel.path ? 'Click again' : 'Delete'}</button>
       ${rows.length ? `<div class="jm-gap"></div><button class="btn danger" data-act="jobs-empty">${jobs.confirm === 'empty' ? 'Click again to empty' : 'Empty trash'}</button>` : ''}</div>`
     : `<div class="jm-side">
       <button class="btn primary" data-act="job-open" data-id="${sid}"${dis}>${sel && cur && cur.path === sel.path ? 'Keep working' : 'Open'}</button>
@@ -580,7 +675,11 @@ function renderJobs() {
             <td class="jm-opt n">${m.bad ? '<span class="muted">Can’t read</span>' : m.rooms != null ? `${m.rooms} · ${m.cabs}` : '…'}</td>
             <td class="n">${when(j.modified)}</td></tr>`;
         }).join('') || `<tr><td colspan="7"><div class="empty-note">${jobs.q ? 'No jobs match that search.' : trash ? 'Trash is empty.' : `No jobs in ${esc(where)}.`}${trash || jobs.q ? '' : ' <button class="btn sm primary" data-act="job-new-show">New job</button>'}</div></td></tr>`}</tbody></table></div>
-        <div class="jm-foot">${rows.length} job${rows.length === 1 ? '' : 's'} in ${trash ? 'Trash. Pick a job to restore it or delete it forever.' : esc(where) + '. Double-click a job to open it. Drag a job onto a customer or folder to move it.'}</div>
+        ${trash && (jobs.deleted || []).length ? `<h3 class="jm-where">${icon('trash')}Deleted jobs <span class="muted">(kept ${DEL_DAYS} days)</span></h3>
+        <div class="card tscroll jm-grid"><table class="t jm-table"><thead><tr><th>Job name</th><th class="jm-opt">Was in</th><th>Deleted</th><th></th></tr></thead>
+        <tbody>${jobs.deleted.map(d => `<tr><td><b class="jobname">${esc(d.name)}</b>${d.kind === 'file' ? ' <span class="muted">(job file only)</span>' : ''}</td><td class="jm-opt">${esc(d.from ? folderLabel(jobFolderOf(d.job || d.from + '/' + JOB_DIRS.plans + '/x' + JOB_EXT) || NO_CUST) : '')}</td><td class="n">${when(d.at)}</td>
+          <td><button class="btn sm" data-act="job-putback" data-id="${esc(d.dir)}">Put back</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+        <div class="jm-foot">${rows.length} job${rows.length === 1 ? '' : 's'} in ${trash ? `Trash. Pick a job to restore it or delete it${inHub() ? ` (kept ${DEL_DAYS} days under Deleted jobs)` : ''}.` : esc(where) + '. Double-click a job to open it. Drag a job onto a customer or folder to move it.'}</div>
       </section>
       ${side}
     </div></div>`;
@@ -629,7 +728,9 @@ async function jobAction(a, id, id2) {
       case 'job-close': await closeJob(); break;
       case 'jobs-folder': jobs.tab = ''; jobs.sel = null; jobs.view = id; jobs.renFolder = false; jobs.confirm = null; jobs.newCust = null; if (id && id !== ALL_JOBS) jobs.open[topFolder(id)] = true; renderJobs(); break;
       case 'jobs-fold': jobs.open[id] = !(jobs.open[id] || topFolder(jobs.view) === id); if (!jobs.open[id] && topFolder(jobs.view) === id) jobs.view = id; renderJobs(); break;
-      case 'jobs-tab': jobs.tab = id; jobs.sel = null; jobs.edit = null; jobs.confirm = null; renderJobs(); break;
+      case 'jobs-tab': jobs.tab = id; jobs.sel = null; jobs.edit = null; jobs.confirm = null; renderJobs();
+        if (id === 'trash' && inHub()) { await purgeDeleted(); jobs.deleted = await listDeleted(); renderJobs(); }
+        break;
       case 'jobs-sort': if (jobs.sort === id) jobs.dir = -jobs.dir; else { jobs.sort = id; jobs.dir = id === 'modified' || id === 'cabs' ? -1 : 1; } renderJobs(); break;
       // A second click on the same row soon after opens it (the first click redraws the table, so dblclick can't be used).
       case 'jobs-sel': {
@@ -662,7 +763,8 @@ async function jobAction(a, id, id2) {
           const err = await removeTrashedJob(st, j.path); if (err) stuck.push(j.name);
         }
         await refreshJobs(); await tidyRemoved(); renderJobs();
-        flash(stuck.length ? `Trash emptied, but ${stuck.length === 1 ? `the folder for ${stuck[0]} is` : `${stuck.length} job folders are`} still in use (usually OneDrive syncing, or a file or Explorer window open there). ${stuck.length === 1 ? 'It is' : 'They are'} hidden and will be deleted the next time you empty the Trash.` : 'Trash emptied');
+        jobs.deleted = await listDeleted();
+        flash(stuck.length ? `Trash emptied, but ${stuck.length === 1 ? `${stuck[0]} could not move` : `${stuck.length} jobs could not move`} (usually OneDrive syncing, or a file or Explorer window open there), so ${stuck.length === 1 ? 'it is' : 'they are'} still in the Trash, untouched. Try again in a minute.` : `Trash emptied. The jobs are kept ${DEL_DAYS} days under Deleted jobs (bottom of the Trash), where Put back brings one back.`);
         break;
       }
       case 'jobs-export': {
@@ -696,7 +798,13 @@ async function jobAction(a, id, id2) {
         jobs.confirm = null;
         if (id === jobs.path) { clearTimeout(jobTimer); await jobQueue; jobs.path = null; jobs.closed = true; }
         const err = await removeTrashedJob(st, id); jobs.sel = null; await refreshJobs(); await tidyRemoved(); renderJobs();
-        flash(err ? 'Job deleted, but its folder is still in use (usually OneDrive syncing, or a file open there). It is hidden and will be deleted later.' : 'Job deleted'); break;
+        jobs.deleted = await listDeleted();
+        flash(err ? `The job was not deleted: ${err} It is still in the Trash, untouched.` : `Job deleted. It is kept ${DEL_DAYS} days under Deleted jobs (bottom of the Trash), where Put back brings it back.`); break;
+      }
+      case 'job-putback': {
+        const p = await putBackDeleted(id);
+        jobs.deleted = await listDeleted(); jobs.tab = 'trash'; jobs.sel = p; renderJobs();
+        flash(`Put back ${jobNameOf(p)} in the Trash. Pick it and press Restore to use it again.`); break;
       }
       case 'folder-add': { const f = safeName($('#nf-name').value); if (!f) break; await st.mkdir(f); await unremove(f); jobs.view = f; jobs.tab = ''; jobs.sel = null; jobs.open[f] = true; await refreshJobs(); renderJobs(); requestAnimationFrame(() => { const i = $('#nf-sub'); if (i) i.focus(); }); break; }
       case 'folder-add-sub': { const c = topFolder(jobs.view), n = safeName($('#nf-sub').value); if (!c || !n) break; const f = c + '/' + n; await st.mkdir(f); await unremove(f); jobs.view = f; jobs.open[c] = true; await refreshJobs(); renderJobs(); break; }

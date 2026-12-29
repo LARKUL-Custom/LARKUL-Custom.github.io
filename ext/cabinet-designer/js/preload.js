@@ -133,11 +133,27 @@ function progPrep3(v) {
   try { r.compile(px, cam); } catch (e) { console.warn('progPrep3', e); } finally { r.debug.checkShaderErrors = chk; }
   return r.info.programs.filter(p => !before.has(p));
 }
-// True once every look handed over is built (or after 6 s, or when the card can't tell): then the frame is drawn.
+// True once every look handed over is built (or when the card can't tell): then the frame is drawn.
+// 0.64.732: it waited 6 s at most (the spare-moment warm-up 8 s), then drew anyway, and a draw of looks the card is still
+// building holds up the whole app until they are built (Covered Bridge's Realistic: ~30 shaders for the view, ~40 for the
+// joined house and rooms, each ~97 KB). Waiting costs nothing: the picture on screen stays and the app keeps working. The
+// caps (nothing more built for 15 s, 90 s in all) are only for a card that stops saying. Kept inside: the walk file
+// carries this function as text.
 function progReady3(v) {
   const w = v.progWait; if (!w) return true;
-  const r = v.renderer, gl = r.getContext(), ext = progExt3(r);
-  const done = !ext || performance.now() - w.t0 > 6000 || w.list.every(p => !p.program || gl.getProgramParameter(p.program, ext.COMPLETION_STATUS_KHR));
+  const r = v.renderer, gl = r.getContext(), ext = progExt3(r), now = performance.now();
+  // 0.64.732: how many the card has built so far. A card that stops telling (nothing more done for 15 s) is drawn over,
+  // as before; while they come in, a small note on the 3D view says so, so the picture standing still isn't a freeze.
+  const built = ext ? w.list.filter(p => !p.program || gl.getProgramParameter(p.program, ext.COMPLETION_STATUS_KHR)).length : w.list.length;
+  if (built !== w.n) { w.n = built; w.tn = now; }
+  const done = !ext || built === w.list.length || now - (w.tn || w.t0) > 15000 || now - w.t0 > 90000;
+  const el = r.domElement && r.domElement.parentElement, note = el && el.querySelector(':scope > .prog-note');
+  if (done || !el || v.progQuiet) { if (note && !v.progQuiet) note.remove(); }
+  else if (now - w.t0 > 400) {
+    const n = note || el.appendChild(Object.assign(document.createElement('div'), { className: 'prog-note' }));
+    if (!note) n.style.cssText = 'position:absolute;left:50%;bottom:14px;transform:translateX(-50%);padding:5px 12px;border-radius:6px;background:rgba(20,22,26,.78);color:#fff;font:500 12px/1.3 system-ui,sans-serif;pointer-events:none;z-index:5';
+    n.textContent = `Getting the look ready: ${built} of ${w.list.length}`;
+  }
   if (!done) return false;
   v.progWait = null;
   // The error report three.js gives when it builds a look itself (checkShaderErrors), for the looks built here.
@@ -291,6 +307,10 @@ function roomsWarmTick() {
   const key = roomsWarmKey(); if (!key || typeof S !== 'object' || !S.rooms || ui.tab !== 'room') return;
   if (RW3.job !== S.job) { RW3.job = S.job; RW3.done.clear(); }
   const shown = ui.viewMode === '3d' || (typeof pop3On === 'function' && pop3On());
+  // 0.64.732: with the 3D view up the warm-up waits: the card building other rooms' looks (each with every light of the
+  // house) competes with the view being turned. It runs while the floor plan or elevation is up (Ayden 2026-12-16: "while
+  // im just sitting in floor plan before i even click 3d can you load the realistic view").
+  if (shown) return;
   // 0.64.696 (Ayden 2026-12-23: "swapping to joined house is still so slow"): the Joined house (room menu) is got ready
   // too, right after the room you're in. It has every room's lights at once (Argyle: 24 plain spots where a room has at
   // most 16) and the other rooms cut where they reach into the open one (looks with cut planes), so every look of the
@@ -309,6 +329,9 @@ function roomsWarmTick() {
   if (!todo.length) return;
   if (typeof ensureRoomViewer === 'function') ensureRoomViewer();
   const v = roomViewer; if (!v || !v.ok) return;
+  // 0.64.732: a card that can't build looks side by side would build the warm-up's looks one after another, holding up
+  // the app in what were meant to be spare moments: no warm-up there (each room builds its looks when it is shown).
+  if (!progExt3(v.renderer)) return;
   if (!roomsWarmFree(v)) return roomsWarmSoon(1000);
   const { id, house } = todo[0];
   RW3.run = { id, key, v, tag: todo[0].tag };
@@ -325,12 +348,17 @@ function roomsWarmTick() {
   step(() => { roomStandInOff3(roomStandIn3(v, id, false, house), v); step(() => {
     const w = roomStandIn3(v, id, true, house);
     const t0 = performance.now(), list = RW3.run.list || [];
+    // One wait for the whole list (progReady3 counts what got built on it), quiet: it is not the view's own.
+    const pw = Object.assign(Object.create(w), { progWait: { list, t0 }, progQuiet: true });
     const sent = () => { roomStandInOff3(w, v); roomsWarmEnd(true); };
-    const cuts = clipWarm3(w);
-    const cut = () => { if (!cuts.length) return texWarm3(w, sent); step(() => { cuts.next(); cut(); }); };
+    // 0.64.732: the cut looks (clipWarm3) are no longer built here. Only a draw builds them, and a draw holds up the whole
+    // app until the card is done; with every light of the joined house in them (Covered Bridge ~97 KB each) that was a
+    // stop of seconds in what was meant to be a spare moment (Ayden 2026-12-28: "i cant spin the camera after i just did
+    // it"). They are built when the house is shown, as before 0.64.696.
+    const cut = () => texWarm3(w, sent);
     const wait = () => {
       const p = RW3.run; if (!p || p.id !== id) return roomStandInOff3(w, v);
-      if (list.length && !progReady3(Object.assign(Object.create(w), { progWait: { list, t0 } })) && performance.now() - t0 < 8000) return setTimeout(wait, 100);
+      if (list.length && !progReady3(pw)) return setTimeout(wait, 100);
       cut();
     };
     wait();
@@ -426,8 +454,13 @@ function clipWarm3(w) {
       // picture: those looks too.
       const ao = typeof AO === 'object' && AO.on && typeof aoSetup === 'function' && typeof aoNormalOf === 'function' ? aoSetup(w) : null;
       const rtA = CLIPW.ao || (CLIPW.ao = new THREE.WebGLRenderTarget(4, 4));
-      while (todo.length && performance.now() - t0 < 30) {
-        const few = todo.splice(0, 16);
+      // 0.64.732 (Ayden 2026-12-28, Realistic on Covered Bridge froze the whole app ~85 s): a draw builds each new look on
+      // the spot, and there they hold up everything until the card has built them. These looks carry every light of the
+      // joined house (Covered Bridge 24 spots, 16 cans, 9 shadows: ~97 KB shaders) and 16 parts were drawn at once, so one
+      // spare moment could build 5-16 of them in one go. Now a spare moment stops as soon as one new look was built.
+      const n0 = r.info.programs.length;
+      while (todo.length && performance.now() - t0 < 30 && r.info.programs.length === n0) {
+        const few = todo.splice(0, 1);
         few.forEach(o => { o.visible = true; o.frustumCulled = false; });
         r.setRenderTarget(rt); r.render(w.scene, w.cam);
         if (ao) {

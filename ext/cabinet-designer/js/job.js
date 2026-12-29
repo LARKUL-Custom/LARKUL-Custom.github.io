@@ -49,22 +49,13 @@ function roomThumb(r) {
 }
 
 /* ---------- Job dashboard ---------- */
-// 2026-12-27 (swarm): the part and operation counts are kept while nothing they come from changes (kept like the job's price,
-// PJ_MEMO in ghostplans.js: the job, prices, shop settings and libraries, every save, and the very same room and cabinet
-// objects). Every visit to the Job tab built every cabinet again just to count them (7th & Main 0.4-0.7 s).
-const JOB_PO = { k: null, refs: null, v: null };
 function renderJob() {
   const j = S.job;
   let parts = 0, ops = 0;
-  const keep = typeof pjKey === 'function' && typeof pjRefs === 'function' && !(typeof pjTrying === 'function' && pjTrying());
-  const refs = keep ? pjRefs() : null, k = keep ? pjKey(null) : null;
-  const was = k && JOB_PO.k === k && JOB_PO.refs.length === refs.length && JOB_PO.refs.every((x, i) => x === refs[i]) ? JOB_PO.v : null;
   const per = S.rooms.map(r => withRoom(r, () => {
-    const n = {}; S.cabinets.forEach(c => { n[c.cat] = (n[c.cat] || 0) + 1; if (was) return; const b = buildParts(c); b.parts.forEach(p => { parts += p.qty * roomN(r); ops += p.ops.length * p.qty * roomN(r); }); });
+    const n = {}; S.cabinets.forEach(c => { n[c.cat] = (n[c.cat] || 0) + 1; const b = buildParts(c); b.parts.forEach(p => { parts += p.qty * roomN(r); ops += p.ops.length * p.qty * roomN(r); }); });
     return n;
   }));
-  if (was) ({ parts, ops } = was);
-  else if (k) { const k2 = pjKey(null); if (k2) { JOB_PO.k = k2; JOB_PO.refs = refs; JOB_PO.v = { parts, ops }; } }
   $('#tab-job').innerHTML = `<div class="pagehead"><div><h2>Job</h2><p>Each room has its own walls, cabinets and settings. Open a room to draw in it, or set what every room uses on the Settings tab.</p></div>
     <div class="row-actions"><button class="btn" data-act="jobs">${icon('folder')}Job manager</button>${inHub() ? `<button class="btn" data-act="jobs-reveal" title="Open this job's folder: Plans & Job, Renderings, Walk Files">${icon('folder')}Job folder</button>` : ''}<button class="btn" data-act="tab" data-id="settings">Job and room settings</button><button class="btn primary" data-act="room-add">Add room</button></div></div>
   <div class="split2">

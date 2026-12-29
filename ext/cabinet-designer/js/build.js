@@ -105,7 +105,17 @@ function toeFrame(c) {
 // this cabinet on its run: the skin runs on under it, to the filler's middle when a toe-skinned cabinet stands on its far
 // side (the two skins meet there), else across its whole width. In the cabinet's own x: how far past end e (0 left, 1 right).
 const TOE_FILL_TOUCH = 0.5;
+// 0.64.737 (Ayden 2026-12-28): the cabinet's own filler at that end (fillersMade) that stops at the toe: the skin runs on
+// under it to the wall, and under its end panel when that stops at the toe too. A panel to the floor stops it at the box.
+function toeUnderOwn(c, e) {
+  const end = e ? 'R' : 'L', fl = typeof fillersMade === 'function' ? fillersMade(c).find(f => f.end === end) : null;
+  const pan = typeof hasPanel === 'function' && hasPanel(c, end);
+  if (pan && endToFloor(c, end, 'panel')) return 0;
+  const pt = pan ? panelThick(c) : 0;
+  return fl && fillerToe(c, end) > 0 ? r3(pt + fl.gap) : pt;
+}
 function toeUnderFiller(c, e) {
+  const own = toeUnderOwn(c, e); if (own > 0) return own;
   const s = c.side === -1 ? -1 : 1, pe = (e === 1) === (s === 1) ? c.off + c.w : c.off, toRight = pe > c.off + c.w / 2;
   const run = (S.cabinets || []).filter(k => k !== c && !k.autoOf && k.wall === c.wall && k.side === c.side && Math.abs((+k.elev || 0) - (+c.elev || 0)) < 0.5);
   const toeFill = k => k.moz && (mozDef(k.moz) || {}).group === 'filler' && (/-bth-(left|right)$/.test(k.moz) || (typeof fillerToeH === 'function' && fillerToeH(k) > 0));
@@ -289,7 +299,26 @@ function panelBeside(c, end) {
   panelBesideBusy++; try { return hasPanel(c, end) || (typeof panelCarried === 'function' && panelCarried(c, end)); } catch (e) { return false; } finally { panelBesideBusy--; }
 }
 // Every front of a cabinet's face, with linked fronts tied to the front they open with (linkFronts).
-function computeFronts(c, p) { return linkFronts(c, frontExtend(c, frontEndTrim(c, faceFronts(c, p)))); }
+function computeFronts(c, p) { return linkFronts(c, ledFronts(c, frontExtend(c, frontEndTrim(c, faceFronts(c, p))))); }
+// 0.64.739 (Ayden 2026-12-28: "if it has leds the doors are 1\" taller and hang 1\" lower", "so the doors need to be 1\"
+// taller so they can hang 1\" lower"): an upper with an LED strip under it has the fronts at the bottom of its box run on
+// down by the shop's LED drop (upperPanelDrop, shopset.js: the same drop as its end panels), to hide the strip. Their
+// tops stay where they are. Like Extend (f.ext): the opening behind stays where the layout put it, so the hinges stay on
+// the box, a drawer keeps its box, and cut sizes, CNC, price, 3D, elevations and print all read the taller front.
+// Inset fronts sit in their opening and don't drop.
+function ledFronts(c, fs) {
+  if (!fs || !fs.length || !c || c.cat !== 'Wall' || typeof upperPanelDrop !== 'function') return fs;
+  if (typeof insetOn === 'function' && insetOn(c)) return fs;
+  const d = upperPanelDrop(c); if (!(d > 0.001)) return fs;
+  const out = fs.map(f => {
+    if (!f || f.face || f.apron || f.type === 'open' || !isFinite(f.z0) || f.z0 > 1) return f;
+    const g = Object.assign({}, f, { z0: r3(f.z0 - d), ext: f.ext || { x0: f.x0, x1: f.x1, z0: f.z0, z1: f.z1 }, led: d });
+    if (f.type === 'drawer' && !isFinite(f.boxZ0)) { g.boxZ0 = f.z0; if (!isFinite(f.boxZ1)) g.boxZ1 = f.z1; }
+    return g;
+  });
+  Object.keys(fs).forEach(k => { if (!/^\d+$/.test(k)) out[k] = fs[k]; });
+  return out;
+}
 // 0.64.596 (Ayden 2026-12-19: "in the face options of doors i need to have adjustment options to extend the door size in
 // directions"): a face section's Extend top / bottom / left / right (leaf.extT, extB, extL, extR, inches; less than 0
 // pulls the edge in) moves that edge of its fronts past where the face layout put it: top and bottom on every front of
@@ -2995,9 +3024,11 @@ function buildParts(c) {
     // literally exactly"): a cabinet's filler is cut as the filler product of his Mozaik library for its kind, at the gap's
     // width (mozFillerParts): its face (3" at least, Mozaik's own wall and floor scribe) and its return (D 4": 3 9/16"),
     // with Mozaik's tongue grooves and reveal. It was one strip the gap's width with no return.
-    const mp = typeof mozFillerParts === 'function' ? mozFillerParts(c, fl, { H: FH, tk, w: Math.round((fl.gap + sx) * 1000) / 1000, fm }) : null;
+    // 0.64.737: stops at the toe (BTH / TTH) or runs to the floor (BTF / TTF) by the end's pick (fillerToe, layout.js).
+    const ftk = fillerToe(c, fl.end);
+    const mp = typeof mozFillerParts === 'function' ? mozFillerParts(c, fl, { H: FH, tk: ftk, w: Math.round((fl.gap + sx) * 1000) / 1000, fm }) : null;
     if (mp && mp.length) { mp.forEach(q => parts.push({ ...q, name: `${/^Return/i.test(q.name) ? 'Filler return' : 'Filler'} (${fl.end}${sx ? ', scribe' : ''})` })); return; }
-    part(sx ? `Filler (${fl.end}, scribe)` : `Filler (${fl.end})`, fm, c.cat === 'Wall' ? FH : FH - tk, Math.round((fl.gap + sx) * 1000) / 1000, { kind: 'filler' });
+    part(sx ? `Filler (${fl.end}, scribe)` : `Filler (${fl.end})`, fm, c.cat === 'Wall' ? FH : FH - ftk, Math.round((fl.gap + sx) * 1000) / 1000, { kind: 'filler' });
   });
   S.hardware.filter(h => h.kind === 'other' && !h.feet && h.perCabinet > 0 && (!h.cats || !h.cats.length || [].concat(h.cats).join(',').includes(c.cat))).forEach(h => {
     addB(h.name, h.perCabinet);
@@ -3108,6 +3139,15 @@ function allParts() {
 // anyTop (0.63.46, base molding): cabinets of different heights stay in one run.
 // same(cur, c, k), when given, decides whether cabinet c carries on the current run instead of an exact key match.
 // gap(k), when given, is the widest gap (inches) a run carries on over to the next cabinet of key k (default 1/4").
+// 0.64.734: an automatic end panel piece stops at its upper's door tops (panelTopToDoors), up to 1" under the box top. It
+// is still part of the run of the cabinet it stands against (the Cmold sits down on the doors and the panel together), so
+// it runs at that cabinet's top: its own cabinet, or the one at the top of the stack its panel runs up.
+function panelPieceTop(c) {
+  const t = c.elev + c.h; if (!c.autoOf) return t;
+  const k = S.cabinets.find(x => !x.autoOf && x.wall === c.wall && (x.side || 1) === (c.side || 1) && (Math.abs(x.off - (c.off + c.w)) < 0.05 || Math.abs(x.off + x.w - c.off) < 0.05)
+    && x.elev + x.h > t + 0.001 && x.elev + x.h - t <= 1.01 && x.elev < t);
+  return k ? k.elev + k.h : t;
+}
 function runsBy(filter, keyOf, bridges, anyTop, same, gap) {
   const runs = [];
   S.walls.forEach(w => [1, -1].forEach(side => {
@@ -3123,7 +3163,7 @@ function runsBy(filter, keyOf, bridges, anyTop, same, gap) {
       // 0.60.8: a corner filler in an empty corner is as deep as the cabinets on its own wall (the rest of it is behind the
       // other wall's cabinets, carried by a bridge on that wall).
       const cd = angledCorner(c) ? cornerLeg(c) : cfLeg(c, true) || c.d;
-      const top = (typeof apronTop === 'function' && apronTop(c)) || c.elev + c.h, k = keyOf(c), fl = fillersOf(c), s0 = Math.min(c.off, ...fl.map(x => x.a0)), s1 = Math.max(c.off + c.w, ...fl.map(x => x.a1));
+      const top = (typeof apronTop === 'function' && apronTop(c)) || panelPieceTop(c), k = keyOf(c), fl = fillersOf(c), s0 = Math.min(c.off, ...fl.map(x => x.a0)), s1 = Math.max(c.off + c.w, ...fl.map(x => x.a1));
       if (cur && s0 <= cur.end + (gap && cur.top !== null ? Math.max(0.25, gap(k)) : 0.25) && (cur.top === null || ((anyTop || Math.abs(top - cur.top) < 0.01) && (same ? same(cur, c, k) : cur.k === k)))) {
         if (cur.top === null) { cur.top = top; cur.k = k; cur.bottom = c.elev; }
         cur.end = Math.max(cur.end, s1); cur.d = Math.max(cur.d, cd + (c.outset || 0)); cur.bottom = Math.min(cur.bottom, c.elev); cur.cabs.push(c.id);
@@ -4117,34 +4157,3 @@ function mwCab(c) {
 }
 function finBack(c) { return !!(c && c.finInt) && !mwCab(c); }
 
-
-// Speed (swarm 2026-12-27): opening Pricing built every cabinet about 3 times (the Quote check's style list, its price
-// check, the job price), and Print, the Job tab and the cut list the same. Inside one neighbour window (nearWindow: the job
-// does not change while it runs) a cabinet is now built once and asked again from a copy, the way the guard's own build
-// memo (guard/cabinets/snapshot.js guardMemo) has made every guard record since 2026-12-09. The copy keeps a caller that
-// edits what it is given from reaching the next one. Kept by the cabinet itself (its JSON), its number, the room, the
-// ghost options taken out, the job's defaults and the room's settings, and every save of prices or the job (DATA_STAMP,
-// jobRev). Never kept while an option, front, part, top or What if is tried, while ends are worked out (frontEnds, panels
-// beside), for a made product (its 3D look is kept by its part objects) or for a build that can't be copied.
-{
-  const bp0 = buildParts;
-  const busy = () => (typeof gplTry !== 'undefined' && gplTry) || (typeof WI_DEPTH === 'number' && WI_DEPTH > 0)
-    || (typeof frontTry !== 'undefined' && frontTry) || (typeof partTry !== 'undefined' && partTry) || (typeof topTry !== 'undefined' && topTry)
-    || (typeof wiOutTry !== 'undefined' && wiOutTry) || frontEndBusy || panelBesideBusy
-    || (typeof panelDrawing === 'number' && panelDrawing) || (typeof fxPartBusy !== 'undefined' && fxPartBusy);
-  const copy = v => structuredClone(v);
-  buildParts = function (c) {
-    if (arguments.length !== 1 || !nearMemo || !c || typeof c !== 'object' || c.made || typeof structuredClone !== 'function' || busy()) return bp0.apply(this, arguments);
-    const m = nearSlot(c); if (!m) return bp0(c);
-    let k; try {
-      const rm = typeof curRoom === 'function' ? curRoom() : null;
-      k = JSON.stringify([JSON.stringify(c), LBL[c.id] || '', S.roomId, ROOM_STANDIN ? 'T' : '', S.cabinets.length, typeof GPL === 'object' && GPL ? [!!GPL.out, !!GPL.none] : 0,
-        typeof DATA_STAMP !== 'undefined' ? DATA_STAMP : 0, typeof jobRev === 'number' ? jobRev : 0, S.job && S.job.defaults, S.job && S.job.doorSwap,
-        rm && rm.settings, (S.materials || []).length, (S.doorStyles || []).length]);
-    } catch (_) { return bp0(c); }
-    const was = m.get('bp'); if (was && was.k === k && (!was.g || was.g === GPL.out)) return copy(was.v);
-    const v = bp0(c);
-    try { m.set('bp', { k, g: typeof GPL === 'object' && GPL ? GPL.out : null, v: copy(v) }); } catch (_) { m.delete('bp'); }
-    return v;
-  };
-}

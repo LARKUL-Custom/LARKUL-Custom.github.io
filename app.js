@@ -1581,6 +1581,7 @@ function renderGroup() {
   const working = (item) => s.members.filter((m) => m.presence && item.extId && m.presence.app === item.extId && m.id !== me);
   body.innerHTML = `
     ${s.error && s.connected ? `<p class="err">${esc(s.error)}</p>` : ''}
+    ${(s.gone || []).length ? `<div class="card" style="padding:10px;margin-bottom:10px"><p><strong>⚠️ ${s.gone.map((g) => esc(g.title)).join(', ')} ${s.gone.length === 1 ? "isn't" : "aren't"} on this computer anymore</strong> (the folder was renamed, moved or deleted here). Nothing was deleted for the team: their copy is safe. Press <strong>⬇ Pull</strong> to bring ${s.gone.length === 1 ? 'it' : 'them'} back, or <strong>Stop sharing</strong> if you meant to remove ${s.gone.length === 1 ? 'it' : 'them'}.</p></div>` : ''}
     <div class="home-grid">
       <div class="card span-2">
         <div class="card-head"><h2>Shared jobs${allItems.length ? ` <span class="muted small">${allItems.length}</span>` : ''}</h2></div>
@@ -1826,6 +1827,7 @@ async function pushDialog() {
   const label = { new: 'new', changed: 'changed', deleted: 'deleted' };
   const short = (k) => k.split('/').slice(1).join('/') || k;
   const clashes = jobs.flatMap((j) => j.push.filter((f) => f.clash));
+  const when = (t) => (t ? new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '?');
   openDialog(`
     <form method="dialog" class="push-dialog">
       <h2>⬆ Push your changes</h2>
@@ -1833,9 +1835,10 @@ async function pushDialog() {
       <div class="picker-list" style="max-height:45vh;overflow:auto">${jobs.map((j) => `
         <label style="display:block;padding:6px 0"><input type="checkbox" name="item" value="${esc(j.id)}" checked> <strong>${esc(j.title)}</strong> <span class="muted small">· ${j.push.length} change${j.push.length === 1 ? '' : 's'}</span>
           <div class="muted small" style="margin-left:24px">${j.push.slice(0, 6).map((f) => `${esc(short(f.key))} (${label[f.change]})`).join(', ')}${j.push.length > 6 ? `, and ${j.push.length - 6} more` : ''}</div>
-          ${j.push.filter((f) => f.clash).map((f) => `<div class="small" style="margin-left:24px">⚠️ ${esc(f.clash.byName)} also changed <strong>${esc(short(f.key))}</strong> ${ago(f.clash.at)}.</div>`).join('')}</label>`).join('')}</div>
+          ${j.push.filter((f) => f.clash).map((f) => `<div class="small" style="margin-left:24px">⚠️ ${esc(f.clash.byName)} also changed <strong>${esc(short(f.key))}</strong>: pushed ${esc(when(f.clash.at))}, yours saved ${esc(when(f.clash.hereAt))}${f.clash.theirsNewer ? ' <strong>(theirs is newer)</strong>' : ''}.</div>`).join('')}</label>`).join('')}</div>
       ${clashes.length ? `<div class="card" style="padding:10px;margin:8px 0">
         <p class="small">Someone else pushed some of these files since you last pulled. Normally both are kept: theirs stays as the file and yours is saved beside it as "(${esc(state.group.me.name)}'s copy)".</p>
+        ${clashes.some((f) => f.clash.theirsNewer) ? `<p class="small">⚠️ <strong>Their version is newer than yours${clashes.length > 1 ? ' for some of these' : ''}.</strong> Override would replace newer work. Leave it off and both are kept.</p>` : ''}
         <label class="toggle"><input type="checkbox" name="override"> <span><strong>Override:</strong> replace ${esc([...new Set(clashes.map((f) => f.clash.byName))].join(' and '))}'s version with mine</span></label>
         <p class="muted small">Their version isn't lost: it stays in Backup &amp; deleted files, where anyone can restore it.</p>
       </div>` : ''}
@@ -1872,21 +1875,69 @@ function choiceDialog(html, choices, note = '') {
 }
 
 async function pullChanges() {
+  let w;
   try {
-    // Files you changed too: keep yours (the default), or override them with the team's.
-    const w = await api('/api/group/waiting');
-    const both = w.items.flatMap((i) => i.pull.filter((f) => f.mineToo));
+    w = await api('/api/group/waiting');
+  } catch (err) {
+    return toast(err.message, 'error');
+  }
+  const jobs = w.items.filter((i) => i.pull.length);
+  const notHere = w.notHere || [];
+  const gone = w.gone || [];
+  const short = (k) => k.split('/').slice(1).join('/') || k;
+  const label = { new: 'new', changed: 'changed', deleted: 'deleted' };
+  // What the team has that isn't on this computer yet. A job this computer already has its own copy
+  // of (put here by hand before the group) is ticked: pulling it is how it gets the team's version.
+  const nothing = !jobs.length && !notHere.length && !gone.length;
+  const when = (t) => (t ? new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '?');
+  // Ticked when this computer's copy is older: pulling brings the newer pushed version. Never ticked
+  // when the copy here was saved after the push: that would replace newer work.
+  const pickRow = (o, i) => `<label style="display:block;padding:4px 0"><input type="checkbox" name="add" value="${i}" ${o.mine && !o.newerHere ? 'checked' : ''}> <strong>${esc(o.name)}</strong> <span class="muted small">· ${o.files} file${o.files === 1 ? '' : 's'} · pushed by ${esc(o.byName || '?')} ${esc(when(o.at))}${o.mine ? ` · your copy here saved ${esc(when(o.hereAt))}` : ''}</span>
+    ${o.newerHere ? `<div class="small" style="margin-left:24px">⚠️ <strong>Your copy here is newer.</strong> Pulling would replace newer work with the older pushed version.</div>` : ''}</label>`;
+  const ok = await new Promise((resolve) => openDialog(`
+    <form method="dialog" class="push-dialog">
+      <h2>⬇ Pull from the team</h2>
+      ${nothing ? "<p>You're up to date. Everything the team pushed is on this computer.</p>" : ''}
+      ${jobs.length ? `<p class="muted">Pushed by the team, coming onto this computer:</p>
+      <div class="picker-list" style="max-height:30vh;overflow:auto">${jobs.map((j) => `<div style="padding:4px 0"><strong>${esc(j.title)}</strong> <span class="muted small">· ${j.pull.length} change${j.pull.length === 1 ? '' : 's'}</span>
+        <div class="muted small" style="margin-left:12px">${j.pull.slice(0, 6).map((f) => `${esc(short(f.key))} (${label[f.change]}${f.byName ? `, ${esc(f.byName)}` : ''})`).join(', ')}${j.pull.length > 6 ? `, and ${j.pull.length - 6} more` : ''}</div></div>`).join('')}</div>` : ''}
+      ${gone.length ? `<p class="small" style="margin-top:10px">These shared jobs aren't on this computer anymore (renamed, moved or deleted here). Tick to bring the team's copy back:</p>
+      ${gone.map((g) => `<label style="display:block;padding:4px 0"><input type="checkbox" name="restore" value="${esc(g.id)}"> <strong>${esc(g.title)}</strong></label>`).join('')}` : ''}
+      ${notHere.length ? `<p class="small" style="margin-top:10px">Also on the team but not on this computer yet. Tick the ones to bring here:</p>
+      <div class="picker-list" style="max-height:30vh;overflow:auto">${notHere.map(pickRow).join('')}</div>` : ''}
+      <div class="dialog-actions"><button class="btn" value="cancel">${nothing ? 'Close' : 'Cancel'}</button><span class="grow"></span>${nothing ? '' : '<button class="btn primary" value="pull">Pull</button>'}</div>
+    </form>`, (d) => {
+    if (d.returnValue !== 'pull') return resolve(null);
+    const f = new FormData($('form', d));
+    resolve({ add: f.getAll('add').map((i) => notHere[Number(i)]).filter(Boolean), restore: f.getAll('restore') });
+  }));
+  if (!ok) return;
+  try {
+    // Add the ticked jobs first (nothing comes down yet), so the question below covers them too.
+    for (const a of ok.add) await api(`/api/group/items/${encodeURIComponent(a.id)}/add`, { method: 'POST', json: { key: a.key, pull: false } });
+    // Files you changed too: keep yours, or override them with the team's.
+    const w2 = ok.add.length ? await api('/api/group/waiting') : w;
+    const both = w2.items.flatMap((i) => i.pull.filter((f) => f.mineToo));
     let override = false;
     if (both.length) {
-      const pick = await choiceDialog(`You've changed ${both.length === 1 ? `<strong>${esc(both[0].key.split('/').pop())}</strong>` : `${both.length} files`} that ${esc([...new Set(both.map((f) => f.byName))].join(' and '))} also pushed.`, [
-        ['keep', 'Pull, but keep my versions of those'],
-        ['override', `Override: replace mine with the team's`],
-      ], `With override, your versions are kept in Files › Replaced by override on this computer. If you keep yours, pushing them later saves both.`);
+      const newer = both.filter((f) => f.newerHere);
+      const list = both.slice(0, 6).map((f) => `<br>${esc(f.key.split('/').pop())}: pushed ${esc(when(f.at))}, yours saved ${esc(when(f.hereAt))}${f.newerHere ? ' <strong>(yours is newer)</strong>' : ''}`).join('');
+      const take = ['override', `Pull the team's version${newer.length ? ' anyway' : ''} (mine is kept in Files › Replaced by override)`];
+      const keep = ['keep', 'Keep my version of those (pull everything else)'];
+      const pick = await choiceDialog(`<strong>${both.length === 1 ? esc(both[0].key.split('/').pop()) : `${both.length} files`}</strong> ${both.length === 1 ? 'is' : 'are'} different on this computer from what ${esc([...new Set(both.map((f) => f.byName))].join(' and '))} pushed.${list}${newer.length ? `<br><br>⚠️ <strong>${newer.length === both.length ? 'Your version here is newer.' : `${newer.length} of these are newer here.`}</strong> Pulling the team's version would replace newer work.` : ''}`,
+        // Newer work here: keeping it is the first (default) answer.
+        newer.length ? [keep, take] : [take, keep],
+        `If you keep yours, pushing it later puts it beside the team's as "(${esc(state.group.me.name)}'s copy)".`);
       if (!pick) return;
       override = pick === 'override';
     }
-    const r = await api('/api/group/pull', { method: 'POST', json: { override } });
-    toast(r.pulled ? `Pulled ${r.pulled} change${r.pulled === 1 ? '' : 's'} from the team.${override ? ' Your replaced versions are in Files › Replaced by override.' : ''}` : "You're up to date.");
+    const r = await api('/api/group/pull', { method: 'POST', json: { override, restore: ok.restore } });
+    const n = r.pulled;
+    const parts = [n ? `Pulled ${n} change${n === 1 ? '' : 's'} from the team.` : r.failed.length || r.kept.length ? '' : "You're up to date."];
+    if (override && n) parts.push('Your replaced versions are in Files › Replaced by override.');
+    if (r.kept.length) parts.push(`Kept your version of ${r.kept.length} file${r.kept.length === 1 ? '' : 's'}.`);
+    if (r.failed.length) toast(`${r.failed.length} file${r.failed.length === 1 ? '' : 's'} didn't come down yet (${r.failed[0].title}: ${r.failed[0].message})`, 'error');
+    if (parts.join(' ').trim()) toast(parts.join(' ').trim());
     state.group = r.status;
     if (!$('#view-group').hidden) renderGroup();
     loadFiles();

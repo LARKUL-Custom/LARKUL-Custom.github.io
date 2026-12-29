@@ -4212,7 +4212,7 @@ table.mp-pwi.wi-pone{margin-top:10px;font-size:9pt}table.mp-pwi.wi-pall{border-l
   .room .dock .ib-ends .seg{grid-column:2;align-self:center}
   .room .dock .ib-ends .seg button{min-height:0;height:28px;padding:0 8px;font-size:13px}
   .room .dock .ib-ends .f{grid-column:3;display:flex;align-items:center;gap:5px;margin:0;font-size:12.5px;color:var(--muted);white-space:nowrap}
-  .room .dock .ib-ends .f input{width:58px;height:28px;font-size:14px;padding:0 4px}
+  .room .dock .ib-ends .f input{width:82px;height:28px;font-size:14px;padding:0 4px}
 }
 @media (min-width: 961px) and (max-width: 1499px){
   .room .dock .ib-ends .endhead .note{display:none!important}
@@ -4227,7 +4227,7 @@ table.mp-pwi.wi-pone{margin-top:10px;font-size:9pt}table.mp-pwi.wi-pall{border-l
 @media (min-width: 961px) and (max-width: 1499px){
   .room .dock .ib-ends .endw{display:none}
   .room .dock .ib-ends .inwrap > button{display:none}
-  .room .dock .ib-ends .f input{width:50px}
+  .room .dock .ib-ends .f input{width:76px}
   .room .dock .itembar:not(.ib-empty) .ib-pos .ib-f input{width:64px}
 }
 /* Ends in the item bar: what is there now is the end name's tooltip; the filler width box needs no label. */

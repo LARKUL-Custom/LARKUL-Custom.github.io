@@ -596,12 +596,8 @@ async function loadPrices() {
   if (changed) savePrices();
 }
 let priceTimer = null;
-// Speed (swarm 2026-12-27): ensureLibPrices saves the sheets after each of its one-time moves (up to 26 in one go); while it
-// runs DATA_STAMP goes up once at the end, not once per save, so what is kept by it (the build kept for the drawing window)
-// isn't thrown away 26 times over. The sheets are saved the same.
-let PX_HOLD = null;
 function savePrices() {
-  if (typeof DATA_STAMP !== 'undefined') { if (PX_HOLD) PX_HOLD.n++; else DATA_STAMP++; }
+  if (typeof DATA_STAMP !== 'undefined') DATA_STAMP++;
   clearTimeout(priceTimer);
   priceTimer = setTimeout(() => {
     try { localStorage.setItem(KEY + '.prices', JSON.stringify(PRICES)); localStorage.setItem(KEY + '.installers', JSON.stringify(INSTALLERS)); } catch (_) {}
@@ -1619,11 +1615,6 @@ function pxMigrate1214(ps) {
   if (!ps || !ps.adders || ps.px1214) return; if (+ps.adders.perFiller === 35) ps.adders.perFiller = 15; const pa = ps.panelAdd || (ps.panelAdd = {}); ['Base', 'Wall', 'Tall'].forEach(k => { if (+pa[k] === 25) pa[k] = k === 'Tall' ? 35 : 10; }); if (pa.Island === undefined) pa.Island = +pa.Base || 0; ps.px1214 = 1; if (typeof savePrices === 'function') savePrices();
 }
 function ensureLibPrices(ps) {
-  if (PX_HOLD) return ensureLibPricesNow(ps);
-  PX_HOLD = { n: 0 };
-  try { return ensureLibPricesNow(ps); } finally { const n = PX_HOLD.n; PX_HOLD = null; if (n && typeof DATA_STAMP !== 'undefined') DATA_STAMP++; }
-}
-function ensureLibPricesNow(ps) {
   if (!S) return;
   ps = ps || priceSheet(); const old = ps || {}, od = old.doors || {}, om = old.materials || {}, oa = old.adders || {};
   let moved = false;
@@ -1740,10 +1731,14 @@ const isPanelPiece = c => !!c && (c.made === 'panel' || mozPanelFiller(c) || /\b
 // price on the cabinet (c.pxTotal), like a cabinet row. Blank = worked out; the worked-out amount stays as l.calc.
 const lineKeyName = n => String(n || '').replace(/ \((?:[^()]|\([^()]*\))*\)$/, '').trim();
 const lineOvs = () => (S && S.job && (S.job.priceOver || {}).line) || {};
-function lineTyped(scope, ls) {
+// 0.64.736: a top's typed price follows it between the room's Wood tops we make and the Countertops section (its maker's
+// "Priced" pick moves it): a top line with nothing typed under its own key takes the one typed under the other (alt) scope,
+// and its price box edits that one.
+function lineTyped(scope, ls, alt) {
   const ov = lineOvs(), seen = {};
-  ls.forEach(l => { if (l.cid) return; const b = scope + '|' + lineKeyName(l.name), i = seen[b] = (seen[b] || 0) + 1; l.key = i > 1 ? `${b} #${i}` : b;
-    const v = ov[l.key]; if (priceTyped(v) && isFinite(+v)) { l.calc = l.amount; l.amount = +v; l.typed = true; } });
+  ls.forEach(l => { if (l.cid) return; const nm = lineKeyName(l.name), b = scope + '|' + nm, i = seen[b] = (seen[b] || 0) + 1; l.key = i > 1 ? `${b} #${i}` : b;
+    let v = ov[l.key]; if (!priceTyped(v) && alt && (l.grp === 'tops' || l.grp === 'wtops')) { const k2 = alt + '|' + nm + (i > 1 ? ` #${i}` : ''); if (priceTyped(ov[k2])) { v = ov[k2]; l.key = k2; } }
+    if (priceTyped(v) && isFinite(+v)) { l.calc = l.amount; l.amount = +v; l.typed = true; } });
   return ls;
 }
 function panelRow(k) {
@@ -1809,7 +1804,9 @@ function roomPart(r, ps, only = null, wide = true) {
         bt.forEach(g => { const q = topMatTake(ps, g, topMatCount(g[0].tpl)); if (!q) return; const sq = g.reduce((a, t) => a + (t.area ?? t.len * t.depth), 0) / 144, lab = topLabRate(topMakerFor(g[0].tpl));
           out.push({ name: `${g[0].tpl.name}${mk ? `, ${mk.name}` : ''} (${q.txt} = ${money(q.cost)} + ${ftLen(sq)} sq ft × ${money(lab)} labor)`, amount: Math.round((q.cost + sq * lab) * 100) / 100, cost: q.cost, ...(top ? { top: true } : {}) }); });
         return out; }); };
-    const tops = byMk(paid.filter(t => !topWithCabs(t.tpl)), 'Countertops', true);
+    // 0.64.736 (Ayden 2026-12-28: "make argyles wood countertop part of the countertops section"): a reclaimed top is priced by
+    // its whole boards (rcBy below) wherever it goes; set apart it was also priced by the sq ft here, so it showed twice.
+    const tops = byMk(paid.filter(t => !topWithCabs(t.tpl) && !rcRun(t)), 'Countertops', true);
     const woodTops = byMk(woodPaid.filter(t => !rcRun(t)), 'Wood tops we make');
     const rcBy = {}; topRuns.filter(rcRun).forEach(t => { const k = (t.tpl.mat || t.tpl.id) + '|' + topWithCabs(t.tpl); (rcBy[k] = rcBy[k] || []).push(t); });
     Object.values(rcBy).forEach(runs => { const q = rcBoards(ps, runs), pr = rcBoard(ps), mk = rcMk(ps); if (!q.boards) return;
@@ -1862,7 +1859,7 @@ function roomPart(r, ps, only = null, wide = true) {
     if (pctI) { const amt = (cabs.reduce((a, k) => a + k.total, 0) + pre.reduce((a, l) => a + l.amount, 0) + xs.reduce((a, l) => a + l.amount, 0)) * pctI / 100; if (amt) inst.push({ name: `Installation (${pctI}% of the room)`, amount: amt, inst: true }); }
     inst.forEach(l => { l.mk = 'install'; }); topInst.forEach(l => { l.mk = 'install'; });
     if (who) [...inst, ...topInst].forEach(l => { l.instId = who.id; });
-    const topLs = lineTyped(r.id + '|top', [...tag(tops, 'tops'), ...topInst]);
+    const topLs = lineTyped(r.id + '|top', [...tag(tops, 'tops'), ...topInst], r.id);
     // 0.64.315: bought foot/bar rails (footrail.js) as hardware lines, and on the hardware counts.
     const rails = wide && typeof railPrices === 'function' ? railPrices() : { lines: [], hw: {} };
     // 0.64.381: bought corbels, mantels, legs and appliques (decor.js) at their supplier price, like the rails.
@@ -1871,7 +1868,7 @@ function roomPart(r, ps, only = null, wide = true) {
     // percent charges, the markup, a repeated room's count and the price lock (they were added after priceJob: a locked job
     // moved by them, repeated rooms and additions missed them, fuel/marketing/commission were not taken on them).
     const cnt = typeof vCountLines === 'function' ? vCountLines(ps, cabs).map(l => ({ ...l, mk: 'labor' })) : [];
-    const lines = lineTyped(r.id + (only ? '|add' : ''), [...pre, ...kd(rails.lines, 'hardware'), ...kd(decs.lines, 'hardware'), ...kd(dns.lines, 'hardware'), ...inst, ...kd(xs, 'other'), ...cnt]).filter(l => !ps.hideZero || Math.abs(l.amount) > 0.004);
+    const lines = lineTyped(r.id + (only ? '|add' : ''), [...pre, ...kd(rails.lines, 'hardware'), ...kd(decs.lines, 'hardware'), ...kd(dns.lines, 'hardware'), ...inst, ...kd(xs, 'other'), ...cnt], only ? '' : r.id + '|top').filter(l => !ps.hideZero || Math.abs(l.amount) > 0.004);
     const hw = {}; cabs.forEach(k => Object.entries(k.bom || {}).forEach(([n, x]) => { hw[n] = (hw[n] || 0) + x; }));
     Object.entries(rails.hw).forEach(([n, x]) => { hw[n] = r3((hw[n] || 0) + x); });
     Object.entries(decs.hw).forEach(([n, x]) => { hw[n] = (hw[n] || 0) + x; });

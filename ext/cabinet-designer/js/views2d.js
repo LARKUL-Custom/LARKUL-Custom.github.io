@@ -1665,8 +1665,8 @@ function renderElev(pr) {
     const ps = panelFor(c), pt = panelThick(c), pm = texLook(mat(ps.mat), 'finished', c); mats.push(pm && pm.id);
     // Each panel piece over the height it covers (one piece for a full panel; parts round a shelf or shorter neighbour).
     [['L', ex - pt], ['R', ex + c.w]].forEach(([sd, x]) => (drawnPanels(() => panelPieces(c, sd)) || []).forEach(pc => { body += `<rect ${fillFor(pm, 'apanel')} x="${x}" y="${by - pc.z1}" width="${pt}" height="${pc.z1 - pc.z0}"/>`; }));
-    const fm = texLook(mat(fillerMat(c)), 'finished', c), ftk = c.cat === 'Wall' || !hasToe(c) ? 0 : effParams(c).toeKickHeight; mats.push(fm && fm.id);
-    fillersMade(c).forEach(fl => { const fh = fl.h || c.h; body += `<rect ${fillFor(fm, 'ev-filler')} x="${fl.end === 'L' ? ex - fl.gap : ex + c.w}" y="${by - fh}" width="${fl.gap}" height="${fh - ftk}"/>`; });
+    const fm = texLook(mat(fillerMat(c)), 'finished', c), ftkOf = e => fillerToe(c, e); mats.push(fm && fm.id);
+    fillersMade(c).forEach(fl => { const fh = fl.h || c.h, ftk = ftkOf(fl.end); body += `<rect ${fillFor(fm, 'ev-filler')} x="${fl.end === 'L' ? ex - fl.gap : ex + c.w}" y="${by - fh}" width="${fl.gap}" height="${fh - ftk}"/>`; });
     body += `<rect class="ev-hit" x="${ex}" y="${by - c.h}" width="${c.w}" height="${c.h}"/>`;
     if (ui.dropCab === c.id) body += `<rect class="ev-halo drop nss" x="${ex}" y="${by - c.h}" width="${c.w}" height="${c.h}"/><rect class="ev-drop nss" x="${ex}" y="${by - c.h}" width="${c.w}" height="${c.h}"/>`;
     else if ((ui.sel && ui.sel.type === 'cab' && ui.sel.id === c.id) || inMulti(c.id)) body += `<rect class="ev-halo nss" x="${ex}" y="${by - c.h}" width="${c.w}" height="${c.h}"/><rect class="ev-sel nss" x="${ex}" y="${by - c.h}" width="${c.w}" height="${c.h}"/>`;

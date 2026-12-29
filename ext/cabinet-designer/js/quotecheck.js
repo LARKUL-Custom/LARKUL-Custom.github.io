@@ -54,10 +54,9 @@ function qcMaker(c, ds, w, h, ps, what) {
 // Every piece shown in a door style that should follow the doors (a panel, leg or hood front set "Same as the doors"),
 // with the style it is built in and the style the cabinet's doors show. Doors and drawer fronts themselves are in it too
 // (follows 'door' / 'drawer'), so the guard can check that a setting reaches every piece (guard/cabinets/reach.js).
-// rooms: only these (the Quote check worked out a room at a time, quoteCheckWarm); every room when left out.
-function qcStyleItems(rooms) {
+function qcStyleItems() {
   const out = [];
-  (rooms || S.rooms || []).forEach(rm => withRoom(rm, () => {
+  (S.rooms || []).forEach(rm => withRoom(rm, () => {
     const L = typeof labels === 'function' ? labels() : {};
     S.cabinets.forEach(c => {
       if (/^mini-/.test(c.libId || '')) return;
@@ -81,31 +80,18 @@ function qcStyleItems(rooms) {
   return out;
 }
 function quoteCheckNow(ps) {
-  const R = qcRun(ps);
-  R.rooms.forEach(rm => R.follow(rm));
-  R.rooms.forEach(rm => R.cabs(rm));
-  return R.finish();
-}
-// The Quote check in steps (swarm 2026-12-27): follow(rm) and cabs(rm) for each room, then finish() for the list, the same
-// list in the same order whichever way the steps are run (each room's finds are kept apart and put together in room order).
-// quoteCheckNow runs them all at once, the way it always has; quoteCheckWarm runs a room at a time in quiet moments, so a big
-// job (7th & Main, 28 rooms) doesn't stop the page for a second and a half.
-function qcRun(ps) {
   ps = ps || priceSheet();
-  const head = [], fol = new Map(), cab = new Map(), f = qcFactor(ps), ep = jobSheet(ps);
-  let out = head;
-  const add = (rule, room, c, text, d, show) => out.push({ rule, room, c, text, d: d || 0, show });
+  const out = [], f = qcFactor(ps), ep = jobSheet(ps), add = (rule, room, c, text, d, show) => out.push({ rule, room, c, text, d: d || 0, show });
   const nOf = rm => typeof roomN === 'function' ? roomN(rm) : 1;
-  const rooms = (S.rooms || []).slice();
   if (!priceLock() && !PRICES.some(p => p.id === S.job.priceSheet))
     add('level', null, null, S.job.priceSheet ? `The job's price level was deleted, so it is priced on ${ps.name}` : `No price level picked, so it is priced on ${ps.name}`, 0);
-  const zeroMats = new Map(), zeroHw = new Map();
   // Same as the doors: every panel, leg and hood front against the style its cabinet's doors show.
-  const follow = room => { out = []; fol.set(room, out); qcStyleItems([room]).forEach(x => {
+  qcStyleItems().forEach(x => {
     if (x.follows === 'doors' && x.want && x.id !== x.want) add('follow', x.rm, x.c, `${x.tag}: ${x.what} is ${qcName(x.id)}, the doors are ${qcName(x.want)}`, 0, `${x.what[0].toUpperCase() + x.what.slice(1).replace(/ [A-Z]\d*$/, '')}s set Same as the doors in ${qcName(x.id)} (doors ${qcName(x.want)})`);
     if (x.what === 'end panel' && (x.pt.ds || x.ds.type !== 'slab')) withRoom(x.rm, () => { const m = qcMaker(x.c, x.ds, x.pt.W, x.pt.L, ps, 'End panel'); if (m) add('maker', x.rm, x.c, `${x.tag}: end panel ${fmtLen(x.pt.W)}" x ${fmtLen(x.pt.L)}"${(x.pt.qty || 1) > 1 ? ` (${x.pt.qty})` : ''}`, m.d * (x.pt.qty || 1) * nOf(x.rm) * f, m.key); });
-  }); };
-  const cabs = rm => { out = []; cab.set(rm, out); withRoom(rm, () => {
+  });
+  const zeroMats = new Map(), zeroHw = new Map();
+  (S.rooms || []).forEach(rm => withRoom(rm, () => {
     const L = typeof labels === 'function' ? labels() : {}, n = nOf(rm);
     S.cabinets.forEach(c => {
       if (/^mini-/.test(c.libId || '') || c.noPrice) return;
@@ -136,29 +122,22 @@ function qcRun(ps) {
       const typed = priceTyped(c.pxTotal) ? 'whole price' : priceTyped(c.pxEach) ? 'price each' : c.pxSet && Object.values(c.pxSet).some(priceTyped) ? 'amounts' : '';
       if (typed) add('typed', rm, c, `${tag} ${c.name}: ${typed} typed${k ? ` (${money(k.total)}${k.calcTotal != null ? `, works out to ${money(k.calcTotal)}` : ''})` : ''}`, 0, 'Typed whole prices');
     });
-  }); };
-  const finish = () => {
-  out = [...head, ...rooms.flatMap(rm => fol.get(rm) || []), ...rooms.flatMap(rm => cab.get(rm) || [])];
+  }));
   zeroMats.forEach(({ m, n }, key) => add('zero', null, null, `${key}: ${n} part${n === 1 ? '' : 's'} cut from it, ${m.costGuess && +matCost(m) > 0 ? `its ${money(+matCost(m))} a sheet was guessed by the program` : 'no sheet cost'}`, 0, 'Sheets with no cost or a guessed cost'));
   zeroHw.forEach((z, key) => add('zero', null, null, `${key}: ${z.q} on the job with no cost (${[...new Set(z.cabs)].slice(0, 6).join(', ')}${z.cabs.length > 6 ? '...' : ''})`, 0, 'Hardware with no cost'));
   return out;
-  };
-  return { rooms, follow, cabs, finish };
 }
 // The same list grouped: one line per rule and kind of miss, with how many and what they come to on the quote.
-function quoteCheck(ps) { return qcGroups(quoteCheckNow(ps)); }
-function qcGroups(list) {
-  const groups = new Map();
+function quoteCheck(ps) {
+  const list = quoteCheckNow(ps), groups = new Map();
   list.forEach(x => { const k = x.rule + '|' + (x.show || x.text); const g = groups.get(k) || { rule: x.rule, text: x.show || x.text, n: 0, d: 0, list: [] }; g.n++; g.d += x.d; g.list.push(x); groups.set(k, g); });
   const gs = [...groups.values()].sort((a, b) => QC_RULES.findIndex(r => r.id === a.rule) - QC_RULES.findIndex(r => r.id === b.rule) || Math.abs(b.d) - Math.abs(a.d));
   return { list, groups: gs, n: gs.filter(g => g.rule !== 'typed').length, d: list.reduce((a, x) => a + x.d, 0) };
 }
 // Pricing › Quote, at the top: what doesn't follow the rules, with what fixing it would do to the quote. Kept while nothing changes.
 let qcMemo = { k: '', v: null };
-// 2026-12-27: DATA_STAMP in it too: a price sheet edited (a $0 hardware cost typed in) showed the old Quote check.
-function qcKey(ps) { try { return JSON.stringify([S.job, S.rooms, ps.id, frontTry, typeof DATA_STAMP !== 'undefined' ? DATA_STAMP : 0]); } catch (_) { return ''; } }
 function quoteCheckMemo(ps) {
-  const k = qcKey(ps);
+  let k = ''; try { k = JSON.stringify([S.job, S.rooms, ps.id, frontTry]); } catch (_) { }
   let r = k && qcMemo.k === k ? qcMemo.v : null;
   if (!r) { try { r = nearWindow(() => quoteCheck(ps)); /* 0.64.631: one neighbour window, as on the screen */ } catch (e) { return null; } if (k) qcMemo = { k, v: r }; }
   return r;
@@ -172,32 +151,9 @@ function quoteCheckWarm() {
   qcWarmT = setTimeout(function go() {
     const quiet = typeof helpInputAt === 'number' ? performance.now() - helpInputAt : 1e9;
     if (quiet < 2000 || (typeof helpPending === 'function' && helpPending()) || (typeof WALK === 'object' && WALK.on)) { qcWarmT = setTimeout(go, 1500); return; }
-    const run = () => { qcWarmT = null; try { if (S && S.rooms && typeof priceSheet === 'function' && typeof jobSheet === 'function') qcWarmRooms(jobSheet(priceSheet())); } catch (_) {} };
+    const run = () => { qcWarmT = null; try { if (S && S.rooms && typeof priceSheet === 'function' && typeof jobSheet === 'function') quoteCheckMemo(jobSheet(priceSheet())); } catch (_) {} };
     if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 5000 }); else run();
   }, 3000);
-}
-// 2026-12-27 (swarm): worked out a room at a time, one room per idle moment, so the page never stops for the whole job
-// (7th & Main: ~1.5 s in one go). Kept under the key it started from, like quoteCheckMemo. A change to the job, the price
-// sheets or the job open between two rooms drops what was done and starts over a quiet moment later; a visit to Pricing
-// before it is done works the check out there, as before.
-let qcWarmRun = 0;
-function qcWarmRooms(ps) {
-  const k = qcKey(ps); if (!k || qcMemo.k === k) return;
-  const me = ++qcWarmRun, R = qcRun(ps), todo = R.rooms.slice(), s0 = S;
-  let mark = null;
-  const same = () => S === s0 && mark && mark[0] === jobRev && mark[1] === DATA_STAMP && qcMemo.k !== k;
-  const step = () => {
-    if (me !== qcWarmRun) return;
-    if (mark && !same()) { if (qcMemo.k !== k && S) quoteCheckWarm(); return; }
-    try {
-      const rm = todo.shift();
-      if (rm) nearWindow(() => { R.follow(rm); R.cabs(rm); });
-      if (!todo.length) { if (S === s0) qcMemo = { k, v: qcGroups(R.finish()) }; return; }
-    } catch (_) { return; }
-    mark = [jobRev, DATA_STAMP];
-    if (typeof requestIdleCallback === 'function') requestIdleCallback(step, { timeout: 5000 }); else setTimeout(step, 0);
-  };
-  step();
 }
 // 0.64.545: how many things the Quote check found, for the chip under the job total on Pricing.
 function quoteCheckCount(ps) { const r = quoteCheckMemo(ps); return r ? r.n : 0; }

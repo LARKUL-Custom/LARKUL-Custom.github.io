@@ -2,7 +2,7 @@
 'use strict';
 
 /* ---------- Settings ---------- */
-const LAYOUT_DEFAULTS = { snapReach: 4, grid: 1, angleSnap: 45, autoFillers: false, fillerW: 1.5, fillerReach: 3, autoPanels: false, panelReach: 1, autoLights: true, winOnly: false, fridgePanels: true, fitOpenings: true, fitMin: 9, fitMax: 36, blindCorners: true };
+const LAYOUT_DEFAULTS = { snapReach: 4, grid: 1, angleSnap: 45, autoFillers: false, fillerW: 1.5, fillerReach: 3, fillerFloor: false, autoPanels: false, panelReach: 1, autoLights: true, winOnly: false, fridgePanels: true, fitOpenings: true, fitMin: 9, fitMax: 36, blindCorners: true };
 const LAYOUT_FIELDS = [
   { k: 'snapReach', label: 'Snap reach', type: 'len', note: 'Cabinets jump to walls, other cabinets and lined-up edges inside this distance.' },
   { k: 'grid', label: 'Wall grid', type: 'len', note: 'Wall ends and lengths round to this.' },
@@ -10,6 +10,7 @@ const LAYOUT_FIELDS = [
   { k: 'autoFillers', label: 'Automatic fillers', type: 'bool', note: 'A cabinet that ends at a wall stops short of it and gets a filler.' },
   { k: 'fillerW', label: 'Filler width', type: 'len' },
   { k: 'fillerReach', label: 'Fill gaps to a wall up to', type: 'len', note: 'Any gap to a wall this size or smaller is filled.' },
+  { k: 'fillerFloor', label: 'Base and tall fillers to the floor', type: 'bool', note: 'Off: a filler beside a cabinet with a toe kick stops at the toe, and the toe kick runs on under it to the wall. A cabinet\'s Ends can set each end its own way.' },
   { k: 'autoPanels', label: 'Automatic end panels', type: 'bool', note: 'Any cabinet end that shows gets an applied end panel: one with nothing next to it, the part of a deeper cabinet that sticks out past its neighbour, and the sides above and below a floating shelf or a shorter cabinet.' },
   { k: 'autoLights', label: 'Automatic ceiling lights', type: 'bool', note: 'A closed-in room with no ceiling lights drawn gets recessed pucks in Realistic, shown dashed in the plan. Placing any ceiling light turns them off.' },
   { k: 'fridgePanels', label: 'Automatic fridge panels', type: 'bool', note: 'A fridge with no wall or tall cabinet beside it gets a full-height panel on each open side, floor to the top of the cabinet over it. Cabinets butted against it slide over to make room. Delete a panel to leave that side bare; turning this off takes them all out.' },
@@ -692,6 +693,30 @@ function fillerJoin(c, fl) {
   }
   return { ...fl, h: c.h };
 }
+// 0.64.737 (Ayden 2026-12-28: "the toe underneath doesnt also run under the fillers like it should, or have the fillers drop
+// down to the floor since there isnt even a setting on the auto fillers or auto panels"): how a cabinet's filler or end panel
+// at this end (viewer's L / R) meets the floor beside a toe kick: true = down to the floor, false = it stops at the toe and
+// the toe kick runs on under it. The cabinet's own pick (Ends: Toe runs under / To the floor, c.endFloor) wins; else the
+// job's Layout › Base and tall fillers to the floor for a filler, the panel fit's To the floor for an end panel.
+// RULE (Ayden 2026-12-28: "one of those has to happen cause that weird gap before the toe and below the fillers is bad"):
+// never a gap under a filler or end panel. A plain toe skin runs on under it; beside a toe that can't run on (arched,
+// shaped, or no skin) it goes to the floor.
+function endToFloor(c, end, kind) {
+  const o = c && c.endFloor && c.endFloor[end];
+  if (o === 'floor') return true; if (o === 'toe') return !toeRunsOn(c, true);
+  return (kind === 'panel' ? !!panelFor(c).toFloor : !!lay().fillerFloor) || !toeRunsOn(c);
+}
+// Can this cabinet's toe skin run on past its ends (a plain straight skin)? arched: an arched skin counts too (picked by hand
+// on the cabinet's Ends: its arch stays over the cabinet and its foot runs on under the filler).
+function toeRunsOn(c, arched) {
+  if (!c || !hasToe(c)) return false;
+  const p = effParams(c);
+  return p.toeSkin !== 'off' && +p.toeKickHeight > 0 && (arched || !(typeof toeArchOf === 'function' && toeArchOf(c, p))) && !(typeof hasCabShape === 'function' && hasCabShape(c))
+    && !(typeof angledCorner === 'function' && angledCorner(c)) && !c.moz && !c.made;
+}
+// The toe height a cabinet's filler at this end stops at (0: it runs to the floor, or there is no toe).
+const fillerToe = (c, end) => c.cat === 'Wall' || !hasToe(c) || endToFloor(c, end, 'filler') ? 0 : +effParams(c).toeKickHeight || 0;
+const fillerW16 = g => Math.max(0, Math.floor((g + 0.005) * 16) / 16);
 function fillersBase(c) {
   if (noAutoEnds(c)) return []; // a panel, filler or Mozaik product is its own filler or trim
   const ly = lay(); if (!c.wall || (!ly.autoFillers && fillMode(c, 'L') !== 'on' && fillMode(c, 'R') !== 'on')) return [];
@@ -704,7 +729,10 @@ function fillersBase(c) {
       // Automatic fills small gaps; "Always" fills whatever gap there is, as when the cabinet was set a distance off the wall.
       if (mode !== 'on' && n.gap > Math.max(ly.fillerReach, ly.fillerW) + 0.01) return;
       const a0 = dir < 0 ? c.off - n.gap : c.off + c.w;
-      out.push({ end, gap: n.gap, a0, a1: a0 + n.gap, wallId: n.id });
+      // 0.64.737 (Ayden 2026-12-28: "it needs to round to the 1/16"): the filler is cut to a 1/16", rounded down so it never
+      // runs into the wall (a gap within 0.005" under a 1/16 counts as that 1/16). a0..a1 stay the space to the wall, which
+      // tops and molding run across; gap is the filler's width (box, drawings, cut list, price).
+      out.push({ end, gap: fillerW16(n.gap), space: n.gap, a0, a1: a0 + n.gap, wallId: n.id });
     });
     return out;
   });
@@ -756,7 +784,31 @@ function stackAt(c, end, up, any) {
 function stackMaxLen(c) {
   try { const m = typeof panelFor === 'function' ? mat(panelFor(c).mat) : null; return typeof sheetMaxLen === 'function' ? sheetMaxLen(m) : Math.max(12, ((m && m.sheetL) || 97) - 1); } catch (_) { return 96; }
 }
-function panelPieces(c, end) {
+// 0.64.734 (Ayden 2026-12-28, Covered Bridge kitchen upper #123: "the height should match the door at the top, so its
+// like a .25 below the top of the cabinet"): an upper's end panel stops at the top of its doors, not at the top of the box,
+// so the doors and the panel line up and the Cmold that sits down on the doors (moldDrop) sits on the panel too, instead of
+// the panel standing up into it. Frameless overlay uppers with doors only: inset and face frame doors are inside the box
+// edge, and a stack's panel stops at the doors of the cabinet at the top of the stack.
+function panelPieces(c, end) { return panelTopToDoors(c, end, panelPiecesStack(c, end)); }
+function panelDoorTop(k) {
+  if (!k || k.cat !== 'Wall' || k.moz || k.made) return 0;
+  if ((typeof insetOn === 'function' && insetOn(k)) || (typeof faceFrame === 'function' && faceFrame(k))) return 0;
+  let fr = []; try { fr = (computeFronts(k) || []).filter(f => f.type !== 'open'); } catch (_) { fr = []; }
+  const t = fr.reduce((a, f) => Math.max(a, isFinite(f.z1) ? f.z1 : -Infinity), -Infinity);
+  if (!isFinite(t)) return 0;
+  const d = k.h - t; return d > 0.01 && d <= 1 ? d : 0;
+}
+function panelTopToDoors(c, end, pcs) {
+  if (!pcs || !pcs.length) return pcs;
+  const last = pcs[pcs.length - 1], top = (c.elev || 0) + last.z1;
+  // The cabinet whose top the panel reaches: c, or one stacked on it.
+  let k = c; const seen = new Set([c]);
+  while (k && Math.abs(k.elev + k.h - top) > 0.01) { const b = stackAt(k, end, true, true); if (!b || seen.has(b)) { k = null; break; } seen.add(b); k = b; }
+  const d = k ? panelDoorTop(k) : 0; if (!d) return pcs;
+  const z1 = r3(last.z1 - d);
+  return pcs.map((pc, i) => i < pcs.length - 1 ? pc : { ...pc, z1, steps: pc.steps.map(q => Math.abs(q.z1 - last.z1) < 0.001 ? { ...q, z1 } : q) });
+}
+function panelPiecesStack(c, end) {
   const own = panelPiecesBase(c, end); if (!own) return own;
   // Down to the bottom of the stack of cabinets that each have a panel at this end.
   let root = c; const down = new Set([c]);
@@ -885,7 +937,7 @@ function islandPartner(c, end) {
 }
 function panelPiecesOwn(c, end) {
   if (noAutoEnds(c)) return null;
-  const m = panelMode(c, end), full = () => { const z0 = panelZ0(c); return [{ z0, z1: c.h, steps: [{ z0, z1: c.h, d0: 0 }] }]; };
+  const m = panelMode(c, end), full = () => { const z0 = panelZ0(c, end); return [{ z0, z1: c.h, steps: [{ z0, z1: c.h, d0: 0 }] }]; };
   // Products wrapped in the finish material all round (open shelf units, the open vanity) are their own finished ends.
   if (c.wrap && m !== 'on') return null;
   if (m === 'on') return full();
@@ -897,7 +949,7 @@ function panelPiecesOwn(c, end) {
 }
 // What of this end shows, whatever covers it (panel, finished end): null when nothing does, else panel pieces.
 function exposedPieces(c, end) {
-  const full = () => { const z0 = panelZ0(c); return [{ z0, z1: c.h, steps: [{ z0, z1: c.h, d0: 0 }] }]; };
+  const full = () => { const z0 = panelZ0(c, end); return [{ z0, z1: c.h, steps: [{ z0, z1: c.h, d0: 0 }] }]; };
   return inRoomOf(c, () => {
     if (!wall(c.wall)) return null;
     const dir = (end === 'L') === (c.side === 1) ? -1 : 1, n = nearestAt(c, dir);
@@ -932,7 +984,9 @@ function sitsOnCounter(c) {
   return (S.cabinets || []).some(k => k !== c && !k.autoOf && k.cat === 'Base' && k.wall === c.wall && sd(k) === sd(c) && !((+k.elev || 0) > 1)
     && k.off < c.off + c.w - 0.05 && c.off < k.off + k.w - 0.05 && e >= k.h - 0.5 && e <= k.h + 3.5);
 }
-function panelZ0(c) { return c.cat === 'Wall' ? (sitsOnCounter(c) ? 0 : -(typeof upperPanelDrop === 'function' ? upperPanelDrop() : 0)) : panelFor(c).toFloor || !hasToe(c) ? 0 : effParams(c).toeKickHeight; }
+// 0.64.737: an end's pick (Ends: Toe runs under / To the floor, endToFloor) when the end is known; a panel never leaves a gap
+// over a toe that can't run on under it (arched, shaped, no skin): it goes to the floor.
+function panelZ0(c, end) { return c.cat === 'Wall' ? (sitsOnCounter(c) ? 0 : -(typeof upperPanelDrop === 'function' ? upperPanelDrop(c) : 0)) : (end ? endToFloor(c, end, 'panel') : panelFor(c).toFloor || !toeRunsOn(c)) ? 0 : effParams(c).toeKickHeight; }
 // How far a cabinet's front sticks out from the wall: box plus its doors (a product with no doors, just its box).
 function faceOut(k) {
   let ft = 0;
@@ -946,7 +1000,7 @@ function endExposed(c, end, dir) {
   const memo = nearSlot(c), mk = ['exp', end, c.wall, c.side, c.off, c.w, c.d, c.h, c.elev, c.outset].join('|');
   if (memo && memo.has(mk)) return memo.get(mk);
   const reach = Math.max(lay().panelReach, panelThick(c) + 0.01), lo = c.off, hi = c.off + c.w, back = c.outset || 0;
-  const z0 = panelZ0(c), D = endDepth(c, end), covers = [];
+  const z0 = panelZ0(c, end), D = endDepth(c, end), covers = [];
   let wallHit = false;
   obstacles(c.wall, c.side, c, c.id).forEach(o => {
     const gap = dir < 0 ? lo - o.a1 : o.a0 - hi; if (gap < -0.01 || gap > reach) return;
@@ -1239,13 +1293,18 @@ function wallSnap(p, skip) {
 
 /* ---------- Position from the wall ends ---------- */
 // Inside faces of the walls (or caps) at each end of a cabinet's wall, along the wall; the bare wall ends when nothing meets them.
+// 0.64.737 (Ayden 2026-12-28, Covered Bridge master bath #603: "i also set the distance from the wall to 1.5 and the filler is
+// not 1.5", it was 1 19/32): a wall that stands just past this wall's end (the half wall 0.1" beyond where the vanity's back
+// wall is split) is the wall the cabinet meets, so From left / right wall reads to its face, as the filler (nearestAt) does.
+// The bare wall end counted first, so From right wall measured to the split and the filler came out 0.1" wider.
+const RUN_PAST = 3;
 function runLimits(c) {
-  const w = wall(c.wall), L = wg(w).L; let lo = 0, hi = L;
+  const w = wall(c.wall), L = wg(w).L; let lo = null, hi = null;
   obstacles(c.wall, c.side, c, c.id).filter(o => o.kind === 'wall').forEach(o => {
-    if (o.a0 <= 0.5 && o.a1 < L / 2) lo = Math.max(lo, o.a1);
-    if (o.a1 >= L - 0.5 && o.a0 > L / 2) hi = Math.min(hi, o.a0);
+    if (o.a0 <= 0.5 && o.a1 < L / 2 && o.a1 >= -RUN_PAST) lo = lo === null ? o.a1 : Math.max(lo, o.a1);
+    if (o.a1 >= L - 0.5 && o.a0 > L / 2 && o.a0 <= L + RUN_PAST) hi = hi === null ? o.a0 : Math.min(hi, o.a0);
   });
-  return { lo, hi };
+  return { lo: lo === null ? 0 : lo, hi: hi === null ? L : hi };
 }
 // Distance from the viewer's left or right wall face (looking at the cabinet's front) to the cabinet box.
 function fromEnd(c, end) {

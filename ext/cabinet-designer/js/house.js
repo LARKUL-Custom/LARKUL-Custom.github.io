@@ -602,16 +602,12 @@ function roomQuiet(id) {
 // settings), so picking a cabinet in the open room doesn't draw every joined room again (Covered Bridge: 42 of the 67 ms
 // of a pick's plan). What only the open room uses (the picked item, the panel under the drawing) is left out of the key.
 const HOUSE_NB = new Map();
-// 2026-12-27 (swarm): the panel under the drawing (dock, dockOpen, dockSec) flips Item <-> Helper on every pick, which drew
-// every joined room again (~50 ms on 7th & Main). The one thing a joined room takes from it, whether the countertops show
-// (planTopsOn: the Countertops panel open), is in the key on its own.
-const HOUSE_NB_SKIP = new Set(['sel', 'view', 'multi', 'multiW', 'elevWall', 'ptab', 'dockCab', 'dockWas', 'quick', 'qeBig', 'mouse', 'typed', 'libSel', 'libFold', 'partSel', 'partEdit', 'dock', 'dockOpen', 'dockSec']);
+const HOUSE_NB_SKIP = new Set(['sel', 'view', 'multi', 'multiW', 'elevWall', 'ptab', 'dockCab', 'dockWas', 'quick', 'qeBig', 'mouse', 'typed', 'libSel', 'libFold', 'partSel', 'partEdit']);
 function houseNbSVG(h, fs) {
   const draw = () => houseUpright(withRoom(h.r, () => planRoomSVG(null, fs, ui.px, true)), h.M);
   let k; try {
     k = JSON.stringify([typeof jobRev === 'number' ? jobRev : null, typeof DATA_STAMP === 'number' ? DATA_STAMP : null, h.r.id, h.M, fs, ui.px,
-      Object.keys(ui).filter(x => !HOUSE_NB_SKIP.has(x)).map(x => [x, ui[x]]), typeof GPL === 'object' ? GPL : null, typeof openT === 'object' ? openT : null,
-      typeof planTopsOn === 'function' ? planTopsOn() : null]);
+      Object.keys(ui).filter(x => !HOUSE_NB_SKIP.has(x)).map(x => [x, ui[x]]), typeof GPL === 'object' ? GPL : null, typeof openT === 'object' ? openT : null]);
   } catch (_) { return draw(); }
   const was = HOUSE_NB.get(h.r.id); if (was && was.k === k) return was.s;
   const out = draw(); HOUSE_NB.set(h.r.id, { k, s: out }); return out;

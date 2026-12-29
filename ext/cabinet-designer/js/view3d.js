@@ -517,17 +517,19 @@ function cabinetMeshes0(c, opts = {}) {
     [...drawerPartitions(c, p, computeFronts(c, p), t, rl), ...blindPieces(c, p, t, rl)].forEach(q => { grp.add(box3(t, q.z1 - q.z0, inD0 - 0.0625, cmM, q.x + t / 2, (q.z0 + q.z1) / 2, D - iT - (inD0 - 0.0625) / 2)); ebEdge('divider', cm, t, q.z1 - q.z0, q.x + t / 2, (q.z0 + q.z1) / 2, D - iT); }); }
   if (tk && p.toeSkin !== 'off') { if (angledCorner(c)) cornerToe3d(c, tk, sb, t, grainAcross3(L3(toeMat(c, mt) || cm, 'toe')), o => grp.add(o)); else { const te = toeEnds(c), tm3 = grainAcross3(L3(toeMat(c, mt) || cm, 'toe'));
     // 0.64.458: mitered to an angled neighbour's skin (toeEnds in build.js): drawn as its outline, the toe height tall.
-    if (te) { const zf = D - sb, zb = zf - (toeMat(c, mt) || cm).thick, poly = [[te.f0, zf], [te.f1, zf], [te.b1, zb], [te.b0, zb]];
+    // 0.64.737: an arched skin that only runs on under a filler (no miter) keeps its arch over the cabinet; its foot widens.
+    const ta0 = toeArchOf(c, p), straight = te && !(te.a0 > 0.05) && !(te.a1 > 0.05) && Math.abs(te.f0 - te.b0) < 1e-3 && Math.abs(te.f1 - te.b1) < 1e-3;
+    if (te && !(ta0 && straight)) { const zf = D - sb, zb = zf - (toeMat(c, mt) || cm).thick, poly = [[te.f0, zf], [te.f1, zf], [te.b1, zb], [te.b0, zb]];
       const gq = new THREE.ExtrudeGeometry(new THREE.Shape(poly.map(([x, z]) => new THREE.Vector2(x, z))), { depth: tk, bevelEnabled: false });
       const me = new THREE.Mesh(extrudeUV3(gq, tm3, true), tm3); me.rotation.x = Math.PI / 2; me.position.set(0, tk, 0);
       if (!R3) me.add(new THREE.LineSegments(new THREE.EdgesGeometry(gq), edgeMat3()));
       grp.add(tagP(feet ? 'Toe skin' : 'Toe kick', me)); }
-    else { const ta = toeArchOf(c, p);
+    else { const ta = ta0, x0 = te ? te.f0 : 0, x1 = te ? te.f1 : W;
       if (!ta) grp.add(tagP(feet ? 'Toe skin' : 'Toe kick', box3(W, tk, t, tm3, W / 2, tk / 2, D - sb - t / 2)));
       else { // 0.64.508: arched between two feet (toeArchOf).
-        const sh = new THREE.Shape(), a = ta.foot, b = W - ta.foot, n = 24; sh.moveTo(0, 0); sh.lineTo(a, 0);
+        const sh = new THREE.Shape(), a = ta.foot, b = W - ta.foot, n = 24; sh.moveTo(x0, 0); sh.lineTo(a, 0);
         for (let i = 1; i < n; i++) { const u = i / n; sh.lineTo(a + (b - a) * u, ta.rise * Math.sin(Math.PI * u)); }
-        sh.lineTo(b, 0); sh.lineTo(W, 0); sh.lineTo(W, tk); sh.lineTo(0, tk); sh.lineTo(0, 0);
+        sh.lineTo(b, 0); sh.lineTo(x1, 0); sh.lineTo(x1, tk); sh.lineTo(x0, tk); sh.lineTo(x0, 0);
         const gq = new THREE.ExtrudeGeometry(sh, { depth: t, bevelEnabled: false, curveSegments: 1 }), me = new THREE.Mesh(extrudeUV3(gq, tm3), tm3);
         me.position.set(0, 0, D - sb - t); if (!R3) me.add(new THREE.LineSegments(new THREE.EdgesGeometry(gq, 30), edgeMat3()));
         grp.add(tagP(feet ? 'Toe skin' : 'Toe kick', me)); } } } }
@@ -770,11 +772,15 @@ function cabinetMeshes0(c, opts = {}) {
     addP(box3(pt, h, d, pmM, x, q.z0 + h / 2, q.d0 + d / 2));
   })));
   // Fillers to the wall, flush with the fronts, with a short return behind them.
-  const flm = mat(fillerMat(c)) || cm, flM = L3(flm, 'finished'), fy0 = c.cat === 'Wall' ? 0 : tk, fo = frontOff(c);
+  const flm = mat(fillerMat(c)) || cm, flM = L3(flm, 'finished'), fo = frontOff(c);
   fillersMade(c).forEach(fl => {
-    const x0 = fl.end === 'L' ? -fl.gap - (pL ? pt : 0) : W + (pR ? pt : 0), fh = H + (fl.h || c.h) - c.h - fy0;
+    const fz = c.cat === 'Wall' ? 0 : fillerToe(c, fl.end), x0 = fl.end === 'L' ? -fl.gap - (pL ? pt : 0) : W + (pR ? pt : 0), fh = H + (fl.h || c.h) - c.h - fz, fy0 = fz;
     grp.add(box3(fl.gap, fh, flm.thick, flM, x0 + fl.gap / 2, fy0 + fh / 2, D + fo + flm.thick / 2));
-    grp.add(box3(Math.min(fl.gap, flm.thick), fh, FILLER_RET, flM, fl.end === 'L' ? x0 + Math.min(fl.gap, flm.thick) / 2 : x0 + fl.gap - Math.min(fl.gap, flm.thick) / 2, fy0 + fh / 2, D + fo - FILLER_RET / 2));
+    // 0.64.737 (Ayden 2026-12-28: "the filler is on the right but is a left side filler"): the return stands against the
+    // cabinet's side (or its end panel), like the Mozaik filler it is cut as (mozFillerParts: BTH Left's return on its right,
+    // Right's on its left), so the face is free to be scribed to the wall. Both ends drew it at the wall.
+    const rt = Math.min(fl.gap, flm.thick);
+    grp.add(box3(rt, fh, FILLER_RET, flM, fl.end === 'L' ? x0 + fl.gap - rt / 2 : x0 + rt / 2, fy0 + fh / 2, D + fo - FILLER_RET / 2));
   });
   if (hwOn && typeof hw3dCab === 'function') hw3dCab(c, grp);
   grp.traverse(o => { o.userData.cabId = c.id; });

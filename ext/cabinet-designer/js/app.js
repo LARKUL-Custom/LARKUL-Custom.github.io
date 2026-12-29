@@ -500,6 +500,13 @@ function endsNote(c) {
 // What sits at each end of a cabinet, with one row of buttons to change it: Auto, Filler, Panel or None.
 const END_CHOICES = [['auto', 'Auto', '', ''], ['filler', 'Filler', 'on', 'off'], ['panel', 'Panel', 'off', 'on'], ['none', 'None', 'off', 'off']];
 function endChoice(c, end) { const f = c['fill' + end] || '', pm = c['panel' + end] || ''; const m = END_CHOICES.find(x => x[2] === f && x[3] === pm); return m ? m[0] : ''; }
+// 0.64.737 (Ayden 2026-12-28): how this end's filler or end panel meets the floor beside a toe kick (endToFloor, layout.js):
+// it stops at the toe and the toe kick runs on under it, or it runs down to the floor. Shown on a base or tall with a toe.
+function floorRow(c, end, f) {
+  const pan = hasPanel(c, end); if ((!f && !pan) || c.cat === 'Wall' || !hasToe(c)) return '';
+  const fl = endToFloor(c, end, f ? 'filler' : 'panel'), what = f && pan ? 'The filler and end panel' : f ? 'The filler' : 'The end panel';
+  return `<div class="seg" role="group" aria-label="${end === 'L' ? 'Left' : 'Right'} end at the floor"><button data-act="cab-floor" data-id="${c.id}:${end}:toe" aria-pressed="${!fl}" title="${what} stop${f && pan ? '' : 's'} at the toe kick, and the toe kick runs on under ${f && pan ? 'them' : 'it'}">Toe runs under</button><button data-act="cab-floor" data-id="${c.id}:${end}:floor" aria-pressed="${fl}" title="${what} run${f && pan ? '' : 's'} down to the floor, and the toe kick stops at ${f && pan ? 'them' : 'it'}">To the floor</button></div>`;
+}
 function endRows(c) {
   if (typeof noAutoEnds === 'function' && noAutoEnds(c)) return '<div class="note">A panel or filler never gets automatic end panels or fillers of its own.</div>';
   const fl = fillersOf(c);
@@ -516,7 +523,7 @@ function endRows(c) {
     const joinBtn = stacked && shared ? `<button class="endjoin" data-act="cab-apart" data-id="${c.id}:${end}" aria-pressed="${!apart}" title="${apart ? 'Kept apart: this end has its own filler and end panel. Join to run one piece up the cabinets stacked on and under it' : 'One filler and one end panel run up the cabinets stacked on and under it at this end. Split to give this cabinet its own'}">${apart ? 'Join up the stack' : 'Split at the stack'}</button>` : '';
     return `<div class="endrow"><div class="endhead"><b title="Now: ${now}">${end === 'L' ? 'Left' : 'Right'}<span class="endw"> end</span></b><span class="note">${now}</span></div>
       <div class="seg" role="group" aria-label="${end === 'L' ? 'Left' : 'Right'} end">${END_CHOICES.map(([k, l]) => `<button data-act="cab-end" data-id="${c.id}:${end}:${k}" aria-pressed="${pick === k}">${l}</button>`).join('')}</div>
-      ${f ? fld('Filler width', 'cabpos:' + c.id, end, r3(f.gap), 'len') : ''}${joinBtn}
+      ${f ? fld('Filler width', 'cabpos:' + c.id, end, r3(f.gap), 'len') : ''}${joinBtn}${floorRow(c, end, f)}
       ${!f && hasPanel(c, end) && c.cat === 'Base' ? `<div class="seg"><button data-act="cab-panelup" data-id="${c.id}:${end}" aria-pressed="${!!(c.panelUp && c.panelUp[end])}" title="The panel runs on up through the countertop to the cabinet standing on it (a hutch), and the top stops against it">Panel runs up past the top</button></div>` : ''}</div>`;
   }).join('');
 }
@@ -1562,6 +1569,7 @@ document.addEventListener('click', e => {
       const on = !joinOff(c, end), ap = k => { k.endApart = { ...(k.endApart || {}) }; if (on) k.endApart[end] = 1; else delete k.endApart[end]; if (!Object.keys(k.endApart).length) delete k.endApart; };
       ap(c); if (!on) [stackAt(c, end, true, true), stackAt(c, end, false, true)].forEach(k => { if (k) ap(k); });
     }); break; }
+    case 'cab-floor': { const [cid, end, k] = id.split(':'), c = cab(cid); if (c && (k === 'toe' || k === 'floor')) mutate(() => { c.endFloor = { ...(c.endFloor || {}), [end]: k }; }); break; }
     case 'cab-end': { const [cid, end, k] = id.split(':'), c = cab(cid), ch = END_CHOICES.find(x => x[0] === k); if (c && ch) mutate(() => { c.endHand = { ...(c.endHand || {}), [end]: 1 }; c['fill' + end] = ch[2]; c['panel' + end] = ch[3]; }); break; }
     case 'cap-end': { const [wid, end] = id.split(':'), w = wall(wid); if (w && capEndFree(w, end, capSideOf(w, end))) { mutate(() => { w['cap' + end] = { ...capDefaults(w), side: elevSide(w), ...(w['cap' + end] || {}), on: true }; settleWall(w); }); select({ type: 'wall', id: wid }); } break; }
     case 'wall-split': { const [wid, a] = id.split(':'), w = wall(wid); if (!w) break; let w2 = null; const blk = wallSplitBlock(w, +a); if (blk) { flash(`${blk[0].toUpperCase() + blk.slice(1)} stands right there. Split the wall where nothing is on it, past the cabinets, windows and doors.`); break; } mutate(() => { w2 = splitWall(w, +a); }); if (w2) { select({ type: 'wall', id: w.id }); flash(`Split into ${wallName(w)} and ${wallName(w2)}. Pick either piece to move or delete it.`); } break; }
