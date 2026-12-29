@@ -46,6 +46,67 @@ function blenderSurfSmall(scene) {
   }); }); });
   return () => undo.forEach(([t, im, mt]) => { t.image = im; if (mt === undefined) delete t.userData.mimeType; else t.userData.mimeType = mt; });
 }
+// 0.64.745 (Ayden 2026-12-29: Blender sat "Not Responding" for minutes on Argyle Kitchen, a 145 MB room file): most of
+// the room's shapes (pulls, the stone wall, cabinet parts) are loose triangles, every corner stored again for each
+// triangle that touches it: 109 of Argyle's 131 MB of shapes. For the Blender file each such shape is written once
+// per distinct corner with a list of which corners make each triangle. Only corners that are the same in every way
+// (place, facing, texture spot: bit for bit) are joined, so every triangle, its shading and its texture stay exactly
+// as they were (Argyle: 109 -> 54 MB). The room in the app is not changed: the joined copies are for the file only,
+// and the parts get their own shapes back when the file is made (or making it fails).
+function blenderWeld(P, scene) {
+  const done = new Map(), undo = [];
+  const back = () => { undo.forEach(([o, g]) => { o.geometry = g; }); done.forEach(w => w && w.dispose()); };
+  try {
+    scene.traverse(o => {
+      if (!o.isMesh || !o.geometry) return;
+      const g = o.geometry;
+      let w = done.get(g);
+      if (w === undefined) { try { w = blenderWeldGeo(P, g); } catch (e) { w = null; } done.set(g, w); }
+      if (!w) return;
+      undo.push([o, g]); o.geometry = w;
+    });
+  } catch (e) { back(); throw e; }
+  return back;
+}
+function blenderWeldGeo(P, g) {
+  if (g.index || (g.morphAttributes && Object.keys(g.morphAttributes).length)) return null;
+  const names = Object.keys(g.attributes), pos = g.attributes.position, n = pos ? pos.count : 0;
+  if (n < 96 || n % 3) return null;
+  const attrs = names.map(k => g.attributes[k]);
+  // Plain 4-byte attributes only (positions, normals, texture spots); anything else is left as it is.
+  if (attrs.some(a => a.isInterleavedBufferAttribute || a.count !== n || !a.array || a.array.BYTES_PER_ELEMENT !== 4)) return null;
+  const words = attrs.map(a => new Uint32Array(a.array.buffer, a.array.byteOffset, a.count * a.itemSize)), sizes = attrs.map(a => a.itemSize);
+  let size = 1; while (size < n * 2) size <<= 1;
+  const table = new Int32Array(size).fill(-1), index = new Uint32Array(n), keep = new Uint32Array(n);
+  const same = (i, j) => { for (let k = 0; k < words.length; k++) { const s = sizes[k], w = words[k]; for (let c = 0; c < s; c++) if (w[i * s + c] !== w[j * s + c]) return false; } return true; };
+  let m = 0;
+  for (let i = 0; i < n; i++) {
+    let h = 0x811c9dc5;
+    for (let k = 0; k < words.length; k++) { const s = sizes[k], w = words[k]; for (let c = 0; c < s; c++) h = Math.imul(h ^ w[i * s + c], 0x01000193); }
+    let slot = (h ^ (h >>> 15)) & (size - 1);
+    for (;;) {
+      const t = table[slot];
+      if (t < 0) { table[slot] = m; keep[m] = i; index[i] = m++; break; }
+      if (same(keep[t], i)) { index[i] = t; break; }
+      slot = (slot + 1) & (size - 1);
+    }
+  }
+  if (m > n * 0.8) return null;   // little to gain: leave it
+  const out = new P.BufferGeometry();
+  names.forEach((k, ai) => {
+    const a = attrs[ai], s = a.itemSize, src = a.array, arr = new src.constructor(m * s);
+    for (let v = 0; v < m; v++) { const f = keep[v] * s; for (let c = 0; c < s; c++) arr[v * s + c] = src[f + c]; }
+    const b = new P.BufferAttribute(arr, s, a.normalized); b.name = a.name; out.setAttribute(k, b);
+  });
+  out.setIndex(new P.BufferAttribute(m < 65536 ? new Uint16Array(index) : index, 1));
+  // Groups and the draw range counted corners; with the list they count list entries, the same numbers.
+  (g.groups || []).forEach(gr => out.addGroup(gr.start, gr.count, gr.materialIndex));
+  out.setDrawRange(g.drawRange.start, g.drawRange.count);
+  out.name = g.name; out.userData = g.userData;
+  if (g.boundingBox) out.boundingBox = g.boundingBox.clone();
+  if (g.boundingSphere) out.boundingSphere = g.boundingSphere.clone();
+  return out;
+}
 function blenderName(s) { return String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim(); }
 async function blenderExport(opts = {}) {
   const v = typeof roomViewer !== 'undefined' && roomViewer; if (!v || !v.ok || BLEND.busy) return;
@@ -141,7 +202,11 @@ function blenderGlbOf(P, v, W, H) {
   scene.traverse(o => { if (!o.isMesh) return; [].concat(o.material).forEach(m => { if (m && m.map) m.map.userData.mimeType = cut.has(m.map) ? 'image/png' : 'image/jpeg'; }); });
   BLEND.meta = { sunDir, skyK };
   const back = blenderSurfSmall(scene);
-  return new P.GLTFExporter().parseAsync(scene, { binary: true, onlyVisible: true, maxTextureSize: 2048 }).finally(back);
+  let unweld;
+  try { unweld = blenderWeld(P, scene); } catch (e) { back(); throw e; }
+  let run;
+  try { run = new P.GLTFExporter().parseAsync(scene, { binary: true, onlyVisible: true, maxTextureSize: 2048 }); } catch (e) { unweld(); back(); throw e; }
+  return run.finally(() => { unweld(); back(); });
 }
 // How the room is lit in the 3D view, for Blender (0.64.285). box: the room's walls and ceiling in metres (three.js axes,
 // y up) for the light panels; bg: the 3D view's backdrop colour, what the camera sees past the room.

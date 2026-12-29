@@ -243,12 +243,77 @@ function progNext3(v, onlyOn) {
   if (w && w.bg) { if (!v.progBgT) progBg3(v); return; }
   // Then the shade's own looks (real3d.js aoPrep3): the next frame draws the shade.
   list = typeof aoPrep3 === 'function' ? aoPrep3(v) : null;
+  // 0.64.745: and the shadows' own looks (shPrep3), which the first frame and the first cutaway wall built on the spot.
+  const sh = typeof shPrep3 === 'function' ? shPrep3(v) : null;
+  if (sh && sh.length) list = (list || []).concat(sh);
   if (list && list.length) { v.progWait = { list, t0: now }; return; }
   if (onlyOn) return;
   list = progPrep3(v, { max: 4 });
   if (!list || !list.length) { v.progMore = false; return; }
   v.progWait = { list, t0: now, bg: true };
   progBg3(v);
+}
+// 0.64.745 (Ayden 2026-12-29, home PC: Realistic "just freezes anytime i try to move the camera" on the first open
+// after an update): with nothing built yet, 4 looks were still built on the spot, each holding up the whole app while
+// the card built it (~1.5 s each on a slow build): the shadow pictures' depth looks (one per face side, and one for
+// see-through cut-outs: three.js makes these inside its shadow pass, where compile() never looks) and the see-through
+// look a cutaway wall takes when it hides (wallGhost3, swapped on only inside a frame). Here they are handed to the card
+// ahead, with the same settings the shadow pass and the frame use, so the card builds them side by side with the rest.
+// Only looks not handed over yet; the picture is the same (nothing drawn, only built).
+const SH_LIT = new WeakSet();
+function shPrep3(v) {
+  const r = v.renderer, sc = v.scene, cam = v.cam; if (!r || !sc || !cam || !v.real || !r.shadowMap.enabled) return null;
+  let shadows = false; sc.traverseVisible(o => { if (o.isLight && o.castShadow && !o.isPointLight) shadows = true; });
+  if (!shadows) return null;
+  // three.js draws the shadow pictures before it counts the frame's lights, so the shadow pass builds its looks with the
+  // light count of the scene's last frame: none before the scene's first frame (SH_LIT, marked by Viewer3D.draw0). A look
+  // three.js has built keeps it after that, so each is handed over once, with the count its first frame gives it.
+  const lit = SH_LIT.has(sc);
+  const seen = v.shSeen || (v.shSeen = new Set()), sig = [r.shadowMap.type, r.toneMapping, r.outputEncoding, r.localClippingEnabled].join('|');
+  const SIDE = { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide };
+  const cut = m => r.localClippingEnabled && m.clippingPlanes && m.clippingPlanes.length;
+  const depth = [], ghost = [];
+  const shapeKey = o => { const a = (o.geometry && o.geometry.attributes) || {}; return o.type + (o.isInstancedMesh ? 1 : 0) + (o.isSkinnedMesh ? 1 : 0) + (a.uv ? 1 : 0); };
+  // The shadow pass's look for a part (three.js WebGLShadowMap getDepthMaterial): the side flipped, the picture and
+  // its cut-off only for a see-through cut-out.
+  const addDepth = (o, m) => {
+    if (!m || !m.visible || cut(m)) return;
+    const side = m.shadowSide != null ? m.shadowSide : SIDE[m.side], at = (m.map || m.alphaMap) && m.alphaTest > 0, dm = m.displacementMap && m.displacementScale !== 0;
+    const k = 'd|' + shapeKey(o) + side + (at ? '|a' + (m.map ? 1 : 0) + (m.alphaMap ? 1 : 0) : '') + (dm ? '|dm' : '') + (m.wireframe ? '|w' : '') + '|' + sig;
+    if (seen.has(k)) return; seen.add(k);
+    const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side, wireframe: !!m.wireframe });
+    if (at) { d.map = m.map; d.alphaMap = m.alphaMap; d.alphaTest = m.alphaTest; }
+    if (dm) { d.displacementMap = m.displacementMap; d.displacementScale = m.displacementScale; d.displacementBias = m.displacementBias; }
+    depth.push([o, d]);
+  };
+  const ghostOk = typeof wallGhost3 === 'function' && typeof roomViewer !== 'undefined' && v === roomViewer;
+  sc.traverse(o => {
+    if (!o.isMesh || !o.visible) return;
+    const ms = Array.isArray(o.material) ? o.material : [o.material];
+    if (o.castShadow) ms.forEach(m => addDepth(o, m));
+    // A cutaway wall (view3d.js wallCut3): its parts take wallGhost3 of their face side while it hides.
+    if (!ghostOk) return;
+    let w = o; while (w && !w.userData.cut) w = w.parent;
+    if (!w) return;
+    const m0 = ms[0], g = wallGhost3(m0 && m0.side != null ? m0.side : THREE.FrontSide);
+    if (o.castShadow) addDepth(o, g);
+    const k = 'g|' + shapeKey(o) + g.uuid + g.version + (o.receiveShadow ? 1 : 0) + '|' + sig;
+    if (!seen.has(k)) { seen.add(k); ghost.push([o, g]); }
+  });
+  if (!depth.length && !ghost.length) return null;
+  const before = new Set(r.info.programs), keep = { rt: r.getRenderTarget(), chk: r.debug.checkShaderErrors };
+  const px = Object.assign(Object.create(sc), { overrideMaterial: null });
+  // Before the first frame: a stand-in light that casts a shadow but is no kind three.js counts (no lights, shadows on).
+  const none = { isLight: true, castShadow: true, visible: true, layers: cam.layers };
+  const go = (list, noLights) => { px.traverseVisible = noLights ? cb => cb(none) : sc.traverseVisible; px.traverse = cb => list.forEach(([o, m]) => { const m0 = o.material; o.material = m; try { cb(o); } finally { o.material = m0; } }); r.compile(px, cam); };
+  try {
+    r.debug.checkShaderErrors = false;
+    // The shadow pass draws into the shadow picture (a target: plain colour encoding), the frame onto the screen.
+    if (depth.length) { const t = v.shPrepRT || (v.shPrepRT = new THREE.WebGLRenderTarget(1, 1)); r.setRenderTarget(t); go(depth, !lit); }
+    if (ghost.length) { r.setRenderTarget(null); go(ghost); }
+  } catch (e) { console.warn('shPrep3', e); }
+  finally { r.setRenderTarget(keep.rt); r.debug.checkShaderErrors = keep.chk; }
+  return r.info.programs.filter(p => !before.has(p));
 }
 // The background steps go on by themselves (no frame is drawn for them): each waits for the last to be built.
 function progBg3(v) {

@@ -1242,7 +1242,7 @@ class Viewer3D {
     // 0.64.660: the parts take their baked shade for this frame only (realbake.js).
     const rbs = typeof rbIn === 'function' && this.real && !this.walk ? rbIn(this) : null;
     const mir = this.real && typeof mirOn3 === 'function' ? mirOn3(this) : null;
-    try { this.renderer.render(this.scene, this.cam); if (this.real && typeof realAO === 'function') realAO(this); } finally { if (mir) mirOff3(mir); if (rbs && typeof rbOut === 'function') rbOut(rbs); }
+    try { this.renderer.render(this.scene, this.cam); if (typeof SH_LIT === 'object') SH_LIT.add(this.scene); if (this.real && typeof realAO === 'function') realAO(this); } finally { if (mir) mirOff3(mir); if (rbs && typeof rbOut === 'function') rbOut(rbs); }
     if (typeof keepLooks3 === 'function') keepLooks3(this);
   }
   // Realistic look: tone mapping, soft shadows from one sun and reflections from a soft studio around the room.
