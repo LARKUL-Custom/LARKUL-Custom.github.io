@@ -85,7 +85,9 @@ function ctjApply(runs) {
   });
   on.forEach(r => {
     const fr = F.get(r), e = ends.get(r);
-    r.poly = [e.S[0], e.E[0], e.E[1], e.S[1]];
+    // 0.64.753: a placed top with its own outline (g.shape, build.js) keeps it when no corner joins it.
+    if (r.shapePoly && !corners.some(k => k.A.r === r || k.B.r === r)) r.poly = r.shapePoly.slice();
+    else r.poly = [e.S[0], e.E[0], e.E[1], e.S[1]];
     const as = r.poly.map(fr.along);
     r.x0 = Math.min(...as); r.x1 = Math.max(...as); r.len = r.x1 - r.x0;
   });

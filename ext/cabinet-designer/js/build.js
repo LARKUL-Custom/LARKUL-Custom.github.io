@@ -3323,6 +3323,16 @@ function countertopRunsAll() {
     const tpl = countertop(g.top || roomSet('countertop')), start0 = +g.off || 0, len0 = Math.max(0.25, +g.len || 0);
     const r = { generic: g.id, key: 'gen:' + g.id, name: g.name, wall: g.wall, side: +g.side || 1, start: start0, end: start0 + len0, top: +g.z || 0, bottom: +g.z || 0, cabs: [], o: {}, tpl, on: true, priced: g.price !== false, rate: g.rate, ovS: 0, ovE: 0, len: len0, depth: +g.depth || 25.5, thick: +g.thick || tpl.thick, back: Math.max(0, +g.out || 0) };
     genTopFit(g, r, runs, ov);
+    // 0.64.746 (Ayden 2026-12-30, Dan Hildenbrand bath: "just edit the top shape to have it fit", "the sink didnt actually get
+    // cut out"): a placed top can carry its own outline (g.shape: points along the wall from g.off and out from the wall),
+    // like a top stepping from a shallow base to a deeper vanity in one piece. It keeps that outline (no overhang fit), and
+    // its sinks are cut through it like any top's (topWithSinks reads r.poly).
+    const gShape = Array.isArray(g.shape) && g.shape.length >= 3 ? g.shape : null;
+    if (gShape) {
+      const xs = gShape.map(q => +q.x || 0), ys = gShape.map(q => +q.y || 0), x0 = Math.min(...xs), w = wall(g.wall), gw = wg(w), f = w.thick / 2;
+      r.start = start0 + x0; r.end = start0 + Math.max(...xs); r.len = r.end - r.start; r.ovS = 0; r.ovE = 0; r.depth = Math.max(...ys);
+      r.poly = gShape.map(q => wallPt(w, gw, r.side, start0 + (+q.x || 0), f + (+q.y || 0))); r.shapePoly = r.poly.slice();
+    }
     const start = r.start, len = r.len, depth = r.depth; r.d = depth - ov;
     // 0.63.93: a top placed by hand on an island line runs back over the back panel too, unless it was set off the wall.
     if (!(+g.out > 0)) { const ib = islandTopBack(r); if (ib) { const x = r3(ib + (has(g, 'ovB') ? Math.max(0, +g.ovB || 0) : ov)); r.back = -x; r.depth = r3(depth + x); r.backPanel = ib; } }
