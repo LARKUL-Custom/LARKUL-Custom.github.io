@@ -476,15 +476,17 @@ function faceFronts(c, p) {
   const fixed = rows.reduce((a, r) => a + (r.h === '*' ? 0 : (+r.h || 0)), 0);
   const stars = rows.filter(r => r.h === '*').length;
   const avail = (zt - zb) - gap * Math.max(0, rows.length - 1);
-  const starH = stars ? Math.max(0, (avail - fixed) / stars) : 0;
+  // The automatic rows share what is left, each on a 1/16" (share16, core.js).
+  const starHs = share16(avail - fixed, stars, p.frontStep); let si = 0;
+  const rowH = rows.map(r => r.h === '*' ? starHs[si++] : (+r.h || 0));
   const out = []; let z = zt;
   if (angledCorner(c)) {
-    const zs = rows.map(r => { const h = r.h === '*' ? starH : (+r.h || 0), z1 = z; z = z1 - h - gap; return [z1 - h, z1]; });
+    const zs = rows.map((r, ri) => { const h = rowH[ri], z1 = z; z = z1 - h - gap; return [z1 - h, z1]; });
     return Object.assign(cornerFronts(c, p, rows, zs), { overfull: fixed > avail + 0.001 });
   }
   const rowZ = {}, topRow = rows.findIndex(r => r.type !== 'open');
   rows.forEach((r, ri) => {
-    const h = r.h === '*' ? starH : (+r.h || 0), z1 = z, z0 = z - h;
+    const h = rowH[ri], z1 = z, z0 = z - h;
     rowZ[ri] = [z0, z1];
     // 0.63.0: a row split side by side into sections, each its own front (or a stack of them), like Mozaik's face splits.
     const cols = !bw ? rowCols(c, r) : null;
@@ -658,16 +660,16 @@ function rowCols(c, r) {
   return r.cols;
 }
 // Sizes along one direction: numbers stay, '*' share what is left. Returns the sizes and whether they overflow.
-function secSizes(list, span, gap) {
+function secSizes(list, span, gap, step) {
   const fixed = list.reduce((a, q) => a + (q === '*' || q === '' || q === undefined ? 0 : (+q || 0)), 0), stars = list.filter(q => q === '*' || q === '' || q === undefined).length;
-  const avail = span - gap * Math.max(0, list.length - 1), sh = stars ? Math.max(0, (avail - fixed) / stars) : 0;
-  return { sizes: list.map(q => q === '*' || q === '' || q === undefined ? sh : (+q || 0)), over: fixed > avail + 0.001 };
+  const avail = span - gap * Math.max(0, list.length - 1), sh = share16(avail - fixed, stars, step); let si = 0;
+  return { sizes: list.map(q => q === '*' || q === '' || q === undefined ? sh[si++] : (+q || 0)), over: fixed > avail + 0.001 };
 }
 function colFronts(c, p, r, ri, cols, xl, xr, z0, z1, gap, out, topRow, apWrap) {
   // 0.63.25: a Mozaik face keeps Mozaik's own space between its columns (r.colGap, 1" on the Ryan Servro vanity) and
   // between the fronts of a column (col.vgap).
   const cg = isFinite(r.colGap) ? +r.colGap : gap;
-  const ws = secSizes(cols.map(q => q.w), xr - xl, cg); if (ws.over) out.overfull = true;
+  const ws = secSizes(cols.map(q => q.w), xr - xl, cg, p.frontStep); if (ws.over) out.overfull = true;
   const nc = cols.length; let x = xl;
   const xs = ws.sizes.map(w => { const a = x; x = a + w + cg; return [a, a + w]; });
   cols.forEach((col, j) => {
@@ -676,7 +678,7 @@ function colFronts(c, p, r, ri, cols, xl, xr, z0, z1, gap, out, topRow, apWrap) 
     if (apWrap && col.apron) { apronFill(out, apWrap, x0, x1, z0, z1, gap); return; }
     const leaves = Array.isArray(col.rows) && col.rows.length > 1 ? col.rows : [col];
     const vg = isFinite(col.vgap) ? +col.vgap : gap;
-    const hs = secSizes(leaves.map(q => q === col ? '*' : q.h), z1 - z0, vg); if (hs.over) out.overfull = true;
+    const hs = secSizes(leaves.map(q => q === col ? '*' : q.h), z1 - z0, vg, p.frontStep); if (hs.over) out.overfull = true;
     let zz = z1;
     leaves.forEach((lf, k) => {
       const lz1 = zz, lz0 = zz - hs.sizes[k]; zz = lz0 - vg;
@@ -1132,6 +1134,13 @@ function framePolys(ds, lay, fw, fh) {
 const boughtFrame = ds => !!ds && ds.type !== 'slab' && (ds.source === 'buyout' || !!ds.bwBuy || (typeof makerFor === 'function' && makerFor(ds).kind !== 'shop'));
 const fivePieceLook = ds => !!ds && ds.type !== 'slab' && !onePieceFrame(ds);
 const onePieceFrame = ds => !!ds && (cncFramed(ds) || ds.type === 'fivepiece') && !boughtFrame(ds);
+// 0.64.754: a cabinet's fronts in Grain match order (c.grainMatch 'v' top down then left to right, 'h' left to right then
+// top down); corner faces and open sections aren't on the flat face, so they are left out. [] when the cabinet isn't matched.
+function grainOrder(c, fronts) {
+  if (!c || (c.grainMatch !== 'v' && c.grainMatch !== 'h')) return [];
+  const fs = fronts.filter(f => f.type !== 'open' && !f.face), h = c.grainMatch === 'h';
+  return fs.length > 1 ? fs.slice().sort((a, b) => h ? (a.x0 - b.x0) || (b.z1 - a.z1) : (b.z1 - a.z1) || (a.x0 - b.x0)) : [];
+}
 // 0.64.207 (Ayden 2026-12-04: "shaker jobs get a slab drawer by default"): on a 5 piece style the narrow top drawer
 // front (10" or less, nothing but drawers below it, the top front of its cabinet) is a slab in the same finish. A top drawer
 // style picked on the door template (or the job's Top drawer front) wins, and so does a style picked on the opening.
@@ -2320,6 +2329,8 @@ function buildParts(c) {
   // Pocket doors (pocket.js): their hinges go on the pocket system, not on the cabinet side.
   const pk = typeof pocketInfo === 'function' ? pocketInfo(c, p, fronts, t, zIn0, zIn1) : null;
 
+  // 0.64.754 Grain match (Face tab): the fronts cut from one panel, in the order they sit (top down, or left to right).
+  const gmOrd = grainOrder(c, fronts);
   const frontPart = (label, f) => {
     const hg = (f.face && cornerHingeHw(c, f)) || hgAll; // a corner door can take its own hinge
     const fh = f.z1 - f.z0, fw = f.x1 - f.x0, isDoor = f.type === 'door';
@@ -2497,6 +2508,8 @@ function buildParts(c) {
       });
       if (framed) { const nIn = lay.fields.filter(fl => isInlay(fl.pt)).length; if (nIn) addB('Glass retainer clips', 8 * nIn); }
       const fp = part(label, dm, fh, fw, { kind: label === 'Drawer front' ? 'drawerFront' : 'door', ops });
+      // 0.64.754: a grain-matched cabinet's fronts say their place on the one panel they are cut from (grainOrder).
+      const go = gmOrd.indexOf(f); if (go >= 0) fp.comment = `Grain match ${c.grainMatch === 'h' ? 'horizontal' : 'vertical'}: ${go + 1} of ${gmOrd.length} ${c.grainMatch === 'h' ? 'left to right' : 'top down'}, cut in order from one panel`;
       // CNC Cutlist cuts the recess and edges of a made door with its own panel tool group.
       // 0.64.75: only when it shows its frame; a front too small for one is a slab and gets no frame cuts.
       if (ds.cncGroup && framed) fp.cncGroup = ds.cncGroup;

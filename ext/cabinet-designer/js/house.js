@@ -298,7 +298,7 @@ function houseSize(id = S.roomId) { return houseOf(id).length; }
 const HOUSE_CL = new Map();
 function houseCut3(v) {
   if (typeof roomViewer === 'undefined' || v !== roomViewer) return;
-  // 0.64.696: the spare-moment stand-in (preload.js roomStandIn3) keeps its copies apart, so getting the house ready
+  // 0.64.696: a view with its own copies (v.houseCl) keeps them apart from the shared ones, so getting a house ready
   // never lets go of the copies the view is drawing.
   const CL = v.houseCl || HOUSE_CL, keep = new Set();
   const done = () => { CL.forEach((k, m) => { if (!keep.has(m)) { k.forEach(c => c.dispose && c.dispose()); CL.delete(m); } }); };

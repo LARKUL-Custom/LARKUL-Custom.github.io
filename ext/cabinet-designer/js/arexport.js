@@ -99,6 +99,8 @@ function arSelect(v, ids, fixtIds, all) {
       const u = a.userData || {};
       if (u.land || u.wall || u.cut || u.isCeil || u.floorIn || u.seal || u.hlEdge || u.doorLeaf || u.winSky || u.hw || u.walkOn) return true;
       if (['lights', 'labels', 'ops', 'fasteners', 'hardware', 'drawerBox', 'floor'].includes(u.layer)) return true;
+      // 0.64.746: a ghost option that is off, or the job's pieces an option that is on stands in for.
+      if ((u.gpl || u.gplSub) && a.visible === false) return true;
     }
     const f = x.userData.fixtId && typeof fixtById === 'function' && fixtById(x.userData.fixtId);
     return arWallFixt(f);

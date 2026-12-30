@@ -218,7 +218,7 @@ function wxUserData(o) {
   // 0.64.528: ghost options (gpl, ghostplans.js) too, so the file's Walk bar shows or hides each one.
   // 0.64.57: ceiling cans (puck, k0: they ease off as daylight comes up, and Lights off reaches them) and the window sky
   // lights (winSky, winBounce) keep their notes, as in the app.
-  ['noBounds', 'cut', 'layer', 'fixtId', 'wall', 'land', 'noAO', 'wallDetail', 'room', 'hw', 'hwHide', 'puck', 'k0', 'winSky', 'winBounce', 'walkOn', 'doorBlack', 'lg', 'lgName', 'gpl', 'gplSub', 'shadeGlow', 'shKind', 'bounceRoom', 'panoSun'].forEach(k => { if (u[k] !== undefined && typeof u[k] !== 'object') out[k] = u[k]; });
+  ['noBounds', 'cut', 'layer', 'fixtId', 'wall', 'land', 'noAO', 'wallDetail', 'room', 'hw', 'hwHide', 'puck', 'k0', 'winSky', 'winBounce', 'walkOn', 'doorBlack', 'lg', 'lgName', 'gpl', 'gplSub', 'gplSubOf', 'gplClash', 'gplWait', 'shadeGlow', 'shKind', 'bounceRoom', 'panoSun'].forEach(k => { if (u[k] !== undefined && typeof u[k] !== 'object') out[k] = u[k]; });
   // 0.64.21: hinge links and guide middle members follow their door or drawer (hwFollow) in the file too.
   if (u.hwLink) out.hwLink = u.hwLink; if (u.hwP) out.hwP = u.hwP; if (u.hwHalf) out.hwHalf = true;
   if (u.cabId) out.cabId = u.cabId;
@@ -259,7 +259,7 @@ function wxNode(o, ctx) {
   // "no shelves"): hardware, drawer boxes and insides of a shut cabinet (hwHide) are hidden by the 3D view while it is
   // shut (hwCull3, since 0.64.365; the insides since 0.64.454), so the room was packed without them and the file had
   // nothing to show when a cabinet opened. They go in: the file hides and shows them itself (walkHwCull).
-  if (o.visible === false && !o.userData.cut && !o.userData.hwHide && !o.userData.gplSub && !(o.isLight && o.userData.bounceRoom)) return null;
+  if (o.visible === false && !o.userData.cut && !o.userData.hwHide && !o.userData.gplSub && !o.userData.gpl && !(o.isLight && o.userData.bounceRoom)) return null;
   let j;
   if (o.isLight) { j = o.toJSON().object; delete j.children; }
   else {
@@ -278,7 +278,8 @@ function wxNode(o, ctx) {
   if (o.frustumCulled === false) j.frustumCulled = false;
   const ud = wxUserData(o); if (ud) j.userData = ud; else delete j.userData;
   // 0.64.595: the job's pieces a ghost option stands in for start hidden (the option starts shown); the Walk bar brings them back.
-  if (o.userData.gplSub) j.visible = false;
+  // 0.64.746: an option that starts off (it clashes with one that is on) is packed too, hidden, so the file can turn it on.
+  if ((o.userData.gplSub || o.userData.gpl) && !o.visible) j.visible = false;
   // 0.64.57: a spot light's aim (ceiling cans shine straight down, window sky lights into the room). The aim point is
   // not packed on its own, so the cans in the file all pointed at one spot on the floor.
   if (o.isSpotLight && o.target && o.target.parent === o.parent) j.userData = { ...(j.userData || {}), tgt: o.target.position.toArray() };
@@ -388,7 +389,7 @@ function wxWalkCss() {
 // (js/export3d.js) whole, the path tracer, and the Blender add-on, with WXD_SHIM answering the names they use.
 function wxPlayerCode(lib) {
   const dz = lib.photo ? [lib.photo, lib.ex3, wallPt.toString(), `const WXD_PT = ${JSON.stringify(lib.pt)};\nconst BLEND_ADDON = ${JSON.stringify(lib.addon || '')};\n${WXD_SHIM}`, ...(typeof wxdKit === 'function' ? [dkLab, dkPalette, dkNear, dkRoles, wxdKit].map(f => f.toString()) : [])] : [];
-  const fns = [Viewer3D, progExt3, progPrep3, progReady3, progGate3, progNext3, progBg3, texWarm3, shadowKeep3, hwCull3, lightRig3, lightRigOff3, keepLooks3, sunTurn, landSun, pocketMove, wg, roomViewDir, hwLinkSet, hwFollow, softMove].map(f => f.toString()).join('\n');
+  const fns = [Viewer3D, progExt3, progPrep3, progReady3, progLinkCheck3, progLinkLater3, progGate3, progNext3, progBg3, texWarm3, shadowKeep3, hwCull3, lightRig3, lightRigOff3, keepLooks3, sunTurn, landSun, pocketMove, wg, roomViewDir, hwLinkSet, hwFollow, softMove].map(f => f.toString()).join('\n');
   const consts = `const BEVEL3 = ${JSON.stringify(BEVEL3)};\nconst surfLate3 = new WeakMap(), surfOf3 = ${surfOf3.toString()};\nconst ease = ${ease.toString()};\nconst CASE = ${JSON.stringify(CASE)};\nconst fixtInner = ${fixtInner.toString()};\n${doorType.toString()}\n${doorHasLeaf.toString()}\nconst fixtList = () => S.fixtures || [];\nconst fixtById = id => fixtList().find(f => f.id === id);\n`;
   // 0.64.711: the code ends by telling the file's opener (WX_BOOT) it is ready; WX_BOOT starts it once the rooms are unpacked.
   return [lib.three, lib.orbit, lib.icons, WX_SHIM, lib.real, consts, fns, lib.walk, ...dz, wxPlayer.toString(), 'window.WXGO = function () { wxPlayer(WXDATA); }; if (window.WXREADY) window.WXREADY();'].join('\n;\n');

@@ -333,10 +333,13 @@ function walkWarmAll(v, done, prog) {
     let list = null;
     try { list = inRoom(id, () => warmPrep3(v)); } catch (e) { console.warn('walkWarmAll', e); }
     say();
-    const t0 = performance.now();
+    // 0.64.749: waits as long as the card keeps finishing looks (progReady3's caps: nothing more built for 15 s, 90 s in
+    // all). It drew after 8 s at most, and a draw of looks the card is still building holds up the whole app until they
+    // are built (Ayden's home PC builds Covered Bridge's big looks in seconds each).
+    const pw = list && list.length && typeof progReady3 === 'function' ? { list, t0: performance.now() } : null;
     const wait = () => {
       if (!live()) return fin();
-      if (list && list.length && typeof progReady3 === 'function') { v.progWait = { list, t0 }; if (!progReady3(v) && performance.now() - t0 < 8000) return next(wait); }
+      if (pw) { v.progWait = pw; if (!progReady3(v)) return next(wait); }
       try { inRoom(id, () => warm3d(v)); } catch (e) { console.warn('walkWarmAll', e); }
       say(); next(() => room(i + 1));
     };
@@ -347,7 +350,7 @@ function walkWarmAll(v, done, prog) {
 }
 // Hands every look the room needs (as warm3d shows it: nothing culled, hidden hardware shown) to the card to build side
 // by side. The programs being built, or null where the card can't (then warm3d builds them as before). any: hand them
-// over even then (the spare-moment warm-up of other rooms, preload.js roomsWarm3, has no draw after it).
+// over even then.
 function warmPrep3(v, any) {
   if (typeof progPrep3 !== 'function' || typeof progExt3 !== 'function' || (!any && !progExt3(v.renderer))) return null;
   const shown = [];
@@ -663,6 +666,8 @@ function walkStart() {
   WALK.prW = v.renderer.getPixelRatio(); WALK.resOn = 0; WALK.q = null;
   v.renderer.shadowMap.autoUpdate = false; v.renderer.shadowMap.needsUpdate = true;
   WALK.on = true; v.walk = true; WALK.keys = {}; WALK.stick = null; WALK.solids = null; WALK.vx = WALK.vz = WALK.turnV = 0;
+  // 0.64.746: the ghost options start as the drawing has them on (of two that clash, one).
+  walkGplSeed(v);
   walkFov(v);
   WALK.crouch = false; WALK.eyeY = WALK.eye; WALK.fy = WALK.fyS = 0;
   // 0.64.191: the walk starts with the room's lights as the 3D view's Light pick has them (Lights off/on is for the walk).
@@ -693,8 +698,8 @@ function walkStop() {
   walkPlanOff(v);
   { const off = typeof lightsOffNow === 'function' && lightsOffNow() && !!v.real; WALK.dark = false; walkLights(v, off); v.requestRender(); }
   walkRoomsOff(v); walkUnbatch(v.root); v.hwc = null; walkHwShow(); walkResOff(v); walkShadowsOff(v);
-  // 0.64.528: ghost options hidden for the walk show again (as the drawing has them).
-  if (WALK.gplOff) { WALK.gplOff = {}; walkGplApply(v); }
+  // 0.64.528: ghost options hidden for the walk show again (as the drawing has them: 0.64.746 walkGplSeed).
+  if (WALK.gplOff) { walkGplSeed(v); walkGplApply(v); }
   walkUI(v, false);
   v.renderer.shadowMap.autoUpdate = true; v.renderer.shadowMap.needsUpdate = true;
   if (WALK.pr0 > 1) { v.renderer.setPixelRatio(WALK.pr0); v.resize(); } WALK.pr0 = 0;
@@ -2018,19 +2023,46 @@ function walkGplList() {
   v.root.traverse(o => { const k = o.userData && o.userData.gpl; if (k) out.add(k); });
   return [...out].map(k => ({ k, off: !!(WALK.gplOff && WALK.gplOff[k]) }));
 }
+// 0.64.746: which options are on when the drawing (or a walk file) opens: of two that clash, the one the drawing has on
+// (ghostplans.js gplScene3 marks the others userData.gplWait). Every walk starts that way.
+function walkGplSeed(v) {
+  const off = {}; if (v && v.root) v.root.traverse(o => { const u = o.userData || {}; if (u.gpl && u.gplWait) off[u.gpl] = true; });
+  WALK.gplOff = off;
+}
+// The options that can't be on with option k (they would stand in the same place): from every room's groups, both ways.
+function walkGplClash(v, k) {
+  const out = new Set(); if (!v || !v.root) return out;
+  v.root.traverse(o => { const u = o.userData || {}; if (!u.gpl || !u.gplClash) return; const l = String(u.gplClash).split(',').map(t => t.trim()).filter(Boolean); if (u.gpl === k) l.forEach(x => out.add(x)); else if (l.includes(k)) out.add(u.gpl); });
+  out.delete(k); return out;
+}
+// Shown or hidden as the options are on or off: an option's own group while it is on, the job's pieces it stands in for
+// (userData.gplSub, ghostplans.js gplScene3) while every option they give way to (gplSubOf) is off. 3D uses it too.
+function gplGroupVis(root, isOff) {
+  let n = 0; if (!root) return 0;
+  root.traverse(o => {
+    const u = o.userData || {}; if (!u.gpl && !u.gplSub) return;
+    const vis = u.gpl ? !isOff(u.gpl) : String(u.gplSubOf || u.gplSub).split(',').every(k => isOff(k.trim()));
+    if (o.visible !== vis) { o.visible = vis; n++; }
+  });
+  return n;
+}
 function walkGplApply(v) {
-  if (!v || !v.root) return; let n = 0;
-  // 0.64.595: the job's pieces an option stands in for (userData.gplSub, ghostplans.js gplScene3) show while it is switched off.
-  v.root.traverse(o => { const u = o.userData || {}, k = u.gpl || u.gplSub; if (!k) return; const off = !!(WALK.gplOff && WALK.gplOff[k]), vis = u.gpl ? !off : off; if (o.visible !== vis) { o.visible = vis; n++; } });
+  if (!v || !v.root) return;
+  const n = gplGroupVis(v.root, k => !!(WALK.gplOff && WALK.gplOff[k]));
   if (n && WALK.on && typeof walkSolids === 'function') walkSolids(v);
   // 0.64.635: what casts the baked shadows changed: baked again.
   if (n && WALK.on && typeof bakeSync === 'function') bakeSync(v, !!WALK.darkOn);
   if (n) v.requestRender();
 }
 function walkGplToggle(v, k) {
-  WALK.gplOff = { ...(WALK.gplOff || {}) }; if (WALK.gplOff[k]) delete WALK.gplOff[k]; else WALK.gplOff[k] = true;
+  WALK.gplOff = { ...(WALK.gplOff || {}) }; const went = [];
+  if (WALK.gplOff[k]) {
+    delete WALK.gplOff[k];
+    // 0.64.746 (Ayden 2026-12-29: "turns off other ghost when that one is on so things dont overlap").
+    walkGplClash(v, k).forEach(x => { if (!WALK.gplOff[x]) { WALK.gplOff[x] = true; went.push(x); } });
+  } else WALK.gplOff[k] = true;
   walkGroupBtns(); walkGplApply(v); if (typeof clearDoorLimits === 'function') clearDoorLimits();
-  walkNote(k + (WALK.gplOff[k] ? ' hidden' : ' shown'));
+  walkNote(k + (WALK.gplOff[k] ? ' hidden' : ' shown') + (went.length ? ' (' + went.join(', ') + ' hidden)' : ''));
 }
 // Flip a switch from the Walk bar: in the app the job's (saved, undo), in a walk file only for this look.
 function walkLgToggle(v, k) {

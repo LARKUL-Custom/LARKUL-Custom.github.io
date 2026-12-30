@@ -74,12 +74,24 @@ function texPatterns(list) {
     if (p && p.parentNode !== defs) p = null;
     // 0.64.58 (Ayden 2026-11-30: "the texture is roughly cut in half and looks odd"): the picture is mirrored at each repeat
     // (bookmatched, like the 3D view), so a small or uneven photo never shows a hard seam: a 2k tile of four flipped copies.
-    if (!p) { p = document.createElementNS(MORPH_SVG, 'pattern'); p.id = id; p.setAttribute('patternUnits', 'userSpaceOnUse'); p.innerHTML = '<image preserveAspectRatio="none"/>'.repeat(4); defs.appendChild(p); }
-    const ims = [...p.children];
-    if (p.getAttribute('width') !== String(2 * k)) {
-      p.setAttribute('width', 2 * k); p.setAttribute('height', 2 * k);
+    // 0.64.754 (Ayden 2026-12-30, Face tab: "there are some strange lines in this grain look?"): two causes of the thin light
+    // lines where the copies meet (k in from the tile's corner). (1) The copies met edge to edge, so the screen pixel on each
+    // seam was only partly covered by each and the white behind showed through: each copy now runs a hair (e) past its
+    // inside seams, under or over the next. (2) Many wood photos have a lighter row of pixels on an edge, and bookmatching
+    // puts two of them side by side: each copy now leaves off the picture's outer 1% (the viewBox crop; a 340 px photo's 3 edge pixels), so its edge row
+    // never shows. Both scale the picture by about 2%, which doesn't show; the 3D view and print use the same patterns.
+    const E = 0.01, e = Math.max(0.05, k * 0.004), ver = `${k}|${e}|${E}`;
+    if (!p || p.dataset.ver === undefined) {
+      if (p) p.remove();
+      p = document.createElementNS(MORPH_SVG, 'pattern'); p.id = id; p.setAttribute('patternUnits', 'userSpaceOnUse');
+      p.innerHTML = `<g><svg viewBox="${E} ${E} ${1 - 2 * E} ${1 - 2 * E}" preserveAspectRatio="none" overflow="hidden"><image width="1" height="1" preserveAspectRatio="none"/></svg></g>`.repeat(4);
+      p.dataset.ver = ''; defs.appendChild(p);
+    }
+    const ims = [...p.querySelectorAll('image')];
+    if (p.dataset.ver !== ver) {
+      p.setAttribute('width', 2 * k); p.setAttribute('height', 2 * k); p.dataset.ver = ver;
       const tf = ['', `translate(${2 * k},0) scale(-1,1)`, `translate(0,${2 * k}) scale(1,-1)`, `translate(${2 * k},${2 * k}) scale(-1,-1)`];
-      ims.forEach((im, i) => { im.setAttribute('width', k); im.setAttribute('height', k); if (tf[i]) im.setAttribute('transform', tf[i]); else im.removeAttribute('transform'); });
+      [...p.children].forEach((g, i) => { const sv = g.firstChild; sv.setAttribute('width', k + e); sv.setAttribute('height', k + e); if (tf[i]) g.setAttribute('transform', tf[i]); else g.removeAttribute('transform'); });
     }
     ims.forEach(im => { if (im.getAttribute('href') !== href) im.setAttribute('href', href); });
     // 0.64.45: the same picture turned a quarter, for grain running across (door rails).

@@ -126,17 +126,12 @@ const modelReady = key => !!(modelGeo[key] && !modelGeo[key].then && !modelGeo[k
 let printedListP = null;
 const printedList = () => printedListP || (printedListP = fetch('models/printed/printed.json').then(r => r.ok ? r.json() : null).then(j => new Set((j && j.files) || [])).catch(() => new Set()));
 function modelLoad(key) {
-  // 0.64.506: a model asked for by the spare-moment warm-up of another room (preload.js roomsWarm3) doesn't rebuild the
-  // room on screen when it comes in, unless that room asks for it too in the meantime.
-  const RQ = typeof RW3 === 'object' ? RW3 : null;
   if (!key) return;
-  if (modelGeo[key]) { if (RQ && !RQ.busy) RQ.quiet.delete(key); return; }
-  if (RQ && RQ.busy) RQ.quiet.add(key);
+  if (modelGeo[key]) return;
   const got = g => {
     modelGeo[key] = g || { missing: true };
-    const quiet = RQ && RQ.quiet.delete(key);
     if (g) {
-      if (!quiet && typeof roomViewer !== 'undefined' && roomViewer && (typeof room3dShown === 'function' ? room3dShown() : ui.viewMode === '3d')) (typeof rebuild3dSoon === 'function' ? rebuild3dSoon : buildRoom3D)();
+      if (typeof roomViewer !== 'undefined' && roomViewer && (typeof room3dShown === 'function' ? room3dShown() : ui.viewMode === '3d')) (typeof rebuild3dSoon === 'function' ? rebuild3dSoon : buildRoom3D)();
       for (const k in peekPics) if (k.startsWith('fixt|')) delete peekPics[k];
       const el = document.getElementById('libpeek'); if (el && ui.libPeek) el.innerHTML = libPeekHTML(ui.libPeek);
     }

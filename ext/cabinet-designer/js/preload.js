@@ -181,6 +181,10 @@ function progReady3(v) {
   const built = ext ? w.list.filter(p => !p.program || gl.getProgramParameter(p.program, ext.COMPLETION_STATUS_KHR)).length : w.list.length;
   if (built !== w.n) { w.n = built; w.tn = now; }
   const done = !ext || built === w.list.length || now - (w.tn || w.t0) > 15000 || now - w.t0 > 90000;
+  // 0.64.749 (Ayden's home PC, RTX 5060 Ti: progReady3 itself held the app 3-10 s): the browser keeps the looks handed
+  // over in its own queue until something sends it on, and nothing did while the picture waited (no frame is drawn),
+  // so the card hadn't started them; the check below then sent them and waited for the whole build. Sent on at once.
+  if (ext && !done) gl.flush();
   // 0.64.741: a background step (progBg3) never holds a frame and shows no note.
   if (w.bg && !done) return true;
   const el = r.domElement && r.domElement.parentElement, note = el && el.querySelector(':scope > .prog-note');
@@ -193,8 +197,22 @@ function progReady3(v) {
   if (!done) return false;
   v.progWait = null;
   // The error report three.js gives when it builds a look itself (checkShaderErrors), for the looks built here.
-  w.list.forEach(p => { try { if (p.program && gl.getProgramParameter(p.program, gl.LINK_STATUS) === false) console.error('THREE.WebGLProgram: Shader Error - ' + gl.getProgramInfoLog(p.program)); } catch (_) {} });
+  // 0.64.749: only for looks the card has finished (asking about one still being built waits for it, the app stopped);
+  // the rest are looked at once they are done (progLinkLater3).
+  const later = [];
+  w.list.forEach(p => { try { if (!p.program) return; if (ext && !gl.getProgramParameter(p.program, ext.COMPLETION_STATUS_KHR)) { later.push(p); return; } progLinkCheck3(gl, p.program); } catch (_) {} });
+  if (later.length) progLinkLater3(gl, ext, later);
   return true;
+}
+function progLinkCheck3(gl, pr) {
+  if (gl.getProgramParameter(pr, gl.LINK_STATUS) === false) console.error('THREE.WebGLProgram: Shader Error - ' + gl.getProgramInfoLog(pr));
+}
+function progLinkLater3(gl, ext, list) {
+  setTimeout(() => {
+    const left = [];
+    list.forEach(p => { try { if (!p.program || gl.isContextLost()) return; if (!gl.getProgramParameter(p.program, ext.COMPLETION_STATUS_KHR)) left.push(p); else progLinkCheck3(gl, p.program); } catch (_) {} });
+    if (left.length) progLinkLater3(gl, ext, left);
+  }, 500);
 }
 // Called at the top of Viewer3D.draw for a frame: false = keep the picture on screen and try again next frame.
 // 0.64.741 (Ayden 2026-12-29: "Let's fix it a little then and adjust what loads in what priority and in steps"): clicking
@@ -207,7 +225,6 @@ function progReady3(v) {
 //   3. the rest of the room's looks (off screen, hidden inside cabinets), 4 at a time in the background, a pause between,
 //      while the picture stays live; turning the camera onto a part whose look isn't handed over yet hands it over first;
 //   4. then the room's whole-room draw behind the scenes (warmSoon: pictures, shadows, shade), as before;
-//   5. then other rooms, only while the floor plan or elevation is up (roomsWarm3), as before.
 // The finished picture is the same: only the order and the size of each step changed. A card that can't build looks side
 // by side gets every new look in one go as before (it builds them on the spot either way).
 function progGate3(v) {
@@ -421,227 +438,10 @@ function canvasRefresh3(cv) {
   if (typeof viewers !== 'undefined') viewers.forEach(v => { if (v && v.scene) v.scene.traverse(o => { if (o.material) [].concat(o.material).forEach(hit); }); if (v && v.requestRender) v.requestRender(); });
 }
 
-/* ---------- 0.64.506: the other rooms got ready in spare moments ----------
-   Ayden 2026-12-16: "while other rooms are the focus we can subtly load other rooms at a very low rate to not affect
-   performance so when we swap room for the first time in realistic mode it doesnt stop for a little", and "while im just
-   sitting in floor plan before i even click 3d can you load the realistic view". A room seen for the first time in
-   Realistic still waited on what only that room has: its models and pictures came in after it was drawn (so it was built
-   twice), its pictures went to the card, and its first build filled the caches (Covered Bridge scullery: 2 builds and 1.0 s
-   of building, 21 pictures sent; the second visit 1 build, 0.08 s, 2 pictures).
-   Now, in spare moments (no click, key, wheel or drag for 1.5 s, nothing loading, no frame waiting, no walk, print or walk
-   file), one room at a time is built into a stand-in that shares the 3D view's card but has its own scene, out of sight:
-   its models and pictures are read in, then it is built again with them, its looks are handed to the card (the same
-   lights as the view, lightRig3) and its pictures sent a few a frame (texWarm3); then the stand-in is let go. Opening the
-   room later builds it once from warm caches with nothing new to read, build or send. With the 3D view not up (floor plan,
-   elevation), the room you're in goes first. Each room once per job and look; nothing here changes what is drawn. */
-const RW3 = { t: 0, input: 0, done: new Set(), job: null, busy: false, quiet: new Set(), run: null };
-(function () {
-  if (typeof addEventListener !== 'function') return;
-  const mark = e => { if (e.type !== 'pointermove' || e.buttons) RW3.input = performance.now(); };
-  ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchstart'].forEach(k => addEventListener(k, mark, { capture: true, passive: true }));
-})();
-// What the warm-up is for: the Realistic look as the 3D view would show it (plain 3D and hidden line are quick already).
-function roomsWarmKey() {
-  if (typeof ui !== 'object' || !ui.render3d || ui.hidden3d) return null;
-  return [JSON.stringify(ui.layers || {}), ui.wallOp, !!ui.cutaway, typeof steadyNow === 'function' && steadyNow() ? 's' : ''].join('|');
-}
-// Asked for after every 3D build and every redraw of the room page; the timer starts again each time (so it waits while
-// you work).
-function roomsWarmSoon(ms = 1500) {
-  if (typeof THREE !== 'object' || typeof buildRoomScene !== 'function') return;
-  clearTimeout(RW3.t); RW3.t = setTimeout(roomsWarmTick, ms);
-}
-// Nothing else is going on.
-function roomsWarmFree(v) {
-  if (performance.now() - RW3.input < 1500 || document.hidden || loadsBusy()) return false;
-  if (typeof WALK === 'object' && (WALK.on || WALK.pending || WALK.warming)) return false;
-  if ((typeof WX === 'object' && WX.busy)) return false;
-  // 0.64.742: nothing built ahead while Blender renders on this PC (export3d.js BLEND.away).
-  if (typeof BLEND === 'object' && BLEND.away) return false;
-  if (v && (v.raf || v.progWait || v.progMore || v.lost)) return false;
-  // The room on screen comes first: its own warm-up (warmSoon) is done.
-  if (v && ui.viewMode === '3d' && v.real && v.root.children[0] && v.warmed !== v.root.children[0]) return false;
-  return true;
-}
-function roomsWarmTick() {
-  RW3.t = 0;
-  if (RW3.run) return;
-  const key = roomsWarmKey(); if (!key || typeof S !== 'object' || !S.rooms || ui.tab !== 'room') return;
-  if (RW3.job !== S.job) { RW3.job = S.job; RW3.done.clear(); }
-  const shown = ui.viewMode === '3d' || (typeof pop3On === 'function' && pop3On());
-  // 0.64.732: with the 3D view up the warm-up waits: the card building other rooms' looks (each with every light of the
-  // house) competes with the view being turned. It runs while the floor plan or elevation is up (Ayden 2026-12-16: "while
-  // im just sitting in floor plan before i even click 3d can you load the realistic view").
-  if (shown) return;
-  // 0.64.696 (Ayden 2026-12-23: "swapping to joined house is still so slow"): the Joined house (room menu) is got ready
-  // too, right after the room you're in. It has every room's lights at once (Argyle: 24 plain spots where a room has at
-  // most 16) and the other rooms cut where they reach into the open one (looks with cut planes), so every look of the
-  // house was built again the first time it was picked (Argyle 31 shaders, all while the screen stood still).
-  // A house is warmed from the room it is picked from (the open room when it is in it): that room is its frame.
-  const HS = typeof houseList === 'function' ? houseList() : [];
-  const frameOf = h => h.rooms.some(r => r.id === S.roomId) ? S.roomId : h.id;
-  const inHouse = !!(ui.house3d && HS.some(h => h.rooms.some(r => r.id === S.roomId)));
-  const tag = (id, house) => (house ? 'H:' : '') + id + '|' + key;
-  // The room (or house) you're in is ready once the 3D view has drawn it; with no 3D up it is warmed first.
-  if (shown) RW3.done.add(tag(inHouse ? '' + (HS.find(h => h.rooms.some(r => r.id === S.roomId)) || {}).id : S.roomId, inHouse));
-  const one = r => r && (r.walls || []).length ? [{ id: r.id, house: false, tag: tag(r.id, false) }] : [];
-  const mine = HS.filter(h => h.rooms.some(r => r.id === S.roomId)), others = HS.filter(h => !mine.includes(h));
-  const houses = hs => hs.map(h => ({ id: frameOf(h), house: true, tag: tag(h.id, true) }));
-  const todo = [...one(S.rooms.find(r => r.id === S.roomId)), ...houses(mine), ...S.rooms.flatMap(one), ...houses(others)].filter(t => !RW3.done.has(t.tag));
-  if (!todo.length) return;
-  if (typeof ensureRoomViewer === 'function') ensureRoomViewer();
-  const v = roomViewer; if (!v || !v.ok) return;
-  // 0.64.732: a card that can't build looks side by side would build the warm-up's looks one after another, holding up
-  // the app in what were meant to be spare moments: no warm-up there (each room builds its looks when it is shown).
-  if (!progExt3(v.renderer)) return;
-  if (!roomsWarmFree(v)) return roomsWarmSoon(1000);
-  const { id, house } = todo[0];
-  RW3.run = { id, key, v, tag: todo[0].tag };
-  const idle = f => (typeof requestIdleCallback === 'function' ? requestIdleCallback(f, { timeout: 4000 }) : setTimeout(f, 50));
-  // Each step waits for a spare moment; anything else starting in between puts the room back for later.
-  const step = (f, ms = 0) => setTimeout(() => idle(() => {
-    const r = RW3.run; if (!r || r.id !== id) return;
-    if (roomViewer !== v || roomsWarmKey() !== key || RW3.job !== S.job || !roomById(id)) return roomsWarmEnd(false);
-    if (!roomsWarmFree(v)) return step(f, 800);
-    try { f(); } catch (e) { console.warn('roomsWarm3', e); roomsWarmEnd(true); }
-  }), ms);
-  // 1: built once so its models and pictures start coming in. 2: once they're in, built again and got ready.
-  // 3: the looks with cut planes, which only a draw builds (clipWarm3), a few in each spare moment.
-  step(() => { roomStandInOff3(roomStandIn3(v, id, false, house), v); step(() => {
-    const w = roomStandIn3(v, id, true, house);
-    const t0 = performance.now(), list = RW3.run.list || [];
-    // One wait for the whole list (progReady3 counts what got built on it), quiet: it is not the view's own.
-    const pw = Object.assign(Object.create(w), { progWait: { list, t0 }, progQuiet: true });
-    const sent = () => { roomStandInOff3(w, v); roomsWarmEnd(true); };
-    // 0.64.732: the cut looks (clipWarm3) are no longer built here. Only a draw builds them, and a draw holds up the whole
-    // app until the card is done; with every light of the joined house in them (Covered Bridge ~97 KB each) that was a
-    // stop of seconds in what was meant to be a spare moment (Ayden 2026-12-28: "i cant spin the camera after i just did
-    // it"). They are built when the house is shown, as before 0.64.696.
-    const cut = () => texWarm3(w, sent);
-    const wait = () => {
-      const p = RW3.run; if (!p || p.id !== id) return roomStandInOff3(w, v);
-      if (list.length && !progReady3(pw)) return setTimeout(wait, 100);
-      cut();
-    };
-    wait();
-  }, 300); });
-}
-function roomsWarmEnd(ok) {
-  const r = RW3.run; RW3.run = null; if (!r) return;
-  if (ok) RW3.done.add(r.tag);
-  roomsWarmSoon(ok ? 800 : 1500);
-}
-// Builds room id into a stand-in of the 3D view v: the same card (renderer), its own scene and lights, nothing drawn.
-// ready: also hand its looks to the card. house: build the Joined house framed on room id (0.64.696), else room id alone.
-// Everything the build sets for the view itself (which room is open, the house layout, the lights shared out, its cut
-// copies of looks) is put back as it was.
-function roomStandIn3(v, id, ready, house) {
-  const w = Object.create(v);
-  Object.assign(w, { real: false, fitted: true, walk: false, raf: 0, progWait: null, progMore: false, progBgT: 0, progProxy: null, progDirty: false, houseBuilt: false, houseCut: false, houseCl: new Map(), beforeDraw: null, wallCuts: {}, hwc: null, warmed: null, mirT: 0 });
-  w.requestRender = () => {}; w.look = () => {};
-  // The view's lights as it draws them: the same high-water counts (lightRig3), so the looks match.
-  if (!v.rig) v.rig = { grp: new THREE.Group(), pads: {}, hi: [{}, {}], used: {} };
-  w.rig = { grp: new THREE.Group(), pads: {}, hi: v.rig.hi, used: {} };
-  // The view already Realistic: the stand-in takes the look without marking the shared materials for a rebuild.
-  w.setReal = function (on) { if (v.real === on) this.realLook(on); else Viewer3D.prototype.setReal.call(this, on); };
-  w.initScene();
-  const r = v.renderer, keepR = [r.shadowMap.enabled, r.shadowMap.type, r.shadowMap.autoUpdate, r.shadowMap.needsUpdate, r.toneMapping, r.toneMappingExposure, r.localClippingEnabled];
-  const keep = { room: S.roomId, R3, rv: roomViewer, h3: ui.house3d, house: typeof HOUSE3 === 'object' ? { ...HOUSE3 } : null, ceil: typeof AUTO_CEIL === 'object' ? AUTO_CEIL.n : 0, autoN: typeof WALK === 'object' ? WALK.autoN : 0 };
-  RW3.busy = true;
-  try {
-    S.roomId = id; R3 = true; roomViewer = w; ui.house3d = !!house;
-    const hi0 = JSON.stringify(v.rig.hi);
-    buildRoomScene(w);
-    if (ready) {
-      const list = typeof warmPrep3 === 'function' ? warmPrep3(w, true) : null;
-      if (typeof keepLooks3 === 'function') keepLooks3(w);
-      if (RW3.run) RW3.run.list = list || [];
-      // A room with more lights of a kind than the view has drawn raised the view's light layout: the view hands its own
-      // looks for it to the card now, while nothing is going on (lightRig3 marks it), not on the next turn of the camera.
-      if (JSON.stringify(v.rig.hi) !== hi0) setTimeout(() => v.requestRender(), 0);
-    }
-  } finally {
-    RW3.busy = false;
-    S.roomId = keep.room; R3 = keep.R3; roomViewer = keep.rv; ui.house3d = keep.h3;
-    if (keep.house) Object.assign(HOUSE3, keep.house);
-    if (typeof AUTO_CEIL === 'object') AUTO_CEIL.n = keep.ceil;
-    if (typeof WALK === 'object') WALK.autoN = keep.autoN;
-    [r.shadowMap.enabled, r.shadowMap.type, r.shadowMap.autoUpdate, r.shadowMap.needsUpdate, r.toneMapping, r.toneMappingExposure, r.localClippingEnabled] = keepR;
-  }
-  return w;
-}
-// Lets the stand-in go: its own pieces' buffers are freed; anything it shares with the view (a kept piece) stays.
-function roomStandInOff3(w, v) {
-  const live = new Set(); v.scene.traverse(o => { if (o.geometry) live.add(o.geometry); });
-  w.root.traverse(o => { if (o.geometry && !live.has(o.geometry)) o.geometry.dispose(); });
-  while (w.root.children.length) w.root.remove(w.root.children[0]);
-  if (w.houseCl) { w.houseCl.forEach(c => c.forEach(k => k.dispose())); w.houseCl.clear(); }
-  w.scene = w.root = null;
-}
-// 0.64.696: the looks of stand-in w cut by their own planes (the Joined house's other rooms, house.js houseCut3), got
-// ready by drawing them. three.js's compile() can't build them (it never sets up the cut planes, progPrep3), so before
-// this the first frame of the house built them one by one. Their parts are drawn a few at a time with the rest hidden,
-// with the view's lights (lightRig3), into a 4 px picture that stands in for the screen (same output, so the very look the
-// screen will ask for), no shadows drawn. { length, next() }: next() draws the next few, about 30 ms at most.
-const CLIPW = { rt: null, ao: null };
-function clipWarm3(w) {
-  const r = w.renderer, out = { length: 0, next() {} };
-  if (!r || !w.scene || !w.cam || !r.localClippingEnabled || typeof THREE !== 'object') return out;
-  const seen = new Set(), all = [], todo = [];
-  const shows = o => { for (let x = o.parent; x && x !== w.scene; x = x.parent) if (!x.visible) return false; return true; };
-  w.scene.traverse(o => {
-    if (!(o.isMesh || o.isLine || o.isLineSegments || o.isPoints || o.isSprite)) return;
-    all.push(o);
-    const ms = [].concat(o.material || []); if (!ms.some(m => m && m.clippingPlanes && m.clippingPlanes.length)) return;
-    // Shown, or hardware kept hidden until its front opens (warmPrep3 shows it too); a part in a hidden group is left.
-    if ((!o.visible && !(o.userData && (o.userData.hwHide || o.userData.walkUnseen))) || !shows(o)) return;
-    // One part per look and what the part adds to it (as progPrep3 tells looks apart).
-    const g = o.geometry, a = (g && g.attributes) || {};
-    const k = o.type + (o.receiveShadow ? 1 : 0) + (a.color ? 1 : 0) + (a.tangent ? 1 : 0) + (a.uv2 ? 1 : 0) + '|' + ms.map(m => m ? m.uuid : '').join(',');
-    if (!seen.has(k)) { seen.add(k); todo.push(o); }
-  });
-  out.length = todo.length;
-  out.next = () => {
-    if (!todo.length || !w.scene) { todo.length = out.length = 0; return; }
-    const rt = CLIPW.rt || (CLIPW.rt = new THREE.WebGLRenderTarget(4, 4));
-    // A render target three.js treats like the screen (an XR one keeps the screen's output), so the looks match.
-    rt.isXRRenderTarget = true; rt.texture.encoding = r.outputEncoding;
-    const vis = all.map(o => o.visible), cul = all.map(o => o.frustumCulled), sh = [r.shadowMap.autoUpdate, r.shadowMap.needsUpdate], was = r.getRenderTarget();
-    const t0 = performance.now();
-    try {
-      if (typeof lightRig3 === 'function') lightRig3(w, true);
-      r.shadowMap.autoUpdate = false; r.shadowMap.needsUpdate = false;
-      all.forEach(o => { o.visible = false; });
-      // The shade picture (real3d.js aoRun) draws the same parts with its own cut normal look, untoned, into its own
-      // picture: those looks too.
-      const ao = typeof AO === 'object' && AO.on && typeof aoSetup === 'function' && typeof aoNormalOf === 'function' ? aoSetup(w) : null;
-      const rtA = CLIPW.ao || (CLIPW.ao = new THREE.WebGLRenderTarget(4, 4));
-      // 0.64.732 (Ayden 2026-12-28, Realistic on Covered Bridge froze the whole app ~85 s): a draw builds each new look on
-      // the spot, and there they hold up everything until the card has built them. These looks carry every light of the
-      // joined house (Covered Bridge 24 spots, 16 cans, 9 shadows: ~97 KB shaders) and 16 parts were drawn at once, so one
-      // spare moment could build 5-16 of them in one go. Now a spare moment stops as soon as one new look was built.
-      const n0 = r.info.programs.length;
-      while (todo.length && performance.now() - t0 < 30 && r.info.programs.length === n0) {
-        const few = todo.splice(0, 1);
-        few.forEach(o => { o.visible = true; o.frustumCulled = false; });
-        r.setRenderTarget(rt); r.render(w.scene, w.cam);
-        if (ao) {
-          const mats = few.map(o => o.material), tm = r.toneMapping;
-          try {
-            few.forEach(o => { const m = Array.isArray(o.material) ? o.material[0] : o.material; if (o.isMesh && m && !m.transparent && m.depthWrite !== false && m.colorWrite !== false) o.material = aoNormalOf(ao, m); else o.visible = false; });
-            r.toneMapping = THREE.NoToneMapping; r.setRenderTarget(rtA); r.render(w.scene, w.cam);
-          } finally { r.toneMapping = tm; few.forEach((o, i) => { o.material = mats[i]; }); }
-        }
-        few.forEach(o => { o.visible = false; });
-      }
-      if (typeof keepLooks3 === 'function') keepLooks3(w);
-    } catch (e) { console.warn('clipWarm3', e); todo.length = 0; }
-    finally {
-      all.forEach((o, i) => { o.visible = vis[i]; o.frustumCulled = cul[i]; });
-      r.setRenderTarget(was); [r.shadowMap.autoUpdate, r.shadowMap.needsUpdate] = sh;
-      if (typeof lightRigOff3 === 'function') lightRigOff3(w);
-      out.length = todo.length;
-    }
-  };
-  return out;
-}
+/* 0.64.752 (Ayden 2026-12-30: "argyle froze the entire ... extension hub when opened for over 20 seconds"): the spare-moment
+   warm-up of 0.64.506/0.64.696 (roomsWarm3) is gone. Right after a job opened, with the floor plan up, it built the
+   Realistic looks of every room and of each Joined house (Argyle: 6 rooms + the house with 24 lights) on the graphics card.
+   On the shop PC each of those looks took the card 2-3 s, and the card is shared by the whole hub window, so the hub stood
+   still for over a minute (its shader cache got a new entry every 2-3 s from 12:31:50 to 12:33:09 while Argyle opened).
+   A room's Realistic look is now built only when that room is shown in 3D, in the steps of 0.64.741 (what is on screen
+   first, "Getting the look ready"). */

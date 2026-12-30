@@ -105,12 +105,13 @@ function fsSplit(c, key, dir, n, type) {
   const set = lf => { if (type) { lf.type = type; lf.count = 1; if (type !== 'door') delete lf.hinge; } };
   const LEAF = ['type', 'count', 'hinge', 'style', 'pull', 'shelves', 'fixShelf'];
   const own = o => { const x = {}; LEAF.forEach(f => { if (o[f] !== undefined) x[f] = o[f]; }); return x; };
-  const cut = (v, m) => fsNum(v) ? r3((+v - (m - 1) * frontGapOf(c)) / m) : '*';
+  // A set height split in m: each on a 1/16" (share16), together still the old height. cut(v, m)[q] is part q's.
+  const cut = (v, m) => fsNum(v) ? share16(+v - (m - 1) * frontGapOf(c), m, frontStepOf(c)).map(r3) : Array(m).fill('*');
   if (dir === 'h') {
     if (!Number.isFinite(j)) {
       // A whole row: n rows in its place (its inserts stay with the top one).
-      const h = cut(r.h, n), add = Array.from({ length: n - 1 }, () => ({ type: r.cols ? 'door' : r.type, h, count: r.cols ? 1 : (r.type === 'drawer' ? 1 : r.count || 1), ...(r.style ? { style: r.style } : {}) }));
-      r.h = h; c.rows.splice(ri + 1, 0, ...add); fsShiftInserts(c, ri + 1, n - 1);
+      const hs = cut(r.h, n), add = Array.from({ length: n - 1 }, (_, q) => ({ type: r.cols ? 'door' : r.type, h: hs[q + 1], count: r.cols ? 1 : (r.type === 'drawer' ? 1 : r.count || 1), ...(r.style ? { style: r.style } : {}) }));
+      r.h = hs[0]; c.rows.splice(ri + 1, 0, ...add); fsShiftInserts(c, ri + 1, n - 1);
       if (type) { if (!r.cols) set(r); add.forEach(set); }
       fsPick(c, String(ri)); return '';
     }
@@ -122,8 +123,8 @@ function fsSplit(c, key, dir, n, type) {
       col.rows.forEach(lf => { if ((lf.type || 'door') !== 'door') lf.count = 1; set(lf); });
       fsPick(c, `${ri}.${j}.0`); return '';
     }
-    const lf = col.rows[k], h = cut(lf.h, n), add = Array.from({ length: n - 1 }, () => ({ type: lf.type || 'door', h, ...(lf.style ? { style: lf.style } : {}) }));
-    lf.h = h; col.rows.splice(k + 1, 0, ...add); if (type) { set(lf); add.forEach(set); }
+    const lf = col.rows[k], hs = cut(lf.h, n), add = Array.from({ length: n - 1 }, (_, q) => ({ type: lf.type || 'door', h: hs[q + 1], ...(lf.style ? { style: lf.style } : {}) }));
+    lf.h = hs[0]; col.rows.splice(k + 1, 0, ...add); if (type) { set(lf); add.forEach(set); }
     fsPick(c, `${ri}.${j}.${k}`); return '';
   }
   // Side by side.
@@ -147,11 +148,12 @@ function fsSplit(c, key, dir, n, type) {
     if ((type || lf.type || 'door') !== 'door') return 'A section in a stack splits side by side into doors only. Split the whole side-by-side section instead.';
     lf.type = 'door'; lf.count = n; delete lf.hinge; return '';
   }
-  const col = r.cols[j], w = cut(col.w, n), add = Array.from({ length: n - 1 }, () => ({ w, type: type || (col.rows ? 'door' : col.type || 'door'), count: 1, ...(col.style ? { style: col.style } : {}) }));
-  col.w = w; r.cols.splice(j + 1, 0, ...add); if (type && !col.rows) set(col);
+  const col = r.cols[j], ws = cut(col.w, n), add = Array.from({ length: n - 1 }, (_, q) => ({ w: ws[q + 1], type: type || (col.rows ? 'door' : col.type || 'door'), count: 1, ...(col.style ? { style: col.style } : {}) }));
+  col.w = ws[0]; r.cols.splice(j + 1, 0, ...add); if (type && !col.rows) set(col);
   fsPick(c, `${ri}.${j}`); return '';
 }
 const frontGapOf = c => { try { return effParams(c).frontGap; } catch (_) { return 0.125; } };
+const frontStepOf = c => { try { return effParams(c).frontStep; } catch (_) { return 0.0625; } };
 
 // Take a section out; the ones beside it take its room (Mozaik's Delete on a section divider).
 function fsDelete(c, key) {
@@ -182,7 +184,7 @@ function fsDelete(c, key) {
     if (Array.isArray(one.rows) && one.rows.length > 1) {
       // The one left is a stack: it becomes rows in this row's place.
       const add = one.rows.map(lf => ({ ...lf, count: lf.count || 1 }));
-      if (fsNum(r.h) && add.every(lf => !fsNum(lf.h))) add.forEach(lf => { lf.h = r3((+r.h - (add.length - 1) * frontGapOf(c)) / add.length); });
+      if (fsNum(r.h) && add.every(lf => !fsNum(lf.h))) { const hs = share16(+r.h - (add.length - 1) * frontGapOf(c), add.length, frontStepOf(c)); add.forEach((lf, q) => { lf.h = r3(hs[q]); }); }
       c.rows.splice(ri, 1, ...add); fsShiftInserts(c, ri + 1, add.length - 1);
     } else Object.keys(one).forEach(f => { if (f !== 'w') r[f] = one[f]; });
     fsPick(c, String(ri));
@@ -445,7 +447,7 @@ function fsFaceTab(c) {
       ${fsApFront(c) ? '' : `<label class="fs-b"><span>Face style</span>${fctl(R, 'faceFrame', c.faceFrame || '', 'select', { options: setOpts('faceFrame', ffOpts(), 'cab'), label: 'Face style' })}</label>`}
       <label class="fs-b"><span>Door template</span>${fctl(R, 'doorT', c.doorT || '', 'select', { options: setOpts('doorT', doorTplOpts(), 'cab'), label: 'Door template' })}</label>
       <label class="fs-b"><span>Pulls</span>${fctl(R, 'pull', c.pull || '', 'select', { options: setOpts('pull', opts(hwOf('pull')), 'cab'), label: 'Pulls' })}</label>
-      ${fsApFront(c) ? '' : `<label class="fs-b"><span>Grain match</span>${fctl(R, 'grainMatch', c.grainMatch || '', 'select', { options: [{ v: '', l: 'Off' }, { v: 'v', l: 'Vertical' }, { v: 'h', l: 'Horizontal' }], label: 'Grain match' })}</label>`}
+      ${fsApFront(c) ? '' : `<label class="fs-b"><span>Grain match</span>${fctl(R, 'grainMatch', c.grainMatch || '', 'select', { options: [{ v: '', l: 'Off' }, { v: 'v', l: 'Vertical (fronts stacked)' }, { v: 'h', l: 'Horizontal (fronts side by side)' }], label: 'Grain match' })}</label>`}
       ${typeof pocketBtn === 'function' && pocketBtn(c) ? `<label class="fs-b"><span>Pocket doors</span>${fctl(R, 'pocket', c.pocket || '', 'select', { options: [{ v: '', l: 'Off' }, { v: 'on', l: 'On' }], label: 'Pocket doors' })}</label>` : ''}
       <span class="fs-gap"></span>
       <button class="btn sm" data-act="fs-equal" data-id="${id}" title="Make every section the same size: Lock off on every width and height">Equal sizes</button>

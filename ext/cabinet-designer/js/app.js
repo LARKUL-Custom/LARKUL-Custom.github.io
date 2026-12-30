@@ -362,8 +362,6 @@ function renderRoom() {
   if (ui.viewMode === '3d' && !(keep && roomViewer)) { ensureRoomViewer(); buildRoom3D(); }
   else if (typeof pop3On === 'function' && pop3On()) { if (!keep) pop3Soon(); pop3Bar(); }
   if (ui.viewMode !== 'plan') renderHint();
-  // 0.64.506: the Realistic 3D of this room (floor plan, elevation) and the other rooms got ready in spare moments.
-  if (typeof roomsWarmSoon === 'function') roomsWarmSoon();
 }
 function ensureRoomViewer() {
   if (roomViewer) return;
@@ -1987,7 +1985,7 @@ function drawToolOn() { return !!(ui.drawWalls || ui.placing || ui.drawMold || u
 // tool that takes the plan's clicks for itself (the ones above, plus drawing beams, soffits, floor areas and Measure). Pickers
 // that listen on the whole page (molding run grips, moldgrips.js) stand back while one is on; before, only the tools above
 // were known there, so a beam end clicked on a molding run picked the run instead.
-const planToolOn = () => drawToolOn() || !!(ui.beamDraw || ui.sofDraw || ui.flrDraw || ui.stDraw || ui.stBox || ui.mdim);
+const planToolOn = () => drawToolOn() || !!(ui.beamDraw || ui.sofDraw || ui.flrDraw || ui.stDraw || ui.stBox || ui.mdim || ui.chainDim);
 const drawingNow = () => drawToolOn() || !!ui.topEdit;
 function stopDrawing() {
   if (ui.drawWalls) stopWalls();

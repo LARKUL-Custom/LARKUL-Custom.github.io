@@ -16,7 +16,7 @@
 'use strict';
 const DOLL_PARAMS = {
   baseType: 'notch', toeKickHeight: 1, toeKickSetback: 0.75, toeSkin: 'off', backInset: 0, dadoDepth: 0, nailers: 'none',
-  shelfCount: 0, frontGap: 0.125, frontSideReveal: 0.03125, frontTopReveal: 0.03125, frontBottomReveal: 0.03125,
+  shelfCount: 0, frontGap: 0.125, frontSideReveal: 0.03125, frontTopReveal: 0.03125, frontBottomReveal: 0.03125, frontStep: 0,
   pinHoles: 0.25, onePieceFront: 'auto', minFront: 4, miniTabs: 0.008, magnetD: 0.5, magnetT: 0.125,
 };
 function dollLibItems() {

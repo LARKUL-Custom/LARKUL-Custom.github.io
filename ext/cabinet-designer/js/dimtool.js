@@ -27,10 +27,34 @@ function mdKind(a, b, straight) {
 function mdLen(d) { return d.k === 'h' ? Math.abs(d.b.x - d.a.x) : d.k === 'v' ? Math.abs(d.b.y - d.a.y) : Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y); }
 
 // One dimension drawn: line with end ticks, an extension line to the second point when measured straight, the length on it.
+// 0.64.750 (Ayden 2026-12-29, "drag that dimension value away from the drawing ... bring it straight out"): d.o pulls the
+// dimension line straight out from the two points it measures, by d.o drawing units along the line's normal (mdNorm), with
+// an extension line from each point out to it, like Mozaik. No d.o = on the points, drawn exactly as before.
+function mdNorm(d) {
+  if (d.k === 'h') return { x: 0, y: 1 };
+  if (d.k === 'v') return { x: 1, y: 0 };
+  const L = Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) || 1; return { x: -(d.b.y - d.a.y) / L, y: (d.b.x - d.a.x) / L };
+}
+// How far out a point is from where the dimension starts, along mdNorm (screen point -> offset for the pull and the drag).
+function mdOffAt(d, p) { const n = mdNorm(d); return (p.x - d.a.x) * n.x + (p.y - d.a.y) * n.y; }
 function mdSVG(d, px, opts = {}) {
   const { a, b } = d; let p1 = a, p2 = b, ext = '';
-  if (d.k === 'h') { p2 = { x: b.x, y: a.y }; if (Math.abs(b.y - a.y) > 0.01) ext = `M${b.x} ${b.y}L${p2.x} ${p2.y}`; }
-  if (d.k === 'v') { p2 = { x: a.x, y: b.y }; if (Math.abs(b.x - a.x) > 0.01) ext = `M${b.x} ${b.y}L${p2.x} ${p2.y}`; }
+  if (d.o) {
+    // Pulled out: the line sits d.o out from the first point; each point gets an extension line out to it, starting a
+    // little off the drawing and running a little past the line.
+    const n = mdNorm(d), o = d.o;
+    if (d.k === 'h') { p1 = { x: a.x, y: a.y + o }; p2 = { x: b.x, y: a.y + o }; }
+    else if (d.k === 'v') { p1 = { x: a.x + o, y: a.y }; p2 = { x: a.x + o, y: b.y }; }
+    else { p1 = { x: a.x + n.x * o, y: a.y + n.y * o }; p2 = { x: b.x + n.x * o, y: b.y + n.y * o }; }
+    const xl = (q, p) => {
+      const L = Math.hypot(p.x - q.x, p.y - q.y); if (L < 0.01) return '';
+      const vx = (p.x - q.x) / L, vy = (p.y - q.y) / L, g = Math.min(3 * px, L / 2), over = 3 * px;
+      return `M${q.x + vx * g} ${q.y + vy * g}L${p.x + vx * over} ${p.y + vy * over}`;
+    };
+    ext = xl(a, p1) + xl(b, p2);
+  }
+  else if (d.k === 'h') { p2 = { x: b.x, y: a.y }; if (Math.abs(b.y - a.y) > 0.01) ext = `M${b.x} ${b.y}L${p2.x} ${p2.y}`; }
+  else if (d.k === 'v') { p2 = { x: a.x, y: b.y }; if (Math.abs(b.x - a.x) > 0.01) ext = `M${b.x} ${b.y}L${p2.x} ${p2.y}`; }
   const L = Math.hypot(p2.x - p1.x, p2.y - p1.y); if (L < 1e-6) return '';
   const ux = (p2.x - p1.x) / L, uy = (p2.y - p1.y) / L, nx = -uy, ny = ux, t = 5 * px;
   // Architect's ticks: a short bar across each end and a slash through it.
@@ -40,14 +64,18 @@ function mdSVG(d, px, opts = {}) {
   let sx = nx, sy = ny; if (sy > 1e-6 || (Math.abs(sy) <= 1e-6 && sx > 0)) { sx = -sx; sy = -sy; }
   const fs = (opts.fs || 12) * px, m = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 }, tx = m.x + sx * 4 * px, ty = m.y + sy * 4 * px;
   const del = opts.del ? `<g class="md-del" data-mdel="${esc(d.id)}" transform="translate(${m.x - sx * 9 * px} ${m.y - sy * 9 * px})"><title>Delete this dimension</title><circle r="${7 * px}"/><path class="nss" d="M${-3 * px} ${-3 * px}L${3 * px} ${3 * px}M${3 * px} ${-3 * px}L${-3 * px} ${3 * px}"/></g>` : '';
-  return `<g class="mdim${opts.live ? ' live' : ''}"><path class="nss" d="M${p1.x} ${p1.y}L${p2.x} ${p2.y}${tick(p1)}${tick(p2)}"/>${ext ? `<path class="md-ext nss" d="${ext}"/>` : ''}`
+  // On screen (never on paper) a wide see-through band along the line and the number are the handle that drags it out.
+  const grab = opts.drag ? ` data-mdrag="${esc(d.id)}" data-k="${d.k}"` : '', band = opts.drag ? `<path class="md-hit" fill="none" d="M${p1.x} ${p1.y}L${p2.x} ${p2.y}"><title>Drag to pull this dimension out from the drawing</title></path>` : '';
+  return `<g class="mdim${opts.live ? ' live' : ''}"${grab}>${band}<path class="nss" d="M${p1.x} ${p1.y}L${p2.x} ${p2.y}${tick(p1)}${tick(p2)}"/>${ext ? `<path class="${d.o ? 'md-xl' : 'md-ext'} nss" d="${ext}"/>` : ''}`
     + `<text x="${tx}" y="${ty}" font-size="${fs}" text-anchor="middle" dominant-baseline="text-after-edge" transform="rotate(${ang} ${tx} ${ty})">${fmtLen(mdLen(d))}</text>${del}</g>`;
 }
 // The saved dimensions for renderPlan / renderElev (screen and paper). The × to delete one shows while the tool is on.
 function mdimSVG(v, px, w, side) {
   const del = mdOn() && !ui.printing && !(ui.mdim && ui.mdim.a);
-  const s = mdList(v, w, side).map(d => mdSVG(d, px, { del })).join('');
-  return s ? `<g class="mdims"${del ? '' : ' pointer-events="none"'}>${s}</g>` : '';
+  // 0.64.750: a saved dimension can be dragged out any time the drawing is on screen (not while a measurement is half done).
+  const drag = !ui.printing && !(ui.mdim && ui.mdim.a);
+  const s = mdList(v, w, side).map(d => mdSVG(d, px, { del, drag })).join('');
+  return s ? `<g class="mdims"${del || drag ? '' : ' pointer-events="none"'}>${s}</g>` : '';
 }
 
 /* ----- Hotspots, read off what is drawn, so anything on the drawing can be snapped to ----- */
@@ -112,12 +140,30 @@ function mdSnap(svg, cx, cy) {
   return free;
 }
 const mdPx = () => (ui.viewMode === 'elev' ? ui.elevPx : ui.px) || 1;
-// The snap marker under the pointer and, after the first click, the dimension it would make.
+// The drawing point under a screen point, without snapping.
+function mdWorld(svg, cx, cy) { const m = svg.getScreenCTM(); if (!m) return null; const i = m.inverse(); return { x: i.a * cx + i.c * cy + i.e, y: i.b * cx + i.d * cy + i.f }; }
+// 0.64.750: how far a dimension is pulled out for a pointer at drawing point p: straight out only (along mdNorm), to the
+// nearest 1/16. Within 6 px of the points it stays on them; within 8 px of another dimension's line it lines up with it.
+function mdPullTo(d, p) {
+  const px = mdPx(); let o = mdOffAt(d, p);
+  if (Math.abs(o) < 6 * px) return 0;
+  if (d.k !== 'a') {
+    const ax = d.k === 'h' ? 'y' : 'x', at = d.a[ax] + o; let best = null, bd = 8 * px;
+    mdList(mdView(), d.wall, d.side).forEach(q => {
+      if (q.id === d.id || q.k !== d.k) return; const line = q.a[ax] + (q.o || 0), dd = Math.abs(line - at); if (dd < bd) { bd = dd; best = line; }
+    });
+    if (best != null) return r3(best - d.a[ax]);
+  }
+  return Math.round(o * 16) / 16;
+}
+// The snap marker under the pointer, after the first click the dimension it would make, and after the second the
+// dimension being pulled out.
 function mdLive() {
   const svg = mdSvg(), g = svg && svg.querySelector(':scope > g.md-live'); if (!g) return;
-  const px = mdPx(), at = ui.mdim && ui.mdim.at, a = ui.mdim && ui.mdim.a; let s = '';
+  const px = mdPx(), M = ui.mdim || {}, at = M.at, a = M.a; let s = '';
+  if (a && M.b) { g.innerHTML = mdSVG({ a, b: M.b, k: M.k, o: M.o || 0 }, px, { live: true }); return; }
   if (a) s += `<circle class="md-pt nss" cx="${a.x}" cy="${a.y}" r="${3.5 * px}"/>`;
-  if (a && at) s += mdSVG({ a, b: at, k: mdKind(a, at, ui.mdim.shift) }, px, { live: true });
+  if (a && at) s += mdSVG({ a, b: at, k: mdKind(a, at, M.shift) }, px, { live: true });
   if (at) {
     const r = 6 * px;
     if (at.how === 'corner') s += `<circle class="md-snap nss" cx="${at.x}" cy="${at.y}" r="${r}"/>`;
@@ -129,8 +175,9 @@ function mdLive() {
 }
 function mdRedraw() { if (ui.viewMode === 'elev') renderElev(); else renderPlan(); mdHint(); }
 function mdHint() {
-  const msg = !mdOn() ? '' : ui.mdim.a ? 'Click the second point to finish the dimension. <b>Shift</b> measures straight across or up. <b>Right-click</b> or <b>Esc</b> drops the first point.'
-    : 'Click the first point. It snaps to corners and edges near the pointer, or lands anywhere. Click a dimension\'s <b>×</b> to delete it. <b>Esc</b> or <button class="btn sm" data-act="v-mdim">Done</button>';
+  const msg = !mdOn() ? '' : ui.mdim.b ? 'Move out from the drawing to pull the dimension straight out, then click to place it. <b>Right-click</b> or <b>Esc</b> cancels it.'
+    : ui.mdim.a ? 'Click the second point. <b>Shift</b> measures straight across or up. <b>Right-click</b> or <b>Esc</b> cancels it.'
+    : 'Click the first point. It snaps to corners and edges near the pointer, or lands anywhere. Drag a dimension to pull it out, click its <b>×</b> to delete it. <b>Right-click</b>, <b>Esc</b> or <button class="btn sm" data-act="v-mdim">Done</button>';
   let h = document.getElementById('mdimhint');
   const card = document.getElementById(ui.viewMode === 'elev' ? 'elev-card' : 'plan-card');
   if (!msg) { if (h) h.hidden = true; return; }
@@ -149,33 +196,86 @@ function mdStart() {
   render(); mdHint();
 }
 function mdStop() { ui.mdim = null; mdHot = null; render(); mdHint(); }
+// Right-click or Esc: a dimension being made is dropped; with none started the tool stops.
+function mdBack() { if (ui.mdim.a) { ui.mdim.a = null; ui.mdim.b = null; ui.mdim.o = 0; mdRedraw(); } else mdStop(); }
 
-function mdDown(e) {
-  if (!mdOn()) return;
-  const svg = e.currentTarget;
-  // Starting another drawing tool (walls, placing, chain) hands the clicks back to it.
-  if ((typeof drawingNow === 'function' && drawingNow()) || ui.chainDim) { ui.mdim = null; mdHint(); return; }
-  if (e.pointerType === 'touch' && !e.isPrimary) return;
-  if (e.button === 1) return; // middle button still pans
-  if (e.button === 2) { e.stopImmediatePropagation(); e.preventDefault(); if (ui.mdim.a) { ui.mdim.a = null; mdRedraw(); } else mdStop(); return; }
-  if (e.button !== 0) return;
-  e.stopImmediatePropagation(); e.preventDefault();
-  const del = e.target.closest && e.target.closest('[data-mdel]');
-  if (del && !ui.mdim.a) { const id = del.dataset.mdel; mutate(() => { const r = mdRoom(); r.mdims = (r.mdims || []).filter(d => d.id !== id); }); mdHint(); return; }
-  const p = mdSnap(svg, e.clientX, e.clientY); if (!p) return;
-  if (!ui.mdim.a) { ui.mdim.a = { x: p.x, y: p.y }; ui.mdim.at = p; mdLive(); mdHint(); mdRedraw(); return; }
-  const a = ui.mdim.a, b = { x: p.x, y: p.y }, k = mdKind(a, b, e.shiftKey);
-  ui.mdim.a = null; ui.mdim.at = p;
-  const d = { id: uid('md'), v: mdView(), a: { x: r3(a.x), y: r3(a.y) }, b: { x: r3(b.x), y: r3(b.y) }, k };
-  if (mdLen(d) < 1 / 64) { mdRedraw(); return; }
-  if (d.v === 'elev') { const w = wall(ui.elevWall); if (!w) return; d.wall = w.id; d.side = elevSide(w); }
-  mutate(() => { const r = mdRoom(); r.mdims = r.mdims || []; r.mdims.push(d); });
+// A click of the tool at screen point (cx, cy): first point, second point (the length is set), then where it is pulled out to.
+function mdClick(svg, cx, cy, shift) {
+  const M = ui.mdim;
+  if (M.b) {
+    const d = { id: uid('md'), v: mdView(), a: { x: r3(M.a.x), y: r3(M.a.y) }, b: { x: r3(M.b.x), y: r3(M.b.y) }, k: M.k };
+    if (M.o) d.o = r3(M.o);
+    M.a = null; M.b = null; M.o = 0;
+    if (d.v === 'elev') { const w = wall(ui.elevWall); if (!w) { mdRedraw(); return; } d.wall = w.id; d.side = elevSide(w); }
+    mutate(() => { const r = mdRoom(); r.mdims = r.mdims || []; r.mdims.push(d); });
+    mdHint(); return;
+  }
+  const p = mdSnap(svg, cx, cy); if (!p) return;
+  if (!M.a) { M.a = { x: p.x, y: p.y }; M.at = p; mdLive(); mdHint(); mdRedraw(); return; }
+  const b = { x: p.x, y: p.y }, k = mdKind(M.a, b, shift);
+  if (mdLen({ a: M.a, b, k }) < 1 / 64) { M.a = null; mdRedraw(); return; }
+  // 0.64.750: the length is set; the next click places it, pulled straight out as far as the pointer has moved.
+  M.b = b; M.k = k; M.o = 0; M.at = null; mdLive(); mdHint();
+}
+
+// 0.64.750: dragging a saved dimension (its line or number) pulls it straight out or back in. A press that doesn't move is a
+// plain click (with the tool on, a point there).
+let mdDrag = null;
+function mdDragStart(e, g) {
+  const d = mdList(mdView(), ...mdWallSide()).find(q => q.id === g.dataset.mdrag); if (!d) return false;
+  const svg = e.currentTarget; try { svg.setPointerCapture(e.pointerId); } catch (_) {}
+  mdDrag = { id: d.id, svg, g, sx: e.clientX, sy: e.clientY, shift: e.shiftKey, o0: d.o || 0, o: d.o || 0, moved: false };
+  return true;
+}
+function mdWallSide() { const w = ui.viewMode === 'elev' && ui.elevWall && typeof wall === 'function' && wall(ui.elevWall); return w ? [w.id, elevSide(w)] : [undefined, undefined]; }
+function mdDragMove(e) {
+  const D = mdDrag; if (!D) return;
+  if (!D.moved && Math.hypot(e.clientX - D.sx, e.clientY - D.sy) < 4) return;
+  D.moved = true;
+  const d = mdList(mdView(), ...mdWallSide()).find(q => q.id === D.id), p = mdWorld(D.svg, e.clientX, e.clientY); if (!d || !p) return;
+  D.o = mdPullTo(d, p);
+  const tmp = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  tmp.innerHTML = mdSVG({ ...d, o: D.o }, mdPx(), { del: false, drag: true });
+  const n = tmp.firstElementChild; if (n && D.g.isConnected) { n.classList.add('dragging'); D.g.replaceWith(n); D.g = n; }
+}
+function mdDragEnd(e) {
+  const D = mdDrag; if (!D) return; mdDrag = null;
+  try { D.svg.releasePointerCapture(e.pointerId); } catch (_) {}
+  if (!D.moved) { if (mdOn() && !ui.mdim.a) mdClick(D.svg, D.sx, D.sy, D.shift); return; }
+  if (D.o === D.o0) { mdRedraw(); return; }
+  mutate(() => { const d = (mdRoom().mdims || []).find(q => q.id === D.id); if (d) { if (D.o) d.o = r3(D.o); else delete d.o; } });
   mdHint();
 }
-function mdMove(e) {
+
+function mdDown(e) {
+  const svg = e.currentTarget, busy = (typeof drawingNow === 'function' && drawingNow()) || ui.chainDim || ui.placing;
+  if (e.pointerType === 'touch' && !e.isPrimary) return;
+  // Starting another drawing tool (walls, placing, chain) hands the clicks back to it.
+  if (busy) { if (ui.mdim) { ui.mdim = null; mdHint(); } return; }
+  if (e.button !== 0) return; // middle button still pans; right-click is mdRight's
+  const del = e.target.closest && e.target.closest('[data-mdel]');
+  if (del && mdOn() && !ui.mdim.a) { e.stopImmediatePropagation(); e.preventDefault(); const id = del.dataset.mdel; mutate(() => { const r = mdRoom(); r.mdims = (r.mdims || []).filter(d => d.id !== id); }); mdHint(); return; }
+  const g = e.target.closest && e.target.closest('[data-mdrag]');
+  if (g && !(ui.mdim && ui.mdim.a) && mdDragStart(e, g)) { e.stopImmediatePropagation(); e.preventDefault(); return; }
   if (!mdOn()) return;
-  const svg = e.currentTarget, p = mdSnap(svg, e.clientX, e.clientY); if (!p) return;
-  ui.mdim.at = p; ui.mdim.shift = e.shiftKey; mdLive();
+  e.stopImmediatePropagation(); e.preventDefault();
+  mdClick(svg, e.clientX, e.clientY, e.shiftKey);
+}
+function mdMove(e) {
+  if (mdDrag) { mdDragMove(e); return; }
+  if (!mdOn()) return;
+  const svg = e.currentTarget, M = ui.mdim;
+  if (M.b) { const p = mdWorld(svg, e.clientX, e.clientY); if (p) { M.o = mdPullTo({ a: M.a, b: M.b, k: M.k, v: mdView(), wall: mdWallSide()[0], side: mdWallSide()[1] }, p); mdLive(); } return; }
+  const p = mdSnap(svg, e.clientX, e.clientY); if (!p) return;
+  M.at = p; M.shift = e.shiftKey; mdLive();
+}
+// 0.64.750 (Ayden 2026-12-29, "needs to cancel with a right click"): a right-click anywhere on the plan or elevation card
+// (cabinet numbers, labels and the hint over the drawing included, not just the drawing itself) is the tool's, on the
+// window before any other handler: it drops the dimension being made, or stops the tool.
+function mdRightHere(e) {
+  if (!mdOn() || e.button !== 2) return false;
+  if ((typeof drawingNow === 'function' && drawingNow()) || ui.chainDim) return false;
+  return !!(e.target.closest && e.target.closest('#plan-card,#elev-card'));
 }
 (function mdInit() {
   const hook = () => {
@@ -183,19 +283,22 @@ function mdMove(e) {
       const svg = document.getElementById(id); if (!svg || svg._md) return; svg._md = true;
       svg.addEventListener('pointerdown', mdDown, true);
       svg.addEventListener('pointermove', mdMove);
-      svg.addEventListener('contextmenu', e => { if (mdOn()) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+      svg.addEventListener('pointerup', mdDragEnd, true);
+      svg.addEventListener('pointercancel', e => { if (mdDrag) { mdDrag = null; mdRedraw(); } });
       svg.addEventListener('pointerleave', () => { if (mdOn() && ui.mdim.at) { ui.mdim.at = null; mdLive(); } });
     });
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hook); else hook();
+  window.addEventListener('pointerdown', e => { if (mdRightHere(e)) { e.stopImmediatePropagation(); e.preventDefault(); mdBack(); } }, true);
+  window.addEventListener('contextmenu', e => { if (typeof ui !== 'undefined' && ui.mdim && e.target.closest && e.target.closest('#plan-card,#elev-card')) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
   window.addEventListener('keydown', e => {
     if (typeof ui === 'undefined') return;
     const typing = e.target && e.target.closest && e.target.closest('input,textarea,select,[contenteditable],dialog,.qe');
-    if (mdOn() && e.key === 'Escape') { e.stopImmediatePropagation(); if (ui.mdim.a) { ui.mdim.a = null; mdRedraw(); } else mdStop(); return; }
-    if (mdOn() && e.key === 'Shift' && ui.mdim.a) { ui.mdim.shift = true; mdLive(); }
+    if (mdOn() && e.key === 'Escape') { e.stopImmediatePropagation(); mdBack(); return; }
+    if (mdOn() && e.key === 'Shift' && ui.mdim.a && !ui.mdim.b) { ui.mdim.shift = true; mdLive(); }
     if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'd' || e.key === 'D') && ui.tab === 'room' && !ui.quick && (ui.viewMode === 'plan' || ui.viewMode === 'elev') && !(typeof WALK !== 'undefined' && WALK.on)) { e.preventDefault(); if (ui.mdim) mdStop(); else mdStart(); }
   }, true);
-  window.addEventListener('keyup', e => { if (typeof ui !== 'undefined' && mdOn() && e.key === 'Shift') { ui.mdim.shift = false; mdLive(); } });
+  window.addEventListener('keyup', e => { if (typeof ui !== 'undefined' && mdOn() && e.key === 'Shift' && !ui.mdim.b) { ui.mdim.shift = false; mdLive(); } });
 })();
 // The toolbar button, beside Cabinet and Door in the Dimensions group.
 function mdBtn() { return ui.viewMode === '3d' ? '' : `<button data-act="v-mdim" aria-pressed="${mdOn()}" title="Measure: click two points to add a dimension (D). Each click snaps to nearby corners and edges.">${mdOn() ? 'Done' : 'Measure'}</button>`; }

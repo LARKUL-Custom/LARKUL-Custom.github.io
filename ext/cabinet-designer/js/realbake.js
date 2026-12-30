@@ -77,10 +77,19 @@ function rbOut(sw) {
   for (let i = sw.length - 1; i >= 0; i--) { const [o, g0, m0, mat] = sw[i]; if (o.material === mat) { o.geometry = g0; o.material = m0; } }
 }
 // The baked looks are on the card: the bake shows from the next frame.
+// 0.64.749 (Ayden's home PC, RTX 5060 Ti, Covered Bridge: the first turn after the bake froze the app 7 s): it waited 6 s at
+// most, then the baked looks went on while the card was still building them (11 big looks there, more than 6 s even side
+// by side), and their first draw held the whole app until they were built. Waiting costs nothing (the live shade stays
+// on screen), so it waits as long as the card keeps finishing looks (the same caps as progReady3: nothing more built for
+// 15 s, 90 s in all, only for a card that stops saying).
 function rbWaitDone(v) {
   const w = RB.wait; if (!w) return true;
-  const r = v.renderer, gl = r.getContext(), ext = typeof progExt3 === 'function' ? progExt3(r) : null;
-  if (ext && performance.now() - w.t0 < 6000 && !w.list.every(p => !p.program || gl.getProgramParameter(p.program, ext.COMPLETION_STATUS_KHR))) return false;
+  const r = v.renderer, gl = r.getContext(), ext = typeof progExt3 === 'function' ? progExt3(r) : null, now = performance.now();
+  if (ext) {
+    const built = w.list.filter(p => !p.program || gl.getProgramParameter(p.program, ext.COMPLETION_STATUS_KHR)).length;
+    if (built !== w.n) { w.n = built; w.tn = now; }
+    if (built < w.list.length && now - (w.tn || w.t0) < 15000 && now - w.t0 < 90000) { gl.flush(); return false; }
+  }
   RB.wait = null; return true;
 }
 

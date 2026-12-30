@@ -1699,7 +1699,7 @@ function timesN(o, n) {
 function roomTimes(R, n) {
   if (n <= 1) return { ...R, n: 1, each: R.total, name: R.r.name };
   return { r: R.r, n, each: R.total, name: roomLabel(R.r), cabs: R.cabs.map(k => ({ ...timesN(k, n), n })), lines: R.lines.map(l => ({ ...timesN(l, n), n })), hw: timesN(R.hw, n), sq: timesN(R.sq, n), total: R.total * n,
-    tops: (R.tops || []).map(l => ({ ...timesN(l, n), n })), topsTotal: (R.topsTotal || 0) * n, topsAny: R.topsAny };
+    tops: (R.tops || []).map(l => ({ ...timesN(l, n), n })), topsTotal: (R.topsTotal || 0) * n, topsAny: R.topsAny, topsOff: R.topsOff };
 }
 // 0.64.156 (Ayden 2026-12-01: "mark rooms as additions ... mark certain things as additions for it to be seperated on the
 // estimate list"): a room marked Addition (r.add), or cabinets and products marked Addition (c.add) in a room of the bid, are
@@ -1790,7 +1790,10 @@ function roomPart(r, ps, only = null, wide = true) {
     // One line per style in the room, its runs' material counted together (topMatTake).
     const topMatOf = t => !priceTyped(t.rate) && !!topMatCount(t.tpl);
     const topAmt = t => (t.area ?? t.len * t.depth) / 144 * topRateOf(ps, r, t) * (1 + topMarkPct(topMakerFor(t.tpl)) / 100);
-    const topRuns = wide ? countertopRuns().filter(topPriced) : [], paid = topRuns.filter(t => topMatOf(t) || Math.abs(topAmt(t)) >= 0.005);
+    // 0.64.756 (Ayden 2026-12-30: "i dont have countertop options anymore in pricing"): Pricing's Countertops line (job and room
+    // $/sq ft) showed only while a top was priced, so a job whose tops are all off the bid (by others, Priced unticked) lost it.
+    // It now shows whenever the room has a top drawn (topsAny), priced or not; only priced tops are added to the bid.
+    const topAll = wide ? countertopRuns() : [], topRuns = topAll.filter(topPriced), paid = topRuns.filter(t => topMatOf(t) || Math.abs(topAmt(t)) >= 0.005);
     // 0.64.183 (Ayden 2026-12-03: "butcherblocks should since we actually make those", "that should be a rule"): wood tops the
     // shop makes (butcher block, endgrain, live edge, wood veneer) are priced in with the cabinets, so fuel, marketing,
     // commission and markup go on them. Bought tops (stone, laminate) stay apart with no charges (0.64.135).
@@ -1873,7 +1876,7 @@ function roomPart(r, ps, only = null, wide = true) {
     Object.entries(rails.hw).forEach(([n, x]) => { hw[n] = r3((hw[n] || 0) + x); });
     Object.entries(decs.hw).forEach(([n, x]) => { hw[n] = (hw[n] || 0) + x; });
     Object.entries(dns.hw).forEach(([n, x]) => { hw[n] = (hw[n] || 0) + x; });
-    return { r, cabs, lines, hw, sq: addSq(cabs.map(k => k.sq)), total: cabs.reduce((a, k) => a + k.total, 0) + lines.reduce((a, k) => a + k.amount, 0), tops: topLs, topsTotal: topLs.reduce((a, l) => a + l.amount, 0), topsAny: topRuns.length > 0 };
+    return { r, cabs, lines, hw, sq: addSq(cabs.map(k => k.sq)), total: cabs.reduce((a, k) => a + k.total, 0) + lines.reduce((a, k) => a + k.amount, 0), tops: topLs, topsTotal: topLs.reduce((a, l) => a + l.amount, 0), topsAny: topAll.length > 0, topsOff: topAll.filter(t => !topPriced(t)).map(t => t.name || t.tpl.name) };
 }
 function priceJob(ps) {
   ps = jobSheet(ps);
@@ -2549,7 +2552,7 @@ function topsCard(ps, q) {
   const rate = R => `<span class="prx-pct prx-roomtop">$${ctl('room:' + R.r.id, 'topSq', R.r.topSq ?? '', 'num', { label: R.r.name + ' countertops dollars per square foot', blank: true, ph: topSqJob(ps) })}/sq ft</span>`;
   return `<div class="psec box prx-room prx-tops" id="prx-room-tops">${secHead('ruler', 'Countertops (separate from the cabinets)', 'amber')}<div><div class="tscroll"><table class="t quote prx-qt">
     <thead><tr><th>Room</th><th>Countertops</th><th class="r">Price</th></tr></thead><tbody>
-    ${Rs.map(R => !R.tops.length ? `<tr><td><b>${esc(R.name)}</b> ${rate(R)}</td><td class="muted">No charge (not on the bid)</td><td class="n">–</td></tr>` : R.tops.map((l, i) => `<tr><td>${i ? '' : `<b>${esc(R.r.name)}</b> ${rate(R)}`}</td><td>${esc(l.name)}</td>${lineCell(l)}</tr>`).join('')).join('')}
+    ${Rs.map(R => !R.tops.length ? `<tr><td><b>${esc(R.name)}</b> ${rate(R)}</td><td class="muted">${R.topsOff && R.topsOff.length ? `Not on the bid (In price is off on the Tops tab): ${esc(R.topsOff.join(', '))}` : 'No charge (not on the bid)'}</td><td class="n">–</td></tr>` : R.tops.map((l, i) => `<tr><td>${i ? '' : `<b>${esc(R.r.name)}</b> ${rate(R)}`}</td><td>${esc(l.name)}</td>${lineCell(l)}</tr>`).join('')).join('')}
     <tr class="rtot"><td colspan="2">Countertops total</td><td class="n">${money(q.topsTotal)}</td></tr></tbody></table></div>
     <div class="note">Priced at each top's $/sq ft (a room's own rate here, else the job's on the left). Not in the room prices above, and no fuel, marketing, commission or markup on them.${q.tax ? ' Tax is added on them.' : ''}</div></div></div>`;
 }

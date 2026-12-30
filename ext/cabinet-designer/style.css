@@ -4331,6 +4331,10 @@ table.mp-pwi.wi-pone{margin-top:10px;font-size:9pt}table.mp-pwi.wi-pall{border-l
 .mdim text{fill:#1d4ed8;stroke:var(--paper,#fff);stroke-width:3px;paint-order:stroke;stroke-linejoin:round;vector-effect:non-scaling-stroke;font-weight:700}
 .mdim.live path{stroke:#2563eb;stroke-dasharray:6 4}
 .mdim.live text{fill:#2563eb}
+.mdim path.md-hit{stroke:transparent;stroke-width:14px;vector-effect:non-scaling-stroke;pointer-events:stroke}
+.mdim[data-k=h] .md-hit,.mdim[data-k=h] text{cursor:ns-resize}.mdim[data-k=v] .md-hit,.mdim[data-k=v] text{cursor:ew-resize}.mdim[data-k=a] .md-hit,.mdim[data-k=a] text{cursor:move}
+.mdim path.md-xl{stroke-width:1}.mdim .md-xl,.mdim .md-ext{pointer-events:none}
+.mdim.dragging path:not(.md-hit){stroke:#2563eb}.mdim.dragging text{fill:#2563eb}
 .md-del{cursor:pointer}.md-del circle{fill:#fff;stroke:#dc2626;stroke-width:1.5;vector-effect:non-scaling-stroke}.md-del path{stroke:#dc2626;stroke-width:1.8}
 .md-del:hover circle{fill:#dc2626}.md-del:hover path{stroke:#fff}
 .md-snap{fill:none;stroke:#f97316;stroke-width:2.2}
@@ -6691,3 +6695,7 @@ details.fs-ext[open]>summary{margin-bottom:6px}
 .fs-work.has-lib .il-tree{max-height:max(320px,calc(100vh - 470px))}
 @media (max-width:1100px){.fs-work.has-lib{grid-template-columns:minmax(0,1fr) 240px}.fs-work.has-lib .fs-lib{grid-column:1 / -1;order:3;border-right:0}}
 @media (max-width:760px){.fs-work.has-lib{grid-template-columns:1fr}}
+/* 0.64.756 (Ayden 2026-12-30: "cant see the full value"): Pricing's small number boxes (charges %, markup, payments, countertop
+   $/sq ft, Profit) were a fixed 38-60px wide, set in several places, so 0.75 showed as "0.7". Every one now grows to fit its
+   number (field-sizing), at least as wide as before. */
+body:not(.x) .prx-pct input,body:not(.x) .prx-topsq input{field-sizing:content;width:auto!important;min-width:42px;max-width:110px;box-sizing:border-box}

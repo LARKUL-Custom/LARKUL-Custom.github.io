@@ -244,9 +244,26 @@ async function mpSavePdf() {
   if (!(inHub() && Hub.print && Hub.print.pdf)) { flash('Pick "Save as PDF" as the printer (not Adobe PDF) so sideways pages stay sideways'); libs2Act('mp-print'); return; }
   flash('Making the PDF…');
   try {
-    const blob = await Hub.print.pdf({ html: mpPrintHTML(await mpTexSvg()), name, open: true });
-    const where = await saveToJob(new File([blob], name + '.pdf', { type: 'application/pdf' }), 'plans');
-    flash(`PDF saved to ${where} › ${name}.pdf`);
+    // 0.64.748 (Ayden 2026-12-29: QuickBooks takes 20 MB, Argyle's presentation was 686 MB): the PDF is made smaller
+    // before it is saved (pdfshrink.js: pictures Skia stored as raw pixels go in as JPEG, each picture once). With a hub
+    // that can open a saved file (Hub.files.open, hub 0.11.10) the small PDF saved in the job opens; an older hub opens
+    // its own copy as before (the one saved in the job is the small one).
+    const dir = jobOutDir('plans'), openSaved = !!(dir && Hub.files && typeof Hub.files.open === 'function');
+    const made = await Hub.print.pdf({ html: mpPrintHTML(await mpTexSvg()), name, open: !openSaved });
+    flash('Making the PDF smaller…');
+    const sh = typeof pdfShrink === 'function' ? await pdfShrink(made) : { blob: made, before: made.size, after: made.size };
+    const where = await saveToJob(new File([sh.blob], name + '.pdf', { type: 'application/pdf' }), 'plans');
+    if (openSaved) Hub.files.open(toLib(dir) + '/' + name + '.pdf').catch(() => {});
+    const mb = n => (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' MB';
+    let msg = `PDF saved to ${where} › ${name}.pdf (${mb(sh.after)}${sh.after < sh.before ? ', was ' + mb(sh.before) : ''})`;
+    // Still over what email and QuickBooks take (20 MB): a second, smaller copy beside it, "<name> - for email.pdf"
+    // (pictures smaller, pdfshrink.js pdfEmailCopy). No pick for it: it is made only when the PDF needs it.
+    if (sh.after > PDF_EMAIL_MAX && typeof pdfEmailCopy === 'function') {
+      flash('Making a copy small enough for email…');
+      const em = await pdfEmailCopy(made, PDF_EMAIL_MAX);
+      if (em) { await saveToJob(new File([em.blob], name + ' - for email.pdf', { type: 'application/pdf' }), 'plans'); msg += ` and ${name} - for email.pdf (${mb(em.after)})`; }
+    }
+    flash(msg);
   } catch (e) {
     flash('Could not make the PDF: ' + e.message + '. Use Print and pick "Save as PDF" instead.');
   }

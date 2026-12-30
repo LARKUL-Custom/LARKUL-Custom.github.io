@@ -119,10 +119,10 @@ function gplFull(fn) {
 const gplTrySet = () => (gplTry && gplTry.size ? new Set(gplTry) : null);
 // The job as it is being priced or built: no option in, unless one is being tried.
 const gplAsJob = fn => gplOnly(gplTrySet(), fn);
-// What the drawings show: the options shown, and any being tried.
-const gplAsShown = fn => gplOnly(new Set([...gplShownSets(), ...(gplTry || [])]), fn);
-// 0.64.606: what doors and drawers open into (build.js openSolve): the options shown, less any switched off in Walk.
-const gplAsOpen = fn => gplOnly(new Set([...gplShownSets().filter(n => !(typeof WALK === 'object' && WALK.on && WALK.gplOff && WALK.gplOff[n])), ...(gplTry || [])]), fn);
+// What the drawings show: the options on (gplLiveSets: of two that clash only one), and any being tried.
+const gplAsShown = fn => gplOnly(new Set([...gplLiveSets(), ...(gplTry || [])]), fn);
+// 0.64.606: what doors and drawers open into (build.js openSolve): the options on, or in Walk the ones switched on there.
+const gplAsOpen = fn => gplOnly(new Set([...(typeof WALK === 'object' && WALK.on ? gplShownSets().filter(n => !(WALK.gplOff && WALK.gplOff[n])) : gplLiveSets()), ...(gplTry || [])]), fn);
 
 /* ---------- The options ---------- */
 const gplReg = () => (S && S.job && Array.isArray(S.job.gpl) ? S.job.gpl : []);
@@ -143,6 +143,36 @@ const gplShown = n => !(gplReg().find(g => g.n === n) || {}).hide;
 // paper shows the job. While Print draws (printQuiet sets ui.printing: plan, elevations, 3D, photo and Blender pictures)
 // no option is shown; an option shows on paper only where it is tried, on its Before and after page (gplTry).
 const gplShownSets = () => (typeof ui === 'object' && ui && ui.printing ? [] : gplNames().filter(gplShown));
+/* ---------- One at a time (0.64.746) ----------
+   Ayden 2026-12-29 (Covered Bridge hood: brass trim and molding strips both change the hood): "we should have a system
+   that turns off other ghost when that one is on so things dont overlap". Two options CLASH when they can't stand in the
+   room together:
+     - they change or stand in for the same piece of the job (gplChg / gplOut on one item: two looks of one hood, two
+       ways to redo one bench), found from the job itself, nothing to set;
+     - the 3D finds their own new pieces in the same space (gplScene3: two islands in one spot), in 3D, Walk and walk files;
+     - Ayden put them in the same "One at a time" group on the Ghost options card (S.job.gpl[i].one), for any other reason.
+   Of shown options that clash only one is ON at a time: the drawings, 3D and the start of a walk show that one, and the
+   others are kept as choices (S.job.gpl[i].wait: shown, but off while a clashing one is on). Turning one on (Room tab,
+   Job tab card, a Walk button) turns the ones that clash with it off. Options that don't clash (brass on the hood and a
+   bench in another corner) stay on together. The job, its price and every What if price are not changed by any of it. */
+const gplReg1 = n => gplReg().find(g => g.n === n) || {};
+const gplOneOf = n => String(gplReg1(n).one || '').trim();
+function gplClashMap() {
+  const m = {}, add = (a, b) => { if (!a || !b || a === b) return; (m[a] = m[a] || new Set()).add(b); (m[b] = m[b] || new Set()).add(a); };
+  gplFull(() => ((S && S.rooms) || []).forEach(r => GPL_KEYS.forEach(k => (r[k] || []).forEach(x => {
+    if (!x || !(x.gplChg || x.gplOut)) return;
+    const ns = [...new Set([...gplChgOf(x), ...gplOutOf(x)])]; ns.forEach(a => ns.forEach(b => add(a, b)));
+  }))));
+  const reg = gplReg(); reg.forEach(a => reg.forEach(b => { const o = String(a.one || '').trim(); if (o && o === String(b.one || '').trim()) add(a.n, b.n); }));
+  return m;
+}
+// Of these options (in the job's order), the ones on: the ones not waiting first, then each that clashes with none taken.
+function gplLive(names, m = gplClashMap()) {
+  const on = [], ord = [...names.filter(n => !gplReg1(n).wait), ...names.filter(n => gplReg1(n).wait)];
+  ord.forEach(n => { if (!on.some(o => m[n] && m[n].has(o))) on.push(n); });
+  return names.filter(n => on.includes(n));
+}
+const gplLiveSets = () => gplLive(gplShownSets());
 // The items of an option (every room, or one room), found with every item in.
 function gplItems(n, room) {
   const out = [];
@@ -320,10 +350,28 @@ function gplRename(from, to) {
     if (ui.gplDraw === from) ui.gplDraw = to;
   }));
 }
+// 0.64.746: on = shown and on; the shown options that clash with it wait (stay choices in Walk, off in the drawings).
 function gplShowSet(n, on) {
-  mutate(() => { gplEnsure(n); S.job.gpl = gplReg().map(g => (g.n === n ? (on ? (({ hide, ...o }) => o)(g) : { ...g, hide: true }) : g)); });
+  mutate(() => {
+    gplEnsure(n); const m = on ? gplClashMap()[n] : null;
+    S.job.gpl = gplReg().map(g => {
+      if (g.n === n) { const { hide, wait, ...o } = g; return on ? o : { ...o, hide: true }; }
+      return m && m.has(g.n) && !g.hide ? { ...g, wait: true } : g;
+    });
+  });
 }
-function gplShowAll(on) { mutate(() => { gplNames().forEach(gplEnsure); S.job.gpl = gplReg().map(g => (on ? (({ hide, ...o }) => o)(g) : { ...g, hide: true })); }); }
+function gplShowAll(on) { mutate(() => { gplNames().forEach(gplEnsure); S.job.gpl = gplReg().map(g => (on ? (({ hide, ...o }) => o)(g) : (({ wait, ...o }) => ({ ...o, hide: true }))(g))); }); }
+function gplOneSet(n, v) {
+  v = String(v || '').replace(/,/g, ' ').trim();
+  mutate(() => { gplEnsure(n); S.job.gpl = gplReg().map(g => (g.n !== n ? g : v ? { ...g, one: v } : (({ one, ...o }) => o)(g))); });
+}
+// The words on an option's show button: shown and on, shown but off while another is on, or hidden.
+function gplState(n, live = gplLiveSets()) {
+  if (!gplShown(n)) return { on: false, word: 'hidden', tip: 'Hidden everywhere. Click to show it.' };
+  if (live.includes(n)) return { on: true, word: 'shown', tip: 'Shown in the drawings, 3D and walk files (print shows it only on its Before and after pages). Click to hide it.' };
+  const by = (gplClashMap()[n] ? [...gplClashMap()[n]] : []).filter(x => live.includes(x));
+  return { on: false, wait: true, word: `off while ${by.join(', ') || 'another'} is on`, tip: `A choice in Walk and walk files, off in the drawings while ${by.join(', ') || 'another option'} is on (they would stand in the same place). Click to show this one instead.` };
+}
 // Make the option's items part of the job (it is sold), or delete the option with everything in it. Undo brings either back.
 function gplDrop(n, keepItems) {
   const N = gplCount(n);
@@ -373,12 +421,13 @@ document.addEventListener('change', e => {
   mutate(() => { const off = new Set(S.job.gplPicOff || []); if (t.checked) off.delete(t.dataset.id); else off.add(t.dataset.id); if (off.size) S.job.gplPicOff = [...off]; else delete S.job.gplPicOff; });
 });
 function gplCard() {
-  const names = gplNames(), P = names.length ? gplPrice() : {};
+  const names = gplNames(), P = names.length ? gplPrice() : {}, live = gplLiveSets(), ones = [...new Set(names.map(gplOneOf).filter(Boolean))];
   const rows = names.map(n => {
-    const shown = gplShown(n), N = gplCount(n), G = P[n], drawing = ui.gplDraw === n;
+    const st = gplState(n, live), N = gplCount(n), G = P[n], drawing = ui.gplDraw === n;
     return `<tr data-gpl="${esc(n)}"${drawing ? ' class="gpl-drawing"' : ''}>
-      <td><button class="btn sm${shown ? ' on' : ''}" data-act="gpl-show" data-id="${esc(n)}" aria-pressed="${shown}" title="${shown ? 'Shown in the drawings, 3D and walk files (print shows it only on its Before and after pages). Click to hide it.' : 'Hidden everywhere. Click to show it.'}">${icon(shown ? 'eye' : 'eyeoff')}${shown ? 'Shown' : 'Hidden'}</button></td>
+      <td><button class="btn sm${st.on ? ' on' : ''}" data-act="gpl-show" data-id="${esc(n)}" aria-pressed="${st.on}" title="${esc(st.tip)}">${icon(st.on || st.wait ? 'eye' : 'eyeoff')}${st.on ? 'Shown' : st.wait ? 'Off' : 'Hidden'}</button></td>
       <td><input class="gpl-name" data-gpl-f="name" value="${esc(n)}" aria-label="Option name"></td>
+      <td><input class="gpl-one" data-gpl-f="one" value="${esc(gplOneOf(n))}" list="gpl-ones" placeholder="" aria-label="One at a time group" title="Options with the same word here are one at a time: turning one on turns the others off. Options that change the same piece already are."></td>
       <td class="n">${N}</td>
       <td class="n">${G ? `<b>${wiSigned(G.diff)}</b>` : ''}</td><td class="n">${G ? money(G.total) : ''}</td>
       <td class="row-actions"><button class="btn sm${drawing ? ' primary' : ''}" data-act="gpl-draw" data-id="${drawing ? '' : esc(n)}" aria-pressed="${drawing}" title="${drawing ? 'Stop: what you add or change goes in the job again' : 'Ghost mode: what you add, move, change or delete from now on goes in this option, the job stays as it is'}">${icon(drawing ? 'check' : 'plus')}${drawing ? 'Done' : 'Ghost mode'}</button>
@@ -386,18 +435,18 @@ function gplCard() {
         <button class="btn sm danger" data-act="gpl-del" data-id="${esc(n)}" title="Delete this option and everything drawn in it">${icon('trash')}</button></td></tr>`;
   }).join('');
   return `<div class="psec box gpl-card"><div class="sechead teal">${icon('eye')}<span>Ghost options</span></div>
-    <div class="note">Draw what the customer could add (an island, a hutch, panels) without it being in the job. A ghost option is left out of the price, cut list and CNC files, and priced only as its own What if group. Shown options are drawn faint in the plan and elevations and in 3D, and can be turned on and off in Walk and walk files; hidden ones show nowhere. Print leaves every option out except on its Before and after pages.</div>
-    ${names.length ? `<table class="t gpl-t"><thead><tr><th></th><th>Option</th><th class="r">Items</th><th class="r">Difference</th><th class="r">With it</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : ''}
+    <div class="note">Draw what the customer could add (an island, a hutch, panels) without it being in the job. A ghost option is left out of the price, cut list and CNC files, and priced only as its own What if group. Shown options are drawn in the plan, elevations and 3D, and can be turned on and off in Walk and walk files; hidden ones show nowhere. Options that would stand in the same place are one at a time: turning one on turns the others off. Print leaves every option out except on its Before and after pages.</div>
+    ${names.length ? `<table class="t gpl-t"><thead><tr><th></th><th>Option</th><th title="Options with the same word are one at a time">One at a time</th><th class="r">Items</th><th class="r">Difference</th><th class="r">With it</th><th></th></tr></thead><tbody>${rows}</tbody></table><datalist id="gpl-ones">${ones.map(o => `<option value="${esc(o)}">`).join('')}</datalist>` : ''}
     <div class="row-actions"><button class="btn" data-act="gpl-new">${icon('plus')}New ghost option</button>${names.length > 1 ? `<button class="btn" data-act="gpl-all" data-id="1">${icon('eye')}Show all</button><button class="btn" data-act="gpl-all" data-id="0">${icon('eyeoff')}Hide all</button>` : ''}</div></div>`;
 }
 // 0.64.554: Room tab, next to Furniture (Ayden 2026-12-18: "it needs to be in room, like right next to the furniture turn offs"): each
 // option shown or hidden with one click (the same switch as the Job tab card: S.job.gpl, every room), how many of its
 // items are in this room, and drawing into one. Prices, Add to job and Delete stay on the Job tab card.
 function gplRoomBox() {
-  const names = gplNames(), r = curRoom();
+  const names = gplNames(), r = curRoom(), live = gplLiveSets();
   const rows = names.map(n => {
-    const shown = gplShown(n), here = r ? gplItems(n, r).filter(o => !o.x.autoOf).length : 0, drawing = ui.gplDraw === n;
-    return `<div class="row-actions gpl-room"><button class="btn${shown ? ' on' : ''}" data-act="gpl-show" data-id="${esc(n)}" aria-pressed="${shown}" title="${shown ? 'Shown in the drawings, 3D and walk files (print shows it only on its Before and after pages). Click to hide it.' : 'Hidden everywhere. Click to show it.'}">${icon(shown ? 'eye' : 'eyeoff')}${esc(n)}: ${shown ? 'shown' : 'hidden'}</button><span class="muted">${here ? `${here} here` : 'none in this room'}</span>${gplPicTick(n)}<button class="btn sm${drawing ? ' primary' : ''}" data-act="gpl-draw" data-id="${drawing ? '' : esc(n)}" aria-pressed="${drawing}">${icon(drawing ? 'check' : 'plus')}${drawing ? 'Done' : 'Ghost mode'}</button></div>`;
+    const st = gplState(n, live), here = r ? gplItems(n, r).filter(o => !o.x.autoOf).length : 0, drawing = ui.gplDraw === n;
+    return `<div class="row-actions gpl-room"><button class="btn${st.on ? ' on' : ''}" data-act="gpl-show" data-id="${esc(n)}" aria-pressed="${st.on}" title="${esc(st.tip)}">${icon(st.on || st.wait ? 'eye' : 'eyeoff')}${esc(n)}: ${esc(st.word)}</button><span class="muted">${here ? `${here} here` : 'none in this room'}</span>${gplPicTick(n)}<button class="btn sm${drawing ? ' primary' : ''}" data-act="gpl-draw" data-id="${drawing ? '' : esc(n)}" aria-pressed="${drawing}">${icon(drawing ? 'check' : 'plus')}${drawing ? 'Done' : 'Ghost mode'}</button></div>`;
   }).join('');
   const anyOn = names.some(gplShown), anyOff = names.some(n => !gplShown(n));
   return `<div class="psec box">${secHead('eye', 'Ghost options', 'teal')}${rows}
@@ -436,7 +485,8 @@ function gplAct(a, id) {
   switch (a) {
     case 'gpl-new': gplDrawInto(gplFreeName()); return true;
     case 'gpl-draw': gplDrawInto(id || null); return true;
-    case 'gpl-show': gplShowSet(id, !gplShown(id)); return true;
+    // 0.64.746: an option waiting behind one it clashes with comes on (and that one waits).
+    case 'gpl-show': gplShowSet(id, !gplShown(id) || !gplLiveSets().includes(id)); return true;
     case 'gpl-all': gplShowAll(id === '1'); return true;
     case 'gpl-real': gplDrop(id, true); return true;
     case 'gpl-del': gplDrop(id, false); return true;
@@ -451,6 +501,7 @@ document.addEventListener('change', e => {
   if (el.dataset && el.dataset.gplOut !== undefined) { const v = el.value.trim(), id = el.dataset.gplOut; gplFull(() => mutate(() => { gplPick([id]).filter(x => !x.autoOf).forEach(x => { if (v) x.gplOut = v; else delete x.gplOut; }); gplOutOf({ gplOut: v }).forEach(gplEnsure); })); return; }
   const f = el.closest && el.closest('[data-gpl-f]'), tr = f && f.closest('[data-gpl]');
   if (tr && f.dataset.gplF === 'name') gplRename(tr.dataset.gpl, f.value);
+  if (tr && f.dataset.gplF === 'one') gplOneSet(tr.dataset.gpl, f.value);
 });
 
 /* ---------- 3D ---------- */
@@ -467,30 +518,28 @@ function gplScene3(v, o) {
   // The room as drawn with the pieces the shown options stand in for left out (gplOut)...
   try { gplOnly(keep, () => roomSceneBase3(v, o), swap); } finally { GPL.skipTop = null; }
   if (!names.length) return;
-  const L = layers3d(), pts = [], chgDrawn = new Set(); S.walls.forEach(w => pts.push([w.x1, w.y1], [w.x2, w.y2]));
+  const L = layers3d(), pts = []; S.walls.forEach(w => pts.push([w.x1, w.y1], [w.x2, w.y2]));
   // 0.64.595 (Ayden 2026-12-19: "when i turn on ghost mode i want to see it without it having a clear look", "full
   // opacity"): a shown option is drawn solid, like the job, in every 3D view (was see-through in plain 3D, 0.64.528).
   // 0.64.606: with every shown option in, so two shown options meet as they do on the plan (one seat mitered into the other).
+  // 0.64.746: each option is drawn with its own changes only (two options that change one hood are two hoods, one at a
+  // time: gplClashMap), and in two batches, its own new pieces first so the space they take can be measured.
+  const M = gplClashMap(), own = {}, subOf = new Map(), groups = {};
   names.forEach(n => {
-    gplOnly(swap, () => {
-      // 0.64.667: a job item two shown options change a portion of is drawn once, with the first of them.
-      const ids = new Set(gplItems(n, curRoom()).filter(q => !(q.x.gplChg && chgDrawn.has(q.x.id))).map(q => q.x.id)), n0 = v.root.children.length;
-      gplChgItems(n, curRoom()).forEach(q => chgDrawn.add(q.x.id));
-      S.cabinets.forEach(c => { if (c.autoOf && ids.has(c.autoOf)) ids.add(c.id); });
+    const keepN = new Set([...swap].filter(x => x === n || !(M[n] && M[n].has(x))));
+    gplOnly(keepN, () => {
+      const mine = gplItems(n, curRoom()), ids = new Set(mine.filter(q => q.x.gplan === n).map(q => q.x.id)), chg = new Set(mine.filter(q => q.x.gplan !== n).map(q => q.x.id)), n0 = v.root.children.length;
+      S.cabinets.forEach(c => { if (c.autoOf && ids.has(c.autoOf)) ids.add(c.id); if (c.autoOf && chg.has(c.autoOf)) chg.add(c.id); });
       (touched.by[n] || []).forEach(k => ids.add('top:' + k));
       if (ids.size) { roomItems3(v, L, pts, ids); gplSoffits3(v, ids); }
+      const n1 = v.root.children.length;
+      if (chg.size) { roomItems3(v, L, pts, chg); gplSoffits3(v, chg); }
       const add = v.root.children.slice(n0); if (!add.length) return;
-      const g = new THREE.Group(); g.userData.gpl = n; add.forEach(x => g.add(x)); v.root.add(g);
+      own[n] = gplBoxes3(v.root.children.slice(n0, n1));
+      const g = new THREE.Group(); g.userData.gpl = n; add.forEach(x => g.add(x)); v.root.add(g); groups[n] = g;
     }, swap);
-    // ...and those pieces in a group of their own, hidden, so Walk and walk files put them back when the option is
-    // switched off there (walk3d.js walkGplApply: userData.gplSub).
-    gplOnly(keep, () => {
-      const ids = new Set([...gplOutItems(n, curRoom()), ...gplChgItems(n, curRoom())].map(q => q.x.id)); if (!ids.size) return;
-      S.cabinets.forEach(c => { if (c.autoOf && ids.has(c.autoOf)) ids.add(c.id); });
-      const n0 = v.root.children.length; roomItems3(v, L, pts, ids); gplSoffits3(v, ids);
-      const add = v.root.children.slice(n0); if (!add.length) return;
-      const g = new THREE.Group(); g.userData.gplSub = n; g.visible = false; add.forEach(x => g.add(x)); v.root.add(g);
-    });
+    // The job's pieces it stands in for, each once for every option it gives way to (below).
+    gplOnly(keep, () => [...gplOutItems(n, curRoom()), ...gplChgItems(n, curRoom())].forEach(q => { const l = subOf.get(q.x.id) || []; if (!l.includes(n)) l.push(n); subOf.set(q.x.id, l); }));
     // ...and the job tops it reshapes, as the job has them (in the same kind of hidden group).
     if ((touched.by[n] || []).length) gplOnly(keep, () => {
       const n0 = v.root.children.length; roomItems3(v, L, pts, new Set(touched.by[n].map(k => 'top:' + k)));
@@ -498,6 +547,34 @@ function gplScene3(v, o) {
       const g = new THREE.Group(); g.userData.gplSub = n; g.visible = false; add.forEach(x => g.add(x)); v.root.add(g);
     }, swap);
   });
+  // The job's pieces the shown options stand in for, in a hidden group for each set of options they give way to, so Walk
+  // and walk files put them back when every one of those options is switched off there (walk3d.js gplGroupVis).
+  const byKey = new Map(); subOf.forEach((l, id) => { const k = l.join(','); if (!byKey.has(k)) byKey.set(k, new Set()); byKey.get(k).add(id); });
+  byKey.forEach((ids, k) => gplOnly(keep, () => {
+    S.cabinets.forEach(c => { if (c.autoOf && ids.has(c.autoOf)) ids.add(c.id); });
+    const n0 = v.root.children.length; roomItems3(v, L, pts, ids); gplSoffits3(v, ids);
+    const add = v.root.children.slice(n0); if (!add.length) return;
+    const g = new THREE.Group(); g.userData.gplSub = k.split(',')[0]; g.userData.gplSubOf = k; g.visible = false; add.forEach(x => g.add(x)); v.root.add(g);
+  }));
+  // What clashes: from the job (M), and the options whose own new pieces take the same space.
+  const C = {}; names.forEach(n => { C[n] = new Set(M[n] || []); });
+  names.forEach((a, i) => names.slice(i + 1).forEach(b => { if (own[a] && own[b] && gplBoxesMeet(own[a], own[b])) { C[a].add(b); C[b].add(a); } }));
+  // On: as the drawings have them (gplLive), and of two that only meet in space, the first.
+  const on = [], live = gplLiveSets();
+  [...names.filter(n => live.includes(n)), ...names.filter(n => !live.includes(n))].forEach(n => { if (live.includes(n) && !on.some(o => C[n].has(o))) on.push(n); });
+  names.forEach(n => { const g = groups[n]; if (!g) return; if (C[n].size) g.userData.gplClash = [...C[n]].join(','); if (!on.includes(n)) g.userData.gplWait = true; });
+  if (typeof gplGroupVis === 'function') gplGroupVis(v.root, n => !on.includes(n));
+}
+// 0.64.746: the boxes of the meshes just drawn (world, inches), and whether two options' pieces take the same space: a
+// piece of one inside a piece of the other by a third of the smaller (a box grown 1/8" all round, so flat strips count).
+function gplBoxes3(objs) {
+  const out = []; if (typeof THREE === 'undefined') return out;
+  objs.forEach(o => { o.updateMatrixWorld(true); o.traverse(m => { if (!m.isMesh || !m.geometry || out.length > 400) return; const b = new THREE.Box3().setFromObject(m); if (!b.isEmpty()) out.push(b.expandByScalar(0.125)); }); });
+  return out;
+}
+function gplBoxesMeet(A, B) {
+  const vol = b => Math.max(0, b.max.x - b.min.x) * Math.max(0, b.max.y - b.min.y) * Math.max(0, b.max.z - b.min.z);
+  return A.some(a => B.some(b => { if (!a.intersectsBox(b)) return false; const i = a.clone().intersect(b); return vol(i) > Math.min(vol(a), vol(b)) / 3; }));
 }
 // 0.64.623: an option's soffits (or the job's soffits it stands in for), drawn like the room's own (view3d.js
 // roomSceneBase3 keeps how it drew them in v.sof3: the walls' look, edges, cutaway).

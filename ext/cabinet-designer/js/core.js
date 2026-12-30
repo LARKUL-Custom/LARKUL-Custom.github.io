@@ -8,6 +8,19 @@ const uid = p => (p || 'x') + '-' + Math.random().toString(36).slice(2, 8);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const r3 = v => Math.round(v * 1000) / 1000;
 const clone = o => JSON.parse(JSON.stringify(o));
+// 0.64.751 (Ayden 2026-12-30: "its not always defaulting to a 16th", a drawer front 23 27/32"): n automatic sizes sharing
+// total, each on a 1/16". The odd 16ths go one each to the last ones (the bottom rows, the right sections) and any bit of
+// total off the 1/16" grid to the very last, so they always add up to total and the 1/8" gaps never move.
+// step is the library's frontStep (0 = exact equal shares: the mini cabinets, whose 1/32" reveals are off the grid).
+function share16(total, n, step) {
+  if (!(n > 0)) return [];
+  const t = Math.max(0, +total || 0), st = step === undefined ? 0.0625 : +step || 0;
+  if (!(st > 0)) return Array(n).fill(t / n);
+  const k = Math.floor(t / st + 1e-6), base = Math.floor(k / n), extra = k - base * n;
+  const out = Array.from({ length: n }, (_, i) => (base + (i >= n - extra ? 1 : 0)) * st);
+  out[n - 1] += t - k * st;
+  return out;
+}
 const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 
 /* ---------- Units: inches inside, fractions on screen ---------- */
@@ -96,6 +109,7 @@ const PARAM_DEFS = [
   { k: 'frontSideReveal', g: 'fronts', label: 'Front side reveal', type: 'len' },
   { k: 'frontTopReveal', g: 'fronts', label: 'Front top reveal', type: 'len' },
   { k: 'frontBottomReveal', g: 'fronts', label: 'Front bottom reveal', type: 'len' },
+  { k: 'frontStep', g: 'fronts', label: 'Automatic front sizes round to (0 = exact)', type: 'len' },
   { k: 'insetReveal', g: 'fronts', label: 'Inset reveal (frameless inset, all round and between fronts)', type: 'len' },
   // 0.64.196 (Ayden 2026-12-03): drawer pulls centred or near the top (drawerPullDown in build.js). Not in SHOP_PARAMS, so a
   // blank pick follows the door template (Drawer from top) and old jobs stay the same.
@@ -113,7 +127,7 @@ const PARAM_DEFS = [
 const PARAM_GROUPS = [['base', 'Legs and toe kick'], ['box', 'Cabinet construction'], ['shelves', 'Shelves'], ['fronts', 'Doors and drawer fronts'], ['drawers', 'Drawer boxes']];
 const SHOP_PARAMS = {
   baseType: 'feet', toeSkin: 'on', feetCount: 0, toeKickHeight: 4, toeKickSetback: 3, stretcherWidth: 4, nailers: 'both', nailerWidth: 4, backInset: 0.8125, dadoDepth: 0.25, sinkApron: 7, grooveClear: 0.03125,
-  shelfCount: 1, shelfFrontSetback: 0.0625, pinZoneInset: 2.5, shelfDrill: 'set', shelfHoles: 5, frontGap: 0.125, doorOff: 0.125, frontSideReveal: 0.0625,
+  shelfCount: 1, shelfFrontSetback: 0.0625, pinZoneInset: 2.5, shelfDrill: 'set', shelfHoles: 5, frontGap: 0.125, doorOff: 0.125, frontSideReveal: 0.0625, frontStep: 0.0625,
   frontTopReveal: 0.125, frontBottomReveal: 0.125, hingeSide: 'L', hingeInset: 4, hingeInsetB: 4, pocketGap: 2, drawerBottomDado: 0.25, toeSkinMaxL: 96, shelfMinSep: 0, backLBMinW: 0, backLBThru: 'blind', drawerBox: 'dovetail', dovetailPin: 0, drawerRails: 'on',
 };
 const R = (type, h, count = 1) => ({ type, h, count });

@@ -650,7 +650,10 @@ function vChainSnap(x, w, side) {
   const best = xs.reduce((m, v) => Math.abs(v - x) < Math.abs(m - x) ? v : m, x); return Math.abs(best - x) < 1.5 ? best : Math.round(x * 16) / 16;
 }
 function vChainClick(e, w, side) {
-  if (!ui.chainDim || e.button !== 0) return false;
+  if (!ui.chainDim) return false;
+  // 0.64.750 (Ayden 2026-12-29): right-click ends the chain, like Measure and every drawing tool.
+  if (e.button === 2) { ui.chainDim = null; render(); return true; }
+  if (e.button !== 0) return false;
   const p = elevPoint(e), x = vChainSnap(p.x, w, side);
   mutate(() => {
     w.chains = w.chains || []; let ch = w.chains.find(k => k.id === ui.chainDim);

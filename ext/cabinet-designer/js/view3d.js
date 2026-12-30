@@ -670,6 +670,9 @@ function cabinetMeshes0(c, opts = {}) {
   // Everything from the shelves to the lazy susans above is inside the box (inP).
   for (let i = in0; i < grp.children.length; i++) grp.children[i].userData.inside = true;
   const cornerPivots = [], hwOn = typeof hw3dOn === 'function' && hw3dOn(opts), frontGs = [];
+  // 0.64.753: the part of the face a Grain match cabinet's fronts cover (the one panel they are cut from).
+  const gmF = c.grainMatch ? fronts.filter(f => f.type !== 'open' && !f.face) : [];
+  const gmSpan = gmF.length ? { x0: Math.min(...gmF.map(f => f.x0)), z0: Math.min(...gmF.map(f => f.z0)), x1: Math.max(...gmF.map(f => f.x1)), z1: Math.max(...gmF.map(f => f.z1)) } : null;
   fronts.forEach((f, fi) => {
     if (f.type === 'open') return;
     // A corner's fronts are built on their own face (x along it, z out of it), so here D is that face.
@@ -688,7 +691,8 @@ function cabinetMeshes0(c, opts = {}) {
     if (cutN) {
       const np = notchPts(pp.hw).map(([x, y]) => [fw / 2 + x, fh + y]).reverse();
       add(piece3([[0, 0], [fw, 0], [fw, fh], ...np, [0, fh]], ft, fmM, false, f.x0, f.z0, D));
-    } else doorMeshes(ds, framed, f, ft, fmM, L3(mat(ds.panelMat) || fm, fk), D, add, c.dins && typeof dinsHoles === 'function' ? dinsHoles(c, f, fronts, ds, framed) : null);
+    } else doorMeshes(ds, framed, f, ft, fmM, L3(mat(ds.panelMat) || fm, fk), D, add, c.dins && typeof dinsHoles === 'function' ? dinsHoles(c, f, fronts, ds, framed) : null, c.grainMatch);
+    if (c.grainMatch) grainMatch3(fg, c.grainMatch === 'h' && cutN, gmSpan);
     if (pp) {
       const L = Math.max(pp.hw.lengthMM * MM, 1), pm = pullMat3(pullColor(c, pp.hw), pp.hw);
       const px = f.x0 + pp.x, py = f.z0 + pp.z, pz = D + ft + 0.55;
@@ -828,13 +832,43 @@ function endPanel3(add, look, sd, xIn, y0, h, z0, d, pt, M) {
   add(g); return true;
 }
 // Frame, panels and design grooves of one front, from the door designer's layout. z = D is the cabinet front.
-function doorMeshes(ds, framed, f, ft, fmM, panelM, D, add, holes) {
+// 0.64.754 Grain match (Ayden 2026-12-30: "is theere no way to set grain match?"): the cabinet's Grain match pick (Face tab)
+// only named the fronts on the door order; each front still drew its picture from its own corner, so every drawer in a stack
+// showed the same piece of wood. A matched cabinet's fronts now take the wood where they sit on one panel the size of the
+// face (front faces' UVs from the cabinet's x and height, in the picture's inches), so the grain runs on from front to
+// front across the gaps, as if cut in order from one sheet. Rails cut with their grain across (piece3 across) keep theirs.
+// turn: a notched slab (cut by piece3 from the plain material) is turned here for Horizontal; the rest turn in doorMeshes.
+// span (Ayden 2026-12-30 on the first pictures: "its not grain matched", "the grain has to line up over the pieces to look
+// like one coninous piece"): Realistic's veneer shuffle (below) still moved each front on its own, and the picture repeated every k inches (24" on
+// Walnut on Ash), so a 36" face showed blocks of the same wood side by side. A matched face now takes ONE copy of the
+// picture over the fronts' whole span, like one flitch: k inches where the face is smaller, stretched evenly to the
+// face's longer side where it is bigger (no repeats, so no blocks).
+function grainMatch3(fg, turn, span) {
+  fg.updateMatrixWorld(true);
+  const v = new THREE.Vector3(), n = new THREE.Vector3(), nm = new THREE.Matrix3();
+  fg.traverse(o => {
+    const m = o.isMesh && !Array.isArray(o.material) && o.material, g = m && o.geometry;
+    if (!m || !m.userData || !m.userData.texScale || o.userData.across || !g || !g.attributes.uv || !g.attributes.normal) return;
+    const k = Math.max(m.userData.texScale, span ? Math.max(span.x1 - span.x0, span.z1 - span.z0) : 0), sx = span ? span.x0 : 0, sz = span ? span.z0 : 0, gg = g.clone(), pos = gg.attributes.position, nr = gg.attributes.normal, uv = gg.attributes.uv;
+    nm.getNormalMatrix(o.matrixWorld);
+    for (let i = 0; i < uv.count; i++) {
+      n.fromBufferAttribute(nr, i).applyMatrix3(nm); if (Math.abs(n.z) < 0.5 * n.length()) continue;
+      v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld); uv.setXY(i, (v.x - sx) / k, (v.y - sz) / k);
+    }
+    // veneerShuffle3 (0.64.266) moves each Realistic wood part to its own spot of the picture, which broke the match
+    // apart again (each front shifted on its own): a matched front keeps the panel's spot.
+    uv.needsUpdate = true; gg.userData.vShuf = true; o.geometry = gg;
+    if (turn && !m.userData.turned) o.material = grainAcross3(m);
+  });
+}
+function doorMeshes(ds, framed, f, ft, fmM, panelM, D, add, holes, gm) {
   const fw = f.x1 - f.x0, fh = f.z1 - f.z0, lay = doorLayout(ds, fw, fh, framed), X = x => f.x0 + x, Z = z => f.z0 + z;
   const box = (x0, z0, x1, z1, d, zc, m, edges) => add(box3(x1 - x0, z1 - z0, d, m, X((x0 + x1) / 2), Z((z0 + z1) / 2), zc, edges));
   // 0.64.277 (Ayden 2026-12-07: "all maple should be that way"): a framed door's stiles and rails are solid straight-grain wood;
   // its panels (and a routed door's fields) keep the rotary veneer look. Look only.
   const fmP = fmM; if (framed && R3 && typeof veneerFrameMat3 === 'function') fmM = veneerFrameMat3(fmM);
-  const acr = panelAcross(ds, framed), pM = mm => acr ? grainAcross3(mm) : mm;
+  // 0.64.754: a cabinet with Grain match Horizontal runs its slabs' and panels' grain level (the frame keeps its own).
+  const acr = panelAcross(ds, framed) || gm === 'h', pM = mm => acr ? grainAcross3(mm) : mm;
   if (!framed) {
     // 0.64.688: a hole cut through it (a door grill's, doorins.js) is cut through the drawn door too, so you see in
     if (holes && holes.length) add(piece3([[0, 0], [fw, 0], [fw, fh], [0, fh]], ft, pM(fmM), false, f.x0, f.z0, D, holes));
@@ -921,7 +955,7 @@ function piece3(pts, ft, m, across, x0, z0, D, holes) {
   if (r) { g.translate(0, 0, r); if (typeof creaseNormals3 === 'function') creaseNormals3(g); }
   const k = (m.userData && m.userData.texScale) || 24, uv = g.attributes.uv;
   for (let i = 0; i < uv.count; i++) { const u = uv.getX(i) / k, v = uv.getY(i) / k; if (across) uv.setXY(i, v, u); else uv.setXY(i, u, v); }
-  const me = new THREE.Mesh(g, m); me.position.set(x0, z0, D);
+  const me = new THREE.Mesh(g, m); me.position.set(x0, z0, D); if (across) me.userData.across = true;
   if (!R3) { const ol = new THREE.LineSegments(new THREE.EdgesGeometry(g, 30), edgeMat3()); me.add(ol); }
   return me;
 }
@@ -1150,8 +1184,7 @@ class Viewer3D {
     el.addEventListener('dblclick', e => { if (this.walk) return; const lid = this.pickOpen(e.clientX, e.clientY); if (lid) { setOpen([lid]); return; } const id = this.pick(e.clientX, e.clientY); if (id && this.onDouble) this.onDouble(id); else if (id && this.onPick) { this.onPick(id); view3dPreset(this, 'sel'); } });
     this.resize();
   }
-  // The scene with its standing lights (sky, sun, fill) and the group the room is built into. 0.64.506: also used by the
-  // stand-in that gets other rooms ready in spare moments (preload.js roomStandIn3).
+  // The scene with its standing lights (sky, sun, fill) and the group the room is built into.
   initScene() {
     this.scene = new THREE.Scene();
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x8a8577, 0.85); this.scene.add(this.hemi);
@@ -1599,8 +1632,6 @@ function buildRoom3D() {
   if (typeof pop3Built === 'function') pop3Built();
   // 0.64.506: built with its box not laid out yet (no size): built again once it is (setView).
   v.builtBlind = !v.host.clientWidth || !v.host.clientHeight;
-  // 0.64.506: the other rooms are got ready in spare moments (preload.js).
-  if (!walking && typeof roomsWarmSoon === 'function') roomsWarmSoon();
 }
 // 0.64.469: the room's 3D is showing: in the 3D view, or in its own window (pop3d.js) while plan or elevation is up.
 function room3dShown() { return ui.viewMode === '3d' || (typeof pop3On === 'function' && pop3On()); }

@@ -275,7 +275,7 @@ function qInfoExtras(c) {
   const R = 'cab:' + c.id, chk = (k, l) => `<label class="checkrow">${ctl(R, k, !!c[k], 'bool', { label: l })} <span>${l}</span></label>`;
   return `<div class="psec box">${secHead('sliders', 'Settings for this cabinet', 'blue')}<div class="q-flags">
     ${chk('noCut', 'Leave off the cut list, labels and CNC file')}${chk('noMirror', "Don't allow Flip")}${chk('noDim', 'Leave out of the elevation dimensions')}
-    ${fld('Grain match', R, 'grainMatch', c.grainMatch || '', 'select', { options: [{ v: '', l: 'Off' }, { v: 'v', l: 'Vertical' }, { v: 'h', l: 'Horizontal' }] })}
+    ${fld('Grain match', R, 'grainMatch', c.grainMatch || '', 'select', { options: [{ v: '', l: 'Off' }, { v: 'v', l: 'Vertical (fronts stacked)' }, { v: 'h', l: 'Horizontal (fronts side by side)' }] })}
     ${fld('Cabinet number', R, 'num', c.num || '', 'int', { ph: 'auto' })}</div><div class="note">Numbers are given out automatically and then kept. Type one to set it; it has to be free and inside this room's hundred (${(curRoom().block || 1) * 100 + 1} to ${(curRoom().block || 1) * 100 + 99}).</div></div>`;
 }
 

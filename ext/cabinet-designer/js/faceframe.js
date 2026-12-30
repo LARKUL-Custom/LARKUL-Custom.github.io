@@ -83,10 +83,10 @@ function ffLayout(c, p, f) {
   const room = (H - f.tr) - (tk + f.br) - f.mr * Math.max(0, rows.length - 1);
   const oh = r => r.h === '*' ? null : Math.max(0.5, (+r.h || 0) - 2 * o);
   const fixed = rows.reduce((a, r) => a + (oh(r) || 0), 0), stars = rows.filter(r => r.h === '*').length;
-  const starH = stars ? Math.max(0, (room - fixed) / stars) : 0;
+  const starHs = share16(room - fixed, stars, p.frontStep); let si = 0;
   const fronts = []; let z = H - f.tr;
   rows.forEach((r, ri) => {
-    const h = oh(r) === null ? starH : oh(r), z1 = z, z0 = z - h, n = Math.max(1, r.count | 0);
+    const h = oh(r) === null ? starHs[si++] : oh(r), z1 = z, z0 = z - h, n = Math.max(1, r.count | 0);
     if (ri) members.push({ kind: 'mr', x0: xl, x1: xr, z0: z1, z1: z1 + f.mr });
     const hingeOf = i => r.type !== 'door' ? null : n === 1 ? (r.hinge === 'L' || r.hinge === 'R' || r.hinge === 'T' ? r.hinge : p.hingeSide) : n === 2 ? (i === 0 ? 'L' : 'R') : (i % 2 ? 'R' : 'L');
     const push = (i, x0, x1, op) => fronts.push({ type: r.type, row: ri, idx: i, n, x0, x1, z0: r.type === 'open' ? z0 : z0 - o, z1: r.type === 'open' ? z1 : z1 + o, hinge: hingeOf(i), style: r.style || '', open: op });
